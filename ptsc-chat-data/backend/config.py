@@ -3,6 +3,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     OPENAI_API_KEY: str = ""
     MODEL: str = "gpt-5.4-mini-2026-03-17"
+    SAVING_MODEL: str = "gpt-5.4-nano-2026-03-17"
     LLM_LOG_FILE: str = "llm_interactions.jsonl"
     LLM_LOG_MAX_CHARS: int = 6000
     CACHE_DIR: str = ".cache"
