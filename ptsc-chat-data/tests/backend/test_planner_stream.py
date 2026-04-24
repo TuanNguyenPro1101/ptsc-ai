@@ -3,6 +3,7 @@ import unicodedata
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+import pytest
 
 BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
 if str(BACKEND_DIR) not in sys.path:
@@ -129,6 +130,102 @@ def test_build_deterministic_sql_for_detailed_top3_paraphrase() -> None:
     assert "project_value" in sql
     assert "revenue" in sql
     assert "profit" in sql
+
+
+def test_build_deterministic_sql_for_detailed_top_customers_contains_profit() -> None:
+    plan = heuristic_plan("chi tiết về các khách hàng lớn nhất", primary_intent="customer")
+    sql = build_deterministic_sql(plan, conversation_context=None)
+
+    assert plan.intent == "customer"
+    assert plan.detail_level == "detail"
+    assert sql is not None
+    assert "customer_name" in sql
+    assert "revenue" in sql
+    assert "profit" in sql
+    assert "margin" in sql
+
+
+def test_build_deterministic_sql_for_contract_detail_contains_progress_and_gap() -> None:
+    plan = QueryPlan(
+        intent="contract",
+        query_mode="breakdown",
+        strategy="deterministic",
+        complexity="medium",
+        detail_level="detail",
+        dimensions=["contract_name"],
+        kpis=["contract_progress"],
+        ranking_metric="billing_gap",
+        coverage_profile=["contract_name", "contract_progress", "billing_gap"],
+        time_grain="none",
+        limit=10,
+        hard_reasoning=False,
+        rationale="test",
+    )
+
+    sql = build_deterministic_sql(plan, conversation_context=None)
+
+    assert sql is not None
+    assert "contract_name" in sql
+    assert "contract_progress" in sql
+    assert "billing_gap" in sql
+    assert "LIMIT 10" in sql
+
+
+def test_contract_detail_branch_is_not_shadowed_by_summary_metric_branch() -> None:
+    plan = QueryPlan(
+        intent="contract",
+        query_mode="breakdown",
+        strategy="deterministic",
+        complexity="medium",
+        detail_level="detail",
+        dimensions=["contract_name"],
+        kpis=["contract_progress"],
+        ranking_metric="billing_gap",
+        coverage_profile=["contract_name", "contract_progress", "billing_gap", "project_name", "customer_name"],
+        time_grain="none",
+        limit=8,
+        hard_reasoning=False,
+        rationale="test-ordering",
+    )
+
+    sql = build_deterministic_sql(plan, conversation_context=None)
+
+    assert sql is not None
+    assert "project_name" in sql
+    assert "customer_name" in sql
+    assert "billing_gap" in sql
+    assert "LIMIT 8" in sql
+
+
+@pytest.mark.parametrize(
+    "question,primary_intent,expected_intent,expected_mode,expected_detail,expected_kpi",
+    [
+        ("chi tiết các khách hàng lớn nhất", "customer", "customer", "breakdown", "detail", "revenue"),
+        ("chi tiet cac khach hang lon nhat", "customer", "customer", "breakdown", "detail", "revenue"),
+        ("hợp đồng nào có công nợ cao nhất", "contract", "contract", "ranking", "summary", "billing_gap"),
+        ("hop dong nao co cong no cao nhat", "contract", "contract", "ranking", "summary", "billing_gap"),
+        ("thời gian thực hiện dự án so với kế hoạch", "project", "project", "comparison", "summary", "duration_vs_plan"),
+        ("keo dai toi khi nao so voi ke hoach du an", "project", "project", "comparison", "summary", "duration_vs_plan"),
+    ],
+)
+def test_planner_matrix_cases(
+    question: str,
+    primary_intent: str,
+    expected_intent: str,
+    expected_mode: str,
+    expected_detail: str,
+    expected_kpi: str,
+) -> None:
+    plan = heuristic_plan(question, primary_intent=primary_intent)
+    sql = build_deterministic_sql(plan, conversation_context=None)
+
+    assert plan.intent == expected_intent
+    assert plan.query_mode == expected_mode
+    assert plan.detail_level == expected_detail
+    assert plan.kpis[0] == expected_kpi
+    assert plan.limit >= 1
+    assert len(plan.coverage_profile) >= 1
+    assert sql is not None
 
 
 def test_query_stream_emits_progressive_events() -> None:

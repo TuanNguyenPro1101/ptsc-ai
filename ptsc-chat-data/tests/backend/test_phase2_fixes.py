@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import aiosqlite
+import pytest
 
 BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
 if str(BACKEND_DIR) not in sys.path:
@@ -92,27 +93,13 @@ def test_ngram_generation_prioritizes_multi_word_phrases() -> None:
 def test_billing_query_returns_multiple_month_rows(tmp_path: Path) -> None:
     db_path = str(tmp_path / "ptsc_demo.db")
     _run(init_db(db_path))
+    cache.clear()
 
-    original_generate_sql = sql_engine.generate_sql
-
-    async def fake_generate_sql(_system_prompt: str, _user_prompt: str) -> str:
-        return (
-            "SELECT strftime('%Y-%m', billing_date) AS month, "
-            "SUM(billed_value) AS billed_value "
-            "FROM fact_contract_billing "
-            "GROUP BY month "
-            "ORDER BY month "
-            "LIMIT 12"
-        )
-
-    sql_engine.generate_sql = fake_generate_sql
-    try:
-        result = _run(sql_engine.run_pipeline("billing chậm theo tháng kiem_thu_v2", db_path))
-        months = [row.get("month") for row in result["rows"] if row.get("month")]
-        assert len(months) > 1
-        assert len(set(months)) > 1
-    finally:
-        sql_engine.generate_sql = original_generate_sql
+    result = _run(sql_engine.run_pipeline("billing chậm theo tháng kiem_thu_v2", db_path))
+    periods = [row.get("period") or row.get("month") for row in result["rows"] if row.get("period") or row.get("month")]
+    assert len(periods) > 1
+    assert len(set(periods)) > 1
+    assert result.get("sql_generation_attempts", 0) == 0
 
 
 def test_sql_pipeline_forces_saving_mode_even_for_hard_plan(tmp_path: Path) -> None:
@@ -149,7 +136,7 @@ def test_sql_pipeline_forces_saving_mode_even_for_hard_plan(tmp_path: Path) -> N
             "SELECT p.project_name, SUM(f.revenue) AS revenue "
             "FROM fact_project_finance f "
             "JOIN dim_project p ON p.project_id = f.project_id "
-            "GROUP BY p.project_name LIMIT 5"
+            "GROUP BY p.project_name ORDER BY revenue DESC LIMIT 5"
         )
 
     sql_engine.build_query_plan = fake_build_query_plan
@@ -224,6 +211,77 @@ def test_sql_pipeline_retries_when_result_misses_required_detail_columns(tmp_pat
         assert len(captured_payloads) >= 2
         assert "violation" in captured_payloads[1]
         assert captured_payloads[1].get("required_limit") == 5
+        assert "required_tables" in captured_payloads[1]
+        assert "dim_contract" in captured_payloads[1].get("required_tables", [])
+        assert "required_columns" in captured_payloads[1]
     finally:
         sql_engine.generate_sql = original_generate_sql
         sql_engine.build_query_plan = original_build_query_plan
+
+
+def test_customer_detail_query_is_served_by_deterministic_profile(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "ptsc_demo.db")
+    _run(init_db(db_path))
+    cache.clear()
+
+    original_generate_sql = sql_engine.generate_sql
+
+    async def should_not_call_generate_sql(_system_prompt: str, _user_prompt: str) -> str:
+        raise AssertionError("generate_sql should not be called for deterministic customer detail query")
+
+    should_not_call_generate_sql.__module__ = "llm"
+
+    sql_engine.generate_sql = should_not_call_generate_sql
+    try:
+        result = _run(sql_engine.run_pipeline("chi tiết về các khách hàng lớn nhất", db_path))
+        lower_cols = {str(col).lower() for col in result["columns"]}
+        assert "customer_name" in lower_cols
+        assert "revenue" in lower_cols
+        assert "profit" in lower_cols
+        assert "margin" in lower_cols
+        assert result.get("sql_generation_attempts", 0) == 0
+    finally:
+        sql_engine.generate_sql = original_generate_sql
+
+
+@pytest.mark.parametrize(
+    "question,focus_dimension,expected_alias",
+    [
+        ("chi tiết 3 dự án có giá trị cao nhất", "project_name", "p.project_name IN"),
+        ("chi tiết các khách hàng lớn nhất", "customer_name", "cu.customer_name IN"),
+        ("chi tiết các hợp đồng có công nợ cao nhất", "contract_name", "ct.contract_name IN"),
+    ],
+)
+def test_followup_context_maps_dimension_to_table_alias(
+    tmp_path: Path,
+    question: str,
+    focus_dimension: str,
+    expected_alias: str,
+) -> None:
+    db_path = str(tmp_path / "ptsc_demo.db")
+    _run(init_db(db_path))
+    cache.clear()
+
+    original_generate_sql = sql_engine.generate_sql
+
+    async def should_not_call_generate_sql(_system_prompt: str, _user_prompt: str) -> str:
+        raise AssertionError("generate_sql should not be called for deterministic follow-up alias coverage")
+
+    should_not_call_generate_sql.__module__ = "llm"
+
+    sql_engine.generate_sql = should_not_call_generate_sql
+    try:
+        result = _run(
+            sql_engine.run_pipeline(
+                question,
+                db_path,
+                conversation_context={
+                    "focus_dimension": focus_dimension,
+                    "focus_values": ["Demo Scope"],
+                },
+            )
+        )
+        assert expected_alias.lower() in result["sql"].lower()
+        assert result.get("sql_generation_attempts", 0) == 0
+    finally:
+        sql_engine.generate_sql = original_generate_sql

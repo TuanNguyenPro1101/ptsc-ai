@@ -61,6 +61,11 @@ def _append_query_log(
     latency: int,
     cached: bool,
     query_mode: str | None = None,
+    planner_profile: str | None = None,
+    plan_violations: list[str] | None = None,
+    correction_attempts: int = 0,
+    correction_reasons: list[str] | None = None,
+    sql_generation_attempts: int = 0,
     observability: dict | None = None,
 ) -> None:
     log_entry = {
@@ -72,6 +77,11 @@ def _append_query_log(
         "latency_ms": latency,
         "cached": cached,
         "query_mode": query_mode,
+        "planner_profile": planner_profile,
+        "plan_violations": plan_violations or [],
+        "correction_attempts": correction_attempts,
+        "correction_reasons": correction_reasons or [],
+        "sql_generation_attempts": sql_generation_attempts,
         "observability": observability,
     }
     with open(settings.LOG_FILE, "a", encoding="utf-8") as f:
@@ -273,6 +283,11 @@ async def query(req: QueryRequest):
             latency,
             res.get("cached", False),
             query_mode=res.get("query_mode"),
+            planner_profile=res.get("planner_profile"),
+            plan_violations=res.get("plan_violations", []),
+            correction_attempts=int(res.get("correction_attempts", 0) or 0),
+            correction_reasons=res.get("correction_reasons", []),
+            sql_generation_attempts=int(res.get("sql_generation_attempts", 0) or 0),
             observability=observability,
         )
 
@@ -372,6 +387,11 @@ async def query_stream(req: QueryRequest):
                 latency,
                 res.get("cached", False),
                 query_mode=res.get("query_mode"),
+                planner_profile=res.get("planner_profile"),
+                plan_violations=res.get("plan_violations", []),
+                correction_attempts=int(res.get("correction_attempts", 0) or 0),
+                correction_reasons=res.get("correction_reasons", []),
+                sql_generation_attempts=int(res.get("sql_generation_attempts", 0) or 0),
                 observability=observability,
             )
 

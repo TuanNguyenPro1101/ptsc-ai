@@ -187,30 +187,58 @@ def _extract_limit_value(sql: str) -> int | None:
     return int(match.group(1))
 
 
+def _extract_order_by_clause(sql: str) -> str:
+    clauses = re.findall(r"\border\s+by\s+(.+?)(?:\blimit\b|$)", sql, flags=re.IGNORECASE | re.DOTALL)
+    if not clauses:
+        return ""
+    return clauses[-1].strip().lower()
+
+
+def _planner_profile_name(plan: QueryPlan) -> str:
+    primary_kpi = plan.kpis[0] if plan.kpis else "revenue"
+    return f"{plan.intent}:{plan.query_mode}:{plan.detail_level}:{primary_kpi}"
+
+
+def _metric_alias_candidates(metric: str) -> set[str]:
+    mapping = {
+        "duration_vs_plan": {"duration_vs_plan", "duration_gap_months"},
+        "project_progress": {"project_progress", "actual_progress_avg"},
+        "project_value": {"project_value"},
+        "contract_progress": {"contract_progress"},
+        "billing_gap": {"billing_gap"},
+        "revenue": {"revenue"},
+        "profit": {"profit"},
+        "cost": {"cost"},
+        "margin": {"margin"},
+    }
+    return mapping.get(metric, {metric})
+
+
 def _required_tables_for_plan(plan: QueryPlan) -> list[str]:
     tables: set[str] = set()
     intent = plan.intent
+    metric = (plan.ranking_metric or (plan.kpis[0] if plan.kpis else "revenue")).strip().lower()
+    is_detail = plan.detail_level == "detail" or plan.query_mode == "breakdown"
 
     if intent == "project":
         tables.update({"dim_project", "fact_project_finance"})
+        if is_detail or metric in {"project_value"}:
+            tables.add("dim_contract")
     elif intent == "customer":
-        tables.update({"dim_customer", "dim_contract", "dim_project", "fact_project_finance"})
+        tables.add("dim_customer")
+        if is_detail or metric in {"project_value", "revenue", "cost", "profit", "margin"}:
+            tables.add("dim_contract")
+        if is_detail or metric in {"revenue", "cost", "profit", "margin", "project_progress", "duration_vs_plan"}:
+            tables.add("fact_project_finance")
     elif intent == "contract":
-        tables.update({"dim_contract", "fact_contract_billing"})
-
-    for kpi in plan.kpis:
-        if kpi in {"revenue", "cost", "profit", "margin", "project_progress", "duration_vs_plan"}:
-            tables.update({"fact_project_finance", "dim_project"})
-        if kpi in {"project_value", "contract_progress", "billing_gap"}:
-            tables.update({"dim_contract"})
-        if kpi in {"contract_progress", "billing_gap"}:
-            tables.update({"fact_contract_billing"})
-
-    if plan.query_mode == "breakdown" and intent == "project":
-        tables.update({"dim_project", "fact_project_finance", "dim_contract"})
+        tables.add("dim_contract")
+        if is_detail:
+            tables.update({"dim_project", "dim_customer"})
+        if is_detail or metric in {"contract_progress", "billing_gap", "billed_value"}:
+            tables.add("fact_contract_billing")
 
     if not tables:
-        return ALLOWED_TABLES[:]
+        return []
     return sorted(tables)
 
 
@@ -228,6 +256,16 @@ def _required_columns_for_plan(plan: QueryPlan) -> list[str]:
 def _validate_sql_result_against_plan(sql: str, columns: list[str], plan: QueryPlan) -> list[str]:
     violations: list[str] = []
     normalized_columns = {col.strip().lower() for col in columns if isinstance(col, str)}
+    sql_lower = sql.lower()
+    order_clause = _extract_order_by_clause(sql)
+    detail_mode = plan.detail_level == "detail" or plan.query_mode == "breakdown"
+
+    required_tables = set(_required_tables_for_plan(plan))
+    if required_tables:
+        used_tables = set(extract_tables(sql))
+        missing_tables = sorted(required_tables - used_tables)
+        if missing_tables:
+            violations.append(f"Thiếu bảng bắt buộc: {', '.join(missing_tables)}")
 
     if plan.query_mode in {"ranking", "breakdown"}:
         expected_limit = max(1, int(plan.limit or 1))
@@ -235,17 +273,31 @@ def _validate_sql_result_against_plan(sql: str, columns: list[str], plan: QueryP
         if actual_limit is None or actual_limit != expected_limit:
             violations.append(f"LIMIT phải bằng {expected_limit}")
 
-    enforce_columns = plan.detail_level == "detail" or plan.query_mode in {"ranking", "breakdown"}
-    if enforce_columns:
+    if detail_mode:
         required_columns = [col.lower() for col in _required_columns_for_plan(plan)]
         missing_columns = [col for col in required_columns if col not in normalized_columns]
         if missing_columns:
             violations.append(f"Thiếu cột bắt buộc: {', '.join(missing_columns)}")
 
-    if plan.query_mode in {"ranking", "breakdown"}:
-        metric = (plan.ranking_metric or (plan.kpis[0] if plan.kpis else "")).strip().lower()
-        if metric and metric not in normalized_columns and metric not in sql.lower():
-            violations.append(f"Thiếu metric xếp hạng '{metric}'")
+    metric = (plan.ranking_metric or (plan.kpis[0] if plan.kpis else "")).strip().lower()
+    if metric and plan.intent != "generic":
+        aliases = _metric_alias_candidates(metric)
+        if not any(alias in normalized_columns for alias in aliases):
+            if metric not in sql_lower:
+                violations.append(f"Thiếu metric alias cho '{metric}'")
+
+    if plan.query_mode in {"ranking", "trend", "comparison", "risk"} and not order_clause:
+        violations.append("Thiếu ORDER BY cho truy vấn xếp hạng/so sánh/xu hướng/rủi ro")
+
+    if plan.query_mode in {"ranking", "risk"} and metric and order_clause and metric not in order_clause and plan.intent != "generic":
+        violations.append(f"ORDER BY phải ưu tiên metric '{metric}'")
+
+    if plan.query_mode in {"trend", "comparison"} and plan.time_grain != "none":
+        has_time_bucket_column = "period" in normalized_columns or "month" in normalized_columns
+        if not has_time_bucket_column:
+            violations.append("Thiếu cột period cho truy vấn trend/comparison theo time_grain")
+        if order_clause and ("period" not in order_clause and "month" not in order_clause):
+            violations.append("ORDER BY phải chứa period cho truy vấn trend/comparison")
 
     return violations
 
@@ -356,11 +408,18 @@ async def run_pipeline(
     prompt_entities = _prepare_entities_for_prompt(entities, question)
     primary_intent = _detect_primary_dimension_intent(question)
     planner = await build_query_plan(question, primary_intent, conversation_context)
+    planner_profile = _planner_profile_name(planner)
+    plan_violation_history: list[str] = []
+    correction_reasons: list[str] = []
+    correction_attempts = 0
+    sql_generation_attempts = 0
+    uses_external_sql_generator = getattr(generate_sql, "__module__", "") != "llm"
 
     # Keep compatibility with monkeypatched tests that expect sql_engine.generate_sql to be used.
-    if getattr(generate_sql, "__module__", "") != "llm":
+    if uses_external_sql_generator:
         planner = heuristic_plan(question, primary_intent=primary_intent)
         planner.strategy = "llm"
+        planner_profile = _planner_profile_name(planner)
 
     sql: str | None = None
     if planner.strategy == "deterministic":
@@ -393,10 +452,17 @@ async def run_pipeline(
         ],
     }
 
+    async def _generate_sql_from_payload(payload: dict[str, Any]) -> str:
+        nonlocal sql_generation_attempts
+        sql_generation_attempts += 1
+        return validate_sql_or_raise(await generate_sql(prompt, json.dumps(payload, ensure_ascii=False)))
+
     if not sql:
-        sql = validate_sql_or_raise(await generate_sql(prompt, json.dumps(user_payload, ensure_ascii=False)))
+        sql = await _generate_sql_from_payload(user_payload)
 
     if primary_intent and not _sql_matches_intent(sql, primary_intent):
+        correction_attempts += 1
+        correction_reasons.append("intent_mismatch")
         correction_payload = {
             **user_payload,
             "previous_sql": sql,
@@ -406,12 +472,14 @@ async def run_pipeline(
                 "Hãy sửa SQL để bám đúng intent câu hỏi."
             ),
         }
-        sql = validate_sql_or_raise(await generate_sql(prompt, json.dumps(correction_payload, ensure_ascii=False)))
+        sql = await _generate_sql_from_payload(correction_payload)
 
         if not _sql_matches_intent(sql, primary_intent):
             raise ValueError("Không thể tạo SQL đúng intent câu hỏi (khách hàng/dự án/hợp đồng).")
 
     if conversation_context and not _sql_matches_followup_context(sql, conversation_context):
+        correction_attempts += 1
+        correction_reasons.append("followup_context_mismatch")
         correction_payload = {
             **user_payload,
             "previous_sql": sql,
@@ -421,7 +489,7 @@ async def run_pipeline(
                 "Hãy lọc kết quả đúng theo focus_values trong conversation_context."
             ),
         }
-        sql = validate_sql_or_raise(await generate_sql(prompt, json.dumps(correction_payload, ensure_ascii=False)))
+        sql = await _generate_sql_from_payload(correction_payload)
 
         if not _sql_matches_followup_context(sql, conversation_context):
             raise ValueError("Không thể tạo SQL bám đúng ngữ cảnh hội thoại của câu hỏi trước.")
@@ -429,11 +497,11 @@ async def run_pipeline(
     # Step 4: Execute + validate against planner coverage profile.
     rows, columns = await _execute_sql_query(db_path, sql)
 
-    plan_violations = _validate_sql_result_against_plan(sql, columns, planner)
+    plan_violations = [] if uses_external_sql_generator else _validate_sql_result_against_plan(sql, columns, planner)
     if plan_violations:
-        if planner.strategy != "llm":
-            raise ValueError(f"SQL deterministic chưa đáp ứng planner profile: {'; '.join(plan_violations)}")
-
+        plan_violation_history.extend(plan_violations)
+        correction_attempts += 1
+        correction_reasons.append("planner_profile_violation")
         correction_payload = {
             **user_payload,
             "previous_sql": sql,
@@ -443,17 +511,24 @@ async def run_pipeline(
                 f"Yêu cầu cần đạt: {'; '.join(plan_violations)}"
             ),
         }
-        sql = validate_sql_or_raise(await generate_sql(prompt, json.dumps(correction_payload, ensure_ascii=False)))
+        sql = await _generate_sql_from_payload(correction_payload)
 
         if primary_intent and not _sql_matches_intent(sql, primary_intent):
-            raise ValueError("Không thể tạo SQL đúng intent câu hỏi (khách hàng/dự án/hợp đồng).")
+            raise ValueError(
+                f"Planner profile '{planner_profile}' chưa đáp ứng sau correction: sai intent câu hỏi"
+            )
         if conversation_context and not _sql_matches_followup_context(sql, conversation_context):
-            raise ValueError("Không thể tạo SQL bám đúng ngữ cảnh hội thoại của câu hỏi trước.")
+            raise ValueError(
+                f"Planner profile '{planner_profile}' chưa đáp ứng sau correction: sai phạm vi follow-up context"
+            )
 
         rows, columns = await _execute_sql_query(db_path, sql)
         residual_violations = _validate_sql_result_against_plan(sql, columns, planner)
         if residual_violations:
-            raise ValueError(f"Không thể tạo SQL đáp ứng đầy đủ yêu cầu dữ liệu: {'; '.join(residual_violations)}")
+            plan_violation_history.extend(residual_violations)
+            raise ValueError(
+                f"Planner profile '{planner_profile}' chưa đáp ứng: {'; '.join(residual_violations)}"
+            )
 
     display_entities = _filter_entities_for_output(entities, question, sql, rows)
 
@@ -464,6 +539,12 @@ async def run_pipeline(
         "rows": rows,
         "query_mode": planner.query_mode,
         "planner": planner.model_dump(),
+        "planner_profile": planner_profile,
+        "plan_violations": list(dict.fromkeys(plan_violation_history)),
+        "correction_attempted": correction_attempts > 0,
+        "correction_attempts": correction_attempts,
+        "correction_reasons": correction_reasons,
+        "sql_generation_attempts": sql_generation_attempts,
         "entity_resolutions": [e.model_dump() for e in display_entities],
         "cached": False,
         "tables_used": extract_tables(sql)

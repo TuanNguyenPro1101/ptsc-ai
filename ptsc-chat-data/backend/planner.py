@@ -22,14 +22,14 @@ Rules:
 INTENT_PATTERN = {
     "customer": re.compile(r"(khach\s*hang|khách\s*hàng|customer)", flags=re.IGNORECASE),
     "project": re.compile(r"(du\s*an|dự\s*án|project)", flags=re.IGNORECASE),
-    "contract": re.compile(r"(hop\s*dong|hợp\s*đồng|contract)", flags=re.IGNORECASE),
+    "contract": re.compile(r"(hop\s*dong|hợp\s*đồng|contract|billing|cong\s*no|công\s*nợ)", flags=re.IGNORECASE),
 }
 
 MODE_PATTERN = {
-    "ranking": re.compile(r"(top\s*\d+|xep\s*hang|xếp\s*hạng|cao\s*nhat|thap\s*nhat|nào\s+lớn\s+nhất)", flags=re.IGNORECASE),
-    "comparison": re.compile(r"(so\s*sanh|so\s*sánh|compare|vs|đối\s*chiếu)", flags=re.IGNORECASE),
+    "ranking": re.compile(r"(top\s*\d+|xep\s*hang|xếp\s*hạng|cao\s*nhat|cao\s*nhất|thap\s*nhat|thấp\s*nhất|lon\s*nhat|lớn\s*nhất|liet\s*ke|liệt\s*kê|nào\s+lớn\s+nhất)", flags=re.IGNORECASE),
+    "comparison": re.compile(r"(so\s*sanh|so\s*sánh|so\s*voi|so\s*với|compare|vs|đối\s*chiếu)", flags=re.IGNORECASE),
     "trend": re.compile(r"(xu\s*huong|xu\s*hướng|trend|theo\s*thang|theo\s*tháng|theo\s*quy|theo\s*quý|theo\s*nam|theo\s*năm)", flags=re.IGNORECASE),
-    "risk": re.compile(r"(rui\s*ro|rủi\s*ro|cham|chậm|tre|trễ|risk|delay)", flags=re.IGNORECASE),
+    "risk": re.compile(r"(rui\s*ro|rủi\s*ro|cham|chậm|tre|trễ|risk|delay|cong\s*no|công\s*nợ)", flags=re.IGNORECASE),
     "breakdown": re.compile(r"(chi\s*tiet|chi\s*tiết|phan\s*ra|phân\s*rã|drill\s*down|breakdown)", flags=re.IGNORECASE),
 }
 
@@ -45,12 +45,24 @@ KPI_KEYWORDS = {
     "profit": re.compile(r"(profit|loi\s*nhuan|lợi\s*nhuận)", flags=re.IGNORECASE),
     "margin": re.compile(r"(margin|bien\s*loi\s*nhuan|biên\s*lợi\s*nhuận)", flags=re.IGNORECASE),
     "duration_vs_plan": re.compile(
-        r"(thoi\s*gian|thời\s*gian|duration|timeline|thuc\s*hien|thực\s*hiện|ke\s*hoach|kế\s*hoạch|so\s*sanh\s*voi\s*ke\s*hoach|so\s*sánh\s*với\s*kế\s*hoạch)",
+        r"(thoi\s*gian|thời\s*gian|duration|timeline|thuc\s*hien|thực\s*hiện|ke\s*hoach|kế\s*hoạch|so\s*voi\s*ke\s*hoach|so\s*với\s*kế\s*hoạch|so\s*sanh\s*voi\s*ke\s*hoach|so\s*sánh\s*với\s*kế\s*hoạch|keo\s*dai\s*toi\s*khi\s*nao|kéo\s*dài\s*tới\s*khi\s*nào)",
         flags=re.IGNORECASE,
     ),
-    "project_progress": re.compile(r"(progress|ti[eế]n\s*độ)", flags=re.IGNORECASE),
-    "contract_progress": re.compile(r"(billing\s*progress|ti[eế]n\s*độ\s*billing)", flags=re.IGNORECASE),
+    "project_progress": re.compile(r"(progress|tien\s*do|ti[eế]n\s*độ)", flags=re.IGNORECASE),
+    "contract_progress": re.compile(r"(billing\s*progress|ti[eế]n\s*độ\s*billing|billing\s*cham|billing\s*chậm|\bbilling\b)", flags=re.IGNORECASE),
     "billing_gap": re.compile(r"(billing\s*gap|ch[eê]nh\s*l[eệ]ch\s*billing|cong\s*no|công\s*nợ)", flags=re.IGNORECASE),
+}
+
+KPI_PRIORITY = {
+    "duration_vs_plan": 0,
+    "billing_gap": 1,
+    "contract_progress": 2,
+    "project_value": 3,
+    "profit": 4,
+    "margin": 5,
+    "revenue": 6,
+    "cost": 7,
+    "project_progress": 8,
 }
 
 VALID_DIMENSIONS = {"customer_name", "project_name", "contract_name"}
@@ -67,9 +79,141 @@ DETAIL_COVERAGE_BY_INTENT = {
         "actual_progress_avg",
         "planned_progress",
     ],
-    "customer": ["customer_name", "revenue", "cost", "profit", "margin"],
-    "contract": ["contract_name", "contract_progress", "billing_gap", "project_value"],
+    "customer": [
+        "customer_name",
+        "project_count",
+        "contract_count",
+        "project_value",
+        "revenue",
+        "cost",
+        "profit",
+        "margin",
+    ],
+    "contract": [
+        "contract_name",
+        "project_name",
+        "customer_name",
+        "project_value",
+        "billed_value",
+        "contract_progress",
+        "billing_gap",
+    ],
     "generic": ["revenue"],
+}
+
+PROFILE_WILDCARD = "*"
+
+DETERMINISTIC_PROFILE_REGISTRY: dict[tuple[str, str, str, str], dict[str, Any]] = {
+    ("project", "breakdown", "detail", PROFILE_WILDCARD): {
+        "dimensions": ["project_name"],
+        "requested_fields": DETAIL_COVERAGE_BY_INTENT["project"],
+        "coverage_profile": ["project_name", "project_value", "revenue", "profit"],
+        "ranking_metric": "project_value",
+        "time_grain": "none",
+    },
+    ("project", "trend", "summary", "revenue"): {
+        "dimensions": ["project_name"],
+        "requested_fields": ["period", "project_name", "revenue"],
+        "coverage_profile": ["period", "project_name", "revenue"],
+        "ranking_metric": "revenue",
+        "time_grain": "month",
+    },
+    ("project", "trend", "summary", "profit"): {
+        "dimensions": ["project_name"],
+        "requested_fields": ["period", "project_name", "profit"],
+        "coverage_profile": ["period", "project_name", "profit"],
+        "ranking_metric": "profit",
+        "time_grain": "month",
+    },
+    ("project", "comparison", "summary", "duration_vs_plan"): {
+        "dimensions": ["project_name"],
+        "requested_fields": ["project_name", "duration_gap_months"],
+        "coverage_profile": ["project_name", "duration_gap_months"],
+        "ranking_metric": "duration_gap_months",
+        "time_grain": "none",
+    },
+    ("project", "risk", "summary", PROFILE_WILDCARD): {
+        "dimensions": ["project_name"],
+        "requested_fields": ["project_name", "actual_progress_avg", "planned_progress", "progress_gap"],
+        "coverage_profile": ["project_name", "actual_progress_avg", "planned_progress"],
+        "ranking_metric": "progress_gap",
+        "time_grain": "none",
+    },
+    ("customer", "ranking", "summary", "revenue"): {
+        "dimensions": ["customer_name"],
+        "requested_fields": ["customer_name", "revenue"],
+        "coverage_profile": ["customer_name", "revenue"],
+        "ranking_metric": "revenue",
+        "time_grain": "none",
+    },
+    ("customer", "ranking", "summary", "profit"): {
+        "dimensions": ["customer_name"],
+        "requested_fields": ["customer_name", "profit"],
+        "coverage_profile": ["customer_name", "profit"],
+        "ranking_metric": "profit",
+        "time_grain": "none",
+    },
+    ("customer", "ranking", "summary", "margin"): {
+        "dimensions": ["customer_name"],
+        "requested_fields": ["customer_name", "margin"],
+        "coverage_profile": ["customer_name", "margin"],
+        "ranking_metric": "margin",
+        "time_grain": "none",
+    },
+    ("customer", "ranking", "summary", "project_value"): {
+        "dimensions": ["customer_name"],
+        "requested_fields": ["customer_name", "project_value"],
+        "coverage_profile": ["customer_name", "project_value"],
+        "ranking_metric": "project_value",
+        "time_grain": "none",
+    },
+    ("customer", "breakdown", "detail", PROFILE_WILDCARD): {
+        "dimensions": ["customer_name"],
+        "requested_fields": DETAIL_COVERAGE_BY_INTENT["customer"],
+        "coverage_profile": ["customer_name", "project_value", "revenue", "profit", "margin"],
+        "ranking_metric": "revenue",
+        "time_grain": "none",
+    },
+    ("contract", "ranking", "summary", "billing_gap"): {
+        "dimensions": ["contract_name"],
+        "requested_fields": ["contract_name", "billing_gap"],
+        "coverage_profile": ["contract_name", "billing_gap"],
+        "ranking_metric": "billing_gap",
+        "time_grain": "none",
+    },
+    ("contract", "ranking", "summary", "contract_progress"): {
+        "dimensions": ["contract_name"],
+        "requested_fields": ["contract_name", "contract_progress"],
+        "coverage_profile": ["contract_name", "contract_progress"],
+        "ranking_metric": "contract_progress",
+        "time_grain": "none",
+    },
+    ("contract", "ranking", "summary", "project_value"): {
+        "dimensions": ["contract_name"],
+        "requested_fields": ["contract_name", "project_value"],
+        "coverage_profile": ["contract_name", "project_value"],
+        "ranking_metric": "project_value",
+        "time_grain": "none",
+    },
+    ("contract", "trend", "summary", PROFILE_WILDCARD): {
+        "dimensions": ["contract_name"],
+        "requested_fields": ["period", "contract_name", "contract_progress"],
+        "coverage_profile": ["period", "contract_name", "contract_progress"],
+        "ranking_metric": "contract_progress",
+        "time_grain": "month",
+    },
+    ("contract", "breakdown", "detail", PROFILE_WILDCARD): {
+        "dimensions": ["contract_name"],
+        "requested_fields": DETAIL_COVERAGE_BY_INTENT["contract"],
+        "coverage_profile": ["contract_name", "contract_progress", "billing_gap", "project_value"],
+        "ranking_metric": "billing_gap",
+        "time_grain": "none",
+    },
+    ("generic", PROFILE_WILDCARD, PROFILE_WILDCARD, PROFILE_WILDCARD): {
+        "requested_fields": ["revenue"],
+        "coverage_profile": ["revenue"],
+        "ranking_metric": "revenue",
+    },
 }
 
 
@@ -163,6 +307,7 @@ def _detect_kpis(question: str) -> list[str]:
         if pattern.search(search_text):
             selected.append(kpi_name)
     if selected:
+        selected = sorted(set(selected), key=lambda name: KPI_PRIORITY.get(name, 99))
         return selected[:3]
     return ["revenue"]
 
@@ -207,6 +352,28 @@ def _build_coverage_profile(intent: str, detail_level: str, kpis: list[str]) -> 
     return _normalize_fields((dimension[:1] + (kpis[:1] or ["revenue"])))
 
 
+def _resolve_deterministic_profile(intent: str, query_mode: str, detail_level: str, primary_kpi: str) -> dict[str, Any] | None:
+    candidates = [
+        (intent, query_mode, detail_level, primary_kpi),
+        (intent, query_mode, detail_level, PROFILE_WILDCARD),
+        (intent, query_mode, PROFILE_WILDCARD, primary_kpi),
+        (intent, query_mode, PROFILE_WILDCARD, PROFILE_WILDCARD),
+        (intent, PROFILE_WILDCARD, detail_level, primary_kpi),
+        (intent, PROFILE_WILDCARD, detail_level, PROFILE_WILDCARD),
+        (intent, PROFILE_WILDCARD, PROFILE_WILDCARD, primary_kpi),
+        (intent, PROFILE_WILDCARD, PROFILE_WILDCARD, PROFILE_WILDCARD),
+        ("generic", query_mode, detail_level, primary_kpi),
+        ("generic", query_mode, detail_level, PROFILE_WILDCARD),
+        ("generic", PROFILE_WILDCARD, PROFILE_WILDCARD, PROFILE_WILDCARD),
+    ]
+
+    for key in candidates:
+        profile = DETERMINISTIC_PROFILE_REGISTRY.get(key)
+        if profile:
+            return dict(profile)
+    return None
+
+
 def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
     dimensions = [d for d in plan.dimensions if d in VALID_DIMENSIONS]
     kpis = [k for k in plan.kpis if k in KPI_DEFINITIONS]
@@ -225,7 +392,7 @@ def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
     if not kpis:
         kpis = ["revenue"]
 
-    ranking_metric = plan.ranking_metric if plan.ranking_metric in KPI_DEFINITIONS else kpis[0]
+    ranking_metric = str(plan.ranking_metric or kpis[0]).strip() or kpis[0]
 
     requested_fields = _normalize_fields(plan.requested_fields)
     if not requested_fields:
@@ -234,6 +401,30 @@ def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
     coverage_profile = _normalize_fields(plan.coverage_profile)
     if not coverage_profile:
         coverage_profile = _build_coverage_profile(intent, detail_level, kpis)
+
+    if strategy == "deterministic":
+        profile = _resolve_deterministic_profile(intent, query_mode, detail_level, kpis[0])
+        if profile:
+            profile_dimensions = _normalize_fields(profile.get("dimensions", []))
+            if profile_dimensions:
+                dimensions = profile_dimensions
+
+            profile_requested = _normalize_fields(profile.get("requested_fields", []))
+            if profile_requested:
+                requested_fields = profile_requested
+
+            profile_coverage = _normalize_fields(profile.get("coverage_profile", []))
+            if profile_coverage:
+                coverage_profile = profile_coverage
+
+            profile_metric = str(profile.get("ranking_metric", "")).strip()
+            if profile_metric:
+                ranking_metric = profile_metric
+
+            profile_grain = str(profile.get("time_grain", "")).strip().lower()
+            if profile_grain in {"month", "quarter", "year", "none"}:
+                if time_grain == "none" or query_mode in {"trend", "comparison"}:
+                    time_grain = profile_grain
 
     limit = max(1, min(100, int(plan.limit or 20)))
 
@@ -323,6 +514,32 @@ def _sql_safe(value: str) -> str:
     return value.replace("'", "''")
 
 
+def _build_followup_where_clause(
+    conversation_context: dict[str, Any] | None,
+    alias_map: dict[str, str],
+) -> str | None:
+    if not conversation_context:
+        return None
+
+    focus_dimension = str(conversation_context.get("focus_dimension", "")).strip().lower()
+    values = conversation_context.get("focus_values") or []
+    if focus_dimension not in VALID_DIMENSIONS or not isinstance(values, list) or not values:
+        return None
+
+    mapped_dimension = alias_map.get(focus_dimension)
+    if not mapped_dimension:
+        return None
+
+    quoted = ", ".join(f"'{_sql_safe(str(v))}'" for v in values[:15])
+    return f"{mapped_dimension} IN ({quoted})"
+
+
+def _apply_where_clause(sql: str, where_clause: str | None) -> str:
+    if where_clause:
+        return f"{sql} WHERE {where_clause}"
+    return sql
+
+
 def _time_bucket(date_expr: str, grain: str) -> str:
     if grain == "month":
         return f"strftime('%Y-%m', {date_expr})"
@@ -355,6 +572,21 @@ def _base_finance_from(dimension: str) -> tuple[str, str]:
     )
 
 
+def _alias_map_for_finance_dimension(dimension: str) -> dict[str, str]:
+    if dimension == "customer_name":
+        return {
+            "customer_name": "cu.customer_name",
+            "project_name": "p.project_name",
+            "contract_name": "ct.contract_name",
+        }
+    if dimension == "contract_name":
+        return {
+            "contract_name": "ct.contract_name",
+            "project_name": "p.project_name",
+        }
+    return {"project_name": "p.project_name"}
+
+
 def _metric_expr(metric: str) -> str:
     mapping = {
         "revenue": "SUM(f.revenue)",
@@ -376,64 +608,10 @@ def build_deterministic_sql(
     dimension = plan.dimensions[0] if plan.dimensions else ""
     metric = plan.kpis[0] if plan.kpis else "revenue"
     limit = max(1, min(100, int(plan.limit or 20)))
+    is_detail = plan.query_mode == "breakdown" or plan.detail_level == "detail"
 
-    where_clauses: list[str] = []
-    if conversation_context:
-        focus_dimension = str(conversation_context.get("focus_dimension", "")).strip()
-        values = conversation_context.get("focus_values") or []
-        if focus_dimension in VALID_DIMENSIONS and isinstance(values, list) and values:
-            quoted = ", ".join(f"'{_sql_safe(str(v))}'" for v in values[:15])
-            where_clauses.append(f"{focus_dimension} IN ({quoted})")
-
-    if metric in {"contract_progress", "billing_gap"}:
-        if dimension == "customer_name":
-            from_sql = (
-                "FROM dim_contract ct "
-                "JOIN dim_customer cu ON cu.customer_id = ct.customer_id "
-                "LEFT JOIN fact_contract_billing b ON b.contract_id = ct.contract_id"
-            )
-            dimension_expr = "cu.customer_name"
-        elif dimension == "project_name":
-            from_sql = (
-                "FROM dim_contract ct "
-                "JOIN dim_project p ON p.project_id = ct.project_id "
-                "LEFT JOIN fact_contract_billing b ON b.contract_id = ct.contract_id"
-            )
-            dimension_expr = "p.project_name"
-        else:
-            from_sql = "FROM dim_contract ct LEFT JOIN fact_contract_billing b ON b.contract_id = ct.contract_id"
-            dimension_expr = "ct.contract_name"
-
-        metric_expr = (
-            "ROUND(SUM(b.billed_value) / NULLIF(MAX(ct.contract_value), 0), 4)"
-            if metric == "contract_progress"
-            else "MAX(ct.contract_value) - SUM(b.billed_value)"
-        )
-
-        select_list = [
-            f"{dimension_expr} AS {dimension or 'contract_name'}",
-            f"{metric_expr} AS {metric}",
-        ]
-        sql = f"SELECT {', '.join(select_list)} {from_sql}"
-        if where_clauses:
-            sql += f" WHERE {' AND '.join(where_clauses)}"
-        sql += f" GROUP BY {dimension_expr} ORDER BY {metric} DESC LIMIT {limit}"
-        return sql
-
-    if metric == "project_value" and plan.query_mode != "breakdown" and plan.detail_level != "detail":
-        if (dimension or "project_name") == "project_name":
-            sql = (
-                "SELECT p.project_name AS project_name, "
-                "ROUND(SUM(ct.contract_value), 2) AS project_value "
-                "FROM dim_project p "
-                "JOIN dim_contract ct ON ct.project_id = p.project_id"
-            )
-            if where_clauses:
-                sql += f" WHERE {' AND '.join(where_clauses)}"
-            sql += f" GROUP BY p.project_name ORDER BY project_value DESC LIMIT {limit}"
-            return sql
-
-    if (plan.query_mode == "breakdown" or plan.detail_level == "detail") and (dimension or "project_name") == "project_name":
+    # Detail/breakdown templates must run before summary metric branches.
+    if is_detail and (dimension or "project_name") == "project_name":
         sql = (
             "SELECT p.project_name AS project_name, "
             "p.business_unit AS business_unit, "
@@ -462,15 +640,208 @@ def build_deterministic_sql(
             "GROUP BY ct.project_id"
             ") c ON c.project_id = p.project_id"
         )
-        if where_clauses:
-            sql += f" WHERE {' AND '.join(where_clauses)}"
+        sql = _apply_where_clause(
+            sql,
+            _build_followup_where_clause(conversation_context, {"project_name": "p.project_name"}),
+        )
 
         order_metric = plan.ranking_metric or ("project_value" if metric == "project_value" else metric)
         if order_metric not in {"project_value", "revenue", "cost", "profit", "actual_progress_avg", "planned_progress"}:
             order_metric = "project_value"
+        return f"{sql} ORDER BY {order_metric} DESC LIMIT {limit}"
 
-        sql += f" ORDER BY {order_metric} DESC LIMIT {limit}"
+    if is_detail and (dimension or "customer_name") == "customer_name":
+        sql = (
+            "SELECT cu.customer_name AS customer_name, "
+            "COALESCE(c.project_count, 0) AS project_count, "
+            "COALESCE(c.contract_count, 0) AS contract_count, "
+            "ROUND(COALESCE(c.project_value, 0), 2) AS project_value, "
+            "ROUND(COALESCE(f.revenue, 0), 2) AS revenue, "
+            "ROUND(COALESCE(f.cost, 0), 2) AS cost, "
+            "ROUND(COALESCE(f.profit, 0), 2) AS profit, "
+            "ROUND(COALESCE(f.margin, 0), 4) AS margin "
+            "FROM dim_customer cu "
+            "LEFT JOIN ("
+            "SELECT ct.customer_id AS customer_id, "
+            "COUNT(DISTINCT ct.project_id) AS project_count, "
+            "COUNT(DISTINCT ct.contract_id) AS contract_count, "
+            "SUM(ct.contract_value) AS project_value "
+            "FROM dim_contract ct "
+            "GROUP BY ct.customer_id"
+            ") c ON c.customer_id = cu.customer_id "
+            "LEFT JOIN ("
+            "SELECT cp.customer_id AS customer_id, "
+            "SUM(fp.revenue) AS revenue, "
+            "SUM(fp.cost) AS cost, "
+            "SUM(fp.revenue - fp.cost) AS profit, "
+            "ROUND(SUM(fp.revenue - fp.cost) / NULLIF(SUM(fp.revenue), 0), 4) AS margin "
+            "FROM ("
+            "SELECT DISTINCT customer_id, project_id "
+            "FROM dim_contract"
+            ") cp "
+            "JOIN fact_project_finance fp ON fp.project_id = cp.project_id "
+            "GROUP BY cp.customer_id"
+            ") f ON f.customer_id = cu.customer_id"
+        )
+        sql = _apply_where_clause(
+            sql,
+            _build_followup_where_clause(conversation_context, {"customer_name": "cu.customer_name"}),
+        )
+
+        order_metric = plan.ranking_metric or (metric if metric in {"project_value", "revenue", "cost", "profit", "margin"} else "revenue")
+        if order_metric not in {"project_value", "revenue", "cost", "profit", "margin", "project_count", "contract_count"}:
+            order_metric = "revenue"
+        return f"{sql} ORDER BY {order_metric} DESC LIMIT {limit}"
+
+    if is_detail and (dimension or "contract_name") == "contract_name":
+        sql = (
+            "SELECT ct.contract_name AS contract_name, "
+            "p.project_name AS project_name, "
+            "cu.customer_name AS customer_name, "
+            "ROUND(ct.contract_value, 2) AS project_value, "
+            "ROUND(COALESCE(b.billed_value, 0), 2) AS billed_value, "
+            "ROUND(COALESCE(b.contract_progress, 0), 4) AS contract_progress, "
+            "ROUND(COALESCE(ct.contract_value, 0) - COALESCE(b.billed_value, 0), 2) AS billing_gap "
+            "FROM dim_contract ct "
+            "LEFT JOIN dim_project p ON p.project_id = ct.project_id "
+            "LEFT JOIN dim_customer cu ON cu.customer_id = ct.customer_id "
+            "LEFT JOIN ("
+            "SELECT fb.contract_id AS contract_id, "
+            "SUM(fb.billed_value) AS billed_value, "
+            "ROUND(SUM(fb.billed_value) / NULLIF(MAX(dc.contract_value), 0), 4) AS contract_progress "
+            "FROM fact_contract_billing fb "
+            "JOIN dim_contract dc ON dc.contract_id = fb.contract_id "
+            "GROUP BY fb.contract_id"
+            ") b ON b.contract_id = ct.contract_id"
+        )
+        sql = _apply_where_clause(
+            sql,
+            _build_followup_where_clause(
+                conversation_context,
+                {
+                    "contract_name": "ct.contract_name",
+                    "project_name": "p.project_name",
+                    "customer_name": "cu.customer_name",
+                },
+            ),
+        )
+
+        order_metric = plan.ranking_metric or (metric if metric in {"contract_progress", "billing_gap", "project_value"} else "billing_gap")
+        if order_metric not in {"contract_progress", "billing_gap", "project_value", "billed_value"}:
+            order_metric = "billing_gap"
+        return f"{sql} ORDER BY {order_metric} DESC LIMIT {limit}"
+
+    if metric in {"contract_progress", "billing_gap"}:
+        if dimension == "customer_name":
+            from_sql = (
+                "FROM dim_contract ct "
+                "JOIN dim_customer cu ON cu.customer_id = ct.customer_id "
+                "LEFT JOIN fact_contract_billing b ON b.contract_id = ct.contract_id"
+            )
+            dimension_expr = "cu.customer_name"
+            alias_map = {"customer_name": "cu.customer_name", "contract_name": "ct.contract_name"}
+        elif dimension == "project_name":
+            from_sql = (
+                "FROM dim_contract ct "
+                "JOIN dim_project p ON p.project_id = ct.project_id "
+                "LEFT JOIN fact_contract_billing b ON b.contract_id = ct.contract_id"
+            )
+            dimension_expr = "p.project_name"
+            alias_map = {"project_name": "p.project_name", "contract_name": "ct.contract_name"}
+        else:
+            from_sql = "FROM dim_contract ct LEFT JOIN fact_contract_billing b ON b.contract_id = ct.contract_id"
+            dimension_expr = "ct.contract_name"
+            alias_map = {"contract_name": "ct.contract_name"}
+
+        metric_expr = (
+            "ROUND(SUM(b.billed_value) / NULLIF(MAX(ct.contract_value), 0), 4)"
+            if metric == "contract_progress"
+            else "MAX(ct.contract_value) - SUM(b.billed_value)"
+        )
+
+        bucket_expr = _time_bucket("b.billing_date", plan.time_grain)
+
+        select_list = [
+            f"{dimension_expr} AS {dimension or 'contract_name'}",
+            f"{metric_expr} AS {metric}",
+        ]
+        group_by = [dimension_expr]
+        order_by: list[str] = [f"{metric} DESC"]
+
+        if bucket_expr and plan.query_mode in {"trend", "comparison"}:
+            select_list.insert(0, f"{bucket_expr} AS period")
+            group_by.insert(0, bucket_expr)
+            order_by.insert(0, "period")
+
+        sql = f"SELECT {', '.join(select_list)} {from_sql}"
+        sql = _apply_where_clause(sql, _build_followup_where_clause(conversation_context, alias_map))
+        sql += f" GROUP BY {', '.join(group_by)} ORDER BY {', '.join(order_by)} LIMIT {limit}"
         return sql
+
+    if (dimension or "project_name") == "customer_name" and metric in {"revenue", "profit", "margin", "project_value"}:
+        sql = (
+            "SELECT cu.customer_name AS customer_name, "
+            "ROUND(COALESCE(c.project_value, 0), 2) AS project_value, "
+            "ROUND(COALESCE(f.revenue, 0), 2) AS revenue, "
+            "ROUND(COALESCE(f.profit, 0), 2) AS profit, "
+            "ROUND(COALESCE(f.margin, 0), 4) AS margin "
+            "FROM dim_customer cu "
+            "LEFT JOIN ("
+            "SELECT customer_id, SUM(contract_value) AS project_value "
+            "FROM dim_contract "
+            "GROUP BY customer_id"
+            ") c ON c.customer_id = cu.customer_id "
+            "LEFT JOIN ("
+            "SELECT cp.customer_id AS customer_id, "
+            "SUM(fp.revenue) AS revenue, "
+            "SUM(fp.revenue - fp.cost) AS profit, "
+            "ROUND(SUM(fp.revenue - fp.cost) / NULLIF(SUM(fp.revenue), 0), 4) AS margin "
+            "FROM ("
+            "SELECT DISTINCT customer_id, project_id "
+            "FROM dim_contract"
+            ") cp "
+            "JOIN fact_project_finance fp ON fp.project_id = cp.project_id "
+            "GROUP BY cp.customer_id"
+            ") f ON f.customer_id = cu.customer_id"
+        )
+        sql = _apply_where_clause(sql, _build_followup_where_clause(conversation_context, {"customer_name": "cu.customer_name"}))
+        order_metric = plan.ranking_metric or metric
+        if order_metric not in {"project_value", "revenue", "profit", "margin"}:
+            order_metric = metric
+        return f"{sql} ORDER BY {order_metric} DESC LIMIT {limit}"
+
+    if (dimension or "project_name") == "contract_name" and metric in {"billing_gap", "contract_progress", "project_value"}:
+        sql = (
+            "SELECT ct.contract_name AS contract_name, "
+            "ROUND(ct.contract_value, 2) AS project_value, "
+            "ROUND(COALESCE(b.billed_value, 0), 2) AS billed_value, "
+            "ROUND(COALESCE(b.contract_progress, 0), 4) AS contract_progress, "
+            "ROUND(COALESCE(ct.contract_value, 0) - COALESCE(b.billed_value, 0), 2) AS billing_gap "
+            "FROM dim_contract ct "
+            "LEFT JOIN ("
+            "SELECT fb.contract_id AS contract_id, "
+            "SUM(fb.billed_value) AS billed_value, "
+            "ROUND(SUM(fb.billed_value) / NULLIF(MAX(dc.contract_value), 0), 4) AS contract_progress "
+            "FROM fact_contract_billing fb "
+            "JOIN dim_contract dc ON dc.contract_id = fb.contract_id "
+            "GROUP BY fb.contract_id"
+            ") b ON b.contract_id = ct.contract_id"
+        )
+        sql = _apply_where_clause(sql, _build_followup_where_clause(conversation_context, {"contract_name": "ct.contract_name"}))
+        order_metric = plan.ranking_metric or metric
+        if order_metric not in {"billing_gap", "contract_progress", "project_value", "billed_value"}:
+            order_metric = metric
+        return f"{sql} ORDER BY {order_metric} DESC LIMIT {limit}"
+
+    if metric == "project_value" and (dimension or "project_name") == "project_name":
+        sql = (
+            "SELECT p.project_name AS project_name, "
+            "ROUND(SUM(ct.contract_value), 2) AS project_value "
+            "FROM dim_project p "
+            "JOIN dim_contract ct ON ct.project_id = p.project_id"
+        )
+        sql = _apply_where_clause(sql, _build_followup_where_clause(conversation_context, {"project_name": "p.project_name"}))
+        return f"{sql} GROUP BY p.project_name ORDER BY project_value DESC LIMIT {limit}"
 
     if metric == "duration_vs_plan":
         from_sql, dimension_expr = _base_finance_from(dimension or "project_name")
@@ -487,10 +858,26 @@ def build_deterministic_sql(
         ]
 
         sql = f"SELECT {', '.join(select_list)} {from_sql}"
-        if where_clauses:
-            sql += f" WHERE {' AND '.join(where_clauses)}"
+        sql = _apply_where_clause(sql, _build_followup_where_clause(conversation_context, _alias_map_for_finance_dimension(dimension or "project_name")))
         sql += f" GROUP BY {dimension_expr} ORDER BY duration_gap_months DESC LIMIT {limit}"
         return sql
+
+    if plan.query_mode == "risk" and (dimension or "project_name") == "project_name":
+        sql = (
+            "SELECT p.project_name AS project_name, "
+            "ROUND(AVG(f.actual_progress), 4) AS actual_progress_avg, "
+            "ROUND(MAX(p.planned_progress), 4) AS planned_progress, "
+            "ROUND(MAX(p.planned_progress) - AVG(f.actual_progress), 4) AS progress_gap, "
+            "ROUND(SUM(f.revenue), 2) AS revenue, "
+            "ROUND(SUM(f.revenue - f.cost), 2) AS profit "
+            "FROM fact_project_finance f "
+            "JOIN dim_project p ON p.project_id = f.project_id"
+        )
+        sql = _apply_where_clause(sql, _build_followup_where_clause(conversation_context, {"project_name": "p.project_name"}))
+        order_metric = plan.ranking_metric or "progress_gap"
+        if order_metric not in {"progress_gap", "actual_progress_avg", "planned_progress", "revenue", "profit"}:
+            order_metric = "progress_gap"
+        return f"{sql} GROUP BY p.project_name ORDER BY {order_metric} DESC LIMIT {limit}"
 
     from_sql, dimension_expr = _base_finance_from(dimension or "project_name")
     metric_expr = _metric_expr(metric)
@@ -512,7 +899,6 @@ def build_deterministic_sql(
     select_list.append(f"{metric_expr} AS {metric}")
 
     sql = f"SELECT {', '.join(select_list)} {from_sql}"
-    if where_clauses:
-        sql += f" WHERE {' AND '.join(where_clauses)}"
+    sql = _apply_where_clause(sql, _build_followup_where_clause(conversation_context, _alias_map_for_finance_dimension(dimension or "project_name")))
     sql += f" GROUP BY {', '.join(group_by)} ORDER BY {', '.join(order_by)} LIMIT {limit}"
     return sql

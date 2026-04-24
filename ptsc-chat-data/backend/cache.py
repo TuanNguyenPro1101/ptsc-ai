@@ -3,7 +3,7 @@ import hashlib
 from config import settings
 
 cache = diskcache.Cache(settings.CACHE_DIR)
-CACHE_KEY_VERSION = "sql-v2-nano-default"
+CACHE_KEY_VERSION = "sql-v4-coverage-matrix"
 
 def get_cache_key(query: str) -> str:
     scoped = f"{CACHE_KEY_VERSION}:{query.strip().lower()}"

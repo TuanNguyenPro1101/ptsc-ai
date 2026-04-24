@@ -107,6 +107,11 @@ class QueryLogEntry(BaseModel):
     latency_ms: int
     cached: bool
     query_mode: Optional[str] = None
+    planner_profile: Optional[str] = None
+    plan_violations: list[str] = Field(default_factory=list)
+    correction_attempts: int = 0
+    correction_reasons: list[str] = Field(default_factory=list)
+    sql_generation_attempts: int = 0
     observability: Optional[ObservabilitySummary] = None
 
 
