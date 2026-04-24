@@ -7,6 +7,7 @@ from config import settings
 import aiosqlite
 import re
 import json
+from typing import Any
 
 SQL_SYSTEM_PROMPT = """Bạn là một chuyên gia phân tích dữ liệu và kỹ sư SQL làm việc cho PTSC.
 Nhiệm vụ: Chuyển đổi câu hỏi tiếng Việt thành câu lệnh SQL hợp lệ chạy trên SQLite.
@@ -30,6 +31,11 @@ Quy tắc ánh xạ thực thể theo ý định câu hỏi:
 - Nếu câu hỏi hỏi về dự án, dimension chính là dim_project.project_name.
 - Nếu câu hỏi hỏi về hợp đồng, dimension chính là dim_contract.contract_name.
 - KHÔNG thay thế dimension chính bằng dimension khác (ví dụ hỏi khách hàng nhưng trả project_name).
+
+Quy tắc ngữ cảnh hội thoại (conversation_context):
+- Nếu payload có conversation_context với focus_dimension và focus_values, coi đây là phạm vi bắt buộc của câu hỏi follow-up.
+- SQL follow-up PHẢI lọc theo focus_values (ví dụ dùng WHERE <focus_dimension> IN (...)) thay vì mở rộng toàn bộ dữ liệu.
+- Khi user nói "các ... này" hoặc "như trên", ưu tiên phạm vi conversation_context hơn mọi suy diễn khác.
 """
 
 INTENT_KEYWORD_PATTERNS = {
@@ -148,6 +154,26 @@ def _prepare_entities_for_prompt(
     return filtered
 
 
+def _sql_matches_followup_context(sql: str, conversation_context: dict[str, Any] | None) -> bool:
+    if not conversation_context:
+        return True
+
+    focus_dimension = str(conversation_context.get("focus_dimension", "")).strip().lower()
+    focus_values = conversation_context.get("focus_values") or []
+    if not focus_dimension or not isinstance(focus_values, list) or not focus_values:
+        return True
+
+    sql_lower = sql.lower()
+    if focus_dimension not in sql_lower:
+        return False
+
+    string_values = [str(value).strip().lower() for value in focus_values if str(value).strip()]
+    if not string_values:
+        return True
+
+    return any(value in sql_lower for value in string_values[:5])
+
+
 def _filter_entities_for_output(
     entities: list[EntityResolution],
     question: str,
@@ -197,12 +223,18 @@ def _filter_entities_for_output(
     return filtered[:3]
 
 
-async def run_pipeline(question: str, db_path: str = "./ptsc_demo.db"):
+async def run_pipeline(
+    question: str,
+    db_path: str = "./ptsc_demo.db",
+    conversation_context: dict[str, Any] | None = None,
+):
     # Step 1: Cache
-    cached = get_query_cache(question)
-    if cached:
-        cached["cached"] = True
-        return cached
+    use_cache = conversation_context is None
+    if use_cache:
+        cached = get_query_cache(question)
+        if cached:
+            cached["cached"] = True
+            return cached
 
     # Step 2: Resolve entities with full-question alias then 3/2/1-gram phrases.
     normalized_question = normalize_text(question)
@@ -241,6 +273,7 @@ async def run_pipeline(question: str, db_path: str = "./ptsc_demo.db"):
     user_payload = {
         "question": question,
         "primary_intent": primary_intent,
+        "conversation_context": conversation_context,
         "resolved_entities": [
             {
                 "raw_input": e.raw_input,
@@ -268,6 +301,20 @@ async def run_pipeline(question: str, db_path: str = "./ptsc_demo.db"):
         if not _sql_matches_intent(sql, primary_intent):
             raise ValueError("Không thể tạo SQL đúng intent câu hỏi (khách hàng/dự án/hợp đồng).")
 
+    if conversation_context and not _sql_matches_followup_context(sql, conversation_context):
+        correction_payload = {
+            **user_payload,
+            "previous_sql": sql,
+            "violation": (
+                "SQL follow-up chưa bám phạm vi conversation_context. "
+                "Hãy lọc kết quả đúng theo focus_values trong conversation_context."
+            ),
+        }
+        sql = validate_sql_or_raise(await generate_sql(prompt, json.dumps(correction_payload, ensure_ascii=False)))
+
+        if not _sql_matches_followup_context(sql, conversation_context):
+            raise ValueError("Không thể tạo SQL bám đúng ngữ cảnh hội thoại của câu hỏi trước.")
+
     # Step 4: Execute
     async with aiosqlite.connect(db_path, uri=db_path.startswith("file:")) as db:
         db.row_factory = aiosqlite.Row
@@ -288,5 +335,6 @@ async def run_pipeline(question: str, db_path: str = "./ptsc_demo.db"):
         "tables_used": extract_tables(sql)
     }
 
-    set_query_cache(question, result)
+    if use_cache:
+        set_query_cache(question, result)
     return result

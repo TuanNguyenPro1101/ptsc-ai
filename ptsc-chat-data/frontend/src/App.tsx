@@ -8,7 +8,7 @@ const ResultPanel = lazy(async () => {
 });
 
 export default function App() {
-  const { messages, suggestions, sendMessage, retryMessage } = useChat();
+  const { messages, suggestions, sendMessage, retryMessage, clearHistory } = useChat();
   
   const latestData = [...messages].reverse().find(m => m.role === 'assistant' && m.data)?.data;
 
@@ -20,6 +20,7 @@ export default function App() {
           suggestions={suggestions} 
           onSendMessage={sendMessage}
           onRetryMessage={retryMessage}
+          onClearHistory={clearHistory}
         />
       </aside>
 

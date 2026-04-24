@@ -58,11 +58,14 @@ describe('Phase 2 UI fixes', () => {
         suggestions={['Gợi ý 1', 'Gợi ý 2']}
         onSendMessage={() => {}}
         onRetryMessage={() => {}}
+        onClearHistory={() => {}}
       />
     );
 
     expect(screen.getByText('Gợi ý truy vấn')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Gửi gợi ý: Gợi ý 1' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Xóa lịch sử trò chuyện' })).toBeInTheDocument();
+    expect(screen.queryByText('Live')).not.toBeInTheDocument();
   });
 
   it('shows fallback instead of crashing when y_keys is empty', () => {

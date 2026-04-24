@@ -2,21 +2,252 @@ import { useState, useEffect } from 'react';
 import { Message } from '../types';
 import { askQuestion, getSuggestions } from '../api';
 
+const DEFAULT_SUGGESTIONS = [
+  'Top 5 khách hàng theo doanh thu hiện tại',
+  'Top 5 dự án có lợi nhuận cao nhất',
+  'Hợp đồng nào có tiến độ billing chậm?',
+];
+
+function createSessionId(): string {
+  return crypto.randomUUID().replace(/-/g, '').slice(0, 24);
+}
+
+function detectIntent(question: string): 'customer' | 'project' | 'contract' | 'margin' | 'progress' | 'generic' {
+  const q = question.toLowerCase();
+  if (/(khách\s*hàng|khach\s*hang|customer)/i.test(q)) return 'customer';
+  if (/(dự\s*án|du\s*an|project)/i.test(q)) return 'project';
+  if (/(hợp\s*đồng|hop\s*dong|contract)/i.test(q)) return 'contract';
+  if (/(lợi\s*nhuận|loi\s*nhuan|margin|biên|bien|chi\s*phí|chi\s*phi|cost)/i.test(q)) return 'margin';
+  if (/(tiến\s*độ|tien\s*do|trễ|tre|delay|billing)/i.test(q)) return 'progress';
+  return 'generic';
+}
+
+type QueryMode = 'ranking' | 'comparison' | 'trend' | 'risk' | 'breakdown' | 'generic';
+
+function detectQueryMode(question: string): QueryMode {
+  const q = question.toLowerCase();
+  if (/(top\s*\d+|xếp\s*hạng|rank|cao\s*nhất|thấp\s*nhất)/i.test(q)) return 'ranking';
+  if (/(so\s*sánh|đối\s*chiếu|khác\s*biệt|compare|vs)/i.test(q)) return 'comparison';
+  if (/(theo\s*tháng|theo\s*quý|theo\s*năm|xu\s*hướng|trend|qua\s*các\s*kỳ|time\s*series)/i.test(q)) return 'trend';
+  if (/(rủi\s*ro|chậm|trễ|công\s*nợ|overdue|risk|cảnh\s*báo)/i.test(q)) return 'risk';
+  if (/(chi\s*tiết|phân\s*rã|drill\s*down|breakdown|đào\s*sâu)/i.test(q)) return 'breakdown';
+  return 'generic';
+}
+
+function detectPrimaryMetric(question: string): 'doanh thu' | 'lợi nhuận' | 'chi phí' | 'billing' {
+  const q = question.toLowerCase();
+  if (/(lợi\s*nhuận|margin|profit|biên)/i.test(q)) return 'lợi nhuận';
+  if (/(chi\s*phí|cost)/i.test(q)) return 'chi phí';
+  if (/(billing|công\s*nợ|billed)/i.test(q)) return 'billing';
+  return 'doanh thu';
+}
+
+function inferTimeFrame(question: string): string {
+  const q = question.toLowerCase();
+  if (/(theo\s*tháng|tháng|month)/i.test(q)) return 'theo tháng';
+  if (/(theo\s*quý|quý|quarter)/i.test(q)) return 'theo quý';
+  if (/(theo\s*năm|năm|year)/i.test(q)) return 'theo năm';
+  return 'theo thời gian';
+}
+
+function contextLabel(intent: ReturnType<typeof detectIntent>): string {
+  if (intent === 'customer') return 'nhóm khách hàng này';
+  if (intent === 'project') return 'nhóm dự án này';
+  if (intent === 'contract') return 'nhóm hợp đồng này';
+  return 'nhóm đang phân tích';
+}
+
+function uniqueSuggestions(candidates: string[], fallback: string[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+
+  for (const raw of candidates) {
+    const text = raw.trim();
+    if (!text) continue;
+    const key = text.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(text);
+    if (out.length === 3) return out;
+  }
+
+  for (const raw of fallback) {
+    const text = raw.trim();
+    if (!text) continue;
+    const key = text.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(text);
+    if (out.length === 3) break;
+  }
+
+  return out.slice(0, 3);
+}
+
+export function buildContextualSuggestions(question: string, baseSuggestions: string[]): string[] {
+  const normalizedBase = baseSuggestions.filter(Boolean).slice(0, 3);
+  const fallbackBase = normalizedBase.length === 3 ? normalizedBase : DEFAULT_SUGGESTIONS;
+
+  const trimmedQuestion = question.trim();
+  if (!trimmedQuestion) {
+    return fallbackBase;
+  }
+
+  const intent = detectIntent(trimmedQuestion);
+  const mode = detectQueryMode(trimmedQuestion);
+  const metric = detectPrimaryMetric(trimmedQuestion);
+  const alternateMetric = metric === 'doanh thu' ? 'lợi nhuận' : 'doanh thu';
+  const timeFrame = inferTimeFrame(trimmedQuestion);
+  const scope = contextLabel(intent);
+
+  if (mode === 'ranking') {
+    return uniqueSuggestions(
+      [
+        `Nếu giữ nguyên phạm vi, thứ hạng ${scope} theo ${alternateMetric} thay đổi thế nào?`,
+        `Xu hướng ${metric} ${timeFrame} của ${scope} đang tăng hay giảm?`,
+        `Đối tượng nào trong ${scope} có rủi ro billing hoặc công nợ cao nhất?`,
+      ],
+      fallbackBase,
+    );
+  }
+
+  if (mode === 'comparison') {
+    return uniqueSuggestions(
+      [
+        `Tiêu chí nào tạo khác biệt lớn nhất giữa ${scope}?`,
+        `So sánh đồng thời ${metric} và ${alternateMetric} ${timeFrame} của ${scope}`,
+        `Nhóm nào trong ${scope} hiệu quả tốt nhưng đang có dấu hiệu chậm billing?`,
+      ],
+      fallbackBase,
+    );
+  }
+
+  if (mode === 'trend') {
+    return uniqueSuggestions(
+      [
+        `Mốc nào ${timeFrame} khiến ${metric} của ${scope} biến động mạnh nhất?`,
+        `Yếu tố chính nào đang kéo ${metric} của ${scope} lên hoặc xuống?`,
+        `Nếu xu hướng hiện tại giữ nguyên, ${scope} sẽ thay đổi ra sao ở kỳ tới?`,
+      ],
+      fallbackBase,
+    );
+  }
+
+  if (mode === 'risk') {
+    return uniqueSuggestions(
+      [
+        `Đối tượng nào trong ${scope} cần ưu tiên xử lý ngay để giảm rủi ro?`,
+        `Top 3 nguyên nhân gây chậm tiến độ hoặc billing trong ${scope} là gì?`,
+        `Kế hoạch hành động 30 ngày để cải thiện KPI của ${scope} nên bắt đầu từ đâu?`,
+      ],
+      fallbackBase,
+    );
+  }
+
+  if (mode === 'breakdown') {
+    return uniqueSuggestions(
+      [
+        `Phân rã ${metric} của ${scope} theo khách hàng, dự án và hợp đồng liên quan`,
+        `Đơn vị kinh doanh nào đóng góp lớn nhất và nhỏ nhất trong ${scope}?`,
+        `${scope} đang phụ thuộc vào vài đối tượng chính hay phân bổ đều?`,
+      ],
+      fallbackBase,
+    );
+  }
+
+  if (intent === 'customer') {
+    return uniqueSuggestions(
+      [
+        'Phân tích nhóm khách hàng này theo lợi nhuận thay vì doanh thu',
+        `So sánh doanh thu ${timeFrame} của nhóm khách hàng đang nhắc tới`,
+        'Khách hàng nào trong nhóm này có billing chậm hoặc rủi ro công nợ cao?',
+      ],
+      fallbackBase,
+    );
+  }
+
+  if (intent === 'project') {
+    return uniqueSuggestions(
+      [
+        'So sánh chi tiết doanh thu, chi phí và lợi nhuận của chính nhóm dự án này',
+        'Dự án nào trong nhóm này có biên lợi nhuận cao nhất và thấp nhất?',
+        `Dự án nào trong nhóm này biến động ${metric} mạnh nhất ${timeFrame}?`,
+      ],
+      fallbackBase,
+    );
+  }
+
+  if (intent === 'contract') {
+    return uniqueSuggestions(
+      [
+        'Hợp đồng nào trong nhóm này có chênh lệch lớn giữa contract_value và billed_value?',
+        `Hợp đồng nào trong nhóm này ghi nhận billing chậm nhất ${timeFrame}?`,
+        'Nhóm hợp đồng này có hợp đồng nào tiệm cận rủi ro trễ tiến độ không?',
+      ],
+      fallbackBase,
+    );
+  }
+
+  if (intent === 'margin') {
+    return uniqueSuggestions(
+      [
+        'Yếu tố nào ảnh hưởng mạnh nhất tới biên lợi nhuận trong nhóm đang phân tích?',
+        'So sánh biên lợi nhuận theo dự án, khách hàng và đơn vị kinh doanh liên quan',
+        'Mốc thời gian nào biên lợi nhuận giảm sâu nhất và nguyên nhân chính là gì?',
+      ],
+      fallbackBase,
+    );
+  }
+
+  if (intent === 'progress') {
+    return uniqueSuggestions(
+      [
+        'Trong nhóm này, đối tượng nào có tiến độ hoặc billing chậm nhất?',
+        'Theo thời gian, mức độ chậm đang cải thiện hay xấu đi?',
+        'Đối tượng nào có xu hướng chậm lặp lại qua nhiều kỳ?',
+      ],
+      fallbackBase,
+    );
+  }
+
+  return uniqueSuggestions(
+    [
+      'Phân rã theo tháng để đào sâu kết quả vừa phân tích',
+      'So sánh kết quả theo khách hàng, dự án và hợp đồng liên quan',
+      'Xác định nhóm đóng góp cao nhất và thấp nhất trong bối cảnh hiện tại',
+    ],
+    fallbackBase,
+  );
+}
+
 export function useChat() {
   const [messages, setMessages] = useState<Message[]>([]);
-  const [suggestions, setSuggestions] = useState<string[]>([]);
-  const [sessionId] = useState(() => {
+  const [baseSuggestions, setBaseSuggestions] = useState<string[]>(DEFAULT_SUGGESTIONS);
+  const [lastUserQuestion, setLastUserQuestion] = useState('');
+  const [suggestions, setSuggestions] = useState<string[]>(DEFAULT_SUGGESTIONS);
+  const [sessionId, setSessionId] = useState(() => {
     let id = localStorage.getItem('ptsc_session_id');
     if (!id || id.length < 8) {
-      id = crypto.randomUUID().replace(/-/g, '').slice(0, 24);
+      id = createSessionId();
       localStorage.setItem('ptsc_session_id', id);
     }
     return id;
   });
 
   useEffect(() => {
-    getSuggestions().then(setSuggestions).catch(console.error);
+    getSuggestions()
+      .then((apiSuggestions) => {
+        const reduced = apiSuggestions.slice(0, 3);
+        if (reduced.length === 3) {
+          setBaseSuggestions(reduced);
+        }
+      })
+      .catch(console.error);
   }, []);
+
+  useEffect(() => {
+    setSuggestions(buildContextualSuggestions(lastUserQuestion, baseSuggestions));
+  }, [lastUserQuestion, baseSuggestions]);
 
   const getErrorMessage = (error: unknown): string => {
     if (error instanceof Error && error.message) {
@@ -27,6 +258,8 @@ export function useChat() {
 
   const sendMessage = async (text: string) => {
     if (!text.trim()) return;
+
+    setLastUserQuestion(text.trim());
 
     const userMsg: Message = { id: Date.now().toString(), role: 'user', content: text };
     const assistMsgId = (Date.now() + 1).toString();
@@ -50,6 +283,8 @@ export function useChat() {
     const target = messages.find(m => m.id === messageId && m.requestText);
     if (!target?.requestText) return;
 
+    setLastUserQuestion(target.requestText);
+
     setMessages(prev => prev.map(m =>
       m.id === messageId
         ? { ...m, isLoading: true, error: undefined, data: undefined, content: '' }
@@ -70,5 +305,13 @@ export function useChat() {
     }
   };
 
-  return { messages, suggestions, sendMessage, retryMessage };
+  const clearHistory = () => {
+    setMessages([]);
+    setLastUserQuestion('');
+    const newSessionId = createSessionId();
+    setSessionId(newSessionId);
+    localStorage.setItem('ptsc_session_id', newSessionId);
+  };
+
+  return { messages, suggestions, sendMessage, retryMessage, clearHistory };
 }

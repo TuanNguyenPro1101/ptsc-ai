@@ -12,6 +12,7 @@ from schemas import QueryRequest, QueryResponse, TaskRequest
 from mock_data import init_db
 from mdm import mdm_resolver
 from sql_engine import run_pipeline
+from conversation_context import SessionContextStore
 from insight import generate_insight_payload, generate_chart_configs
 
 logger = logging.getLogger(__name__)
@@ -27,6 +28,7 @@ app.add_middleware(
 )
 
 DB_PATH = settings.DB_PATH
+session_context_store = SessionContextStore()
 
 @app.on_event("startup")
 async def startup_event():
@@ -57,18 +59,15 @@ async def suggestions():
                         pass
                 sorted_qs = sorted(freq.items(), key=lambda x: x[1], reverse=True)
                 if sorted_qs:
-                    return {"suggestions": [k for k, v in sorted_qs[:6]]}
+                    return {"suggestions": [k for k, v in sorted_qs[:3]]}
         except Exception:
             pass
 
     return {
         "suggestions": [
-            "Top dự án lợi nhuận cao nhất quý 1 năm 2024",
-            "Dự án nào đang trễ tiến độ?",
-            "Hợp đồng nào có billing chậm nhất?",
-            "So sánh doanh thu các đơn vị kinh doanh",
-            "Tỷ suất lợi nhuận theo tháng năm 2024",
-            "Dự án nào có chi phí vượt ngân sách?"
+            "Top 5 khách hàng theo doanh thu hiện tại",
+            "Top 5 dự án có lợi nhuận cao nhất",
+            "Hợp đồng nào có tiến độ billing chậm?"
         ]
     }
 
@@ -76,7 +75,8 @@ async def suggestions():
 async def query(req: QueryRequest):
     start = time.time()
     try:
-        res = await run_pipeline(req.question, DB_PATH)
+        followup_context = session_context_store.get_followup_context(req.session_id, req.question)
+        res = await run_pipeline(req.question, DB_PATH, conversation_context=followup_context)
         insight = await generate_insight_payload(req.question, res["sql"], res["rows"], res["tables_used"])
         charts = await generate_chart_configs(
             req.question,
@@ -98,6 +98,14 @@ async def query(req: QueryRequest):
             cached=res.get("cached", False),
             latency_ms=latency,
             insight=insight
+        )
+
+        session_context_store.record_turn(
+            session_id=req.session_id,
+            question=res["question"],
+            sql=res["sql"],
+            columns=res["columns"],
+            rows=res["rows"],
         )
 
         # Log

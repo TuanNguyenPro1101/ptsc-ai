@@ -3,15 +3,17 @@ import { Message } from '../types';
 import { MessageBubble } from './MessageBubble';
 import { InputBar } from './InputBar';
 import { SuggestionChips } from './SuggestionChips';
+import { Trash2 } from 'lucide-react';
 
 interface Props {
   messages: Message[];
   suggestions: string[];
   onSendMessage: (text: string) => void;
   onRetryMessage: (messageId: string) => void;
+  onClearHistory: () => void;
 }
 
-export function ChatPanel({ messages, suggestions, onSendMessage, onRetryMessage }: Props) {
+export function ChatPanel({ messages, suggestions, onSendMessage, onRetryMessage, onClearHistory }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -41,18 +43,27 @@ export function ChatPanel({ messages, suggestions, onSendMessage, onRetryMessage
             </div>
           </div>
         </div>
-        <span className="text-[10px] bg-emerald-500 px-2 py-0.5 rounded uppercase font-bold tracking-wider">Live</span>
+        <div className="flex items-center">
+          <button
+            type="button"
+            onClick={onClearHistory}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-red-200 bg-red-500 text-white shadow-sm transition-colors hover:bg-red-600 focus:outline-none focus:ring-2 focus:ring-red-200"
+            aria-label="Xóa lịch sử trò chuyện"
+            title="Xóa lịch sử trò chuyện"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </div>
       </div>
       
       <div className="flex-1 overflow-y-auto p-4 space-y-6" ref={scrollRef}>
         {messages.map(msg => <MessageBubble key={msg.id} message={msg} onRetry={onRetryMessage} />)}
-
-        <div className="pt-2 border-t border-slate-100">
-          <SuggestionChips suggestions={suggestions} onSelect={onSendMessage} />
-        </div>
       </div>
 
       <div className="flex-none p-4 border-t border-slate-200 bg-white placeholder-container">
+        <div className="mb-3 pb-3 border-b border-slate-100">
+          <SuggestionChips suggestions={suggestions} onSelect={onSendMessage} />
+        </div>
         <InputBar onSend={onSendMessage} disabled={messages[messages.length - 1]?.isLoading} />
         <div className="mt-2 flex justify-between items-center px-1">
           <span className="text-[10px] text-slate-400 font-medium italic">Shift+Enter để xuống dòng</span>
