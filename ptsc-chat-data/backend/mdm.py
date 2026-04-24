@@ -1,0 +1,79 @@
+import rapidfuzz
+import aiosqlite
+from typing import Optional
+from schemas import EntityResolution
+
+ENTITY_ALIASES = {
+    "bm": "Dự án Năng lượng Bình Minh",
+    "bình minh": "Dự án Năng lượng Bình Minh",
+    "dự án bình minh": "Dự án Năng lượng Bình Minh",
+    "cá voi": "Dự án Cá Voi Xanh",
+    "pvep": "Tổng công ty Thăm dò Khai thác Dầu khí",
+    "đông nam": "Dự án Phát triển Giếng khoan Đông Nam",
+    "tây nam": "Dự án Phát triển Giếng khoan Tây Nam",
+    "biển đông": "Dự án Biển Đông",
+    "onshore": "Onshore",
+    "offshore": "Offshore",
+    "marine": "Marine"
+}
+
+class MDMResolver:
+    def __init__(self):
+        self.known_projects = []
+        self.known_customers = []
+        self.known_contracts = []
+    
+    async def load_from_db(self, db_path: str = "./ptsc_demo.db"):
+        try:
+            async with aiosqlite.connect(db_path, uri=db_path.startswith("file:")) as db:
+                async with db.execute("SELECT project_name FROM dim_project") as cursor:
+                    self.known_projects = [row[0] for row in await cursor.fetchall()]
+                async with db.execute("SELECT customer_name FROM dim_customer") as cursor:
+                    self.known_customers = [row[0] for row in await cursor.fetchall()]
+                async with db.execute("SELECT contract_name FROM dim_contract") as cursor:
+                    self.known_contracts = [row[0] for row in await cursor.fetchall()]
+        except Exception as e:
+            print(f"MDM Load skipped: {e}")
+
+    async def resolve_entity(self, raw: str) -> Optional[EntityResolution]:
+        raw_lower = raw.lower()
+        if raw_lower in ENTITY_ALIASES:
+            return EntityResolution(
+                raw_input=raw,
+                canonical=ENTITY_ALIASES[raw_lower],
+                entity_type="project", # Default to project for aliases, fuzzy logic gets specific
+                confidence=1.0,
+                resolution_method="alias"
+            )
+        
+        best_match = None
+        best_score = 0
+        best_type = None
+
+        if self.known_projects:
+            res = rapidfuzz.process.extractOne(raw, self.known_projects)
+            if res and res[1] > best_score:
+                best_match, best_score, best_type = res[0], res[1], "project"
+
+        if self.known_customers:
+            res = rapidfuzz.process.extractOne(raw, self.known_customers)
+            if res and res[1] > best_score:
+                best_match, best_score, best_type = res[0], res[1], "customer"
+
+        if self.known_contracts:
+            res = rapidfuzz.process.extractOne(raw, self.known_contracts)
+            if res and res[1] > best_score:
+                best_match, best_score, best_type = res[0], res[1], "contract"
+
+        if best_match and best_score >= 75.0:
+            return EntityResolution(
+                raw_input=raw,
+                canonical=best_match,
+                entity_type=best_type,
+                confidence=best_score / 100.0,
+                resolution_method="fuzzy"
+            )
+
+        return None
+
+mdm_resolver = MDMResolver()

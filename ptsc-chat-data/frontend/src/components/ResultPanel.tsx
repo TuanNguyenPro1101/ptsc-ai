@@ -1,0 +1,254 @@
+import { lazy, Suspense, useMemo, useState } from 'react';
+import { ChartConfig, QueryResponse } from '../types';
+import { TaskCard } from './TaskCard';
+import { LayoutDashboard, Table as TableIcon } from 'lucide-react';
+
+const InsightView = lazy(async () => {
+  const mod = await import('./InsightView');
+  return { default: mod.InsightView };
+});
+
+const TableView = lazy(async () => {
+  const mod = await import('./TableView');
+  return { default: mod.TableView };
+});
+
+const ChartView = lazy(async () => {
+  const mod = await import('./ChartView');
+  return { default: mod.ChartView };
+});
+
+function formatMetric(value: number): string {
+  const absValue = Math.abs(value);
+  if (absValue >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(2)} tỷ`;
+  if (absValue >= 1_000_000) return `${(value / 1_000_000).toFixed(2)} triệu`;
+  if (absValue >= 1_000) return value.toLocaleString('vi-VN', { maximumFractionDigits: 0 });
+  return value.toLocaleString('vi-VN', { maximumFractionDigits: 2 });
+}
+
+function buildFallbackChartDescription(chart: ChartConfig, rows: Record<string, unknown>[]): string {
+  const primaryKey = chart.y_keys?.[0];
+  if (!primaryKey) {
+    return `Biểu đồ thể hiện dữ liệu theo ${chart.x_key}.`;
+  }
+
+  const points = rows
+    .map((row) => {
+      const rawValue = row[primaryKey];
+      const value = typeof rawValue === 'number' ? rawValue : Number(rawValue);
+      if (!Number.isFinite(value)) {
+        return null;
+      }
+      return {
+        x: String(row[chart.x_key] ?? 'N/A'),
+        y: value,
+      };
+    })
+    .filter((point): point is { x: string; y: number } => point !== null);
+
+  if (points.length === 0) {
+    return `Biểu đồ thể hiện ${chart.y_keys.join(', ')} theo ${chart.x_key}.`;
+  }
+
+  const minPoint = points.reduce((acc, cur) => (cur.y < acc.y ? cur : acc), points[0]);
+  const maxPoint = points.reduce((acc, cur) => (cur.y > acc.y ? cur : acc), points[0]);
+
+  if (chart.type === 'pie') {
+    const total = points.reduce((sum, p) => sum + p.y, 0);
+    const topShare = total > 0 ? (maxPoint.y / total) * 100 : 0;
+    return `Biểu đồ cơ cấu ${primaryKey} theo ${chart.x_key}: tổng ${formatMetric(total)}, nhóm cao nhất ${maxPoint.x} với ${formatMetric(maxPoint.y)} (${topShare.toFixed(1)}%).`;
+  }
+
+  const firstPoint = points[0];
+  const lastPoint = points[points.length - 1];
+  const deltaPercent = firstPoint.y === 0 ? null : ((lastPoint.y - firstPoint.y) / Math.abs(firstPoint.y)) * 100;
+
+  let trendText = 'gần như đi ngang';
+  if (deltaPercent !== null) {
+    if (deltaPercent > 1) trendText = `tăng ${deltaPercent.toFixed(1)}%`;
+    else if (deltaPercent < -1) trendText = `giảm ${Math.abs(deltaPercent).toFixed(1)}%`;
+  }
+
+  return `Biểu đồ thể hiện ${chart.y_keys.join(', ')} theo ${chart.x_key}. ${primaryKey} dao động từ ${formatMetric(minPoint.y)} (${minPoint.x}) đến ${formatMetric(maxPoint.y)} (${maxPoint.x}); điểm cuối ${trendText} so với điểm đầu.`;
+}
+
+export function ResultPanel({ data }: { data: QueryResponse }) {
+  const [activeTab, setActiveTab] = useState<'overview' | 'data'>('overview');
+  const handleExportPdf = () => {
+    const printNow = () => {
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          window.print();
+        });
+      });
+    };
+
+    if (activeTab !== 'overview') {
+      setActiveTab('overview');
+      window.setTimeout(printNow, 180);
+      return;
+    }
+
+    printNow();
+  };
+
+  const chartsToRender = useMemo(() => {
+    if (Array.isArray(data.charts) && data.charts.length > 0) {
+      return data.charts;
+    }
+    if (data.chart_config) {
+      return [data.chart_config];
+    }
+    return [];
+  }, [data.charts, data.chart_config]);
+
+  const kpiSummary = useMemo(() => {
+    const rows = data.rows || [];
+    const columns = data.columns || [];
+
+    const numericColumns = columns.filter((col) => rows.some((row) => typeof row[col] === 'number'));
+
+    const sumByPattern = (patterns: RegExp[]) => {
+      const matchedCols = numericColumns.filter((col) => patterns.some((pattern) => pattern.test(col)));
+      const total = rows.reduce((acc, row) => {
+        return acc + matchedCols.reduce((sub, col) => sub + (typeof row[col] === 'number' ? Number(row[col]) : 0), 0);
+      }, 0);
+      return { total, matchedCols };
+    };
+
+    const revenue = sumByPattern([/revenue/i, /doanh.?thu/i]);
+    const cost = sumByPattern([/cost/i, /chi.?phi/i]);
+    const profit = sumByPattern([/profit/i, /loi.?nhuan/i, /lợi.?nhuận/i]);
+    const margin = sumByPattern([/margin/i, /ty.?suat/i, /tỷ.?suất/i]);
+
+    const profitValue = profit.matchedCols.length > 0 ? profit.total : revenue.total - cost.total;
+    const marginValue = margin.matchedCols.length > 0
+      ? margin.total / Math.max(rows.length, 1)
+      : (revenue.total !== 0 ? profitValue / revenue.total : 0);
+
+    const formatMoney = (val: number) => `${val.toLocaleString('vi-VN', { maximumFractionDigits: 0 })} đ`;
+    const formatPercent = (val: number) => `${(val * 100).toLocaleString('vi-VN', { maximumFractionDigits: 2 })}%`;
+
+    return [
+      { key: 'revenue', label: 'Tổng doanh thu', value: formatMoney(revenue.total), tone: 'text-emerald-700 bg-emerald-50 border-emerald-100' },
+      { key: 'cost', label: 'Tổng chi phí', value: formatMoney(cost.total), tone: 'text-amber-700 bg-amber-50 border-amber-100' },
+      { key: 'profit', label: 'Lợi nhuận', value: formatMoney(profitValue), tone: 'text-indigo-700 bg-indigo-50 border-indigo-100' },
+      { key: 'margin', label: 'Biên lợi nhuận', value: formatPercent(marginValue), tone: 'text-sky-700 bg-sky-50 border-sky-100' },
+    ];
+  }, [data.columns, data.rows]);
+
+  const tabs = [
+    { id: 'overview', label: 'Tổng quan', icon: <LayoutDashboard className="w-4 h-4" /> },
+    { id: 'data', label: 'Bảng dữ liệu', icon: <TableIcon className="w-4 h-4" /> },
+  ] as const;
+
+  return (
+    <div className="result-panel flex flex-col h-full bg-[#F1F3F5] w-full relative print:h-auto print:bg-white print:overflow-visible">
+      {/* Tabs Navigation */}
+      <nav className="flex bg-white border-b border-slate-200 px-6 flex-none print:hidden">
+        {tabs.map(tab => (
+          <button
+            type="button"
+            key={tab.id}
+            onClick={() => setActiveTab(tab.id)}
+            className={`py-4 px-6 text-sm font-medium flex items-center gap-2 border-b-2 transition-colors ${
+              activeTab === tab.id 
+                ? 'border-indigo-600 text-indigo-600 font-semibold' 
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            {tab.icon}
+            {tab.label}
+          </button>
+        ))}
+      </nav>
+
+      <div className="result-panel-scroll flex-1 p-6 space-y-6 overflow-y-auto print:overflow-visible print:h-auto print:p-4">
+        {activeTab === 'overview' && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+              {kpiSummary.map((kpi) => (
+                <div key={kpi.key} className={`rounded-lg border p-4 ${kpi.tone}`}>
+                  <p className="text-xs font-semibold uppercase tracking-wide opacity-80">{kpi.label}</p>
+                  <p className="mt-2 text-lg font-bold leading-tight">{kpi.value}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+              <div className="xl:col-span-2 flex flex-col h-full">
+                <Suspense fallback={<div className="bg-white p-5 rounded-lg border border-slate-200 text-sm text-slate-500">Đang tải insight...</div>}>
+                  <InsightView insight={data.insight} />
+                </Suspense>
+              </div>
+              
+              <div className="flex flex-col gap-4">
+                <h2 className="text-sm font-bold text-slate-700 px-1">Hành động đề xuất</h2>
+                <div className="bg-white p-4 rounded-lg border border-slate-200 space-y-3 flex-1">
+                  {data.insight.actions && data.insight.actions.length > 0 ? (
+                    data.insight.actions.map((act, i) => <TaskCard key={i} action={act} />)
+                  ) : (
+                    <div className="text-sm text-slate-500">Không có đề xuất.</div>
+                  )}
+                </div>
+
+                <div className="mt-auto p-4 bg-[#1E3A5F] text-white rounded-lg flex items-center justify-between">
+                  <div className="space-y-0.5">
+                    <p className="text-[10px] opacity-70 uppercase tracking-tighter">Độ trễ hệ thống</p>
+                    <p className="text-sm font-mono">{data.latency_ms}ms {data.cached ? '(Cached)' : ''}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleExportPdf}
+                    className="px-3 py-1.5 bg-white/10 hover:bg-white/20 rounded text-xs font-medium transition-all print:hidden"
+                    aria-label="Xuất báo cáo PDF"
+                  >
+                    Xuất PDF
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              <h2 className="text-sm font-bold text-slate-700">Biểu đồ phân tích</h2>
+
+              {chartsToRender.length > 0 ? (
+                <div className="grid grid-cols-1 2xl:grid-cols-2 gap-4">
+                  {chartsToRender.map((chart, idx) => (
+                    <article key={`${chart.title}-${idx}`} className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm print:shadow-none print:break-inside-avoid print:border-slate-300">
+                      <div className="mb-3">
+                        <h3 className="text-sm font-semibold text-slate-800">{chart.title}</h3>
+                        <p className="mt-1 text-xs text-slate-500 leading-relaxed">
+                          {(chart.description || '').trim() || buildFallbackChartDescription(chart, data.rows as Record<string, unknown>[])}
+                        </p>
+                      </div>
+
+                      <div className="h-[320px]">
+                        <Suspense fallback={<div className="h-full flex items-center justify-center text-gray-500">Đang tải biểu đồ...</div>}>
+                          <ChartView config={chart} data={data.rows} />
+                        </Suspense>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <div className="bg-white rounded-lg border border-slate-200 p-6 text-sm text-slate-500">
+                  Chưa có biểu đồ phù hợp để hiển thị cho kết quả hiện tại.
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'data' && (
+          <div className="h-full bg-white rounded-lg border border-slate-200 overflow-hidden shadow-sm flex flex-col min-h-[400px]">
+             <Suspense fallback={<div className="p-8 text-center text-gray-500">Đang tải bảng dữ liệu...</div>}>
+               <TableView columns={data.columns} rows={data.rows} />
+             </Suspense>
+          </div>
+        )}
+
+      </div>
+    </div>
+  );
+}

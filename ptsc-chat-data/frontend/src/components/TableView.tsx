@@ -1,0 +1,73 @@
+import { useState } from 'react';
+import { Download, ChevronLeft, ChevronRight } from 'lucide-react';
+
+export function TableView({ columns, rows }: { columns: string[], rows: any[] }) {
+  const [page, setPage] = useState(0);
+  const rowsPerPage = 20;
+  const totalPages = Math.ceil(rows.length / rowsPerPage);
+  
+  const currentRows = rows.slice(page * rowsPerPage, (page + 1) * rowsPerPage);
+
+  const formatValue = (val: any) => {
+    if (val === null || val === undefined) return '-';
+    if (typeof val === 'number') {
+      if (val % 1 !== 0) return val.toLocaleString('vi-VN', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+      return val.toLocaleString('vi-VN');
+    }
+    return String(val);
+  };
+
+  const exportCsv = () => {
+    const header = columns.join(',');
+    const csv = rows.map(r => columns.map(c => `"${String(r[c] || '').replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob([header + '\n' + csv], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = 'ptsc-data.csv';
+    link.click();
+  };
+
+  if (rows.length === 0) {
+    return <div className="p-8 text-center text-gray-500">Không có dữ liệu trong bảng này.</div>;
+  }
+
+  return (
+    <div className="flex flex-col h-full bg-white relative">
+      <div className="flex-none p-3 border-b border-gray-200 flex justify-between items-center bg-gray-50">
+        <span className="text-xs font-medium text-gray-500 uppercase tracking-wider">Tổng cộng {rows.length} dòng</span>
+        <button onClick={exportCsv} className="flex items-center gap-1.5 text-xs font-medium text-gray-600 hover:text-gray-900 transition-colors">
+          <Download className="w-3.5 h-3.5" /> Xuất Data
+        </button>
+      </div>
+      <div className="flex-1 overflow-auto">
+        <table className="w-full text-left text-sm text-gray-600 min-w-max">
+          <thead className="text-xs text-gray-700 bg-gray-50 sticky top-0 border-b border-gray-200 z-10 shadow-sm">
+            <tr>
+              {columns.map(col => (
+                <th key={col} className="px-4 py-3 font-semibold whitespace-nowrap">{col}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100">
+            {currentRows.map((row, i) => (
+              <tr key={i} className="hover:bg-blue-50/50 transition-colors">
+                {columns.map(col => (
+                  <td key={col} className="px-4 py-2.5 whitespace-nowrap">{formatValue(row[col])}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {totalPages > 1 && (
+        <div className="flex-none p-3 border-t border-gray-200 flex justify-between items-center bg-gray-50">
+          <span className="text-xs text-gray-500">Trang {page + 1} / {totalPages}</span>
+          <div className="flex gap-2">
+            <button disabled={page === 0} onClick={() => setPage(p => p - 1)} className="p-1 rounded bg-white border border-gray-200 disabled:opacity-50 hover:bg-gray-50"><ChevronLeft className="w-4 h-4 text-gray-600"/></button>
+            <button disabled={page === totalPages - 1} onClick={() => setPage(p => p + 1)} className="p-1 rounded bg-white border border-gray-200 disabled:opacity-50 hover:bg-gray-50"><ChevronRight className="w-4 h-4 text-gray-600"/></button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

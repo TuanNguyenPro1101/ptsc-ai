@@ -1,0 +1,57 @@
+name: ptsc-chat-data-ci
+
+on:
+  push:
+    paths:
+      - 'ptsc-chat-data/**'
+      - '.github/workflows/ptsc-chat-data-ci.yml'
+  pull_request:
+    paths:
+      - 'ptsc-chat-data/**'
+      - '.github/workflows/ptsc-chat-data-ci.yml'
+
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ptsc-chat-data
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install backend dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Run backend tests
+        env:
+          OPENAI_API_KEY: test-key
+        run: pytest tests/backend -q
+
+  frontend-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ptsc-chat-data/frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install frontend dependencies
+        run: npm install
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Run frontend tests
+        run: npm run test:run
