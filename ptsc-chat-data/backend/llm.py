@@ -3,11 +3,17 @@ import json
 import logging
 import time
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import TypeVar
+
+from pydantic import BaseModel, ValidationError
+
 from config import settings
+from observability import record_llm_usage
 
 logger = logging.getLogger(__name__)
+T = TypeVar("T", bound=BaseModel)
 
 SIMPLE_QUERY_PATTERN = re.compile(
     r"(top\s*\d+|liệt\s*kê|danh\s*sách|bao\s*nhiêu|nào\?|hợp\s*đồng\s*nào|khách\s*hàng\s*nào|dự\s*án\s*nào)",
@@ -56,7 +62,7 @@ def _log_llm_interaction(
     work_mode: str = "standard",
 ) -> None:
     entry = {
-        "ts": datetime.utcnow().isoformat() + "Z",
+        "ts": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "kind": kind,
         "model": model,
         "temperature": temperature,
@@ -76,6 +82,16 @@ def _log_llm_interaction(
     except Exception:
         logger.exception("Failed to write LLM interaction log")
 
+    try:
+        record_llm_usage(
+            kind=kind,
+            model=model,
+            usage=usage or {},
+            duration_ms=duration_ms,
+        )
+    except Exception:
+        logger.exception("Failed to record observability metrics for LLM call")
+
 
 def _extract_question_from_user_prompt(user_prompt: str) -> str:
     text = (user_prompt or "").strip()
@@ -85,9 +101,17 @@ def _extract_question_from_user_prompt(user_prompt: str) -> str:
     try:
         payload = json.loads(text)
         if isinstance(payload, dict):
+            # Query payload used by sql_engine
             question = payload.get("question")
             if isinstance(question, str):
                 return question.strip()
+
+            # Prompt payload used by insight/chart generation
+            raw_prompt = payload.get("prompt")
+            if isinstance(raw_prompt, str):
+                marker_match = re.search(r"CÂU\s*HỎI\s*:\s*(.+)", raw_prompt, flags=re.IGNORECASE)
+                if marker_match:
+                    return marker_match.group(1).strip()
     except Exception:
         pass
 
@@ -98,7 +122,29 @@ def _extract_question_from_user_prompt(user_prompt: str) -> str:
     return text
 
 
+def _extract_payload(user_prompt: str) -> dict:
+    text = (user_prompt or "").strip()
+    if not text:
+        return {}
+    try:
+        payload = json.loads(text)
+        return payload if isinstance(payload, dict) else {}
+    except Exception:
+        return {}
+
+
 def _infer_work_mode(user_prompt: str) -> str:
+    payload = _extract_payload(user_prompt)
+    forced_mode = str(payload.get("force_mode", "")).strip().lower()
+    if forced_mode in {"saving", "standard"}:
+        return forced_mode
+
+    if str(payload.get("planner_complexity", "")).strip().lower() == "hard":
+        return "standard"
+
+    if bool(payload.get("hard_reasoning", False)):
+        return "standard"
+
     question = _extract_question_from_user_prompt(user_prompt)
     if not question:
         return "standard"
@@ -118,11 +164,134 @@ def _infer_work_mode(user_prompt: str) -> str:
     return "standard"
 
 
-def _select_model(user_prompt: str) -> tuple[str, str]:
-    work_mode = _infer_work_mode(user_prompt)
+def _resolve_work_mode(user_prompt: str, force_mode: str | None = None) -> str:
+    if force_mode in {"saving", "standard"}:
+        return force_mode
+    return _infer_work_mode(user_prompt)
+
+
+def _select_model(user_prompt: str, force_mode: str | None = None) -> tuple[str, str]:
+    work_mode = _resolve_work_mode(user_prompt, force_mode=force_mode)
     if work_mode == "saving":
         return settings.SAVING_MODEL, work_mode
     return settings.MODEL, work_mode
+
+
+def _extract_json_payload(text: str) -> dict:
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return {}
+
+    if "```json" in cleaned:
+        cleaned = cleaned.split("```json", 1)[1].split("```", 1)[0].strip()
+    elif "```" in cleaned:
+        cleaned = cleaned.split("```", 1)[1].split("```", 1)[0].strip()
+
+    try:
+        parsed = json.loads(cleaned)
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+
+def _json_schema_for_model(model_type: type[BaseModel], name: str) -> dict:
+    return {
+        "name": name,
+        "strict": True,
+        "schema": model_type.model_json_schema(),
+    }
+
+
+async def generate_structured_output(
+    *,
+    kind: str,
+    system_prompt: str,
+    user_prompt: str,
+    model_type: type[T],
+    temperature: float,
+    schema_name: str,
+    force_mode: str | None = None,
+    force_model: str | None = None,
+    max_validation_retries: int = 1,
+) -> T:
+    started = time.perf_counter()
+    selected_model, work_mode = _select_model(user_prompt, force_mode=force_mode)
+    if force_model:
+        selected_model = force_model
+
+    last_error: Exception | None = None
+    last_response_text = ""
+
+    for attempt in range(max_validation_retries + 1):
+        response_format = {
+            "type": "json_schema",
+            "json_schema": _json_schema_for_model(model_type, schema_name),
+        }
+        retry_hint = ""
+        if attempt > 0:
+            retry_hint = (
+                "\n\nRetry policy: previous output did not pass strict validation. "
+                "Return valid JSON that exactly matches the schema."
+            )
+
+        try:
+            response = await get_client().chat.completions.create(
+                model=selected_model,
+                temperature=temperature,
+                response_format=response_format,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": f"{user_prompt}{retry_hint}"},
+                ],
+                timeout=settings.SQL_TIMEOUT_SECONDS,
+            )
+        except Exception:
+            # Fallback when json_schema response format is not accepted.
+            response = await get_client().chat.completions.create(
+                model=selected_model,
+                temperature=temperature,
+                response_format={"type": "json_object"},
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": f"{user_prompt}{retry_hint}"},
+                ],
+                timeout=settings.SQL_TIMEOUT_SECONDS,
+            )
+
+        last_response_text = (response.choices[0].message.content or "").strip()
+        payload = _extract_json_payload(last_response_text)
+
+        usage = response.usage.model_dump() if response.usage else {}
+        _log_llm_interaction(
+            kind=kind,
+            model=response.model or selected_model,
+            temperature=temperature,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            response_text=last_response_text,
+            usage=usage,
+            duration_ms=int((time.perf_counter() - started) * 1000),
+            work_mode=work_mode,
+        )
+
+        try:
+            return model_type.model_validate(payload)
+        except ValidationError as e:
+            last_error = e
+            continue
+
+    _log_llm_interaction(
+        kind=kind,
+        model=selected_model,
+        temperature=temperature,
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        response_text=last_response_text,
+        error=str(last_error or "Structured output validation failed"),
+        duration_ms=int((time.perf_counter() - started) * 1000),
+        work_mode=work_mode,
+    )
+    raise RuntimeError(f"Structured output validation failed for kind={kind}: {last_error}")
 
 async def generate_sql(system_prompt: str, user_prompt: str) -> str:
     started = time.perf_counter()

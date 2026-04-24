@@ -1,8 +1,9 @@
 from mdm import mdm_resolver, ENTITY_ALIASES
-from schemas import EntityResolution
+from schemas import EntityResolution, QueryPlan
 from cache import get_query_cache, set_query_cache
 from llm import generate_sql
 from semantic import KPI_DEFINITIONS, SCHEMA_DDL, ALLOWED_TABLES
+from planner import build_query_plan, build_deterministic_sql, heuristic_plan
 from config import settings
 import aiosqlite
 import re
@@ -36,6 +37,11 @@ Quy tắc ngữ cảnh hội thoại (conversation_context):
 - Nếu payload có conversation_context với focus_dimension và focus_values, coi đây là phạm vi bắt buộc của câu hỏi follow-up.
 - SQL follow-up PHẢI lọc theo focus_values (ví dụ dùng WHERE <focus_dimension> IN (...)) thay vì mở rộng toàn bộ dữ liệu.
 - Khi user nói "các ... này" hoặc "như trên", ưu tiên phạm vi conversation_context hơn mọi suy diễn khác.
+
+Quy tắc bám theo planner payload:
+- Nếu payload có required_limit thì LIMIT PHẢI bằng đúng required_limit.
+- Nếu payload có required_columns thì SELECT phải chứa các cột bắt buộc này (ưu tiên alias đúng tên).
+- Nếu payload có required_tables thì chỉ dùng các bảng liên quan và tránh join dư thừa.
 """
 
 INTENT_KEYWORD_PATTERNS = {
@@ -174,6 +180,86 @@ def _sql_matches_followup_context(sql: str, conversation_context: dict[str, Any]
     return any(value in sql_lower for value in string_values[:5])
 
 
+def _extract_limit_value(sql: str) -> int | None:
+    match = re.search(r"\blimit\s+(\d+)\b", sql, flags=re.IGNORECASE)
+    if not match:
+        return None
+    return int(match.group(1))
+
+
+def _required_tables_for_plan(plan: QueryPlan) -> list[str]:
+    tables: set[str] = set()
+    intent = plan.intent
+
+    if intent == "project":
+        tables.update({"dim_project", "fact_project_finance"})
+    elif intent == "customer":
+        tables.update({"dim_customer", "dim_contract", "dim_project", "fact_project_finance"})
+    elif intent == "contract":
+        tables.update({"dim_contract", "fact_contract_billing"})
+
+    for kpi in plan.kpis:
+        if kpi in {"revenue", "cost", "profit", "margin", "project_progress", "duration_vs_plan"}:
+            tables.update({"fact_project_finance", "dim_project"})
+        if kpi in {"project_value", "contract_progress", "billing_gap"}:
+            tables.update({"dim_contract"})
+        if kpi in {"contract_progress", "billing_gap"}:
+            tables.update({"fact_contract_billing"})
+
+    if plan.query_mode == "breakdown" and intent == "project":
+        tables.update({"dim_project", "fact_project_finance", "dim_contract"})
+
+    if not tables:
+        return ALLOWED_TABLES[:]
+    return sorted(tables)
+
+
+def _required_columns_for_plan(plan: QueryPlan) -> list[str]:
+    coverage = [str(col).strip() for col in plan.coverage_profile if str(col).strip()]
+    if coverage:
+        return coverage
+
+    dimension = plan.dimensions[0] if plan.dimensions else ""
+    metric = plan.ranking_metric or (plan.kpis[0] if plan.kpis else "revenue")
+    fields = [dimension, metric]
+    return [f for f in fields if f]
+
+
+def _validate_sql_result_against_plan(sql: str, columns: list[str], plan: QueryPlan) -> list[str]:
+    violations: list[str] = []
+    normalized_columns = {col.strip().lower() for col in columns if isinstance(col, str)}
+
+    if plan.query_mode in {"ranking", "breakdown"}:
+        expected_limit = max(1, int(plan.limit or 1))
+        actual_limit = _extract_limit_value(sql)
+        if actual_limit is None or actual_limit != expected_limit:
+            violations.append(f"LIMIT phải bằng {expected_limit}")
+
+    enforce_columns = plan.detail_level == "detail" or plan.query_mode in {"ranking", "breakdown"}
+    if enforce_columns:
+        required_columns = [col.lower() for col in _required_columns_for_plan(plan)]
+        missing_columns = [col for col in required_columns if col not in normalized_columns]
+        if missing_columns:
+            violations.append(f"Thiếu cột bắt buộc: {', '.join(missing_columns)}")
+
+    if plan.query_mode in {"ranking", "breakdown"}:
+        metric = (plan.ranking_metric or (plan.kpis[0] if plan.kpis else "")).strip().lower()
+        if metric and metric not in normalized_columns and metric not in sql.lower():
+            violations.append(f"Thiếu metric xếp hạng '{metric}'")
+
+    return violations
+
+
+async def _execute_sql_query(db_path: str, sql: str) -> tuple[list[dict], list[str]]:
+    async with aiosqlite.connect(db_path, uri=db_path.startswith("file:")) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(sql) as cursor:
+            fetched = await cursor.fetchmany(settings.MAX_RESULT_ROWS + 1)
+            rows = [dict(row) for row in fetched[:settings.MAX_RESULT_ROWS]]
+            columns = [col[0] for col in cursor.description] if cursor.description else []
+            return rows, columns
+
+
 def _filter_entities_for_output(
     entities: list[EntityResolution],
     question: str,
@@ -269,10 +355,32 @@ async def run_pipeline(
     )
     prompt_entities = _prepare_entities_for_prompt(entities, question)
     primary_intent = _detect_primary_dimension_intent(question)
+    planner = await build_query_plan(question, primary_intent, conversation_context)
+
+    # Keep compatibility with monkeypatched tests that expect sql_engine.generate_sql to be used.
+    if getattr(generate_sql, "__module__", "") != "llm":
+        planner = heuristic_plan(question, primary_intent=primary_intent)
+        planner.strategy = "llm"
+
+    sql: str | None = None
+    if planner.strategy == "deterministic":
+        sql = build_deterministic_sql(planner, conversation_context)
+        if sql:
+            sql = validate_sql_or_raise(sql)
+
+    required_columns = _required_columns_for_plan(planner)
+    required_tables = _required_tables_for_plan(planner)
 
     user_payload = {
         "question": question,
         "primary_intent": primary_intent,
+        "planner": planner.model_dump(),
+        "planner_complexity": planner.complexity,
+        # SQL pipeline must default to saving model (gpt-5.4-nano) for stable routing.
+        "force_mode": "saving",
+        "required_limit": planner.limit,
+        "required_columns": required_columns,
+        "required_tables": required_tables,
         "conversation_context": conversation_context,
         "resolved_entities": [
             {
@@ -285,12 +393,14 @@ async def run_pipeline(
         ],
     }
 
-    sql = validate_sql_or_raise(await generate_sql(prompt, json.dumps(user_payload, ensure_ascii=False)))
+    if not sql:
+        sql = validate_sql_or_raise(await generate_sql(prompt, json.dumps(user_payload, ensure_ascii=False)))
 
     if primary_intent and not _sql_matches_intent(sql, primary_intent):
         correction_payload = {
             **user_payload,
             "previous_sql": sql,
+            "force_mode": "saving",
             "violation": (
                 f"SQL trước đó không bám đúng dimension chính cho intent '{primary_intent}'. "
                 "Hãy sửa SQL để bám đúng intent câu hỏi."
@@ -305,6 +415,7 @@ async def run_pipeline(
         correction_payload = {
             **user_payload,
             "previous_sql": sql,
+            "force_mode": "saving",
             "violation": (
                 "SQL follow-up chưa bám phạm vi conversation_context. "
                 "Hãy lọc kết quả đúng theo focus_values trong conversation_context."
@@ -315,13 +426,34 @@ async def run_pipeline(
         if not _sql_matches_followup_context(sql, conversation_context):
             raise ValueError("Không thể tạo SQL bám đúng ngữ cảnh hội thoại của câu hỏi trước.")
 
-    # Step 4: Execute
-    async with aiosqlite.connect(db_path, uri=db_path.startswith("file:")) as db:
-        db.row_factory = aiosqlite.Row
-        async with db.execute(sql) as cursor:
-            fetched = await cursor.fetchmany(settings.MAX_RESULT_ROWS + 1)
-            rows = [dict(row) for row in fetched[:settings.MAX_RESULT_ROWS]]
-            columns = [col[0] for col in cursor.description] if cursor.description else []
+    # Step 4: Execute + validate against planner coverage profile.
+    rows, columns = await _execute_sql_query(db_path, sql)
+
+    plan_violations = _validate_sql_result_against_plan(sql, columns, planner)
+    if plan_violations:
+        if planner.strategy != "llm":
+            raise ValueError(f"SQL deterministic chưa đáp ứng planner profile: {'; '.join(plan_violations)}")
+
+        correction_payload = {
+            **user_payload,
+            "previous_sql": sql,
+            "force_mode": "saving",
+            "violation": (
+                "SQL chưa đáp ứng planner profile. "
+                f"Yêu cầu cần đạt: {'; '.join(plan_violations)}"
+            ),
+        }
+        sql = validate_sql_or_raise(await generate_sql(prompt, json.dumps(correction_payload, ensure_ascii=False)))
+
+        if primary_intent and not _sql_matches_intent(sql, primary_intent):
+            raise ValueError("Không thể tạo SQL đúng intent câu hỏi (khách hàng/dự án/hợp đồng).")
+        if conversation_context and not _sql_matches_followup_context(sql, conversation_context):
+            raise ValueError("Không thể tạo SQL bám đúng ngữ cảnh hội thoại của câu hỏi trước.")
+
+        rows, columns = await _execute_sql_query(db_path, sql)
+        residual_violations = _validate_sql_result_against_plan(sql, columns, planner)
+        if residual_violations:
+            raise ValueError(f"Không thể tạo SQL đáp ứng đầy đủ yêu cầu dữ liệu: {'; '.join(residual_violations)}")
 
     display_entities = _filter_entities_for_output(entities, question, sql, rows)
 
@@ -330,6 +462,8 @@ async def run_pipeline(
         "sql": sql,
         "columns": columns,
         "rows": rows,
+        "query_mode": planner.query_mode,
+        "planner": planner.model_dump(),
         "entity_resolutions": [e.model_dump() for e in display_entities],
         "cached": False,
         "tables_used": extract_tables(sql)

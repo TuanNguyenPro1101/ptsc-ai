@@ -1,10 +1,12 @@
 KPI_DEFINITIONS = {
   "revenue":           "SUM(f.revenue) FROM fact_project_finance f",
+  "project_value":     "SUM(c.contract_value) FROM dim_contract c",
   "cost":              "SUM(f.cost) FROM fact_project_finance f",
   "profit":            "SUM(f.revenue - f.cost) FROM fact_project_finance f",
   "margin":            "ROUND(SUM(f.revenue - f.cost) / NULLIF(SUM(f.revenue), 0), 4)",
   "contract_progress": "ROUND(SUM(b.billed_value) / NULLIF(MAX(c.contract_value), 0), 4)",
   "project_progress":  "AVG(f.actual_progress)",
+  "duration_vs_plan":  "estimated_duration_months_actual = elapsed_months / NULLIF(AVG(f.actual_progress), 0); estimated_duration_months_plan = elapsed_months / NULLIF(MAX(p.planned_progress), 0)",
   "delay_flag":        "AVG(f.actual_progress) < MAX(p.planned_progress)",
   "billing_gap":       "MAX(c.contract_value) - SUM(b.billed_value)"
 }

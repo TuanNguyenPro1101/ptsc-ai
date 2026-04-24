@@ -1,0 +1,518 @@
+import json
+import re
+import unicodedata
+from typing import Any
+
+from config import settings
+from llm import generate_structured_output
+from semantic import KPI_DEFINITIONS
+from schemas import QueryPlan
+
+
+PLANNER_SYSTEM_PROMPT = """You are a query planner/router for an analytics agent.
+Your role is to output a strict planning object only.
+Rules:
+- Prefer deterministic strategy for simple ranking/comparison/trend questions.
+- Use llm strategy only when hard reasoning is required.
+- Keep dimensions and KPIs aligned with question intent.
+- If user asks causes, forecast, scenario, explain why/what next -> complexity=hard and hard_reasoning=true.
+- Use one primary dimension when possible.
+"""
+
+INTENT_PATTERN = {
+    "customer": re.compile(r"(khach\s*hang|khách\s*hàng|customer)", flags=re.IGNORECASE),
+    "project": re.compile(r"(du\s*an|dự\s*án|project)", flags=re.IGNORECASE),
+    "contract": re.compile(r"(hop\s*dong|hợp\s*đồng|contract)", flags=re.IGNORECASE),
+}
+
+MODE_PATTERN = {
+    "ranking": re.compile(r"(top\s*\d+|xep\s*hang|xếp\s*hạng|cao\s*nhat|thap\s*nhat|nào\s+lớn\s+nhất)", flags=re.IGNORECASE),
+    "comparison": re.compile(r"(so\s*sanh|so\s*sánh|compare|vs|đối\s*chiếu)", flags=re.IGNORECASE),
+    "trend": re.compile(r"(xu\s*huong|xu\s*hướng|trend|theo\s*thang|theo\s*tháng|theo\s*quy|theo\s*quý|theo\s*nam|theo\s*năm)", flags=re.IGNORECASE),
+    "risk": re.compile(r"(rui\s*ro|rủi\s*ro|cham|chậm|tre|trễ|risk|delay)", flags=re.IGNORECASE),
+    "breakdown": re.compile(r"(chi\s*tiet|chi\s*tiết|phan\s*ra|phân\s*rã|drill\s*down|breakdown)", flags=re.IGNORECASE),
+}
+
+HARD_PATTERN = re.compile(
+    r"(nguyen\s*nhan|nguyên\s*nhân|why|cause|what\s*next|tiếp\s*theo|du\s*bao|dự\s*báo|kich\s*ban|kịch\s*bản|scenario|explain)",
+    flags=re.IGNORECASE,
+)
+
+KPI_KEYWORDS = {
+    "revenue": re.compile(r"(revenue|doanh\s*thu)", flags=re.IGNORECASE),
+    "project_value": re.compile(r"(gia\s*tri|giá\s*trị|value|contract\s*value)", flags=re.IGNORECASE),
+    "cost": re.compile(r"(cost|chi\s*phi|chi\s*phí)", flags=re.IGNORECASE),
+    "profit": re.compile(r"(profit|loi\s*nhuan|lợi\s*nhuận)", flags=re.IGNORECASE),
+    "margin": re.compile(r"(margin|bien\s*loi\s*nhuan|biên\s*lợi\s*nhuận)", flags=re.IGNORECASE),
+    "duration_vs_plan": re.compile(
+        r"(thoi\s*gian|thời\s*gian|duration|timeline|thuc\s*hien|thực\s*hiện|ke\s*hoach|kế\s*hoạch|so\s*sanh\s*voi\s*ke\s*hoach|so\s*sánh\s*với\s*kế\s*hoạch)",
+        flags=re.IGNORECASE,
+    ),
+    "project_progress": re.compile(r"(progress|ti[eế]n\s*độ)", flags=re.IGNORECASE),
+    "contract_progress": re.compile(r"(billing\s*progress|ti[eế]n\s*độ\s*billing)", flags=re.IGNORECASE),
+    "billing_gap": re.compile(r"(billing\s*gap|ch[eê]nh\s*l[eệ]ch\s*billing|cong\s*no|công\s*nợ)", flags=re.IGNORECASE),
+}
+
+VALID_DIMENSIONS = {"customer_name", "project_name", "contract_name"}
+
+DETAIL_COVERAGE_BY_INTENT = {
+    "project": [
+        "project_name",
+        "business_unit",
+        "project_value",
+        "contract_count",
+        "revenue",
+        "cost",
+        "profit",
+        "actual_progress_avg",
+        "planned_progress",
+    ],
+    "customer": ["customer_name", "revenue", "cost", "profit", "margin"],
+    "contract": ["contract_name", "contract_progress", "billing_gap", "project_value"],
+    "generic": ["revenue"],
+}
+
+
+def _normalized_text(text: str) -> str:
+    lowered = (text or "").lower()
+    decomposed = unicodedata.normalize("NFKD", lowered)
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
+def _match_text(text: str) -> str:
+    normalized = _normalized_text(text)
+    if normalized == (text or "").lower():
+        return text or ""
+    return f"{text or ''}\n{normalized}"
+
+
+def _detect_intent(question: str, primary_intent: str | None) -> str:
+    search_text = _match_text(question)
+    if primary_intent in {"customer", "project", "contract"}:
+        return primary_intent
+    for key, pattern in INTENT_PATTERN.items():
+        if pattern.search(search_text):
+            return key
+    return "generic"
+
+
+def _detect_mode(question: str) -> str:
+    search_text = _match_text(question)
+    # Prioritize explicit detail/breakdown requests before generic ranking cues.
+    if MODE_PATTERN["breakdown"].search(search_text):
+        return "breakdown"
+    for key, pattern in MODE_PATTERN.items():
+        if pattern.search(search_text):
+            return key
+    return "generic"
+
+
+def _detect_time_grain(question: str) -> str:
+    q = _match_text(question).lower()
+    if "quý" in q or "quy" in q or "quarter" in q:
+        return "quarter"
+    if "năm" in q or "nam" in q or "year" in q:
+        return "year"
+    if "tháng" in q or "thang" in q or "month" in q:
+        return "month"
+    return "none"
+
+
+def _detect_detail_level(question: str, query_mode: str) -> str:
+    search_text = _match_text(question)
+    if query_mode == "breakdown":
+        return "detail"
+    if re.search(r"(chi\s*tiet|chi\s*tiết|day\s*du|đầy\s*đủ|toan\s*bo|toàn\s*bộ|full\s*detail)", search_text, flags=re.IGNORECASE):
+        return "detail"
+    return "summary"
+
+
+def _detect_limit(question: str) -> int:
+    search_text = _match_text(question)
+
+    top_match = re.search(r"top\s*(\d+)", search_text, flags=re.IGNORECASE)
+    if top_match:
+        value = int(top_match.group(1))
+        return max(1, min(100, value))
+
+    detail_match = re.search(
+        r"(?:chi\s*tiet|chi\s*tiết|liet\s*ke|liệt\s*kê)\s*(\d+)",
+        search_text,
+        flags=re.IGNORECASE,
+    )
+    if detail_match:
+        value = int(detail_match.group(1))
+        return max(1, min(100, value))
+
+    cardinal_match = re.search(
+        r"\b(\d+)\s*(?:du\s*an|dự\s*án|khach\s*hang|khách\s*hàng|hop\s*dong|hợp\s*đồng|projects?|customers?|contracts?)\b",
+        search_text,
+        flags=re.IGNORECASE,
+    )
+    if cardinal_match:
+        value = int(cardinal_match.group(1))
+        return max(1, min(100, value))
+
+    return 20
+
+
+def _detect_kpis(question: str) -> list[str]:
+    search_text = _match_text(question)
+    selected: list[str] = []
+    for kpi_name, pattern in KPI_KEYWORDS.items():
+        if pattern.search(search_text):
+            selected.append(kpi_name)
+    if selected:
+        return selected[:3]
+    return ["revenue"]
+
+
+def _dimension_for_intent(intent: str) -> list[str]:
+    if intent == "customer":
+        return ["customer_name"]
+    if intent == "project":
+        return ["project_name"]
+    if intent == "contract":
+        return ["contract_name"]
+    return []
+
+
+def _normalize_fields(fields: list[str]) -> list[str]:
+    cleaned: list[str] = []
+    for field in fields:
+        value = str(field).strip()
+        if value and value not in cleaned:
+            cleaned.append(value)
+    return cleaned
+
+
+def _build_requested_fields(intent: str, detail_level: str, kpis: list[str]) -> list[str]:
+    defaults = _dimension_for_intent(intent)
+    if detail_level == "detail":
+        defaults.extend(DETAIL_COVERAGE_BY_INTENT.get(intent, DETAIL_COVERAGE_BY_INTENT["generic"]))
+    else:
+        defaults.extend(kpis[:1] or ["revenue"])
+    return _normalize_fields(defaults)
+
+
+def _build_coverage_profile(intent: str, detail_level: str, kpis: list[str]) -> list[str]:
+    if detail_level == "detail":
+        if intent == "project":
+            return ["project_name", "project_value", "revenue", "profit"]
+        if intent == "customer":
+            return ["customer_name", "revenue", "profit"]
+        if intent == "contract":
+            return ["contract_name", "contract_progress", "billing_gap"]
+    dimension = _dimension_for_intent(intent)
+    return _normalize_fields((dimension[:1] + (kpis[:1] or ["revenue"])))
+
+
+def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
+    dimensions = [d for d in plan.dimensions if d in VALID_DIMENSIONS]
+    kpis = [k for k in plan.kpis if k in KPI_DEFINITIONS]
+
+    intent = plan.intent if plan.intent in {"customer", "project", "contract", "generic"} else "generic"
+    query_mode = plan.query_mode if plan.query_mode in {"ranking", "comparison", "trend", "risk", "breakdown", "generic"} else "generic"
+    strategy = plan.strategy if plan.strategy in {"deterministic", "llm"} else "llm"
+    complexity = plan.complexity if plan.complexity in {"low", "medium", "hard"} else "medium"
+    time_grain = plan.time_grain if plan.time_grain in {"month", "quarter", "year", "none"} else "none"
+    detail_level = plan.detail_level if plan.detail_level in {"summary", "detail"} else "summary"
+    if query_mode == "breakdown":
+        detail_level = "detail"
+
+    if not dimensions:
+        dimensions = _dimension_for_intent(intent)
+    if not kpis:
+        kpis = ["revenue"]
+
+    ranking_metric = plan.ranking_metric if plan.ranking_metric in KPI_DEFINITIONS else kpis[0]
+
+    requested_fields = _normalize_fields(plan.requested_fields)
+    if not requested_fields:
+        requested_fields = _build_requested_fields(intent, detail_level, kpis)
+
+    coverage_profile = _normalize_fields(plan.coverage_profile)
+    if not coverage_profile:
+        coverage_profile = _build_coverage_profile(intent, detail_level, kpis)
+
+    limit = max(1, min(100, int(plan.limit or 20)))
+
+    return QueryPlan(
+        intent=intent,
+        query_mode=query_mode,
+        strategy=strategy,
+        complexity=complexity,
+        detail_level=detail_level,
+        dimensions=dimensions,
+        kpis=kpis[:3],
+        ranking_metric=ranking_metric,
+        requested_fields=requested_fields,
+        coverage_profile=coverage_profile,
+        time_grain=time_grain,
+        limit=limit,
+        hard_reasoning=bool(plan.hard_reasoning or complexity == "hard"),
+        rationale=plan.rationale or "",
+    )
+
+
+def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPlan:
+    intent = _detect_intent(question, primary_intent)
+    query_mode = _detect_mode(question)
+    detail_level = _detect_detail_level(question, query_mode)
+    hard_reasoning = bool(HARD_PATTERN.search(_match_text(question)))
+    kpis = _detect_kpis(question)
+
+    complexity = "hard" if hard_reasoning else ("medium" if query_mode in {"comparison", "trend", "risk", "breakdown"} else "low")
+    strategy = "deterministic" if (not hard_reasoning and query_mode in {"ranking", "comparison", "trend", "breakdown", "generic"}) else "llm"
+
+    return _sanitize_plan(
+        QueryPlan(
+            intent=intent,
+            query_mode=query_mode,
+            strategy=strategy,
+            complexity=complexity,
+            detail_level=detail_level,
+            dimensions=_dimension_for_intent(intent),
+            kpis=kpis,
+            ranking_metric=kpis[0] if kpis else "revenue",
+            requested_fields=_build_requested_fields(intent, detail_level, kpis),
+            coverage_profile=_build_coverage_profile(intent, detail_level, kpis),
+            time_grain=_detect_time_grain(question),
+            limit=_detect_limit(question),
+            hard_reasoning=hard_reasoning,
+            rationale="heuristic-planner",
+        )
+    )
+
+
+async def build_query_plan(
+    question: str,
+    primary_intent: str | None,
+    conversation_context: dict[str, Any] | None,
+) -> QueryPlan:
+    fallback = heuristic_plan(question, primary_intent=primary_intent)
+
+    payload = {
+        "question": question,
+        "primary_intent": primary_intent,
+        "conversation_context": conversation_context,
+        "fallback_plan": fallback.model_dump(),
+        "allowed_dimensions": sorted(VALID_DIMENSIONS),
+        "allowed_kpis": sorted(KPI_DEFINITIONS.keys()),
+        "detail_levels": ["summary", "detail"],
+    }
+
+    try:
+        planned = await generate_structured_output(
+            kind="planner",
+            system_prompt=PLANNER_SYSTEM_PROMPT,
+            user_prompt=json.dumps(payload, ensure_ascii=False),
+            model_type=QueryPlan,
+            temperature=0.0,
+            schema_name="query_plan",
+            force_model=settings.SAVING_MODEL,
+            force_mode="saving",
+            max_validation_retries=1,
+        )
+        return _sanitize_plan(planned)
+    except Exception:
+        return fallback
+
+
+def _sql_safe(value: str) -> str:
+    return value.replace("'", "''")
+
+
+def _time_bucket(date_expr: str, grain: str) -> str:
+    if grain == "month":
+        return f"strftime('%Y-%m', {date_expr})"
+    if grain == "quarter":
+        return f"(strftime('%Y', {date_expr}) || '-Q' || ((cast(strftime('%m', {date_expr}) as integer) - 1) / 3 + 1))"
+    if grain == "year":
+        return f"strftime('%Y', {date_expr})"
+    return ""
+
+
+def _base_finance_from(dimension: str) -> tuple[str, str]:
+    if dimension == "customer_name":
+        return (
+            "FROM fact_project_finance f "
+            "JOIN dim_project p ON p.project_id = f.project_id "
+            "JOIN dim_contract ct ON ct.project_id = p.project_id "
+            "JOIN dim_customer cu ON cu.customer_id = ct.customer_id",
+            "cu.customer_name",
+        )
+    if dimension == "contract_name":
+        return (
+            "FROM fact_project_finance f "
+            "JOIN dim_project p ON p.project_id = f.project_id "
+            "JOIN dim_contract ct ON ct.project_id = p.project_id",
+            "ct.contract_name",
+        )
+    return (
+        "FROM fact_project_finance f JOIN dim_project p ON p.project_id = f.project_id",
+        "p.project_name",
+    )
+
+
+def _metric_expr(metric: str) -> str:
+    mapping = {
+        "revenue": "SUM(f.revenue)",
+        "cost": "SUM(f.cost)",
+        "profit": "SUM(f.revenue - f.cost)",
+        "margin": "ROUND(SUM(f.revenue - f.cost) / NULLIF(SUM(f.revenue), 0), 4)",
+        "project_progress": "AVG(f.actual_progress)",
+    }
+    return mapping.get(metric, "SUM(f.revenue)")
+
+
+def build_deterministic_sql(
+    plan: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+) -> str | None:
+    if plan.strategy != "deterministic":
+        return None
+
+    dimension = plan.dimensions[0] if plan.dimensions else ""
+    metric = plan.kpis[0] if plan.kpis else "revenue"
+    limit = max(1, min(100, int(plan.limit or 20)))
+
+    where_clauses: list[str] = []
+    if conversation_context:
+        focus_dimension = str(conversation_context.get("focus_dimension", "")).strip()
+        values = conversation_context.get("focus_values") or []
+        if focus_dimension in VALID_DIMENSIONS and isinstance(values, list) and values:
+            quoted = ", ".join(f"'{_sql_safe(str(v))}'" for v in values[:15])
+            where_clauses.append(f"{focus_dimension} IN ({quoted})")
+
+    if metric in {"contract_progress", "billing_gap"}:
+        if dimension == "customer_name":
+            from_sql = (
+                "FROM dim_contract ct "
+                "JOIN dim_customer cu ON cu.customer_id = ct.customer_id "
+                "LEFT JOIN fact_contract_billing b ON b.contract_id = ct.contract_id"
+            )
+            dimension_expr = "cu.customer_name"
+        elif dimension == "project_name":
+            from_sql = (
+                "FROM dim_contract ct "
+                "JOIN dim_project p ON p.project_id = ct.project_id "
+                "LEFT JOIN fact_contract_billing b ON b.contract_id = ct.contract_id"
+            )
+            dimension_expr = "p.project_name"
+        else:
+            from_sql = "FROM dim_contract ct LEFT JOIN fact_contract_billing b ON b.contract_id = ct.contract_id"
+            dimension_expr = "ct.contract_name"
+
+        metric_expr = (
+            "ROUND(SUM(b.billed_value) / NULLIF(MAX(ct.contract_value), 0), 4)"
+            if metric == "contract_progress"
+            else "MAX(ct.contract_value) - SUM(b.billed_value)"
+        )
+
+        select_list = [
+            f"{dimension_expr} AS {dimension or 'contract_name'}",
+            f"{metric_expr} AS {metric}",
+        ]
+        sql = f"SELECT {', '.join(select_list)} {from_sql}"
+        if where_clauses:
+            sql += f" WHERE {' AND '.join(where_clauses)}"
+        sql += f" GROUP BY {dimension_expr} ORDER BY {metric} DESC LIMIT {limit}"
+        return sql
+
+    if metric == "project_value" and plan.query_mode != "breakdown" and plan.detail_level != "detail":
+        if (dimension or "project_name") == "project_name":
+            sql = (
+                "SELECT p.project_name AS project_name, "
+                "ROUND(SUM(ct.contract_value), 2) AS project_value "
+                "FROM dim_project p "
+                "JOIN dim_contract ct ON ct.project_id = p.project_id"
+            )
+            if where_clauses:
+                sql += f" WHERE {' AND '.join(where_clauses)}"
+            sql += f" GROUP BY p.project_name ORDER BY project_value DESC LIMIT {limit}"
+            return sql
+
+    if (plan.query_mode == "breakdown" or plan.detail_level == "detail") and (dimension or "project_name") == "project_name":
+        sql = (
+            "SELECT p.project_name AS project_name, "
+            "p.business_unit AS business_unit, "
+            "ROUND(COALESCE(c.project_value, 0), 2) AS project_value, "
+            "COALESCE(c.contract_count, 0) AS contract_count, "
+            "ROUND(COALESCE(f.revenue, 0), 2) AS revenue, "
+            "ROUND(COALESCE(f.cost, 0), 2) AS cost, "
+            "ROUND(COALESCE(f.profit, 0), 2) AS profit, "
+            "ROUND(COALESCE(f.actual_progress_avg, 0), 4) AS actual_progress_avg, "
+            "ROUND(p.planned_progress, 4) AS planned_progress "
+            "FROM dim_project p "
+            "LEFT JOIN ("
+            "SELECT fp.project_id AS project_id, "
+            "SUM(fp.revenue) AS revenue, "
+            "SUM(fp.cost) AS cost, "
+            "SUM(fp.revenue - fp.cost) AS profit, "
+            "AVG(fp.actual_progress) AS actual_progress_avg "
+            "FROM fact_project_finance fp "
+            "GROUP BY fp.project_id"
+            ") f ON f.project_id = p.project_id "
+            "LEFT JOIN ("
+            "SELECT ct.project_id AS project_id, "
+            "COUNT(DISTINCT ct.contract_id) AS contract_count, "
+            "SUM(ct.contract_value) AS project_value "
+            "FROM dim_contract ct "
+            "GROUP BY ct.project_id"
+            ") c ON c.project_id = p.project_id"
+        )
+        if where_clauses:
+            sql += f" WHERE {' AND '.join(where_clauses)}"
+
+        order_metric = plan.ranking_metric or ("project_value" if metric == "project_value" else metric)
+        if order_metric not in {"project_value", "revenue", "cost", "profit", "actual_progress_avg", "planned_progress"}:
+            order_metric = "project_value"
+
+        sql += f" ORDER BY {order_metric} DESC LIMIT {limit}"
+        return sql
+
+    if metric == "duration_vs_plan":
+        from_sql, dimension_expr = _base_finance_from(dimension or "project_name")
+        elapsed_expr = "(julianday(MAX(f.date)) - julianday(MIN(f.date))) / 30.0"
+        actual_total_expr = f"{elapsed_expr} / NULLIF(AVG(f.actual_progress), 0)"
+        planned_total_expr = f"{elapsed_expr} / NULLIF(MAX(p.planned_progress), 0)"
+
+        select_list = [
+            f"{dimension_expr} AS {dimension or 'project_name'}",
+            f"ROUND({elapsed_expr}, 1) AS elapsed_months",
+            f"ROUND({actual_total_expr}, 1) AS actual_total_months_est",
+            f"ROUND({planned_total_expr}, 1) AS planned_total_months_est",
+            f"ROUND(({actual_total_expr}) - ({planned_total_expr}), 1) AS duration_gap_months",
+        ]
+
+        sql = f"SELECT {', '.join(select_list)} {from_sql}"
+        if where_clauses:
+            sql += f" WHERE {' AND '.join(where_clauses)}"
+        sql += f" GROUP BY {dimension_expr} ORDER BY duration_gap_months DESC LIMIT {limit}"
+        return sql
+
+    from_sql, dimension_expr = _base_finance_from(dimension or "project_name")
+    metric_expr = _metric_expr(metric)
+
+    bucket_expr = _time_bucket("f.date", plan.time_grain)
+    select_list = []
+    group_by = []
+    order_by = []
+
+    if bucket_expr and plan.query_mode in {"trend", "comparison"}:
+        select_list.append(f"{bucket_expr} AS period")
+        group_by.append(bucket_expr)
+        order_by.append("period")
+
+    select_list.append(f"{dimension_expr} AS {dimension or 'project_name'}")
+    group_by.append(dimension_expr)
+    order_by.append(f"{metric} DESC")
+
+    select_list.append(f"{metric_expr} AS {metric}")
+
+    sql = f"SELECT {', '.join(select_list)} {from_sql}"
+    if where_clauses:
+        sql += f" WHERE {' AND '.join(where_clauses)}"
+    sql += f" GROUP BY {', '.join(group_by)} ORDER BY {', '.join(order_by)} LIMIT {limit}"
+    return sql

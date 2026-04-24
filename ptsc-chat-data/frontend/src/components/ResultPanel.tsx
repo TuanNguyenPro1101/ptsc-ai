@@ -1,7 +1,7 @@
 import { lazy, Suspense, useMemo, useState } from 'react';
 import { ChartConfig, QueryResponse } from '../types';
 import { TaskCard } from './TaskCard';
-import { LayoutDashboard, Table as TableIcon } from 'lucide-react';
+import { ActivitySquare, LayoutDashboard, Table as TableIcon } from 'lucide-react';
 
 const InsightView = lazy(async () => {
   const mod = await import('./InsightView');
@@ -16,6 +16,11 @@ const TableView = lazy(async () => {
 const ChartView = lazy(async () => {
   const mod = await import('./ChartView');
   return { default: mod.ChartView };
+});
+
+const LogsView = lazy(async () => {
+  const mod = await import('./LogsView');
+  return { default: mod.LogsView };
 });
 
 function formatMetric(value: number): string {
@@ -73,7 +78,7 @@ function buildFallbackChartDescription(chart: ChartConfig, rows: Record<string, 
 }
 
 export function ResultPanel({ data }: { data: QueryResponse }) {
-  const [activeTab, setActiveTab] = useState<'overview' | 'data'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'data' | 'logs'>('overview');
   const handleExportPdf = () => {
     const printNow = () => {
       window.requestAnimationFrame(() => {
@@ -140,6 +145,7 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
   const tabs = [
     { id: 'overview', label: 'Tổng quan', icon: <LayoutDashboard className="w-4 h-4" /> },
     { id: 'data', label: 'Bảng dữ liệu', icon: <TableIcon className="w-4 h-4" /> },
+    { id: 'logs', label: 'Logs', icon: <ActivitySquare className="w-4 h-4" /> },
   ] as const;
 
   return (
@@ -246,6 +252,12 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
                <TableView columns={data.columns} rows={data.rows} />
              </Suspense>
           </div>
+        )}
+
+        {activeTab === 'logs' && (
+          <Suspense fallback={<div className="bg-white p-5 rounded-lg border border-slate-200 text-sm text-slate-500">Đang tải logs...</div>}>
+            <LogsView currentData={data} />
+          </Suspense>
         )}
 
       </div>

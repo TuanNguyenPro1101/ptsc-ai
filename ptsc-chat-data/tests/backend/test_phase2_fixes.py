@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import sys
 from pathlib import Path
@@ -10,8 +11,10 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import sql_engine
+from cache import cache
 from mdm import mdm_resolver
 from mock_data import init_db
+from schemas import QueryPlan
 
 
 def _run(coro):
@@ -110,3 +113,117 @@ def test_billing_query_returns_multiple_month_rows(tmp_path: Path) -> None:
         assert len(set(months)) > 1
     finally:
         sql_engine.generate_sql = original_generate_sql
+
+
+def test_sql_pipeline_forces_saving_mode_even_for_hard_plan(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "ptsc_demo.db")
+    _run(init_db(db_path))
+    cache.clear()
+
+    original_generate_sql = sql_engine.generate_sql
+    original_build_query_plan = sql_engine.build_query_plan
+
+    forced_modes: list[str] = []
+
+    async def fake_build_query_plan(_question: str, _primary_intent: str | None, _context):
+        return QueryPlan(
+            intent="project",
+            query_mode="comparison",
+            strategy="llm",
+            complexity="hard",
+            dimensions=["project_name"],
+            kpis=["revenue"],
+            time_grain="none",
+            limit=5,
+            hard_reasoning=True,
+            rationale="test",
+        )
+
+    async def fake_generate_sql(_system_prompt: str, user_prompt: str) -> str:
+        payload = json.loads(user_prompt)
+        forced_modes.append(str(payload.get("force_mode", "")))
+        if len(forced_modes) == 1:
+            # First SQL intentionally violates project intent to trigger correction round.
+            return "SELECT customer_name FROM dim_customer LIMIT 5"
+        return (
+            "SELECT p.project_name, SUM(f.revenue) AS revenue "
+            "FROM fact_project_finance f "
+            "JOIN dim_project p ON p.project_id = f.project_id "
+            "GROUP BY p.project_name LIMIT 5"
+        )
+
+    sql_engine.build_query_plan = fake_build_query_plan
+    sql_engine.generate_sql = fake_generate_sql
+
+    try:
+        result = _run(sql_engine.run_pipeline("so sánh dự án theo doanh thu", db_path))
+        assert result["rows"] is not None
+        assert forced_modes == ["saving", "saving"]
+    finally:
+        sql_engine.generate_sql = original_generate_sql
+        sql_engine.build_query_plan = original_build_query_plan
+
+
+def test_sql_pipeline_retries_when_result_misses_required_detail_columns(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "ptsc_demo.db")
+    _run(init_db(db_path))
+    cache.clear()
+
+    original_generate_sql = sql_engine.generate_sql
+    original_build_query_plan = sql_engine.build_query_plan
+
+    captured_payloads: list[dict] = []
+
+    async def fake_build_query_plan(_question: str, _primary_intent: str | None, _context):
+        return QueryPlan(
+            intent="project",
+            query_mode="breakdown",
+            strategy="llm",
+            complexity="medium",
+            detail_level="detail",
+            dimensions=["project_name"],
+            kpis=["project_value"],
+            ranking_metric="project_value",
+            coverage_profile=["project_name", "project_value", "profit"],
+            limit=5,
+            hard_reasoning=False,
+            rationale="test",
+        )
+
+    async def fake_generate_sql(_system_prompt: str, user_prompt: str) -> str:
+        payload = json.loads(user_prompt)
+        captured_payloads.append(payload)
+        if len(captured_payloads) == 1:
+            # Missing required columns and wrong limit to trigger correction.
+            return (
+                "SELECT p.project_name, SUM(f.revenue) AS revenue "
+                "FROM fact_project_finance f "
+                "JOIN dim_project p ON p.project_id = f.project_id "
+                "GROUP BY p.project_name LIMIT 20"
+            )
+        return (
+            "SELECT p.project_name AS project_name, "
+            "ROUND(SUM(ct.contract_value), 2) AS project_value, "
+            "ROUND(SUM(f.revenue - f.cost), 2) AS profit "
+            "FROM dim_project p "
+            "JOIN dim_contract ct ON ct.project_id = p.project_id "
+            "JOIN fact_project_finance f ON f.project_id = p.project_id "
+            "GROUP BY p.project_name ORDER BY project_value DESC LIMIT 5"
+        )
+
+    fake_generate_sql.__module__ = "llm"
+
+    sql_engine.build_query_plan = fake_build_query_plan
+    sql_engine.generate_sql = fake_generate_sql
+    try:
+        result = _run(sql_engine.run_pipeline("chi tiết 5 dự án có giá trị cao nhất", db_path))
+        assert len(result["rows"]) <= 5
+        assert "project_name" in result["columns"]
+        assert "project_value" in result["columns"]
+        assert "profit" in result["columns"]
+        assert len(captured_payloads) >= 2
+        assert "violation" in captured_payloads[1]
+        assert captured_payloads[1].get("required_limit") == 5
+    finally:
+        sql_engine.generate_sql = original_generate_sql
+        sql_engine.build_query_plan = original_build_query_plan

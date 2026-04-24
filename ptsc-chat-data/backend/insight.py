@@ -1,6 +1,8 @@
 from llm import generate_insight as llm_generate_insight
-from schemas import InsightResponse, ChartConfig
+from llm import generate_structured_output
+from schemas import InsightResponse, ChartConfig, ChartSelection
 import json
+import re
 from typing import Any
 
 INSIGHT_SYSTEM_PROMPT = """Bạn là trợ lý dữ liệu thông minh cho các Giám đốc tại PTSC.
@@ -57,9 +59,37 @@ JSON output:
 DEFAULT_CHART_COLORS = ["#1E3A5F", "#F59E0B", "#3B82F6", "#22C55E", "#EF4444"]
 ALLOWED_CHART_TYPES = {"line", "bar", "pie", "combo", "area"}
 
+COMPLEX_ANALYSIS_PATTERN = re.compile(
+  r"(nguyen\s*nhan|nguyên\s*nhân|du\s*bao|dự\s*báo|kich\s*ban|kịch\s*bản|"
+  r"rui\s*ro|rủi\s*ro|anomaly|bất\s*thường|explain|why|cause)",
+  flags=re.IGNORECASE,
+)
+
 
 def _numeric_columns(rows: list[dict[str, Any]], columns: list[str]) -> list[str]:
   return [col for col in columns if any(isinstance(row.get(col), (int, float)) for row in rows)]
+
+
+def _select_generation_mode(
+  question: str,
+  rows: list[dict[str, Any]],
+  columns: list[str],
+  *,
+  kind: str,
+) -> str:
+  q = (question or "").strip().lower()
+  is_complex_question = bool(COMPLEX_ANALYSIS_PATTERN.search(q))
+  is_large_payload = len(rows) >= 30 or len(columns) >= 8
+
+  if kind == "charts":
+    # Chart recommendation is usually lightweight; only escalate on bigger/complex payloads.
+    if is_large_payload:
+      return "standard"
+    return "saving"
+
+  if is_complex_question or is_large_payload:
+    return "standard"
+  return "saving"
 
 
 def _coerce_number(value: Any) -> float | None:
@@ -302,16 +332,36 @@ async def generate_chart_configs(
   if not numeric_cols:
     return []
 
+  force_mode = _select_generation_mode(question, rows, columns, kind="charts")
+
+  prompt_payload = {
+    "question": question,
+    "sql": sql,
+    "columns": columns,
+    "numeric_columns": numeric_cols,
+    "tables": tables,
+    "sample_rows": rows[:20],
+    "force_mode": force_mode,
+  }
   user_prompt = (
-    f"CÂU HỎI: {question}\n"
-    f"SQL: {sql}\n"
-    f"CỘT DỮ LIỆU: {json.dumps(columns, ensure_ascii=False)}\n"
-    f"CỘT SỐ: {json.dumps(numeric_cols, ensure_ascii=False)}\n"
-    f"NGUỒN BẢNG: {json.dumps(tables, ensure_ascii=False)}\n"
-    f"MẪU DỮ LIỆU: {json.dumps(rows[:20], ensure_ascii=False)}"
+    json.dumps(prompt_payload, ensure_ascii=False)
   )
 
-  raw = await llm_generate_insight(CHART_SYSTEM_PROMPT, user_prompt)
+  raw: Any
+  try:
+    selected = await generate_structured_output(
+      kind="charts",
+      system_prompt=CHART_SYSTEM_PROMPT,
+      user_prompt=user_prompt,
+      model_type=ChartSelection,
+      temperature=0.1,
+      schema_name="chart_selection",
+      force_mode=force_mode,
+      max_validation_retries=1,
+    )
+    raw = selected.model_dump()
+  except Exception:
+    raw = await llm_generate_insight(CHART_SYSTEM_PROMPT, user_prompt)
 
   candidates: list[Any] = []
   if isinstance(raw, dict):
@@ -336,15 +386,48 @@ async def generate_chart_configs(
   return _fallback_chart_configs(question, rows, columns)
 
 async def generate_insight_payload(question: str, sql: str, rows: list[dict], tables: list[str]) -> InsightResponse:
-    user_prompt = f"CÂU HỎI: {question}\n\nSQL SỬ DỤNG: {sql}\n\nKẾT QUẢ: {json.dumps(rows[:10], ensure_ascii=False)}"
-    
-    raw = await llm_generate_insight(INSIGHT_SYSTEM_PROMPT, user_prompt)
-    
-    if "actions" not in raw:
-        raw["actions"] = []
-    
-    # Cap actions at 3
-    raw["actions"] = raw["actions"][:3]
-    raw["data_sources"] = tables
-    
-    return InsightResponse(**raw)
+    force_mode = _select_generation_mode(question, rows, list(rows[0].keys()) if rows else [], kind="insight")
+    user_payload = {
+      "question": question,
+      "sql": sql,
+      "result_sample": rows[:10],
+      "tables": tables,
+      "force_mode": force_mode,
+    }
+
+    try:
+      insight = await generate_structured_output(
+        kind="insight",
+        system_prompt=INSIGHT_SYSTEM_PROMPT,
+        user_prompt=json.dumps(user_payload, ensure_ascii=False),
+        model_type=InsightResponse,
+        temperature=0.2,
+        schema_name="insight_response",
+        force_mode=force_mode,
+        max_validation_retries=1,
+      )
+      payload = insight.model_dump()
+    except Exception:
+      fallback_prompt = (
+        f"CÂU HỎI: {question}\n\nSQL SỬ DỤNG: {sql}\n\nKẾT QUẢ: {json.dumps(rows[:10], ensure_ascii=False)}"
+      )
+      payload = await llm_generate_insight(INSIGHT_SYSTEM_PROMPT, fallback_prompt)
+
+    if "actions" not in payload:
+      payload["actions"] = []
+
+    payload["actions"] = payload["actions"][:3]
+    payload["data_sources"] = tables
+
+    try:
+      return InsightResponse(**payload)
+    except Exception:
+      return InsightResponse(
+        summary="Không thể phân tích dữ liệu",
+        trends=[],
+        anomalies=[],
+        causes=[],
+        actions=[],
+        confidence=0.0,
+        data_sources=tables,
+      )

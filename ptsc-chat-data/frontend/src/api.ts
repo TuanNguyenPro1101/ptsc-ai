@@ -1,4 +1,4 @@
-import { QueryResponse, ActionItem } from './types';
+import { QueryResponse, ActionItem, QueryStreamEvent, LogsResponse, EvalRunResult } from './types';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api').replace(/\/$/, '');
 
@@ -27,6 +27,74 @@ export async function askQuestion(question: string, sessionId: string): Promise<
   return res.json();
 }
 
+export async function askQuestionStream(
+  question: string,
+  sessionId: string,
+  onEvent: (event: QueryStreamEvent) => void,
+): Promise<QueryResponse> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/query/stream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question, session_id: sessionId })
+    });
+  } catch {
+    throw new Error('Không thể kết nối tới máy chủ. Vui lòng thử lại.');
+  }
+
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res));
+  }
+
+  if (!res.body) {
+    throw new Error('Máy chủ không hỗ trợ streaming response.');
+  }
+
+  const decoder = new TextDecoder('utf-8');
+  const reader = res.body.getReader();
+  let buffer = '';
+  let finalResponse: QueryResponse | null = null;
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+
+    buffer += decoder.decode(value, { stream: true });
+    const chunks = buffer.split('\n\n');
+    buffer = chunks.pop() || '';
+
+    for (const chunk of chunks) {
+      const dataLine = chunk
+        .split('\n')
+        .map((line) => line.trim())
+        .find((line) => line.startsWith('data: '));
+      if (!dataLine) continue;
+
+      try {
+        const payload = JSON.parse(dataLine.slice(6)) as QueryStreamEvent;
+        onEvent(payload);
+
+        if (payload.event === 'error') {
+          throw new Error(payload.data.detail || 'Có lỗi xảy ra khi xử lý streaming.');
+        }
+        if (payload.event === 'done' && payload.data?.response) {
+          finalResponse = payload.data.response;
+        }
+      } catch (error) {
+        if (error instanceof Error) {
+          throw error;
+        }
+      }
+    }
+  }
+
+  if (!finalResponse) {
+    throw new Error('Không nhận được phản hồi hoàn tất từ máy chủ.');
+  }
+  return finalResponse;
+}
+
 export async function getSuggestions(): Promise<string[]> {
   try {
     const res = await fetch(`${API_BASE}/suggestions`);
@@ -45,5 +113,24 @@ export async function createTask(action: ActionItem): Promise<{task_id: string, 
     body: JSON.stringify({ action })
   });
   if (!res.ok) throw new Error('Could not create task');
+  return res.json();
+}
+
+export async function getLogs(limit = 30): Promise<LogsResponse> {
+  const res = await fetch(`${API_BASE}/logs?limit=${encodeURIComponent(String(limit))}`);
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res));
+  }
+  return res.json();
+}
+
+export async function runEvals(): Promise<EvalRunResult> {
+  const res = await fetch(`${API_BASE}/evals/run`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res));
+  }
   return res.json();
 }

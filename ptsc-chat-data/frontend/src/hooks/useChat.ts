@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
-import { Message } from '../types';
-import { askQuestion, getSuggestions } from '../api';
+import { InsightResponse, Message, QueryResponse, QueryStreamEvent } from '../types';
+import { askQuestion, askQuestionStream, getSuggestions } from '../api';
 
 const DEFAULT_SUGGESTIONS = [
   'Top 5 khách hàng theo doanh thu hiện tại',
@@ -256,6 +256,66 @@ export function useChat() {
     return 'Có lỗi xảy ra khi xử lý yêu cầu.';
   };
 
+  const emptyInsight: InsightResponse = {
+    summary: 'Đang phân tích dữ liệu...',
+    trends: [],
+    anomalies: [],
+    causes: [],
+    actions: [],
+    confidence: 0,
+    data_sources: [],
+  };
+
+  const buildSeedResponse = (question: string): QueryResponse => ({
+    question,
+    sql: '',
+    columns: [],
+    rows: [],
+    charts: [],
+    chart_config: undefined,
+    insight: { ...emptyInsight },
+    entity_resolutions: [],
+    cached: false,
+    latency_ms: 0,
+    query_mode: 'generic',
+  });
+
+  const mergeStreamEvent = (base: QueryResponse, event: QueryStreamEvent): QueryResponse => {
+    if (event.event === 'table') {
+      return {
+        ...base,
+        ...event.data,
+        insight: base.insight || { ...emptyInsight },
+        charts: base.charts || [],
+        columns: event.data.columns || base.columns,
+        rows: event.data.rows || base.rows,
+        sql: event.data.sql || base.sql,
+        question: event.data.question || base.question,
+      } as QueryResponse;
+    }
+
+    if (event.event === 'insight') {
+      return {
+        ...base,
+        insight: event.data.insight,
+      };
+    }
+
+    if (event.event === 'charts') {
+      return {
+        ...base,
+        charts: event.data.charts || [],
+        chart_config: event.data.chart_config,
+      };
+    }
+
+    if (event.event === 'done') {
+      return event.data.response;
+    }
+
+    return base;
+  };
+
   const sendMessage = async (text: string) => {
     if (!text.trim()) return;
 
@@ -268,10 +328,44 @@ export function useChat() {
     setMessages(prev => [...prev, userMsg, assistMsg]);
 
     try {
-      const data = await askQuestion(text, sessionId);
-      setMessages(prev => prev.map(m => 
-        m.id === assistMsgId ? { ...m, isLoading: false, data, content: "Đã phân tích xong dữ liệu." } : m
+      let currentData = buildSeedResponse(text.trim());
+      let streamed = false;
+
+      const streamedFinal = await askQuestionStream(text, sessionId, (event) => {
+        if (event.event === 'error') {
+          return;
+        }
+        streamed = true;
+        currentData = mergeStreamEvent(currentData, event);
+
+        const statusText =
+          event.event === 'table'
+            ? 'Đã có bảng dữ liệu, đang sinh insight và biểu đồ...'
+            : event.event === 'insight'
+              ? 'Đã có insight, đang hoàn thiện biểu đồ...'
+              : event.event === 'charts'
+                ? 'Đang hoàn thiện kết quả...'
+                : 'Đã phân tích xong dữ liệu.';
+
+        setMessages(prev => prev.map(m =>
+          m.id === assistMsgId
+            ? { ...m, data: currentData, content: statusText, isLoading: event.event !== 'done' }
+            : m
+        ));
+      });
+
+      setMessages(prev => prev.map(m =>
+        m.id === assistMsgId
+          ? { ...m, isLoading: false, data: streamedFinal, content: 'Đã phân tích xong dữ liệu.' }
+          : m
       ));
+
+      if (!streamed) {
+        const fallback = await askQuestion(text, sessionId);
+        setMessages(prev => prev.map(m =>
+          m.id === assistMsgId ? { ...m, isLoading: false, data: fallback, content: 'Đã phân tích xong dữ liệu.' } : m
+        ));
+      }
     } catch (error: unknown) {
       setMessages(prev => prev.map(m => 
         m.id === assistMsgId ? { ...m, isLoading: false, error: getErrorMessage(error), content: "Có lỗi xảy ra khi xử lý yêu cầu." } : m
@@ -292,16 +386,35 @@ export function useChat() {
     ));
 
     try {
-      const data = await askQuestion(target.requestText, sessionId);
+      let currentData = buildSeedResponse(target.requestText);
+      const streamedFinal = await askQuestionStream(target.requestText, sessionId, (event) => {
+        if (event.event === 'error') {
+          return;
+        }
+        currentData = mergeStreamEvent(currentData, event);
+        setMessages(prev => prev.map(m =>
+          m.id === messageId
+            ? { ...m, data: currentData, isLoading: event.event !== 'done', content: 'Đang cập nhật kết quả...' }
+            : m
+        ));
+      });
+
       setMessages(prev => prev.map(m =>
-        m.id === messageId ? { ...m, isLoading: false, data, content: 'Đã phân tích xong dữ liệu.' } : m
+        m.id === messageId ? { ...m, isLoading: false, data: streamedFinal, content: 'Đã phân tích xong dữ liệu.' } : m
       ));
     } catch (error: unknown) {
-      setMessages(prev => prev.map(m =>
-        m.id === messageId
-          ? { ...m, isLoading: false, error: getErrorMessage(error), content: 'Có lỗi xảy ra khi xử lý yêu cầu.' }
-          : m
-      ));
+      try {
+        const data = await askQuestion(target.requestText, sessionId);
+        setMessages(prev => prev.map(m =>
+          m.id === messageId ? { ...m, isLoading: false, data, content: 'Đã phân tích xong dữ liệu.' } : m
+        ));
+      } catch (innerError: unknown) {
+        setMessages(prev => prev.map(m =>
+          m.id === messageId
+            ? { ...m, isLoading: false, error: getErrorMessage(innerError || error), content: 'Có lỗi xảy ra khi xử lý yêu cầu.' }
+            : m
+        ));
+      }
     }
   };
 

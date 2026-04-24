@@ -3,9 +3,11 @@ import hashlib
 from config import settings
 
 cache = diskcache.Cache(settings.CACHE_DIR)
+CACHE_KEY_VERSION = "sql-v2-nano-default"
 
 def get_cache_key(query: str) -> str:
-    return hashlib.sha256(query.strip().lower().encode()).hexdigest()
+    scoped = f"{CACHE_KEY_VERSION}:{query.strip().lower()}"
+    return hashlib.sha256(scoped.encode()).hexdigest()
 
 def get_query_cache(query: str):
     return cache.get(get_cache_key(query))
