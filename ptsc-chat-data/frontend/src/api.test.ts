@@ -6,6 +6,7 @@ const baseResponse: QueryResponse = {
   question: 'test',
   sql: 'SELECT 1',
   columns: ['value'],
+  column_labels: { value: 'giá trị' },
   rows: [{ value: 1 }],
   charts: [
     {

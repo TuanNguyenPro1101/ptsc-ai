@@ -270,6 +270,7 @@ export function useChat() {
     question,
     sql: '',
     columns: [],
+    column_labels: {},
     rows: [],
     charts: [],
     chart_config: undefined,

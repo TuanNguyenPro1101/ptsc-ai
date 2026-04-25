@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000"
     MAX_RESULT_ROWS: int = 100
     SQL_TIMEOUT_SECONDS: float = 30.0
+    AMBIGUITY_CLARIFY_CONFIDENCE_THRESHOLD: float = 0.88
+    AMBIGUITY_CONFIDENCE_GAP_THRESHOLD: float = 0.12
 
     @property
     def cors_origins_list(self) -> list[str]:

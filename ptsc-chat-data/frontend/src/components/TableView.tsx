@@ -1,7 +1,15 @@
 import { useState } from 'react';
 import { Download, ChevronLeft, ChevronRight } from 'lucide-react';
 
-export function TableView({ columns, rows }: { columns: string[], rows: any[] }) {
+export function TableView({
+  columns,
+  rows,
+  columnLabels,
+}: {
+  columns: string[];
+  rows: any[];
+  columnLabels?: Record<string, string>;
+}) {
   const [page, setPage] = useState(0);
   const rowsPerPage = 20;
   const totalPages = Math.ceil(rows.length / rowsPerPage);
@@ -44,7 +52,7 @@ export function TableView({ columns, rows }: { columns: string[], rows: any[] })
           <thead className="text-xs text-gray-700 bg-gray-50 sticky top-0 border-b border-gray-200 z-10 shadow-sm">
             <tr>
               {columns.map(col => (
-                <th key={col} className="px-4 py-3 font-semibold whitespace-nowrap">{col}</th>
+                <th key={col} className="px-4 py-3 font-semibold whitespace-nowrap">{columnLabels?.[col] || col}</th>
               ))}
             </tr>
           </thead>

@@ -120,6 +120,7 @@ export interface QueryResponse {
   question: string;
   sql: string;
   columns: string[];
+  column_labels: Record<string, string>;
   rows: Record<string, any>[];
   charts: ChartConfig[];
   chart_config?: ChartConfig;

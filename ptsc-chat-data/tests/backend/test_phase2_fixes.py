@@ -13,6 +13,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 import sql_engine
 from cache import cache
+from conversation_context import SessionContextStore
 from mdm import mdm_resolver
 from mock_data import init_db
 from schemas import QueryPlan
@@ -285,3 +286,110 @@ def test_followup_context_maps_dimension_to_table_alias(
         assert result.get("sql_generation_attempts", 0) == 0
     finally:
         sql_engine.generate_sql = original_generate_sql
+
+
+def test_structured_memory_multi_turn_lineage_q1_q2_q3(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "ptsc_demo.db")
+    _run(init_db(db_path))
+    cache.clear()
+
+    store = SessionContextStore(max_values=3)
+
+    q1 = "chi tiết thông tin 3 dự án có lợi nhuận cao nhất"
+    q1_result = _run(sql_engine.run_pipeline(q1, db_path))
+    assert q1_result["rows"]
+    store.record_turn(
+        session_id="session_q123",
+        question=q1_result["question"],
+        sql=q1_result["sql"],
+        columns=q1_result["columns"],
+        rows=q1_result["rows"],
+    )
+
+    q2 = "các dự án này là của các khách hàng nào"
+    q2_context = store.get_followup_context("session_q123", q2)
+    assert q2_context is not None
+    q2_resolved = q2_context.get("resolved_reference") or {}
+    assert q2_resolved.get("source_entity_type") == "project"
+    assert q2_resolved.get("target_entity_type") == "customer"
+    assert q2_resolved.get("operation") == "relationship_lookup"
+
+    q2_result = _run(sql_engine.run_pipeline(q2, db_path, conversation_context=q2_context))
+    assert "dim_customer" in q2_result["sql"].lower()
+    assert "project_name" in q2_result["sql"].lower()
+    assert "customer_name" in q2_result["sql"].lower()
+    assert "where" in q2_result["sql"].lower()
+    store.record_turn(
+        session_id="session_q123",
+        question=q2_result["question"],
+        sql=q2_result["sql"],
+        columns=q2_result["columns"],
+        rows=q2_result["rows"],
+        resolved_reference=q2_resolved,
+    )
+
+    q3 = "chi tiết thông tin các khách hàng này"
+    q3_context = store.get_followup_context("session_q123", q3)
+    assert q3_context is not None
+    q3_resolved = q3_context.get("resolved_reference") or {}
+    assert q3_resolved.get("source_entity_type") == "customer"
+    assert q3_resolved.get("source_entity_set_id") == "turn_2.customer"
+
+    q3_result = _run(sql_engine.run_pipeline(q3, db_path, conversation_context=q3_context))
+    assert "from dim_customer" in q3_result["sql"].lower()
+    assert "customer_name" in q3_result["sql"].lower()
+    assert "where" in q3_result["sql"].lower()
+
+
+@pytest.mark.parametrize(
+    "refine_question,expected_limit",
+    [
+        ("lấy top 10 thôi", 10),
+        ("lấy top8 thôi", 8),
+        ("top 8 thôi", 8),
+        ("top 8 khách hàng thôi", 8),
+        ("limit 7", 7),
+        ("giảm còn 12", 12),
+    ],
+)
+def test_refinement_followup_keeps_previous_customer_detail_semantics(
+    tmp_path: Path,
+    refine_question: str,
+    expected_limit: int,
+) -> None:
+    db_path = str(tmp_path / "ptsc_demo.db")
+    _run(init_db(db_path))
+    cache.clear()
+
+    store = SessionContextStore(max_values=20)
+
+    q1 = "chi tiết về các khách hàng lớn nhất"
+    q1_result = _run(sql_engine.run_pipeline(q1, db_path))
+    assert q1_result["rows"]
+    lower_cols_q1 = {str(col).lower() for col in q1_result["columns"]}
+    assert "customer_name" in lower_cols_q1
+    assert "project_count" in lower_cols_q1
+    assert "contract_count" in lower_cols_q1
+
+    store.record_turn(
+        session_id="session_refine_customer",
+        question=q1_result["question"],
+        sql=q1_result["sql"],
+        columns=q1_result["columns"],
+        rows=q1_result["rows"],
+        planner=q1_result.get("planner") or {},
+    )
+
+    q2_context = store.get_followup_context("session_refine_customer", refine_question)
+    assert q2_context is not None
+    assert q2_context.get("previous_planner")
+
+    q2_result = _run(sql_engine.run_pipeline(refine_question, db_path, conversation_context=q2_context))
+    lower_sql_q2 = q2_result["sql"].lower()
+    lower_cols_q2 = {str(col).lower() for col in q2_result["columns"]}
+
+    assert "from dim_customer" in lower_sql_q2
+    assert f"limit {expected_limit}" in lower_sql_q2
+    assert "customer_name" in lower_cols_q2
+    assert "project_count" in lower_cols_q2
+    assert "contract_count" in lower_cols_q2

@@ -9,6 +9,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 import main
 import sql_engine
+from conversation_context import SessionContextStore
 
 
 def test_api_query_returns_non_empty_rows_with_db_seed(tmp_path: Path) -> None:
@@ -48,8 +49,57 @@ def test_api_query_returns_non_empty_rows_with_db_seed(tmp_path: Path) -> None:
             payload = response.json()
             assert payload["rows"]
             assert payload["columns"]
+            assert payload["column_labels"]
+            assert payload["column_labels"].get("revenue") == "doanh thu"
+            assert payload["debug_metadata"]
+            assert "answer_scope" in payload["debug_metadata"]
+            assert "lineage" in payload["debug_metadata"]
+            assert "filter_applied" in payload["debug_metadata"]
     finally:
         sql_engine.generate_sql = original_sql_generator
         main.generate_insight_payload = original_insight
         main.DB_PATH = original_db_path
         main.settings.OPENAI_API_KEY = original_openai_key
+
+
+def test_api_query_returns_409_for_ambiguous_generic_followup() -> None:
+    original_store = main.session_context_store
+    original_run_pipeline = main.run_pipeline
+    original_api_key = main.settings.OPENAI_API_KEY
+
+    store = SessionContextStore()
+    store.record_turn(
+        session_id="session_ambiguous",
+        question="top dự án",
+        sql="SELECT project_name FROM dim_project LIMIT 2",
+        columns=["project_name"],
+        rows=[{"project_name": "A"}, {"project_name": "B"}],
+    )
+    store.record_turn(
+        session_id="session_ambiguous",
+        question="top khách hàng",
+        sql="SELECT customer_name FROM dim_customer LIMIT 2",
+        columns=["customer_name"],
+        rows=[{"customer_name": "X"}, {"customer_name": "Y"}],
+    )
+
+    async def should_not_run_pipeline(_question: str, _db_path: str, conversation_context=None):
+        raise AssertionError("run_pipeline should not be called when ambiguity requires clarification")
+
+    main.session_context_store = store
+    main.run_pipeline = should_not_run_pipeline
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+
+    try:
+        with TestClient(main.app) as client:
+            response = client.post(
+                "/api/query",
+                json={"question": "so sánh các cái này", "session_id": "session_ambiguous"},
+            )
+            assert response.status_code == 409
+            payload = response.json()
+            assert "chưa đủ rõ" in payload.get("detail", "").lower()
+    finally:
+        main.session_context_store = original_store
+        main.run_pipeline = original_run_pipeline
+        main.settings.OPENAI_API_KEY = original_api_key

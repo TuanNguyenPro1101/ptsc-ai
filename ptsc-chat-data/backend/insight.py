@@ -1,6 +1,7 @@
 from llm import generate_insight as llm_generate_insight
 from llm import generate_structured_output
 from schemas import InsightResponse, ChartConfig, ChartSelection
+from semantic import field_label, field_labels
 import json
 import re
 from typing import Any
@@ -11,6 +12,8 @@ Dựa vào CÂU HỎI và KẾT QUẢ DỮ LIỆU (JSON) bên dưới, hãy tạ
 Quy tắc BẮT BUỘC:
 - Trả về ĐÚNG CẤU TRÚC JSON được yêu cầu, KHÔNG dùng markdown ngoài block `json`.
 - Sử dụng tiếng Việt (vi-VN).
+- Trong câu chữ phân tích (summary/trends/anomalies/causes/actions.title), luôn dùng tên nghiệp vụ tiếng Việt từ field_labels nếu có.
+- KHÔNG hiển thị tên field kỹ thuật dạng snake_case (ví dụ: contract_name, billing_gap) trong câu phân tích.
 - Nếu có "delay_flag" = 1, đưa vào anolamies và cảnh báo trễ tiến độ.
 - Nếu có billing thấp, nêu rõ nguyên nhân/biện pháp.
 - ActionItem phải có priority (high/medium/low) và type (task/alert/report).
@@ -39,6 +42,9 @@ Quy tắc bắt buộc:
 - x_key và y_keys phải là cột có trong dữ liệu.
 - y_keys chỉ chứa cột số; pie chỉ cần 1 y_key.
 - description phải ngắn gọn, giải thích ý nghĩa chính của biểu đồ.
+- title/description phải dùng tên nghiệp vụ tiếng Việt từ field_labels nếu có.
+- x_key và y_keys vẫn giữ nguyên tên field kỹ thuật để frontend render đúng dữ liệu.
+- KHÔNG đưa tên field kỹ thuật dạng snake_case vào title/description.
 - KHÔNG bịa cột.
 
 JSON output:
@@ -64,6 +70,46 @@ COMPLEX_ANALYSIS_PATTERN = re.compile(
   r"rui\s*ro|rủi\s*ro|anomaly|bất\s*thường|explain|why|cause)",
   flags=re.IGNORECASE,
 )
+
+
+def _replace_technical_field_names(text: str, labels_map: dict[str, str]) -> str:
+  normalized = str(text or "")
+  if not normalized:
+    return normalized
+
+  # Replace longer keys first to avoid partial overlap replacements.
+  for key in sorted(labels_map.keys(), key=len, reverse=True):
+    label = labels_map.get(key, key)
+    if not key or not label or key == label:
+      continue
+    pattern = rf"(?<![A-Za-z0-9_]){re.escape(key)}(?![A-Za-z0-9_])"
+    normalized = re.sub(pattern, label, normalized, flags=re.IGNORECASE)
+  return normalized
+
+
+def _sanitize_insight_text_payload(payload: dict[str, Any], labels_map: dict[str, str]) -> dict[str, Any]:
+  if not isinstance(payload, dict) or not labels_map:
+    return payload
+
+  for key in ("summary",):
+    if isinstance(payload.get(key), str):
+      payload[key] = _replace_technical_field_names(payload[key], labels_map)
+
+  for key in ("trends", "anomalies", "causes"):
+    items = payload.get(key)
+    if isinstance(items, list):
+      payload[key] = [
+        _replace_technical_field_names(item, labels_map) if isinstance(item, str) else item
+        for item in items
+      ]
+
+  actions = payload.get("actions")
+  if isinstance(actions, list):
+    for action in actions:
+      if isinstance(action, dict) and isinstance(action.get("title"), str):
+        action["title"] = _replace_technical_field_names(action["title"], labels_map)
+
+  return payload
 
 
 def _numeric_columns(rows: list[dict[str, Any]], columns: list[str]) -> list[str]:
@@ -124,14 +170,24 @@ def _series_points(rows: list[dict[str, Any]], x_key: str, y_key: str) -> list[t
   return points
 
 
-def _build_chart_description(chart_type: str, x_key: str, y_keys: list[str], rows: list[dict[str, Any]]) -> str:
+def _build_chart_description(
+  chart_type: str,
+  x_key: str,
+  y_keys: list[str],
+  rows: list[dict[str, Any]],
+  labels_map: dict[str, str],
+) -> str:
+  x_label = labels_map.get(x_key, field_label(x_key))
+  y_labels = [labels_map.get(y_key, field_label(y_key)) for y_key in y_keys]
+
   if not y_keys:
-    return f"Biểu đồ thể hiện dữ liệu theo {x_key}."
+    return f"Biểu đồ thể hiện dữ liệu theo {x_label}."
 
   primary_key = y_keys[0]
+  primary_label = y_labels[0] if y_labels else field_label(primary_key)
   primary_points = _series_points(rows, x_key, primary_key)
   if not primary_points:
-    return f"Biểu đồ thể hiện {', '.join(y_keys)} theo {x_key}."
+    return f"Biểu đồ thể hiện {', '.join(y_labels)} theo {x_label}."
 
   primary_values = [value for _, value in primary_points]
   min_index = min(range(len(primary_values)), key=lambda idx: primary_values[idx])
@@ -143,7 +199,7 @@ def _build_chart_description(chart_type: str, x_key: str, y_keys: list[str], row
     total = sum(primary_values)
     top_share = (max_value / total * 100) if total else 0
     return (
-      f"Biểu đồ cơ cấu {primary_key} theo {x_key}: tổng đạt {_format_metric(total)}, "
+      f"Biểu đồ cơ cấu {primary_label} theo {x_label}: tổng đạt {_format_metric(total)}, "
       f"nhóm cao nhất là {max_label} với {_format_metric(max_value)} ({top_share:.1f}%)."
     )
 
@@ -161,18 +217,19 @@ def _build_chart_description(chart_type: str, x_key: str, y_keys: list[str], row
       trend_phrase = "gần như đi ngang"
 
   description = (
-    f"Biểu đồ thể hiện {', '.join(y_keys)} theo {x_key}. "
-    f"{primary_key} dao động từ {_format_metric(min_value)} ({min_label}) đến {_format_metric(max_value)} ({max_label}); "
+    f"Biểu đồ thể hiện {', '.join(y_labels)} theo {x_label}. "
+    f"{primary_label} dao động từ {_format_metric(min_value)} ({min_label}) đến {_format_metric(max_value)} ({max_label}); "
     f"so với điểm đầu {first_label}, điểm cuối {last_label} {trend_phrase}."
   )
 
   if len(y_keys) >= 2:
     secondary_key = y_keys[1]
+    secondary_label = y_labels[1] if len(y_labels) >= 2 else field_label(secondary_key)
     secondary_points = _series_points(rows, x_key, secondary_key)
     if secondary_points:
       secondary_values = [value for _, value in secondary_points]
       description += (
-        f" {secondary_key} nằm trong khoảng "
+        f" {secondary_label} nằm trong khoảng "
         f"{_format_metric(min(secondary_values))} - {_format_metric(max(secondary_values))}."
       )
 
@@ -185,6 +242,7 @@ def _sanitize_chart(
   columns: list[str],
   numeric_cols: list[str],
   rows: list[dict[str, Any]],
+  labels_map: dict[str, str],
 ) -> ChartConfig | None:
   if not isinstance(raw_chart, dict):
     return None
@@ -230,11 +288,19 @@ def _sanitize_chart(
   if not y_keys:
     return None
 
-  title = str(raw_chart.get("title", "")).strip() or f"Biểu đồ {x_key}"
+  title = str(raw_chart.get("title", "")).strip() or f"Biểu đồ {labels_map.get(x_key, field_label(x_key))}"
+  title = _replace_technical_field_names(title, labels_map)
   fallback_description = str(raw_chart.get("description", "")).strip()
-  description = _build_chart_description(chart_type, x_key, y_keys, rows)
+  description = _build_chart_description(chart_type, x_key, y_keys, rows, labels_map)
   if not description:
-    description = fallback_description or "Biểu đồ được đề xuất tự động từ kết quả truy vấn."
+    description = (
+      _replace_technical_field_names(fallback_description, labels_map)
+      or "Biểu đồ được đề xuất tự động từ kết quả truy vấn."
+    )
+
+  # Final guardrail: never leak raw technical field names in human-facing chart text.
+  title = _replace_technical_field_names(title, labels_map)
+  description = _replace_technical_field_names(description, labels_map)
 
   colors_raw = raw_chart.get("colors", [])
   colors = [str(c).strip() for c in colors_raw if str(c).strip()] if isinstance(colors_raw, list) else []
@@ -251,7 +317,12 @@ def _sanitize_chart(
   )
 
 
-def _fallback_chart_configs(question: str, rows: list[dict], columns: list[str]) -> list[ChartConfig]:
+def _fallback_chart_configs(
+  question: str,
+  rows: list[dict],
+  columns: list[str],
+  labels_map: dict[str, str],
+) -> list[ChartConfig]:
   if not rows or not columns:
     return []
 
@@ -272,7 +343,7 @@ def _fallback_chart_configs(question: str, rows: list[dict], columns: list[str])
       x_key=x_key,
       y_keys=[numeric_cols[0]],
       title="Xu hướng chỉ số chính",
-      description=_build_chart_description(primary_type, x_key, [numeric_cols[0]], rows),
+      description=_build_chart_description(primary_type, x_key, [numeric_cols[0]], rows, labels_map),
       colors=DEFAULT_CHART_COLORS,
     )
   )
@@ -285,7 +356,7 @@ def _fallback_chart_configs(question: str, rows: list[dict], columns: list[str])
         x_key=x_key,
         y_keys=numeric_cols[:2],
         title="So sánh các chỉ số chính",
-        description=_build_chart_description(second_type, x_key, numeric_cols[:2], rows),
+        description=_build_chart_description(second_type, x_key, numeric_cols[:2], rows, labels_map),
         colors=DEFAULT_CHART_COLORS,
       )
     )
@@ -297,7 +368,7 @@ def _fallback_chart_configs(question: str, rows: list[dict], columns: list[str])
         x_key=x_key,
         y_keys=[numeric_cols[0]],
         title="Cơ cấu theo nhóm",
-        description=_build_chart_description("pie", x_key, [numeric_cols[0]], rows),
+        description=_build_chart_description("pie", x_key, [numeric_cols[0]], rows, labels_map),
         colors=DEFAULT_CHART_COLORS,
       )
     )
@@ -310,7 +381,7 @@ def _fallback_chart_configs(question: str, rows: list[dict], columns: list[str])
         x_key=x_key,
         y_keys=[numeric_cols[0]],
         title="Diễn tiến tích lũy",
-        description=_build_chart_description("area", x_key, [numeric_cols[0]], rows),
+        description=_build_chart_description("area", x_key, [numeric_cols[0]], rows, labels_map),
         colors=DEFAULT_CHART_COLORS,
       )
     )
@@ -331,6 +402,7 @@ async def generate_chart_configs(
   numeric_cols = _numeric_columns(rows, columns)
   if not numeric_cols:
     return []
+  labels_map = field_labels(columns)
 
   force_mode = _select_generation_mode(question, rows, columns, kind="charts")
 
@@ -338,6 +410,7 @@ async def generate_chart_configs(
     "question": question,
     "sql": sql,
     "columns": columns,
+    "field_labels": labels_map,
     "numeric_columns": numeric_cols,
     "tables": tables,
     "sample_rows": rows[:20],
@@ -374,7 +447,13 @@ async def generate_chart_configs(
 
   charts: list[ChartConfig] = []
   for candidate in candidates[:8]:
-    chart = _sanitize_chart(candidate, columns=columns, numeric_cols=numeric_cols, rows=rows)
+    chart = _sanitize_chart(
+      candidate,
+      columns=columns,
+      numeric_cols=numeric_cols,
+      rows=rows,
+      labels_map=labels_map,
+    )
     if chart:
       charts.append(chart)
     if len(charts) >= 4:
@@ -383,13 +462,16 @@ async def generate_chart_configs(
   if charts:
     return charts
 
-  return _fallback_chart_configs(question, rows, columns)
+  return _fallback_chart_configs(question, rows, columns, labels_map)
 
 async def generate_insight_payload(question: str, sql: str, rows: list[dict], tables: list[str]) -> InsightResponse:
-    force_mode = _select_generation_mode(question, rows, list(rows[0].keys()) if rows else [], kind="insight")
+    columns = list(rows[0].keys()) if rows else []
+    labels_map = field_labels(columns)
+    force_mode = _select_generation_mode(question, rows, columns, kind="insight")
     user_payload = {
       "question": question,
       "sql": sql,
+      "field_labels": labels_map,
       "result_sample": rows[:10],
       "tables": tables,
       "force_mode": force_mode,
@@ -409,9 +491,14 @@ async def generate_insight_payload(question: str, sql: str, rows: list[dict], ta
       payload = insight.model_dump()
     except Exception:
       fallback_prompt = (
-        f"CÂU HỎI: {question}\n\nSQL SỬ DỤNG: {sql}\n\nKẾT QUẢ: {json.dumps(rows[:10], ensure_ascii=False)}"
+        f"CÂU HỎI: {question}\n\n"
+        f"FIELD_LABELS: {json.dumps(labels_map, ensure_ascii=False)}\n\n"
+        f"SQL SỬ DỤNG: {sql}\n\n"
+        f"KẾT QUẢ: {json.dumps(rows[:10], ensure_ascii=False)}"
       )
       payload = await llm_generate_insight(INSIGHT_SYSTEM_PROMPT, fallback_prompt)
+
+    payload = _sanitize_insight_text_payload(payload, labels_map)
 
     if "actions" not in payload:
       payload["actions"] = []

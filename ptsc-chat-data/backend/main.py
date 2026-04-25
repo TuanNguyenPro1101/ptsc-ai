@@ -9,12 +9,14 @@ import hashlib
 import logging
 from datetime import datetime
 from statistics import mean
+from typing import Any
 
 from config import settings
 from schemas import LogsResponse, LogsSummary, QueryLogEntry, QueryRequest, QueryResponse, TaskRequest
 from mock_data import init_db
 from mdm import mdm_resolver
 from sql_engine import run_pipeline
+from semantic import field_labels
 from conversation_context import SessionContextStore
 from insight import generate_insight_payload, generate_chart_configs
 from evals import get_latest_eval_result, run_all_evals
@@ -41,7 +43,63 @@ app.add_middleware(
 )
 
 DB_PATH = settings.DB_PATH
-session_context_store = SessionContextStore()
+session_context_store = SessionContextStore(
+    clarify_confidence_threshold=settings.AMBIGUITY_CLARIFY_CONFIDENCE_THRESHOLD,
+    clarify_confidence_gap_threshold=settings.AMBIGUITY_CONFIDENCE_GAP_THRESHOLD,
+)
+
+
+def _build_debug_metadata(followup_context: dict[str, Any] | None, sql: str) -> dict[str, Any]:
+    resolved = (followup_context or {}).get("resolved_reference") or {}
+    ambiguity = (followup_context or {}).get("ambiguity") or None
+    focus_dimension = str((followup_context or {}).get("focus_dimension", "")).strip()
+    focus_values = (followup_context or {}).get("focus_values") or []
+    preview_values = (followup_context or {}).get("preview_focus_values") or focus_values[:8]
+
+    answer_scope = {
+        "source_entity_type": str(resolved.get("source_entity_type", "")).strip() or None,
+        "source_entity_set_id": str(resolved.get("source_entity_set_id", "")).strip() or None,
+        "source_key_field": str(resolved.get("source_key_field", "")).strip() or (focus_dimension or None),
+        "source_values_count": len(focus_values) if isinstance(focus_values, list) else 0,
+        "source_values_preview": [str(v) for v in preview_values[:8]] if isinstance(preview_values, list) else [],
+        "target_entity_type": str(resolved.get("target_entity_type", "")).strip() or None,
+        "operation": str(resolved.get("operation", "")).strip() or None,
+    }
+
+    lineage = {
+        "source_turn_id": str(resolved.get("source_turn_id", "")).strip() or None,
+        "relationship_path": resolved.get("relationship_path") or [],
+        "must_preserve_source_columns": resolved.get("must_preserve_source_columns") or [],
+    }
+
+    filter_field = answer_scope.get("source_key_field")
+    sql_lower = (sql or "").lower()
+    filter_applied = {
+        "applied": bool(filter_field and filter_field.lower() in sql_lower),
+        "filter_field": filter_field,
+        "value_count": answer_scope.get("source_values_count", 0),
+        "sql_contains_filter_field": bool(filter_field and filter_field.lower() in sql_lower),
+    }
+
+    return {
+        "answer_scope": answer_scope,
+        "lineage": lineage,
+        "filter_applied": filter_applied,
+        "ambiguity": ambiguity,
+    }
+
+
+def _clarification_prompt_from_ambiguity(ambiguity: dict[str, Any]) -> str:
+    candidates = ambiguity.get("candidates") or []
+    labels = []
+    for item in candidates[:3]:
+        entity_type = str(item.get("entity_type", "")).strip()
+        if entity_type:
+            labels.append(entity_type)
+    if labels:
+        joined = ", ".join(labels)
+        return f"Cụm tham chiếu chưa đủ rõ. Bạn muốn nói tới nhóm nào: {joined}?"
+    return "Cụm tham chiếu chưa đủ rõ. Bạn có thể nói rõ bạn muốn theo nhóm dự án, khách hàng hay hợp đồng không?"
 
 
 def _map_runtime_error(detail: str) -> tuple[int, str]:
@@ -219,6 +277,9 @@ async def query(req: QueryRequest):
     trace_token = activate_trace(trace_id)
     try:
         followup_context = session_context_store.get_followup_context(req.session_id, req.question)
+        ambiguity = (followup_context or {}).get("ambiguity") or {}
+        if isinstance(ambiguity, dict) and ambiguity.get("requires_clarification"):
+            raise HTTPException(status_code=409, detail=_clarification_prompt_from_ambiguity(ambiguity))
 
         sql_started = time.perf_counter()
         res = await run_pipeline(req.question, DB_PATH, conversation_context=followup_context)
@@ -257,6 +318,7 @@ async def query(req: QueryRequest):
             question=res["question"],
             sql=res["sql"],
             columns=res["columns"],
+            column_labels=res.get("column_labels") or field_labels(res["columns"]),
             rows=res["rows"],
             charts=charts,
             chart_config=charts[0] if charts else None,
@@ -267,6 +329,7 @@ async def query(req: QueryRequest):
             query_mode=res.get("query_mode"),
             planner=res.get("planner"),
             observability=observability,
+            debug_metadata=_build_debug_metadata(followup_context, res["sql"]),
         )
 
         session_context_store.record_turn(
@@ -275,6 +338,8 @@ async def query(req: QueryRequest):
             sql=res["sql"],
             columns=res["columns"],
             rows=res["rows"],
+            resolved_reference=(followup_context or {}).get("resolved_reference") if followup_context else None,
+            planner=res.get("planner") or {},
         )
 
         _append_query_log(
@@ -295,6 +360,9 @@ async def query(req: QueryRequest):
     except ValueError as e:
         abort_trace(trace_id)
         raise HTTPException(status_code=400, detail=str(e))
+    except HTTPException:
+        abort_trace(trace_id)
+        raise
     except RuntimeError as e:
         abort_trace(trace_id)
         status_code, detail = _map_runtime_error(str(e))
@@ -316,6 +384,16 @@ async def query_stream(req: QueryRequest):
         trace_token = activate_trace(trace_id)
         try:
             followup_context = session_context_store.get_followup_context(req.session_id, req.question)
+            ambiguity = (followup_context or {}).get("ambiguity") or {}
+            if isinstance(ambiguity, dict) and ambiguity.get("requires_clarification"):
+                yield _sse_envelope(
+                    "error",
+                    {
+                        "status_code": 409,
+                        "detail": _clarification_prompt_from_ambiguity(ambiguity),
+                    },
+                )
+                return
 
             sql_started = time.perf_counter()
             res = await run_pipeline(req.question, DB_PATH, conversation_context=followup_context)
@@ -328,18 +406,22 @@ async def query_stream(req: QueryRequest):
                 sql=res["sql"],
                 columns=res["columns"],
                 rows=res["rows"],
+                resolved_reference=(followup_context or {}).get("resolved_reference") if followup_context else None,
+                planner=res.get("planner") or {},
             )
 
             table_payload = {
                 "question": res["question"],
                 "sql": res["sql"],
                 "columns": res["columns"],
+                "column_labels": res.get("column_labels") or field_labels(res["columns"]),
                 "rows": res["rows"],
                 "entity_resolutions": res["entity_resolutions"],
                 "cached": res.get("cached", False),
                 "latency_ms": sql_stage_latency,
                 "query_mode": res.get("query_mode"),
                 "planner": res.get("planner"),
+                "debug_metadata": _build_debug_metadata(followup_context, res["sql"]),
                 "observability": get_trace_summary(trace_id, total_latency_ms=sql_stage_latency).model_dump(),
             }
             yield _sse_envelope("table", table_payload)
@@ -399,6 +481,7 @@ async def query_stream(req: QueryRequest):
                 question=res["question"],
                 sql=res["sql"],
                 columns=res["columns"],
+                column_labels=res.get("column_labels") or field_labels(res["columns"]),
                 rows=res["rows"],
                 charts=charts,
                 chart_config=charts[0] if charts else None,
@@ -409,6 +492,7 @@ async def query_stream(req: QueryRequest):
                 query_mode=res.get("query_mode"),
                 planner=res.get("planner"),
                 observability=observability,
+                debug_metadata=_build_debug_metadata(followup_context, res["sql"]),
             )
             yield _sse_envelope("done", {"response": done_response.model_dump()})
         except ValueError as e:

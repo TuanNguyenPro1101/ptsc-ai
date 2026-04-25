@@ -38,6 +38,14 @@ HARD_PATTERN = re.compile(
     flags=re.IGNORECASE,
 )
 
+REFINEMENT_ONLY_PATTERN = re.compile(
+    r"(top\s*\d+|lấy\s*(top\s*)?\d+|limit\s*\d+|chỉ\s*(lấy\s*)?top\s*\d+|"
+    r"chỉ\s*lấy\s*\d+|giảm\s*còn\s*\d+|rút\s*gọn\s*còn\s*\d+|"
+    r"just\s*top\s*\d+|only\s*top\s*\d+|only\s*\d+|"
+    r"top\s*\d+\s*(thôi|nha|nhé)|lấy\s*top\s*\d+\s*thôi)",
+    flags=re.IGNORECASE,
+)
+
 KPI_KEYWORDS = {
     "revenue": re.compile(r"(revenue|doanh\s*thu)", flags=re.IGNORECASE),
     "project_value": re.compile(r"(gia\s*tri|giá\s*trị|value|contract\s*value)", flags=re.IGNORECASE),
@@ -66,6 +74,18 @@ KPI_PRIORITY = {
 }
 
 VALID_DIMENSIONS = {"customer_name", "project_name", "contract_name"}
+
+ENTITY_TYPE_TO_DIMENSION = {
+    "project": "project_name",
+    "customer": "customer_name",
+    "contract": "contract_name",
+}
+
+ENTITY_TYPE_TO_ID_FIELD = {
+    "project": "project_id",
+    "customer": "customer_id",
+    "contract": "contract_id",
+}
 
 DETAIL_COVERAGE_BY_INTENT = {
     "project": [
@@ -102,8 +122,30 @@ DETAIL_COVERAGE_BY_INTENT = {
 }
 
 PROFILE_WILDCARD = "*"
+MAX_FOLLOWUP_SCOPE_VALUES = 200
 
 DETERMINISTIC_PROFILE_REGISTRY: dict[tuple[str, str, str, str], dict[str, Any]] = {
+    ("project", "breakdown", "detail", "profit"): {
+        "dimensions": ["project_name"],
+        "requested_fields": DETAIL_COVERAGE_BY_INTENT["project"],
+        "coverage_profile": ["project_name", "project_value", "revenue", "profit"],
+        "ranking_metric": "profit",
+        "time_grain": "none",
+    },
+    ("project", "breakdown", "detail", "revenue"): {
+        "dimensions": ["project_name"],
+        "requested_fields": DETAIL_COVERAGE_BY_INTENT["project"],
+        "coverage_profile": ["project_name", "project_value", "revenue", "profit"],
+        "ranking_metric": "revenue",
+        "time_grain": "none",
+    },
+    ("project", "breakdown", "detail", "cost"): {
+        "dimensions": ["project_name"],
+        "requested_fields": DETAIL_COVERAGE_BY_INTENT["project"],
+        "coverage_profile": ["project_name", "project_value", "revenue", "profit"],
+        "ranking_metric": "cost",
+        "time_grain": "none",
+    },
     ("project", "breakdown", "detail", PROFILE_WILDCARD): {
         "dimensions": ["project_name"],
         "requested_fields": DETAIL_COVERAGE_BY_INTENT["project"],
@@ -273,6 +315,15 @@ def _detect_detail_level(question: str, query_mode: str) -> str:
 
 def _detect_limit(question: str) -> int:
     search_text = _match_text(question)
+
+    refinement_match = re.search(
+        r"(?:limit\s*|lấy\s*(?:top\s*)?|top\s*|giảm\s*còn\s*|rút\s*gọn\s*còn\s*|only\s*top\s*|only\s*|just\s*top\s*)(\d+)",
+        search_text,
+        flags=re.IGNORECASE,
+    )
+    if refinement_match:
+        value = int(refinement_match.group(1))
+        return max(1, min(100, value))
 
     top_match = re.search(r"top\s*(\d+)", search_text, flags=re.IGNORECASE)
     if top_match:
@@ -446,6 +497,122 @@ def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
     )
 
 
+def _apply_resolved_reference_to_fallback(
+    fallback: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+) -> QueryPlan:
+    if not conversation_context:
+        return fallback
+
+    resolved = conversation_context.get("resolved_reference") or {}
+    if not isinstance(resolved, dict) or not resolved:
+        return fallback
+
+    target_entity_type = str(resolved.get("target_entity_type", "")).strip().lower()
+    source_entity_type = str(resolved.get("source_entity_type", "")).strip().lower()
+    operation = str(resolved.get("operation", "")).strip().lower()
+    detail_level = str(resolved.get("detail_level", "")).strip().lower() or fallback.detail_level
+
+    target_dimension = ENTITY_TYPE_TO_DIMENSION.get(target_entity_type)
+    source_dimension = ENTITY_TYPE_TO_DIMENSION.get(source_entity_type)
+    if not target_dimension:
+        return fallback
+
+    updated = fallback.model_copy(deep=True)
+    updated.intent = target_entity_type if target_entity_type in {"project", "customer", "contract"} else fallback.intent
+    updated.dimensions = [target_dimension]
+    updated.detail_level = "detail" if detail_level == "detail" else "summary"
+
+    if operation == "relationship_lookup" and source_dimension and source_dimension != target_dimension:
+        updated.query_mode = "comparison"
+        updated.strategy = "deterministic"
+        requested = [source_dimension, target_dimension]
+        updated.requested_fields = _normalize_fields(requested)
+        updated.coverage_profile = _normalize_fields(requested)
+        if not updated.ranking_metric:
+            updated.ranking_metric = updated.kpis[0] if updated.kpis else "revenue"
+
+    return _sanitize_plan(updated)
+
+
+def _is_refinement_candidate(question: str) -> bool:
+    search_text = _match_text(question)
+    if not REFINEMENT_ONLY_PATTERN.search(search_text):
+        return False
+
+    semantic_mode_patterns = (
+        MODE_PATTERN["comparison"],
+        MODE_PATTERN["trend"],
+        MODE_PATTERN["risk"],
+        MODE_PATTERN["breakdown"],
+    )
+    if any(pattern.search(search_text) for pattern in semantic_mode_patterns):
+        return False
+    if HARD_PATTERN.search(search_text):
+        return False
+    return True
+
+
+def _is_refinement_compatible_with_previous(question: str, previous_plan: QueryPlan) -> bool:
+    search_text = _match_text(question)
+
+    explicit_intents = {
+        intent for intent, pattern in INTENT_PATTERN.items() if pattern.search(search_text)
+    }
+    if explicit_intents and previous_plan.intent not in explicit_intents:
+        return False
+
+    mentioned_kpis = {
+        kpi_name for kpi_name, pattern in KPI_KEYWORDS.items() if pattern.search(search_text)
+    }
+    previous_kpis = set(previous_plan.kpis or [])
+    if mentioned_kpis and previous_kpis and not mentioned_kpis.issubset(previous_kpis):
+        return False
+
+    return True
+
+
+def _is_refinement_only_followup(question: str, previous_plan: QueryPlan | None = None) -> bool:
+    if not _is_refinement_candidate(question):
+        return False
+
+    if previous_plan is None:
+        return True
+
+    if not _is_refinement_compatible_with_previous(question, previous_plan):
+        return False
+
+    return True
+
+
+def _apply_refinement_followup_to_fallback(
+    question: str,
+    fallback: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+) -> QueryPlan:
+    if not conversation_context or not _is_refinement_candidate(question):
+        return fallback
+
+    previous_plan_payload = (conversation_context.get("previous_planner") or {}) if isinstance(conversation_context, dict) else {}
+    if not isinstance(previous_plan_payload, dict) or not previous_plan_payload:
+        return fallback
+
+    try:
+        previous_plan = QueryPlan.model_validate(previous_plan_payload)
+    except Exception:
+        return fallback
+
+    if not _is_refinement_only_followup(question, previous_plan=previous_plan):
+        return fallback
+
+    updated = previous_plan.model_copy(deep=True)
+    # Keep previous semantic intent/profile, but apply new top-N from refinement question.
+    updated.limit = fallback.limit
+    updated.rationale = f"{previous_plan.rationale}|refinement-followup" if previous_plan.rationale else "refinement-followup"
+
+    return _sanitize_plan(updated)
+
+
 def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPlan:
     intent = _detect_intent(question, primary_intent)
     query_mode = _detect_mode(question)
@@ -482,6 +649,8 @@ async def build_query_plan(
     conversation_context: dict[str, Any] | None,
 ) -> QueryPlan:
     fallback = heuristic_plan(question, primary_intent=primary_intent)
+    fallback = _apply_refinement_followup_to_fallback(question, fallback, conversation_context)
+    fallback = _apply_resolved_reference_to_fallback(fallback, conversation_context)
 
     payload = {
         "question": question,
@@ -505,7 +674,7 @@ async def build_query_plan(
             force_mode="saving",
             max_validation_retries=1,
         )
-        return _sanitize_plan(planned)
+        return _apply_resolved_reference_to_fallback(_sanitize_plan(planned), conversation_context)
     except Exception:
         return fallback
 
@@ -521,6 +690,15 @@ def _build_followup_where_clause(
     if not conversation_context:
         return None
 
+    resolved = conversation_context.get("resolved_reference") or {}
+    if isinstance(resolved, dict) and resolved:
+        source_key_field = str(resolved.get("source_key_field", "")).strip().lower()
+        source_values = resolved.get("source_values") or []
+        mapped_source = alias_map.get(source_key_field)
+        if mapped_source and isinstance(source_values, list) and source_values:
+            quoted = ", ".join(f"'{_sql_safe(str(v))}'" for v in source_values[:MAX_FOLLOWUP_SCOPE_VALUES])
+            return f"{mapped_source} IN ({quoted})"
+
     focus_dimension = str(conversation_context.get("focus_dimension", "")).strip().lower()
     values = conversation_context.get("focus_values") or []
     if focus_dimension not in VALID_DIMENSIONS or not isinstance(values, list) or not values:
@@ -530,7 +708,7 @@ def _build_followup_where_clause(
     if not mapped_dimension:
         return None
 
-    quoted = ", ".join(f"'{_sql_safe(str(v))}'" for v in values[:15])
+    quoted = ", ".join(f"'{_sql_safe(str(v))}'" for v in values[:MAX_FOLLOWUP_SCOPE_VALUES])
     return f"{mapped_dimension} IN ({quoted})"
 
 
@@ -598,6 +776,119 @@ def _metric_expr(metric: str) -> str:
     return mapping.get(metric, "SUM(f.revenue)")
 
 
+def _relationship_sql_for_context(
+    plan: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+    limit: int,
+) -> str | None:
+    if not conversation_context:
+        return None
+
+    resolved = conversation_context.get("resolved_reference") or {}
+    if not isinstance(resolved, dict) or not resolved:
+        return None
+
+    if str(resolved.get("operation", "")).strip().lower() != "relationship_lookup":
+        return None
+
+    source_type = str(resolved.get("source_entity_type", "")).strip().lower()
+    target_type = str(resolved.get("target_entity_type", "")).strip().lower()
+    source_key_field = str(resolved.get("source_key_field", "")).strip().lower()
+    source_values = resolved.get("source_values") or []
+    if not source_key_field or not isinstance(source_values, list) or not source_values:
+        return None
+
+    quoted = ", ".join(f"'{_sql_safe(str(v))}'" for v in source_values[:MAX_FOLLOWUP_SCOPE_VALUES])
+
+    if source_type == "project" and target_type == "customer":
+        filter_expr = "p.project_id" if source_key_field == "project_id" else "p.project_name"
+        return (
+            "SELECT "
+            "p.project_name AS project_name, "
+            "cu.customer_name AS customer_name "
+            "FROM dim_project p "
+            "JOIN dim_contract ct ON ct.project_id = p.project_id "
+            "JOIN dim_customer cu ON cu.customer_id = ct.customer_id "
+            f"WHERE {filter_expr} IN ({quoted}) "
+            "GROUP BY p.project_name, cu.customer_name "
+            "ORDER BY p.project_name ASC, cu.customer_name ASC "
+            f"LIMIT {limit}"
+        )
+
+    if source_type == "customer" and target_type == "project":
+        filter_expr = "cu.customer_id" if source_key_field == "customer_id" else "cu.customer_name"
+        return (
+            "SELECT "
+            "cu.customer_name AS customer_name, "
+            "p.project_name AS project_name "
+            "FROM dim_customer cu "
+            "JOIN dim_contract ct ON ct.customer_id = cu.customer_id "
+            "JOIN dim_project p ON p.project_id = ct.project_id "
+            f"WHERE {filter_expr} IN ({quoted}) "
+            "GROUP BY cu.customer_name, p.project_name "
+            "ORDER BY cu.customer_name ASC, p.project_name ASC "
+            f"LIMIT {limit}"
+        )
+
+    if source_type == "project" and target_type == "contract":
+        filter_expr = "p.project_id" if source_key_field == "project_id" else "p.project_name"
+        return (
+            "SELECT "
+            "p.project_name AS project_name, "
+            "ct.contract_name AS contract_name "
+            "FROM dim_project p "
+            "JOIN dim_contract ct ON ct.project_id = p.project_id "
+            f"WHERE {filter_expr} IN ({quoted}) "
+            "GROUP BY p.project_name, ct.contract_name "
+            "ORDER BY p.project_name ASC, ct.contract_name ASC "
+            f"LIMIT {limit}"
+        )
+
+    if source_type == "contract" and target_type == "project":
+        filter_expr = "ct.contract_id" if source_key_field == "contract_id" else "ct.contract_name"
+        return (
+            "SELECT "
+            "ct.contract_name AS contract_name, "
+            "p.project_name AS project_name "
+            "FROM dim_contract ct "
+            "JOIN dim_project p ON p.project_id = ct.project_id "
+            f"WHERE {filter_expr} IN ({quoted}) "
+            "GROUP BY ct.contract_name, p.project_name "
+            "ORDER BY ct.contract_name ASC, p.project_name ASC "
+            f"LIMIT {limit}"
+        )
+
+    if source_type == "contract" and target_type == "customer":
+        filter_expr = "ct.contract_id" if source_key_field == "contract_id" else "ct.contract_name"
+        return (
+            "SELECT "
+            "ct.contract_name AS contract_name, "
+            "cu.customer_name AS customer_name "
+            "FROM dim_contract ct "
+            "JOIN dim_customer cu ON cu.customer_id = ct.customer_id "
+            f"WHERE {filter_expr} IN ({quoted}) "
+            "GROUP BY ct.contract_name, cu.customer_name "
+            "ORDER BY ct.contract_name ASC, cu.customer_name ASC "
+            f"LIMIT {limit}"
+        )
+
+    if source_type == "customer" and target_type == "contract":
+        filter_expr = "cu.customer_id" if source_key_field == "customer_id" else "cu.customer_name"
+        return (
+            "SELECT "
+            "cu.customer_name AS customer_name, "
+            "ct.contract_name AS contract_name "
+            "FROM dim_customer cu "
+            "JOIN dim_contract ct ON ct.customer_id = cu.customer_id "
+            f"WHERE {filter_expr} IN ({quoted}) "
+            "GROUP BY cu.customer_name, ct.contract_name "
+            "ORDER BY cu.customer_name ASC, ct.contract_name ASC "
+            f"LIMIT {limit}"
+        )
+
+    return None
+
+
 def build_deterministic_sql(
     plan: QueryPlan,
     conversation_context: dict[str, Any] | None,
@@ -609,6 +900,10 @@ def build_deterministic_sql(
     metric = plan.kpis[0] if plan.kpis else "revenue"
     limit = max(1, min(100, int(plan.limit or 20)))
     is_detail = plan.query_mode == "breakdown" or plan.detail_level == "detail"
+
+    relationship_sql = _relationship_sql_for_context(plan, conversation_context, limit)
+    if relationship_sql:
+        return relationship_sql
 
     # Detail/breakdown templates must run before summary metric branches.
     if is_detail and (dimension or "project_name") == "project_name":
@@ -642,7 +937,13 @@ def build_deterministic_sql(
         )
         sql = _apply_where_clause(
             sql,
-            _build_followup_where_clause(conversation_context, {"project_name": "p.project_name"}),
+            _build_followup_where_clause(
+                conversation_context,
+                {
+                    "project_name": "p.project_name",
+                    "project_id": "p.project_id",
+                },
+            ),
         )
 
         order_metric = plan.ranking_metric or ("project_value" if metric == "project_value" else metric)
@@ -685,7 +986,13 @@ def build_deterministic_sql(
         )
         sql = _apply_where_clause(
             sql,
-            _build_followup_where_clause(conversation_context, {"customer_name": "cu.customer_name"}),
+            _build_followup_where_clause(
+                conversation_context,
+                {
+                    "customer_name": "cu.customer_name",
+                    "customer_id": "cu.customer_id",
+                },
+            ),
         )
 
         order_metric = plan.ranking_metric or (metric if metric in {"project_value", "revenue", "cost", "profit", "margin"} else "revenue")
@@ -720,8 +1027,11 @@ def build_deterministic_sql(
                 conversation_context,
                 {
                     "contract_name": "ct.contract_name",
+                    "contract_id": "ct.contract_id",
                     "project_name": "p.project_name",
+                    "project_id": "p.project_id",
                     "customer_name": "cu.customer_name",
+                    "customer_id": "cu.customer_id",
                 },
             ),
         )
@@ -740,6 +1050,8 @@ def build_deterministic_sql(
             )
             dimension_expr = "cu.customer_name"
             alias_map = {"customer_name": "cu.customer_name", "contract_name": "ct.contract_name"}
+            alias_map["customer_id"] = "cu.customer_id"
+            alias_map["contract_id"] = "ct.contract_id"
         elif dimension == "project_name":
             from_sql = (
                 "FROM dim_contract ct "
@@ -748,10 +1060,13 @@ def build_deterministic_sql(
             )
             dimension_expr = "p.project_name"
             alias_map = {"project_name": "p.project_name", "contract_name": "ct.contract_name"}
+            alias_map["project_id"] = "p.project_id"
+            alias_map["contract_id"] = "ct.contract_id"
         else:
             from_sql = "FROM dim_contract ct LEFT JOIN fact_contract_billing b ON b.contract_id = ct.contract_id"
             dimension_expr = "ct.contract_name"
             alias_map = {"contract_name": "ct.contract_name"}
+            alias_map["contract_id"] = "ct.contract_id"
 
         metric_expr = (
             "ROUND(SUM(b.billed_value) / NULLIF(MAX(ct.contract_value), 0), 4)"
@@ -804,7 +1119,16 @@ def build_deterministic_sql(
             "GROUP BY cp.customer_id"
             ") f ON f.customer_id = cu.customer_id"
         )
-        sql = _apply_where_clause(sql, _build_followup_where_clause(conversation_context, {"customer_name": "cu.customer_name"}))
+        sql = _apply_where_clause(
+            sql,
+            _build_followup_where_clause(
+                conversation_context,
+                {
+                    "customer_name": "cu.customer_name",
+                    "customer_id": "cu.customer_id",
+                },
+            ),
+        )
         order_metric = plan.ranking_metric or metric
         if order_metric not in {"project_value", "revenue", "profit", "margin"}:
             order_metric = metric
@@ -827,7 +1151,16 @@ def build_deterministic_sql(
             "GROUP BY fb.contract_id"
             ") b ON b.contract_id = ct.contract_id"
         )
-        sql = _apply_where_clause(sql, _build_followup_where_clause(conversation_context, {"contract_name": "ct.contract_name"}))
+        sql = _apply_where_clause(
+            sql,
+            _build_followup_where_clause(
+                conversation_context,
+                {
+                    "contract_name": "ct.contract_name",
+                    "contract_id": "ct.contract_id",
+                },
+            ),
+        )
         order_metric = plan.ranking_metric or metric
         if order_metric not in {"billing_gap", "contract_progress", "project_value", "billed_value"}:
             order_metric = metric
@@ -840,7 +1173,16 @@ def build_deterministic_sql(
             "FROM dim_project p "
             "JOIN dim_contract ct ON ct.project_id = p.project_id"
         )
-        sql = _apply_where_clause(sql, _build_followup_where_clause(conversation_context, {"project_name": "p.project_name"}))
+        sql = _apply_where_clause(
+            sql,
+            _build_followup_where_clause(
+                conversation_context,
+                {
+                    "project_name": "p.project_name",
+                    "project_id": "p.project_id",
+                },
+            ),
+        )
         return f"{sql} GROUP BY p.project_name ORDER BY project_value DESC LIMIT {limit}"
 
     if metric == "duration_vs_plan":
@@ -858,7 +1200,18 @@ def build_deterministic_sql(
         ]
 
         sql = f"SELECT {', '.join(select_list)} {from_sql}"
-        sql = _apply_where_clause(sql, _build_followup_where_clause(conversation_context, _alias_map_for_finance_dimension(dimension or "project_name")))
+        alias_map = _alias_map_for_finance_dimension(dimension or "project_name")
+        if dimension == "customer_name":
+            alias_map["customer_id"] = "cu.customer_id"
+            alias_map["project_id"] = "p.project_id"
+            alias_map["contract_id"] = "ct.contract_id"
+        elif dimension == "contract_name":
+            alias_map["contract_id"] = "ct.contract_id"
+            alias_map["project_id"] = "p.project_id"
+        else:
+            alias_map["project_id"] = "p.project_id"
+
+        sql = _apply_where_clause(sql, _build_followup_where_clause(conversation_context, alias_map))
         sql += f" GROUP BY {dimension_expr} ORDER BY duration_gap_months DESC LIMIT {limit}"
         return sql
 
@@ -873,7 +1226,16 @@ def build_deterministic_sql(
             "FROM fact_project_finance f "
             "JOIN dim_project p ON p.project_id = f.project_id"
         )
-        sql = _apply_where_clause(sql, _build_followup_where_clause(conversation_context, {"project_name": "p.project_name"}))
+        sql = _apply_where_clause(
+            sql,
+            _build_followup_where_clause(
+                conversation_context,
+                {
+                    "project_name": "p.project_name",
+                    "project_id": "p.project_id",
+                },
+            ),
+        )
         order_metric = plan.ranking_metric or "progress_gap"
         if order_metric not in {"progress_gap", "actual_progress_avg", "planned_progress", "revenue", "profit"}:
             order_metric = "progress_gap"
@@ -899,6 +1261,17 @@ def build_deterministic_sql(
     select_list.append(f"{metric_expr} AS {metric}")
 
     sql = f"SELECT {', '.join(select_list)} {from_sql}"
-    sql = _apply_where_clause(sql, _build_followup_where_clause(conversation_context, _alias_map_for_finance_dimension(dimension or "project_name")))
+    alias_map = _alias_map_for_finance_dimension(dimension or "project_name")
+    if dimension == "customer_name":
+        alias_map["customer_id"] = "cu.customer_id"
+        alias_map["project_id"] = "p.project_id"
+        alias_map["contract_id"] = "ct.contract_id"
+    elif dimension == "contract_name":
+        alias_map["contract_id"] = "ct.contract_id"
+        alias_map["project_id"] = "p.project_id"
+    else:
+        alias_map["project_id"] = "p.project_id"
+
+    sql = _apply_where_clause(sql, _build_followup_where_clause(conversation_context, alias_map))
     sql += f" GROUP BY {', '.join(group_by)} ORDER BY {', '.join(order_by)} LIMIT {limit}"
     return sql

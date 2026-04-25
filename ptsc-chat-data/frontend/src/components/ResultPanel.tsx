@@ -31,11 +31,34 @@ function formatMetric(value: number): string {
   return value.toLocaleString('vi-VN', { maximumFractionDigits: 2 });
 }
 
-function buildFallbackChartDescription(chart: ChartConfig, rows: Record<string, unknown>[]): string {
-  const primaryKey = chart.y_keys?.[0];
-  if (!primaryKey) {
-    return `Biểu đồ thể hiện dữ liệu theo ${chart.x_key}.`;
+function sanitizeDisplayText(text: string, columnLabels: Record<string, string>): string {
+  if (!text) return text;
+  let output = text;
+  const keys = Object.keys(columnLabels || {}).sort((a, b) => b.length - a.length);
+
+  for (const key of keys) {
+    const label = columnLabels[key];
+    if (!key || !label || key === label) continue;
+    const pattern = new RegExp(`(?<![A-Za-z0-9_])${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_])`, 'gi');
+    output = output.replace(pattern, label);
   }
+
+  return output;
+}
+
+function buildFallbackChartDescription(
+  chart: ChartConfig,
+  rows: Record<string, unknown>[],
+  columnLabels: Record<string, string>,
+): string {
+  const primaryKey = chart.y_keys?.[0];
+  const xLabel = columnLabels[chart.x_key] || chart.x_key;
+  if (!primaryKey) {
+    return `Biểu đồ thể hiện dữ liệu theo ${xLabel}.`;
+  }
+
+  const yLabels = chart.y_keys.map((key) => columnLabels[key] || key);
+  const primaryLabel = columnLabels[primaryKey] || primaryKey;
 
   const points = rows
     .map((row) => {
@@ -52,7 +75,7 @@ function buildFallbackChartDescription(chart: ChartConfig, rows: Record<string, 
     .filter((point): point is { x: string; y: number } => point !== null);
 
   if (points.length === 0) {
-    return `Biểu đồ thể hiện ${chart.y_keys.join(', ')} theo ${chart.x_key}.`;
+    return `Biểu đồ thể hiện ${yLabels.join(', ')} theo ${xLabel}.`;
   }
 
   const minPoint = points.reduce((acc, cur) => (cur.y < acc.y ? cur : acc), points[0]);
@@ -61,7 +84,7 @@ function buildFallbackChartDescription(chart: ChartConfig, rows: Record<string, 
   if (chart.type === 'pie') {
     const total = points.reduce((sum, p) => sum + p.y, 0);
     const topShare = total > 0 ? (maxPoint.y / total) * 100 : 0;
-    return `Biểu đồ cơ cấu ${primaryKey} theo ${chart.x_key}: tổng ${formatMetric(total)}, nhóm cao nhất ${maxPoint.x} với ${formatMetric(maxPoint.y)} (${topShare.toFixed(1)}%).`;
+    return `Biểu đồ cơ cấu ${primaryLabel} theo ${xLabel}: tổng ${formatMetric(total)}, nhóm cao nhất ${maxPoint.x} với ${formatMetric(maxPoint.y)} (${topShare.toFixed(1)}%).`;
   }
 
   const firstPoint = points[0];
@@ -74,7 +97,7 @@ function buildFallbackChartDescription(chart: ChartConfig, rows: Record<string, 
     else if (deltaPercent < -1) trendText = `giảm ${Math.abs(deltaPercent).toFixed(1)}%`;
   }
 
-  return `Biểu đồ thể hiện ${chart.y_keys.join(', ')} theo ${chart.x_key}. ${primaryKey} dao động từ ${formatMetric(minPoint.y)} (${minPoint.x}) đến ${formatMetric(maxPoint.y)} (${maxPoint.x}); điểm cuối ${trendText} so với điểm đầu.`;
+  return `Biểu đồ thể hiện ${yLabels.join(', ')} theo ${xLabel}. ${primaryLabel} dao động từ ${formatMetric(minPoint.y)} (${minPoint.x}) đến ${formatMetric(maxPoint.y)} (${maxPoint.x}); điểm cuối ${trendText} so với điểm đầu.`;
 }
 
 export function ResultPanel({ data }: { data: QueryResponse }) {
@@ -223,15 +246,18 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
                   {chartsToRender.map((chart, idx) => (
                     <article key={`${chart.title}-${idx}`} className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm print:shadow-none print:break-inside-avoid print:border-slate-300">
                       <div className="mb-3">
-                        <h3 className="text-sm font-semibold text-slate-800">{chart.title}</h3>
+                        <h3 className="text-sm font-semibold text-slate-800">{sanitizeDisplayText(chart.title || '', data.column_labels || {})}</h3>
                         <p className="mt-1 text-xs text-slate-500 leading-relaxed">
-                          {(chart.description || '').trim() || buildFallbackChartDescription(chart, data.rows as Record<string, unknown>[])}
+                          {sanitizeDisplayText(
+                            (chart.description || '').trim() || buildFallbackChartDescription(chart, data.rows as Record<string, unknown>[], data.column_labels || {}),
+                            data.column_labels || {},
+                          )}
                         </p>
                       </div>
 
                       <div className="h-[320px]">
                         <Suspense fallback={<div className="h-full flex items-center justify-center text-gray-500">Đang tải biểu đồ...</div>}>
-                          <ChartView config={chart} data={data.rows} />
+                          <ChartView config={chart} data={data.rows} columnLabels={data.column_labels} />
                         </Suspense>
                       </div>
                     </article>
@@ -249,7 +275,7 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
         {activeTab === 'data' && (
           <div className="h-full bg-white rounded-lg border border-slate-200 overflow-hidden shadow-sm flex flex-col min-h-[400px]">
              <Suspense fallback={<div className="p-8 text-center text-gray-500">Đang tải bảng dữ liệu...</div>}>
-               <TableView columns={data.columns} rows={data.rows} />
+               <TableView columns={data.columns} rows={data.rows} columnLabels={data.column_labels} />
              </Suspense>
           </div>
         )}

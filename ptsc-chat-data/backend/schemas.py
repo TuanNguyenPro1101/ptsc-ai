@@ -128,10 +128,50 @@ class LogsResponse(BaseModel):
     summary: LogsSummary
     latest_eval: Optional[EvalRunResult] = None
 
+
+class ScopeDebug(BaseModel):
+    source_entity_type: Optional[str] = None
+    source_entity_set_id: Optional[str] = None
+    source_key_field: Optional[str] = None
+    source_values_count: int = 0
+    source_values_preview: list[str] = Field(default_factory=list)
+    target_entity_type: Optional[str] = None
+    operation: Optional[str] = None
+
+
+class LineageDebug(BaseModel):
+    source_turn_id: Optional[str] = None
+    relationship_path: list[str] = Field(default_factory=list)
+    must_preserve_source_columns: list[str] = Field(default_factory=list)
+
+
+class FilterAppliedDebug(BaseModel):
+    applied: bool = False
+    filter_field: Optional[str] = None
+    value_count: int = 0
+    sql_contains_filter_field: bool = False
+
+
+class AmbiguityDebug(BaseModel):
+    is_ambiguous: bool = False
+    requires_clarification: bool = False
+    confidence: float = 1.0
+    confidence_gap: float = 1.0
+    reason: str = ""
+    candidates: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class QueryDebugMetadata(BaseModel):
+    answer_scope: ScopeDebug = Field(default_factory=ScopeDebug)
+    lineage: LineageDebug = Field(default_factory=LineageDebug)
+    filter_applied: FilterAppliedDebug = Field(default_factory=FilterAppliedDebug)
+    ambiguity: Optional[AmbiguityDebug] = None
+
 class QueryResponse(BaseModel):
     question: str
     sql: str
     columns: list[str]
+    column_labels: dict[str, str] = Field(default_factory=dict)
     rows: list[dict[str, Any]]
     charts: list[ChartConfig]
     chart_config: Optional[ChartConfig] = None
@@ -142,6 +182,7 @@ class QueryResponse(BaseModel):
     query_mode: Optional[str] = None
     planner: Optional[QueryPlan] = None
     observability: Optional[ObservabilitySummary] = None
+    debug_metadata: Optional[QueryDebugMetadata] = None
 
 
 class StreamEnvelope(BaseModel):

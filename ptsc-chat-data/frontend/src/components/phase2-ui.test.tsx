@@ -12,6 +12,7 @@ describe('Phase 2 UI fixes', () => {
           question: 'test',
           sql: 'SELECT revenue, cost FROM x',
           columns: ['revenue', 'cost'],
+          column_labels: { revenue: 'doanh thu', cost: 'chi phí' },
           rows: [
             { revenue: 1200, cost: 800 },
             { revenue: 1800, cost: 900 },
@@ -84,5 +85,49 @@ describe('Phase 2 UI fixes', () => {
     );
 
     expect(screen.getByText('Không đủ dữ liệu để vẽ biểu đồ')).toBeInTheDocument();
+  });
+
+  it('sanitizes technical field names in chart title and description', () => {
+    render(
+      <ResultPanel
+        data={{
+          question: 'test',
+          sql: 'SELECT project_name, revenue, cost FROM x',
+          columns: ['project_name', 'revenue', 'cost'],
+          column_labels: {
+            project_name: 'tên dự án',
+            revenue: 'doanh thu',
+            cost: 'chi phí',
+          },
+          rows: [{ project_name: 'A', revenue: 1000, cost: 700 }],
+          charts: [
+            {
+              type: 'bar',
+              x_key: 'project_name',
+              y_keys: ['revenue', 'cost'],
+              title: 'Doanh thu và cost theo project_name',
+              description: 'Biểu đồ thể hiện revenue, cost theo project_name.',
+              colors: ['#1E3A5F'],
+            },
+          ],
+          insight: {
+            summary: 'ok',
+            trends: [],
+            anomalies: [],
+            causes: [],
+            actions: [],
+            confidence: 0.9,
+            data_sources: [],
+          },
+          entity_resolutions: [],
+          cached: false,
+          latency_ms: 1,
+        }}
+      />
+    );
+
+    expect(screen.getByText(/Doanh thu và chi phí theo tên dự án/i)).toBeInTheDocument();
+    expect(screen.getByText(/Biểu đồ thể hiện doanh thu, chi phí theo tên dự án/i)).toBeInTheDocument();
+    expect(screen.queryByText(/revenue|cost|project_name/i)).not.toBeInTheDocument();
   });
 });

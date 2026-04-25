@@ -4,7 +4,15 @@ import {
   XAxis, YAxis, CartesianGrid, Tooltip, Legend, ComposedChart, AreaChart, Area, LabelList
 } from 'recharts';
 
-export function ChartView({ config, data }: { config: ChartConfig, data: any[] }) {
+export function ChartView({
+  config,
+  data,
+  columnLabels,
+}: {
+  config: ChartConfig;
+  data: any[];
+  columnLabels?: Record<string, string>;
+}) {
   const type = config.type;
   const showValueLabels = data.length <= 14 && config.y_keys.length <= 2;
   const showPieLabels = data.length <= 8;
@@ -29,8 +37,10 @@ export function ChartView({ config, data }: { config: ChartConfig, data: any[] }
     return formatYAxis(value);
   };
 
+  const labelForField = (field: string) => columnLabels?.[field] || field;
+
   const legendFormatter = (value: string) => {
-    const text = String(value ?? '');
+    const text = String(labelForField(String(value ?? '')));
     return text.length > 20 ? `${text.slice(0, 20)}...` : text;
   };
 

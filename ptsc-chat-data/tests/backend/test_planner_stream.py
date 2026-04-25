@@ -132,6 +132,16 @@ def test_build_deterministic_sql_for_detailed_top3_paraphrase() -> None:
     assert "profit" in sql
 
 
+def test_project_detail_profit_question_orders_by_profit() -> None:
+    plan = heuristic_plan("chi tiết thông tin 3 dự án có lợi nhuận cao nhất", primary_intent="project")
+    sql = build_deterministic_sql(plan, conversation_context=None)
+
+    assert plan.kpis[0] == "profit"
+    assert plan.ranking_metric == "profit"
+    assert sql is not None
+    assert "order by profit desc" in sql.lower()
+
+
 def test_build_deterministic_sql_for_detailed_top_customers_contains_profit() -> None:
     plan = heuristic_plan("chi tiết về các khách hàng lớn nhất", primary_intent="customer")
     sql = build_deterministic_sql(plan, conversation_context=None)
@@ -195,6 +205,74 @@ def test_contract_detail_branch_is_not_shadowed_by_summary_metric_branch() -> No
     assert "customer_name" in sql
     assert "billing_gap" in sql
     assert "LIMIT 8" in sql
+
+
+def test_relationship_lookup_sql_supports_project_to_contract() -> None:
+    plan = QueryPlan(
+        intent="contract",
+        query_mode="comparison",
+        strategy="deterministic",
+        complexity="medium",
+        detail_level="summary",
+        dimensions=["contract_name"],
+        kpis=["revenue"],
+        ranking_metric="revenue",
+        coverage_profile=["project_name", "contract_name"],
+        time_grain="none",
+        limit=10,
+        hard_reasoning=False,
+        rationale="relationship-test",
+    )
+    conversation_context = {
+        "resolved_reference": {
+            "operation": "relationship_lookup",
+            "source_entity_type": "project",
+            "target_entity_type": "contract",
+            "source_key_field": "project_id",
+            "source_values": ["P001", "P002"],
+        }
+    }
+
+    sql = build_deterministic_sql(plan, conversation_context=conversation_context)
+    assert sql is not None
+    assert "project_name" in sql.lower()
+    assert "contract_name" in sql.lower()
+    assert "ct.project_id = p.project_id" in sql.lower()
+    assert "where p.project_id in" in sql.lower()
+
+
+def test_relationship_lookup_sql_supports_contract_to_customer() -> None:
+    plan = QueryPlan(
+        intent="customer",
+        query_mode="comparison",
+        strategy="deterministic",
+        complexity="medium",
+        detail_level="summary",
+        dimensions=["customer_name"],
+        kpis=["revenue"],
+        ranking_metric="revenue",
+        coverage_profile=["contract_name", "customer_name"],
+        time_grain="none",
+        limit=10,
+        hard_reasoning=False,
+        rationale="relationship-test",
+    )
+    conversation_context = {
+        "resolved_reference": {
+            "operation": "relationship_lookup",
+            "source_entity_type": "contract",
+            "target_entity_type": "customer",
+            "source_key_field": "contract_id",
+            "source_values": ["C001", "C002"],
+        }
+    }
+
+    sql = build_deterministic_sql(plan, conversation_context=conversation_context)
+    assert sql is not None
+    assert "contract_name" in sql.lower()
+    assert "customer_name" in sql.lower()
+    assert "cu.customer_id = ct.customer_id" in sql.lower()
+    assert "where ct.contract_id in" in sql.lower()
 
 
 @pytest.mark.parametrize(

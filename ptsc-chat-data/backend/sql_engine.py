@@ -2,7 +2,7 @@ from mdm import mdm_resolver, ENTITY_ALIASES
 from schemas import EntityResolution, QueryPlan
 from cache import get_query_cache, set_query_cache
 from llm import generate_sql
-from semantic import KPI_DEFINITIONS, SCHEMA_DDL, ALLOWED_TABLES
+from semantic import KPI_DEFINITIONS, SCHEMA_DDL, ALLOWED_TABLES, field_labels
 from planner import build_query_plan, build_deterministic_sql, heuristic_plan
 from config import settings
 import aiosqlite
@@ -37,6 +37,10 @@ Quy tắc ngữ cảnh hội thoại (conversation_context):
 - Nếu payload có conversation_context với focus_dimension và focus_values, coi đây là phạm vi bắt buộc của câu hỏi follow-up.
 - SQL follow-up PHẢI lọc theo focus_values (ví dụ dùng WHERE <focus_dimension> IN (...)) thay vì mở rộng toàn bộ dữ liệu.
 - Khi user nói "các ... này" hoặc "như trên", ưu tiên phạm vi conversation_context hơn mọi suy diễn khác.
+- Nếu conversation_context.resolved_reference tồn tại, đây là nguồn truth cho follow-up:
+    source_entity_type/source_key_field/source_values dùng để lọc phạm vi,
+    target_entity_type định nghĩa entity đích,
+    must_preserve_source_columns là cột bắt buộc giữ lại trong output quan hệ.
 
 Quy tắc bám theo planner payload:
 - Nếu payload có required_limit thì LIMIT PHẢI bằng đúng required_limit.
@@ -49,6 +53,18 @@ INTENT_KEYWORD_PATTERNS = {
         "contract": re.compile(r"(hợp\s*đồng|hop\s*dong|contract)", flags=re.IGNORECASE),
         "project": re.compile(r"(dự\s*án|du\s*an|project)", flags=re.IGNORECASE),
 }
+
+ENTITY_TYPE_TO_DIMENSION = {
+    "project": "project_name",
+    "customer": "customer_name",
+    "contract": "contract_name",
+}
+
+MEMORY_ID_LOOKUP_CONFIG = (
+    ("project_name", "project_id", "dim_project"),
+    ("customer_name", "customer_id", "dim_customer"),
+    ("contract_name", "contract_id", "dim_contract"),
+)
 
 def extract_tables(sql: str) -> list[str]:
     tables = re.findall(r"\b(?:from|join)\s+([a-zA-Z_][a-zA-Z0-9_]*)", sql, flags=re.IGNORECASE)
@@ -164,8 +180,17 @@ def _sql_matches_followup_context(sql: str, conversation_context: dict[str, Any]
     if not conversation_context:
         return True
 
+    resolved = conversation_context.get("resolved_reference") or {}
     focus_dimension = str(conversation_context.get("focus_dimension", "")).strip().lower()
     focus_values = conversation_context.get("focus_values") or []
+
+    if isinstance(resolved, dict) and resolved:
+        resolved_dimension = str(resolved.get("source_key_field", "")).strip().lower()
+        resolved_values = resolved.get("source_values") or []
+        if resolved_dimension and isinstance(resolved_values, list) and resolved_values:
+            focus_dimension = resolved_dimension
+            focus_values = resolved_values
+
     if not focus_dimension or not isinstance(focus_values, list) or not focus_values:
         return True
 
@@ -177,7 +202,7 @@ def _sql_matches_followup_context(sql: str, conversation_context: dict[str, Any]
     if not string_values:
         return True
 
-    return any(value in sql_lower for value in string_values[:5])
+    return any(value in sql_lower for value in string_values[:30])
 
 
 def _extract_limit_value(sql: str) -> int | None:
@@ -253,19 +278,27 @@ def _required_columns_for_plan(plan: QueryPlan) -> list[str]:
     return [f for f in fields if f]
 
 
-def _validate_sql_result_against_plan(sql: str, columns: list[str], plan: QueryPlan) -> list[str]:
+def _validate_sql_result_against_plan(
+    sql: str,
+    columns: list[str],
+    plan: QueryPlan,
+    conversation_context: dict[str, Any] | None = None,
+) -> list[str]:
     violations: list[str] = []
     normalized_columns = {col.strip().lower() for col in columns if isinstance(col, str)}
     sql_lower = sql.lower()
     order_clause = _extract_order_by_clause(sql)
     detail_mode = plan.detail_level == "detail" or plan.query_mode == "breakdown"
+    resolved = (conversation_context or {}).get("resolved_reference") or {}
+    is_relationship_lookup = isinstance(resolved, dict) and str(resolved.get("operation", "")).strip().lower() == "relationship_lookup"
 
-    required_tables = set(_required_tables_for_plan(plan))
-    if required_tables:
-        used_tables = set(extract_tables(sql))
-        missing_tables = sorted(required_tables - used_tables)
-        if missing_tables:
-            violations.append(f"Thiếu bảng bắt buộc: {', '.join(missing_tables)}")
+    if not is_relationship_lookup:
+        required_tables = set(_required_tables_for_plan(plan))
+        if required_tables:
+            used_tables = set(extract_tables(sql))
+            missing_tables = sorted(required_tables - used_tables)
+            if missing_tables:
+                violations.append(f"Thiếu bảng bắt buộc: {', '.join(missing_tables)}")
 
     if plan.query_mode in {"ranking", "breakdown"}:
         expected_limit = max(1, int(plan.limit or 1))
@@ -279,8 +312,20 @@ def _validate_sql_result_against_plan(sql: str, columns: list[str], plan: QueryP
         if missing_columns:
             violations.append(f"Thiếu cột bắt buộc: {', '.join(missing_columns)}")
 
+    if is_relationship_lookup:
+        source_type = str(resolved.get("source_entity_type", "")).strip().lower()
+        target_type = str(resolved.get("target_entity_type", "")).strip().lower()
+        expected_columns = [
+            ENTITY_TYPE_TO_DIMENSION.get(source_type, ""),
+            ENTITY_TYPE_TO_DIMENSION.get(target_type, ""),
+        ]
+        expected_columns = [col for col in expected_columns if col]
+        missing = [col for col in expected_columns if col not in normalized_columns]
+        if missing:
+            violations.append(f"Thiếu cột quan hệ nguồn/đích: {', '.join(missing)}")
+
     metric = (plan.ranking_metric or (plan.kpis[0] if plan.kpis else "")).strip().lower()
-    if metric and plan.intent != "generic":
+    if not is_relationship_lookup and metric and plan.intent != "generic":
         aliases = _metric_alias_candidates(metric)
         if not any(alias in normalized_columns for alias in aliases):
             if metric not in sql_lower:
@@ -310,6 +355,49 @@ async def _execute_sql_query(db_path: str, sql: str) -> tuple[list[dict], list[s
             rows = [dict(row) for row in fetched[:settings.MAX_RESULT_ROWS]]
             columns = [col[0] for col in cursor.description] if cursor.description else []
             return rows, columns
+
+
+async def _enrich_rows_with_memory_ids(
+    db_path: str,
+    rows: list[dict[str, Any]],
+    columns: list[str],
+) -> list[dict[str, Any]]:
+    if not rows:
+        return rows
+
+    normalized_columns = {str(col).strip().lower() for col in columns}
+    candidates = [cfg for cfg in MEMORY_ID_LOOKUP_CONFIG if cfg[0] in normalized_columns and cfg[1] not in normalized_columns]
+    if not candidates:
+        return rows
+
+    enriched_rows = [dict(row) for row in rows]
+    async with aiosqlite.connect(db_path, uri=db_path.startswith("file:")) as db:
+        db.row_factory = aiosqlite.Row
+        for name_field, id_field, table_name in candidates:
+            query = f"SELECT {name_field} AS n, {id_field} AS i FROM {table_name}"
+            async with db.execute(query) as cursor:
+                fetched = await cursor.fetchall()
+            lookup: dict[str, Any] = {}
+            for item in fetched:
+                raw_name = item["n"]
+                if raw_name is None:
+                    continue
+                key = str(raw_name).strip().lower()
+                if key and key not in lookup:
+                    lookup[key] = item["i"]
+
+            for row in enriched_rows:
+                row_key = next((k for k in row.keys() if str(k).strip().lower() == name_field), None)
+                if not row_key:
+                    continue
+                raw_value = row.get(row_key)
+                if raw_value is None:
+                    continue
+                mapped = lookup.get(str(raw_value).strip().lower())
+                if mapped is not None:
+                    row[id_field] = mapped
+
+    return enriched_rows
 
 
 def _filter_entities_for_output(
@@ -408,6 +496,11 @@ async def run_pipeline(
     prompt_entities = _prepare_entities_for_prompt(entities, question)
     primary_intent = _detect_primary_dimension_intent(question)
     planner = await build_query_plan(question, primary_intent, conversation_context)
+
+    resolved_reference = (conversation_context or {}).get("resolved_reference") or {}
+    if isinstance(resolved_reference, dict) and str(resolved_reference.get("operation", "")).strip().lower() == "relationship_lookup":
+        planner.strategy = "deterministic"
+
     planner_profile = _planner_profile_name(planner)
     plan_violation_history: list[str] = []
     correction_reasons: list[str] = []
@@ -496,8 +589,9 @@ async def run_pipeline(
 
     # Step 4: Execute + validate against planner coverage profile.
     rows, columns = await _execute_sql_query(db_path, sql)
+    rows = await _enrich_rows_with_memory_ids(db_path, rows, columns)
 
-    plan_violations = [] if uses_external_sql_generator else _validate_sql_result_against_plan(sql, columns, planner)
+    plan_violations = [] if uses_external_sql_generator else _validate_sql_result_against_plan(sql, columns, planner, conversation_context)
     if plan_violations:
         plan_violation_history.extend(plan_violations)
         correction_attempts += 1
@@ -523,7 +617,8 @@ async def run_pipeline(
             )
 
         rows, columns = await _execute_sql_query(db_path, sql)
-        residual_violations = _validate_sql_result_against_plan(sql, columns, planner)
+        rows = await _enrich_rows_with_memory_ids(db_path, rows, columns)
+        residual_violations = _validate_sql_result_against_plan(sql, columns, planner, conversation_context)
         if residual_violations:
             plan_violation_history.extend(residual_violations)
             raise ValueError(
@@ -536,6 +631,7 @@ async def run_pipeline(
         "question": question,
         "sql": sql,
         "columns": columns,
+        "column_labels": field_labels(columns),
         "rows": rows,
         "query_mode": planner.query_mode,
         "planner": planner.model_dump(),
