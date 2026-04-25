@@ -18,6 +18,7 @@ from sql_engine import (
 )
 from schemas import EntityResolution
 from conversation_context import SessionContextStore
+from planner import build_deterministic_sql, heuristic_plan
 
 
 def test_validate_sql_adds_limit_when_missing() -> None:
@@ -139,6 +140,60 @@ def test_sql_matches_followup_context_supports_resolved_reference_by_id() -> Non
 
     assert _sql_matches_followup_context(sql_ok, context) is True
     assert _sql_matches_followup_context(sql_bad, context) is False
+
+
+def test_sql_matches_followup_context_requires_source_and_anchor_scope() -> None:
+    context = {
+        "resolved_reference": {
+            "source_scope": {
+                "key_field": "customer_id",
+                "scope_ids": ["C001", "C002"],
+            },
+            "anchor_scope": {
+                "key_field": "project_id",
+                "scope_ids": ["P001", "P002", "P003"],
+            },
+        }
+    }
+    sql_ok = (
+        "SELECT cu.customer_name, SUM(ct.contract_value) AS billing_gap "
+        "FROM dim_contract ct JOIN dim_customer cu ON cu.customer_id = ct.customer_id "
+        "WHERE cu.customer_id IN ('C001', 'C002') AND ct.project_id IN ('P001', 'P002', 'P003') "
+        "GROUP BY cu.customer_name"
+    )
+    sql_bad = (
+        "SELECT cu.customer_name, SUM(ct.contract_value) AS billing_gap "
+        "FROM dim_contract ct JOIN dim_customer cu ON cu.customer_id = ct.customer_id "
+        "WHERE cu.customer_id IN ('C001', 'C002') "
+        "GROUP BY cu.customer_name"
+    )
+
+    assert _sql_matches_followup_context(sql_ok, context) is True
+    assert _sql_matches_followup_context(sql_bad, context) is False
+
+
+def test_sql_matches_followup_context_rejects_partial_value_match_for_small_scope() -> None:
+    context = {
+        "resolved_reference": {
+            "source_scope": {
+                "key_field": "customer_id",
+                "scope_ids": ["C001", "C002", "C003"],
+            }
+        }
+    }
+    sql_partial = (
+        "SELECT cu.customer_name "
+        "FROM dim_customer cu "
+        "WHERE cu.customer_id IN ('C001')"
+    )
+    sql_full = (
+        "SELECT cu.customer_name "
+        "FROM dim_customer cu "
+        "WHERE cu.customer_id IN ('C001', 'C002', 'C003')"
+    )
+
+    assert _sql_matches_followup_context(sql_partial, context) is False
+    assert _sql_matches_followup_context(sql_full, context) is True
 
 
 def test_session_context_store_builds_followup_scope() -> None:
@@ -264,6 +319,172 @@ def test_session_context_store_builds_resolved_reference_and_lineage() -> None:
     assert q3_resolved.get("source_entity_set_id") == "turn_2.customer"
 
 
+def test_session_context_store_tracks_root_anchor_and_current_focus() -> None:
+    store = SessionContextStore(max_values=3)
+    store.record_turn(
+        session_id="session_scope_layers",
+        question="top 3 dự án có giá trị cao nhất",
+        sql="SELECT project_id, project_name FROM dim_project LIMIT 3",
+        columns=["project_id", "project_name"],
+        rows=[
+            {"project_id": "P001", "project_name": "Project A"},
+            {"project_id": "P002", "project_name": "Project B"},
+            {"project_id": "P003", "project_name": "Project C"},
+        ],
+    )
+
+    ctx_q2 = store.get_followup_context("session_scope_layers", "các dự án này liên quan khách hàng nào")
+    assert ctx_q2 is not None
+    resolved_q2 = ctx_q2.get("resolved_reference") or {}
+    assert (resolved_q2.get("source_scope") or {}).get("entity_type") == "project"
+    assert (resolved_q2.get("anchor_scope") or {}).get("entity_type") == "project"
+
+    store.record_turn(
+        session_id="session_scope_layers",
+        question="các dự án này liên quan khách hàng nào",
+        sql="SELECT p.project_name, cu.customer_name FROM dim_project p JOIN dim_contract ct ON ct.project_id = p.project_id JOIN dim_customer cu ON cu.customer_id = ct.customer_id",
+        columns=["project_name", "customer_name", "customer_id"],
+        rows=[
+            {"project_name": "Project A", "customer_name": "Customer X", "customer_id": "C001"},
+            {"project_name": "Project B", "customer_name": "Customer Y", "customer_id": "C002"},
+        ],
+        resolved_reference=resolved_q2,
+    )
+
+    ctx_q3 = store.get_followup_context("session_scope_layers", "các khách hàng này có tổng công nợ bao nhiêu")
+    assert ctx_q3 is not None
+    resolved_q3 = ctx_q3.get("resolved_reference") or {}
+    assert (resolved_q3.get("source_scope") or {}).get("entity_type") == "customer"
+    assert (resolved_q3.get("anchor_scope") or {}).get("entity_type") == "project"
+
+
+def test_session_context_store_root_anchor_prefers_planner_intent_for_mixed_entities() -> None:
+    store = SessionContextStore(max_values=3)
+    store.record_turn(
+        session_id="session_anchor_planner",
+        question="câu đầu nhiều entity",
+        sql="SELECT project_name, customer_name, contract_name FROM dim_project",
+        columns=["project_name", "customer_name", "contract_name", "customer_id"],
+        rows=[
+            {
+                "project_name": "Project A",
+                "customer_name": "Customer A",
+                "contract_name": "Contract A",
+                "customer_id": "C001",
+            },
+            {
+                "project_name": "Project B",
+                "customer_name": "Customer B",
+                "contract_name": "Contract B",
+                "customer_id": "C002",
+            },
+        ],
+        planner={"intent": "customer", "dimensions": ["customer_name"]},
+    )
+
+    context = store.get_followup_context("session_anchor_planner", "các khách hàng này có công nợ bao nhiêu")
+    assert context is not None
+    resolved = context.get("resolved_reference") or {}
+    assert (resolved.get("anchor_scope") or {}).get("entity_type") == "customer"
+
+
+def test_session_context_store_resolves_explicit_noun_to_nearest_entity_type() -> None:
+    store = SessionContextStore(max_values=3)
+    store.record_turn(
+        session_id="session_explicit_noun",
+        question="top dự án",
+        sql="SELECT project_id, project_name FROM dim_project LIMIT 2",
+        columns=["project_id", "project_name"],
+        rows=[
+            {"project_id": "P001", "project_name": "Project A"},
+            {"project_id": "P002", "project_name": "Project B"},
+        ],
+    )
+    store.record_turn(
+        session_id="session_explicit_noun",
+        question="khách hàng liên quan",
+        sql="SELECT customer_id, customer_name FROM dim_customer LIMIT 2",
+        columns=["customer_id", "customer_name"],
+        rows=[
+            {"customer_id": "C001", "customer_name": "Customer A"},
+            {"customer_id": "C002", "customer_name": "Customer B"},
+        ],
+    )
+
+    ctx_project = store.get_followup_context("session_explicit_noun", "các dự án này có vấn đề gì")
+    assert ctx_project is not None
+    assert (ctx_project.get("resolved_reference") or {}).get("source_entity_type") == "project"
+
+    ctx_customer = store.get_followup_context("session_explicit_noun", "các khách hàng này có công nợ bao nhiêu")
+    assert ctx_customer is not None
+    assert (ctx_customer.get("resolved_reference") or {}).get("source_entity_type") == "customer"
+
+
+def test_multiturn_cohort_filters_keep_anchor_when_applicable() -> None:
+    store = SessionContextStore(max_values=5)
+    store.record_turn(
+        session_id="session_cohort",
+        question="top 3 dự án quan trọng nhất",
+        sql="SELECT project_id, project_name FROM dim_project LIMIT 3",
+        columns=["project_id", "project_name"],
+        rows=[
+            {"project_id": "P001", "project_name": "Project A"},
+            {"project_id": "P002", "project_name": "Project B"},
+            {"project_id": "P003", "project_name": "Project C"},
+        ],
+    )
+
+    q2_ctx = store.get_followup_context("session_cohort", "dự án nào trong số này đang trễ")
+    assert q2_ctx is not None
+    q2_plan = heuristic_plan("dự án nào trong số này đang trễ", primary_intent="project")
+    q2_plan.strategy = "deterministic"
+    q2_sql = build_deterministic_sql(q2_plan, conversation_context=q2_ctx)
+    assert q2_sql is not None
+    assert "p.project_id in ('p001', 'p002', 'p003')" in q2_sql.lower()
+
+    store.record_turn(
+        session_id="session_cohort",
+        question="dự án nào trong số này đang trễ",
+        sql=q2_sql,
+        columns=["project_id", "project_name"],
+        rows=[
+            {"project_id": "P001", "project_name": "Project A"},
+            {"project_id": "P003", "project_name": "Project C"},
+        ],
+        resolved_reference=(q2_ctx.get("resolved_reference") or None),
+    )
+
+    q3_ctx = store.get_followup_context("session_cohort", "các dự án này liên quan khách hàng nào")
+    assert q3_ctx is not None
+    q3_plan = heuristic_plan("các dự án này liên quan khách hàng nào", primary_intent="customer")
+    q3_sql = build_deterministic_sql(q3_plan, conversation_context=q3_ctx)
+    assert q3_sql is not None
+    assert "p.project_name as project_name" in q3_sql.lower()
+    assert "cu.customer_name as customer_name" in q3_sql.lower()
+    assert "p.project_id in ('p001', 'p003')" in q3_sql.lower()
+
+    store.record_turn(
+        session_id="session_cohort",
+        question="các dự án này liên quan khách hàng nào",
+        sql=q3_sql,
+        columns=["project_name", "customer_id", "customer_name"],
+        rows=[
+            {"project_name": "Project A", "customer_id": "C001", "customer_name": "Customer X"},
+            {"project_name": "Project C", "customer_id": "C002", "customer_name": "Customer Y"},
+        ],
+        resolved_reference=(q3_ctx.get("resolved_reference") or None),
+    )
+
+    q4_ctx = store.get_followup_context("session_cohort", "các khách hàng này có tổng công nợ bao nhiêu")
+    assert q4_ctx is not None
+    q4_plan = heuristic_plan("các khách hàng này có tổng công nợ bao nhiêu", primary_intent="customer")
+    q4_plan.strategy = "deterministic"
+    q4_sql = build_deterministic_sql(q4_plan, conversation_context=q4_ctx)
+    assert q4_sql is not None
+    assert "cu.customer_id in ('c001', 'c002')" in q4_sql.lower()
+    assert "ct.project_id in ('p001', 'p002', 'p003')" in q4_sql.lower()
+
+
 def test_session_context_store_keeps_full_scope_values_for_followup() -> None:
     store = SessionContextStore(max_values=3)
     rows = [{"customer_name": f"Customer {i}"} for i in range(1, 13)]
@@ -328,8 +549,38 @@ def test_session_context_store_marks_ambiguous_generic_reference_for_clarificati
     assert len(ambiguity.get("candidates") or []) >= 2
 
 
+def test_session_context_store_clarifies_when_confidence_gap_is_too_small() -> None:
+    store = SessionContextStore(
+        clarify_confidence_threshold=0.7,
+        clarify_confidence_gap_threshold=0.12,
+    )
+    store.record_turn(
+        session_id="session_gap_clarify",
+        question="top dự án",
+        sql="SELECT project_name FROM dim_project LIMIT 2",
+        columns=["project_name"],
+        rows=[{"project_name": "Project A"}, {"project_name": "Project B"}],
+    )
+    store.record_turn(
+        session_id="session_gap_clarify",
+        question="top khách hàng",
+        sql="SELECT customer_name FROM dim_customer LIMIT 2",
+        columns=["customer_name"],
+        rows=[{"customer_name": "Customer X"}, {"customer_name": "Customer Y"}],
+    )
+
+    context = store.get_followup_context("session_gap_clarify", "so sánh các cái này theo doanh thu")
+    assert context is not None
+    ambiguity = context.get("ambiguity") or {}
+    assert ambiguity.get("is_ambiguous") is True
+    assert ambiguity.get("requires_clarification") is True
+
+
 def test_session_context_store_policy_autopicks_above_threshold() -> None:
-    store = SessionContextStore(clarify_confidence_threshold=0.75)
+    store = SessionContextStore(
+        clarify_confidence_threshold=0.75,
+        clarify_confidence_gap_threshold=0.01,
+    )
     store.record_turn(
         session_id="session_policy_pick",
         question="top dự án",
@@ -353,6 +604,23 @@ def test_session_context_store_policy_autopicks_above_threshold() -> None:
     resolved = context.get("resolved_reference") or {}
     # Auto-pick uses most recent active focus when confidence passes threshold.
     assert resolved.get("source_entity_type") == "customer"
+
+
+def test_session_context_store_resets_scope_before_followup_context_build() -> None:
+    store = SessionContextStore()
+    store.record_turn(
+        session_id="session_reset_now",
+        question="top dự án",
+        sql="SELECT project_name FROM dim_project LIMIT 2",
+        columns=["project_name"],
+        rows=[{"project_name": "Project A"}, {"project_name": "Project B"}],
+    )
+
+    context = store.get_followup_context(
+        "session_reset_now",
+        "bỏ qua nhóm trên, xem toàn bộ khách hàng hiện tại",
+    )
+    assert context is None
 
 
 def test_session_context_store_policy_clarifies_below_threshold() -> None:

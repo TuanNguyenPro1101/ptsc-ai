@@ -179,3 +179,39 @@ CREATE TABLE IF NOT EXISTS dim_customer (
   customer_type  TEXT NOT NULL            -- "internal", "external"
 );
 """
+
+
+FIELD_LABELS = {
+  "project_id": "mã dự án",
+  "project_name": "tên dự án",
+  "business_unit": "đơn vị kinh doanh",
+  "customer_id": "mã khách hàng",
+  "customer_name": "khách hàng",
+  "contract_id": "mã hợp đồng",
+  "contract_name": "hợp đồng",
+  "project_value": "giá trị dự án",
+  "contract_value": "giá trị hợp đồng",
+  "revenue": "doanh thu",
+  "cost": "chi phí",
+  "profit": "lợi nhuận",
+  "margin": "biên lợi nhuận",
+  "billing_gap": "công nợ",
+  "contract_progress": "tiến độ billing",
+  "project_progress": "tiến độ dự án",
+  "actual_progress_avg": "tiến độ thực tế trung bình",
+  "planned_progress": "tiến độ kế hoạch",
+  "period": "kỳ",
+}
+
+
+def field_labels(columns: list[str]) -> dict[str, str]:
+  labels: dict[str, str] = {}
+  for col in columns:
+    key = str(col).strip()
+    if not key:
+      continue
+    if key in FIELD_LABELS:
+      labels[key] = FIELD_LABELS[key]
+      continue
+    labels[key] = key.replace("_", " ")
+  return labels

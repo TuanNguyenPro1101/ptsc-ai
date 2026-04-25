@@ -39,6 +39,8 @@ Quy tắc ngữ cảnh hội thoại (conversation_context):
 - Khi user nói "các ... này" hoặc "như trên", ưu tiên phạm vi conversation_context hơn mọi suy diễn khác.
 - Nếu conversation_context.resolved_reference tồn tại, đây là nguồn truth cho follow-up:
     source_entity_type/source_key_field/source_values dùng để lọc phạm vi,
+    source_scope là phạm vi trực tiếp đang được user nhắc tới,
+    anchor_scope là cohort gốc cần giữ nếu áp dụng được,
     target_entity_type định nghĩa entity đích,
     must_preserve_source_columns là cột bắt buộc giữ lại trong output quan hệ.
 
@@ -180,29 +182,105 @@ def _sql_matches_followup_context(sql: str, conversation_context: dict[str, Any]
     if not conversation_context:
         return True
 
+    def _normalize_values(values: list[Any]) -> list[str]:
+        out: list[str] = []
+        for value in values[:30]:
+            cleaned = str(value).strip().lower()
+            if cleaned:
+                out.append(cleaned)
+        return out
+
+    def _extract_scope_filter(scope_payload: dict[str, Any]) -> tuple[str, list[str]] | None:
+        key_field = str(scope_payload.get("key_field", "")).strip().lower()
+        values = scope_payload.get("scope_ids") or scope_payload.get("scope_values") or []
+        if not key_field or not isinstance(values, list) or not values:
+            return None
+        normalized = _normalize_values(values)
+        if not normalized:
+            return None
+        return key_field, normalized
+
+    required_filters: list[tuple[str, list[str]]] = []
     resolved = conversation_context.get("resolved_reference") or {}
-    focus_dimension = str(conversation_context.get("focus_dimension", "")).strip().lower()
-    focus_values = conversation_context.get("focus_values") or []
 
     if isinstance(resolved, dict) and resolved:
-        resolved_dimension = str(resolved.get("source_key_field", "")).strip().lower()
-        resolved_values = resolved.get("source_values") or []
-        if resolved_dimension and isinstance(resolved_values, list) and resolved_values:
-            focus_dimension = resolved_dimension
-            focus_values = resolved_values
+        source_scope = resolved.get("source_scope") or {}
+        anchor_scope = resolved.get("anchor_scope") or {}
 
-    if not focus_dimension or not isinstance(focus_values, list) or not focus_values:
+        source_filter = _extract_scope_filter(source_scope if isinstance(source_scope, dict) else {})
+        if source_filter:
+            required_filters.append(source_filter)
+        else:
+            resolved_dimension = str(resolved.get("source_key_field", "")).strip().lower()
+            resolved_values = resolved.get("source_values") or []
+            if resolved_dimension and isinstance(resolved_values, list) and resolved_values:
+                normalized = _normalize_values(resolved_values)
+                if normalized:
+                    required_filters.append((resolved_dimension, normalized))
+
+        anchor_filter = _extract_scope_filter(anchor_scope if isinstance(anchor_scope, dict) else {})
+        if anchor_filter:
+            required_filters.append(anchor_filter)
+
+    if not required_filters:
+        focus_dimension = str(conversation_context.get("focus_dimension", "")).strip().lower()
+        focus_values = conversation_context.get("focus_values") or []
+        if focus_dimension and isinstance(focus_values, list) and focus_values:
+            normalized = _normalize_values(focus_values)
+            if normalized:
+                required_filters.append((focus_dimension, normalized))
+
+    if not required_filters:
         return True
+
+    def _extract_values_from_in_clause(sql_text: str, filter_field: str) -> set[str]:
+        escaped_field = re.escape(filter_field)
+        pattern = re.compile(
+            rf"\b{escaped_field}\b\s+in\s*\(([^\)]*)\)",
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        match = pattern.search(sql_text)
+        if not match:
+            return set()
+
+        content = match.group(1)
+        raw_tokens = [token.strip() for token in content.split(",") if token.strip()]
+        normalized: set[str] = set()
+        for token in raw_tokens:
+            cleaned = token.strip().strip("'\"").strip().lower()
+            if cleaned:
+                normalized.add(cleaned)
+        return normalized
 
     sql_lower = sql.lower()
-    if focus_dimension not in sql_lower:
-        return False
+    for filter_field, filter_values in required_filters:
+        if filter_field not in sql_lower:
+            return False
 
-    string_values = [str(value).strip().lower() for value in focus_values if str(value).strip()]
-    if not string_values:
-        return True
+        if not filter_values:
+            continue
 
-    return any(value in sql_lower for value in string_values[:30])
+        expected_values = [str(value).strip().lower() for value in filter_values if str(value).strip()]
+        if not expected_values:
+            continue
+
+        in_clause_values = _extract_values_from_in_clause(sql_lower, filter_field)
+        if in_clause_values:
+            matched_count = sum(1 for value in expected_values if value in in_clause_values)
+        else:
+            matched_count = sum(1 for value in expected_values if value in sql_lower)
+
+        expected_count = len(expected_values)
+        if expected_count <= 15:
+            if matched_count < expected_count:
+                return False
+            continue
+
+        minimum_required = min(expected_count, max(10, int(expected_count * 0.6)))
+        if matched_count < minimum_required:
+            return False
+
+    return True
 
 
 def _extract_limit_value(sql: str) -> int | None:

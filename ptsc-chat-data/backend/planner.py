@@ -690,26 +690,78 @@ def _build_followup_where_clause(
     if not conversation_context:
         return None
 
+    def _normalize_values(values: list[Any]) -> list[str]:
+        deduped: list[str] = []
+        seen: set[str] = set()
+        for value in values[:MAX_FOLLOWUP_SCOPE_VALUES]:
+            cleaned = str(value).strip()
+            if not cleaned:
+                continue
+            lowered = cleaned.lower()
+            if lowered in seen:
+                continue
+            seen.add(lowered)
+            deduped.append(cleaned)
+        return deduped
+
+    def _scope_filter(scope_payload: dict[str, Any]) -> tuple[str, list[str]] | None:
+        key_field = str(scope_payload.get("key_field", "")).strip().lower()
+        scope_values = scope_payload.get("scope_ids") or scope_payload.get("scope_values") or []
+        if not key_field or not isinstance(scope_values, list) or not scope_values:
+            return None
+        normalized = _normalize_values(scope_values)
+        if not normalized:
+            return None
+        return key_field, normalized
+
+    collected_filters: list[tuple[str, list[str]]] = []
+
     resolved = conversation_context.get("resolved_reference") or {}
     if isinstance(resolved, dict) and resolved:
-        source_key_field = str(resolved.get("source_key_field", "")).strip().lower()
-        source_values = resolved.get("source_values") or []
-        mapped_source = alias_map.get(source_key_field)
-        if mapped_source and isinstance(source_values, list) and source_values:
-            quoted = ", ".join(f"'{_sql_safe(str(v))}'" for v in source_values[:MAX_FOLLOWUP_SCOPE_VALUES])
-            return f"{mapped_source} IN ({quoted})"
+        source_scope = resolved.get("source_scope") or {}
+        anchor_scope = resolved.get("anchor_scope") or {}
 
-    focus_dimension = str(conversation_context.get("focus_dimension", "")).strip().lower()
-    values = conversation_context.get("focus_values") or []
-    if focus_dimension not in VALID_DIMENSIONS or not isinstance(values, list) or not values:
+        scope_filter = _scope_filter(source_scope if isinstance(source_scope, dict) else {})
+        if scope_filter:
+            collected_filters.append(scope_filter)
+        else:
+            source_key_field = str(resolved.get("source_key_field", "")).strip().lower()
+            source_values = resolved.get("source_values") or []
+            if source_key_field and isinstance(source_values, list) and source_values:
+                normalized = _normalize_values(source_values)
+                if normalized:
+                    collected_filters.append((source_key_field, normalized))
+
+        anchor_filter = _scope_filter(anchor_scope if isinstance(anchor_scope, dict) else {})
+        if anchor_filter:
+            collected_filters.append(anchor_filter)
+
+    if not collected_filters:
+        focus_dimension = str(conversation_context.get("focus_dimension", "")).strip().lower()
+        values = conversation_context.get("focus_values") or []
+        if focus_dimension and isinstance(values, list) and values:
+            normalized = _normalize_values(values)
+            if normalized:
+                collected_filters.append((focus_dimension, normalized))
+
+    clauses: list[str] = []
+    seen_clause_keys: set[tuple[str, tuple[str, ...]]] = set()
+    for filter_field, values in collected_filters:
+        mapped_dimension = alias_map.get(filter_field)
+        if not mapped_dimension or not values:
+            continue
+
+        normalized_key = (mapped_dimension, tuple(v.lower() for v in values))
+        if normalized_key in seen_clause_keys:
+            continue
+        seen_clause_keys.add(normalized_key)
+
+        quoted = ", ".join(f"'{_sql_safe(v)}'" for v in values)
+        clauses.append(f"{mapped_dimension} IN ({quoted})")
+
+    if not clauses:
         return None
-
-    mapped_dimension = alias_map.get(focus_dimension)
-    if not mapped_dimension:
-        return None
-
-    quoted = ", ".join(f"'{_sql_safe(str(v))}'" for v in values[:MAX_FOLLOWUP_SCOPE_VALUES])
-    return f"{mapped_dimension} IN ({quoted})"
+    return " AND ".join(clauses)
 
 
 def _apply_where_clause(sql: str, where_clause: str | None) -> str:
@@ -798,10 +850,20 @@ def _relationship_sql_for_context(
     if not source_key_field or not isinstance(source_values, list) or not source_values:
         return None
 
-    quoted = ", ".join(f"'{_sql_safe(str(v))}'" for v in source_values[:MAX_FOLLOWUP_SCOPE_VALUES])
-
     if source_type == "project" and target_type == "customer":
-        filter_expr = "p.project_id" if source_key_field == "project_id" else "p.project_name"
+        where_clause = _build_followup_where_clause(
+            conversation_context,
+            {
+                "project_id": "p.project_id",
+                "project_name": "p.project_name",
+                "customer_id": "cu.customer_id",
+                "customer_name": "cu.customer_name",
+                "contract_id": "ct.contract_id",
+                "contract_name": "ct.contract_name",
+            },
+        )
+        if not where_clause:
+            return None
         return (
             "SELECT "
             "p.project_name AS project_name, "
@@ -809,14 +871,26 @@ def _relationship_sql_for_context(
             "FROM dim_project p "
             "JOIN dim_contract ct ON ct.project_id = p.project_id "
             "JOIN dim_customer cu ON cu.customer_id = ct.customer_id "
-            f"WHERE {filter_expr} IN ({quoted}) "
+            f"WHERE {where_clause} "
             "GROUP BY p.project_name, cu.customer_name "
             "ORDER BY p.project_name ASC, cu.customer_name ASC "
             f"LIMIT {limit}"
         )
 
     if source_type == "customer" and target_type == "project":
-        filter_expr = "cu.customer_id" if source_key_field == "customer_id" else "cu.customer_name"
+        where_clause = _build_followup_where_clause(
+            conversation_context,
+            {
+                "customer_id": "cu.customer_id",
+                "customer_name": "cu.customer_name",
+                "project_id": "p.project_id",
+                "project_name": "p.project_name",
+                "contract_id": "ct.contract_id",
+                "contract_name": "ct.contract_name",
+            },
+        )
+        if not where_clause:
+            return None
         return (
             "SELECT "
             "cu.customer_name AS customer_name, "
@@ -824,63 +898,106 @@ def _relationship_sql_for_context(
             "FROM dim_customer cu "
             "JOIN dim_contract ct ON ct.customer_id = cu.customer_id "
             "JOIN dim_project p ON p.project_id = ct.project_id "
-            f"WHERE {filter_expr} IN ({quoted}) "
+            f"WHERE {where_clause} "
             "GROUP BY cu.customer_name, p.project_name "
             "ORDER BY cu.customer_name ASC, p.project_name ASC "
             f"LIMIT {limit}"
         )
 
     if source_type == "project" and target_type == "contract":
-        filter_expr = "p.project_id" if source_key_field == "project_id" else "p.project_name"
+        where_clause = _build_followup_where_clause(
+            conversation_context,
+            {
+                "project_id": "p.project_id",
+                "project_name": "p.project_name",
+                "contract_id": "ct.contract_id",
+                "contract_name": "ct.contract_name",
+                "customer_id": "ct.customer_id",
+            },
+        )
+        if not where_clause:
+            return None
         return (
             "SELECT "
             "p.project_name AS project_name, "
             "ct.contract_name AS contract_name "
             "FROM dim_project p "
             "JOIN dim_contract ct ON ct.project_id = p.project_id "
-            f"WHERE {filter_expr} IN ({quoted}) "
+            f"WHERE {where_clause} "
             "GROUP BY p.project_name, ct.contract_name "
             "ORDER BY p.project_name ASC, ct.contract_name ASC "
             f"LIMIT {limit}"
         )
 
     if source_type == "contract" and target_type == "project":
-        filter_expr = "ct.contract_id" if source_key_field == "contract_id" else "ct.contract_name"
+        where_clause = _build_followup_where_clause(
+            conversation_context,
+            {
+                "contract_id": "ct.contract_id",
+                "contract_name": "ct.contract_name",
+                "project_id": "p.project_id",
+                "project_name": "p.project_name",
+            },
+        )
+        if not where_clause:
+            return None
         return (
             "SELECT "
             "ct.contract_name AS contract_name, "
             "p.project_name AS project_name "
             "FROM dim_contract ct "
             "JOIN dim_project p ON p.project_id = ct.project_id "
-            f"WHERE {filter_expr} IN ({quoted}) "
+            f"WHERE {where_clause} "
             "GROUP BY ct.contract_name, p.project_name "
             "ORDER BY ct.contract_name ASC, p.project_name ASC "
             f"LIMIT {limit}"
         )
 
     if source_type == "contract" and target_type == "customer":
-        filter_expr = "ct.contract_id" if source_key_field == "contract_id" else "ct.contract_name"
+        where_clause = _build_followup_where_clause(
+            conversation_context,
+            {
+                "contract_id": "ct.contract_id",
+                "contract_name": "ct.contract_name",
+                "customer_id": "cu.customer_id",
+                "customer_name": "cu.customer_name",
+                "project_id": "ct.project_id",
+            },
+        )
+        if not where_clause:
+            return None
         return (
             "SELECT "
             "ct.contract_name AS contract_name, "
             "cu.customer_name AS customer_name "
             "FROM dim_contract ct "
             "JOIN dim_customer cu ON cu.customer_id = ct.customer_id "
-            f"WHERE {filter_expr} IN ({quoted}) "
+            f"WHERE {where_clause} "
             "GROUP BY ct.contract_name, cu.customer_name "
             "ORDER BY ct.contract_name ASC, cu.customer_name ASC "
             f"LIMIT {limit}"
         )
 
     if source_type == "customer" and target_type == "contract":
-        filter_expr = "cu.customer_id" if source_key_field == "customer_id" else "cu.customer_name"
+        where_clause = _build_followup_where_clause(
+            conversation_context,
+            {
+                "customer_id": "cu.customer_id",
+                "customer_name": "cu.customer_name",
+                "contract_id": "ct.contract_id",
+                "contract_name": "ct.contract_name",
+                "project_id": "ct.project_id",
+            },
+        )
+        if not where_clause:
+            return None
         return (
             "SELECT "
             "cu.customer_name AS customer_name, "
             "ct.contract_name AS contract_name "
             "FROM dim_customer cu "
             "JOIN dim_contract ct ON ct.customer_id = cu.customer_id "
-            f"WHERE {filter_expr} IN ({quoted}) "
+            f"WHERE {where_clause} "
             "GROUP BY cu.customer_name, ct.contract_name "
             "ORDER BY cu.customer_name ASC, ct.contract_name ASC "
             f"LIMIT {limit}"
@@ -1052,6 +1169,7 @@ def build_deterministic_sql(
             alias_map = {"customer_name": "cu.customer_name", "contract_name": "ct.contract_name"}
             alias_map["customer_id"] = "cu.customer_id"
             alias_map["contract_id"] = "ct.contract_id"
+            alias_map["project_id"] = "ct.project_id"
         elif dimension == "project_name":
             from_sql = (
                 "FROM dim_contract ct "

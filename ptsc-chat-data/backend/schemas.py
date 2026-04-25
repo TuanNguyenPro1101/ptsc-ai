@@ -139,6 +139,15 @@ class ScopeDebug(BaseModel):
     operation: Optional[str] = None
 
 
+class ScopeSnapshotDebug(BaseModel):
+    entity_type: Optional[str] = None
+    entity_set_id: Optional[str] = None
+    key_field: Optional[str] = None
+    value_field: Optional[str] = None
+    count: int = 0
+    preview: list[str] = Field(default_factory=list)
+
+
 class LineageDebug(BaseModel):
     source_turn_id: Optional[str] = None
     relationship_path: list[str] = Field(default_factory=list)
@@ -152,6 +161,14 @@ class FilterAppliedDebug(BaseModel):
     sql_contains_filter_field: bool = False
 
 
+class FilterAppliedItemDebug(BaseModel):
+    scope_role: Optional[str] = None
+    filter_field: Optional[str] = None
+    value_count: int = 0
+    sql_contains_filter_field: bool = False
+    applied: bool = False
+
+
 class AmbiguityDebug(BaseModel):
     is_ambiguous: bool = False
     requires_clarification: bool = False
@@ -163,8 +180,11 @@ class AmbiguityDebug(BaseModel):
 
 class QueryDebugMetadata(BaseModel):
     answer_scope: ScopeDebug = Field(default_factory=ScopeDebug)
+    source_scope: ScopeSnapshotDebug = Field(default_factory=ScopeSnapshotDebug)
+    anchor_scope: ScopeSnapshotDebug = Field(default_factory=ScopeSnapshotDebug)
     lineage: LineageDebug = Field(default_factory=LineageDebug)
     filter_applied: FilterAppliedDebug = Field(default_factory=FilterAppliedDebug)
+    filters_applied: list[FilterAppliedItemDebug] = Field(default_factory=list)
     ambiguity: Optional[AmbiguityDebug] = None
 
 class QueryResponse(BaseModel):

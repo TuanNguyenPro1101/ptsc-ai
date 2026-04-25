@@ -55,6 +55,29 @@ def _build_debug_metadata(followup_context: dict[str, Any] | None, sql: str) -> 
     focus_dimension = str((followup_context or {}).get("focus_dimension", "")).strip()
     focus_values = (followup_context or {}).get("focus_values") or []
     preview_values = (followup_context or {}).get("preview_focus_values") or focus_values[:8]
+    source_scope_payload = resolved.get("source_scope") if isinstance(resolved, dict) else {}
+    anchor_scope_payload = resolved.get("anchor_scope") if isinstance(resolved, dict) else {}
+
+    def _scope_snapshot(payload: dict[str, Any] | None) -> dict[str, Any]:
+        scope = payload if isinstance(payload, dict) else {}
+        scope_ids = scope.get("scope_ids") or []
+        scope_values = scope.get("scope_values") or []
+        preview = scope.get("preview") or []
+        if not isinstance(preview, list):
+            preview = []
+        if not preview:
+            base_preview = scope_ids if isinstance(scope_ids, list) and scope_ids else scope_values
+            preview = [str(v) for v in base_preview[:8]] if isinstance(base_preview, list) else []
+
+        count = len(scope_ids) if isinstance(scope_ids, list) and scope_ids else (len(scope_values) if isinstance(scope_values, list) else 0)
+        return {
+            "entity_type": str(scope.get("entity_type", "")).strip() or None,
+            "entity_set_id": str(scope.get("entity_set_id", "")).strip() or None,
+            "key_field": str(scope.get("key_field", "")).strip() or None,
+            "value_field": str(scope.get("value_field", "")).strip() or None,
+            "count": int(count),
+            "preview": [str(v) for v in preview[:8]],
+        }
 
     answer_scope = {
         "source_entity_type": str(resolved.get("source_entity_type", "")).strip() or None,
@@ -81,10 +104,33 @@ def _build_debug_metadata(followup_context: dict[str, Any] | None, sql: str) -> 
         "sql_contains_filter_field": bool(filter_field and filter_field.lower() in sql_lower),
     }
 
+    source_scope = _scope_snapshot(source_scope_payload if source_scope_payload else (followup_context or {}).get("current_focus"))
+    anchor_scope = _scope_snapshot(anchor_scope_payload if anchor_scope_payload else (followup_context or {}).get("root_anchor"))
+
+    filters_applied: list[dict[str, Any]] = []
+    for scope_role, scope in (("source_scope", source_scope), ("anchor_scope", anchor_scope)):
+        field = str(scope.get("key_field", "") or "").strip()
+        count = int(scope.get("count", 0) or 0)
+        if not field and count <= 0:
+            continue
+        contains_field = bool(field and field.lower() in sql_lower)
+        filters_applied.append(
+            {
+                "scope_role": scope_role,
+                "filter_field": field or None,
+                "value_count": count,
+                "sql_contains_filter_field": contains_field,
+                "applied": contains_field,
+            }
+        )
+
     return {
         "answer_scope": answer_scope,
+        "source_scope": source_scope,
+        "anchor_scope": anchor_scope,
         "lineage": lineage,
         "filter_applied": filter_applied,
+        "filters_applied": filters_applied,
         "ambiguity": ambiguity,
     }
 

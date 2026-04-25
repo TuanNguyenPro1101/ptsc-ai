@@ -53,8 +53,11 @@ def test_api_query_returns_non_empty_rows_with_db_seed(tmp_path: Path) -> None:
             assert payload["column_labels"].get("revenue") == "doanh thu"
             assert payload["debug_metadata"]
             assert "answer_scope" in payload["debug_metadata"]
+            assert "source_scope" in payload["debug_metadata"]
+            assert "anchor_scope" in payload["debug_metadata"]
             assert "lineage" in payload["debug_metadata"]
             assert "filter_applied" in payload["debug_metadata"]
+            assert "filters_applied" in payload["debug_metadata"]
     finally:
         sql_engine.generate_sql = original_sql_generator
         main.generate_insight_payload = original_insight

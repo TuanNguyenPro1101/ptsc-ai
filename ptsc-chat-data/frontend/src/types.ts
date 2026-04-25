@@ -102,6 +102,65 @@ export interface QueryLogEntry {
   observability?: ObservabilitySummary;
 }
 
+export interface ScopeDebug {
+  source_entity_type?: string;
+  source_entity_set_id?: string;
+  source_key_field?: string;
+  source_values_count: number;
+  source_values_preview: string[];
+  target_entity_type?: string;
+  operation?: string;
+}
+
+export interface ScopeSnapshotDebug {
+  entity_type?: string;
+  entity_set_id?: string;
+  key_field?: string;
+  value_field?: string;
+  count: number;
+  preview: string[];
+}
+
+export interface LineageDebug {
+  source_turn_id?: string;
+  relationship_path: string[];
+  must_preserve_source_columns: string[];
+}
+
+export interface FilterAppliedDebug {
+  applied: boolean;
+  filter_field?: string;
+  value_count: number;
+  sql_contains_filter_field: boolean;
+}
+
+export interface FilterAppliedItemDebug {
+  scope_role?: string;
+  filter_field?: string;
+  value_count: number;
+  sql_contains_filter_field: boolean;
+  applied: boolean;
+}
+
+export interface AmbiguityDebug {
+  is_ambiguous: boolean;
+  requires_clarification: boolean;
+  confidence: number;
+  confidence_gap: number;
+  reason: string;
+  candidates: Array<Record<string, any>>;
+}
+
+export interface QueryDebugMetadata {
+  answer_scope: ScopeDebug;
+  source_scope: ScopeSnapshotDebug;
+  anchor_scope: ScopeSnapshotDebug;
+  lineage: LineageDebug;
+  filter_applied: FilterAppliedDebug;
+  filters_applied: FilterAppliedItemDebug[];
+  ambiguity?: AmbiguityDebug;
+}
+
 export interface LogsSummary {
   total_queries: number;
   avg_latency_ms: number;
@@ -120,7 +179,7 @@ export interface QueryResponse {
   question: string;
   sql: string;
   columns: string[];
-  column_labels: Record<string, string>;
+  column_labels?: Record<string, string>;
   rows: Record<string, any>[];
   charts: ChartConfig[];
   chart_config?: ChartConfig;
@@ -131,6 +190,7 @@ export interface QueryResponse {
   query_mode?: string;
   planner?: QueryPlan;
   observability?: ObservabilitySummary;
+  debug_metadata?: QueryDebugMetadata;
 }
 
 export type QueryStreamEvent =

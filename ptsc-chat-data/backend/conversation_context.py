@@ -5,7 +5,7 @@ import re
 
 FOLLOWUP_MARKERS = re.compile(
     r"((các|những|nhóm|list|danh\s*sách).*(này|trên|đó|kể\s*trên|vừa\s*(nêu|nói|nhắc|liệt\s*kê)|đang\s*(nhắc\s*tới|đề\s*cập)))|"
-    r"(như\s*(trên|đã\s*(nêu|nói|liệt\s*kê))|ở\s*(trên|câu\s*trước)|trước\s*đó|phía\s*trên|nói\s*trên|vừa\s*(phân\s*tích|hỏi)|đề\s*cập\s*ở\s*trên|"
+    r"(như\s*(trên|đã\s*(nêu|nói|liệt\s*kê))|trong\s*số\s*này|ở\s*(trên|câu\s*trước)|trước\s*đó|phía\s*trên|nói\s*trên|vừa\s*(phân\s*tích|hỏi)|đề\s*cập\s*ở\s*trên|"
     r"mentioned\s*above|same\s*as\s*above|same\s*group|these|those)",
     flags=re.IGNORECASE,
 )
@@ -15,6 +15,11 @@ REFINEMENT_MARKERS = re.compile(
     r"chỉ\s*lấy\s*\d+|giảm\s*còn\s*\d+|rút\s*gọn\s*còn\s*\d+|"
     r"just\s*top\s*\d+|only\s*top\s*\d+|only\s*\d+|"
     r"top\s*\d+\s*(thôi|nha|nhé)|lấy\s*top\s*\d+\s*thôi)",
+    flags=re.IGNORECASE,
+)
+
+TOPIC_RESET_MARKERS = re.compile(
+    r"(bỏ\s*qua\s*nhóm\s*trên|xem\s*toàn\s*bộ|toàn\s*bộ\s*dữ\s*liệu|all\s*data|ignore\s*previous\s*scope)",
     flags=re.IGNORECASE,
 )
 
@@ -31,6 +36,8 @@ class SessionContextStore:
         self._history: dict[str, deque[dict[str, Any]]] = defaultdict(lambda: deque(maxlen=max_turns))
         self._turn_counters: dict[str, int] = defaultdict(int)
         self._active_focus_stack: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        self._root_anchor: dict[str, dict[str, Any]] = {}
+        self._current_focus: dict[str, dict[str, Any]] = {}
         self._max_rows = max_rows
         self._max_values = max_values
         self._clarify_confidence_threshold = max(0.0, min(1.0, float(clarify_confidence_threshold)))
@@ -52,6 +59,15 @@ class SessionContextStore:
             "id_fields": ["contract_id"],
             "fallback_key": "contract_name",
         },
+    }
+
+    DIMENSION_TO_ENTITY_TYPE = {
+        "project_name": "project",
+        "project_id": "project",
+        "customer_name": "customer",
+        "customer_id": "customer",
+        "contract_name": "contract",
+        "contract_id": "contract",
     }
 
     ENTITY_GRAPH: dict[tuple[str, str], dict[str, Any]] = {
@@ -100,6 +116,10 @@ class SessionContextStore:
     @staticmethod
     def _looks_like_refinement_followup(question: str) -> bool:
         return bool(REFINEMENT_MARKERS.search(question.strip().lower()))
+
+    @staticmethod
+    def _is_topic_reset(question: str) -> bool:
+        return bool(TOPIC_RESET_MARKERS.search((question or "").strip()))
 
     @staticmethod
     def _select_focus_dimension(columns: list[str], rows: list[dict[str, Any]]) -> str | None:
@@ -219,6 +239,46 @@ class SessionContextStore:
 
         return entity_sets
 
+    def _scope_from_entity_set(self, entity_set: dict[str, Any]) -> dict[str, Any]:
+        scope_values = entity_set.get("scope_values") or []
+        scope_ids = entity_set.get("scope_ids") or []
+        values = entity_set.get("values") or []
+        ids = entity_set.get("ids") or []
+
+        return {
+            "entity_type": str(entity_set.get("entity_type", "")).strip().lower(),
+            "entity_set_id": str(entity_set.get("entity_set_id", "")).strip(),
+            "key_field": str(entity_set.get("key_field", "")).strip().lower(),
+            "value_field": str(entity_set.get("value_field", "")).strip().lower(),
+            "source_turn_id": str(entity_set.get("source_turn_id", "")).strip(),
+            "source_question": str(entity_set.get("source_question", "")).strip(),
+            "count": len(scope_ids) if isinstance(scope_ids, list) and scope_ids else len(scope_values),
+            "preview": ids if isinstance(ids, list) and ids else (values if isinstance(values, list) else []),
+            "scope_values": scope_values if isinstance(scope_values, list) else [],
+            "scope_ids": scope_ids if isinstance(scope_ids, list) else [],
+        }
+
+    def _resolve_session_scope(self, session_id: str, history: deque[dict[str, Any]], scope_ref: dict[str, Any] | None) -> dict[str, Any] | None:
+        if not isinstance(scope_ref, dict) or not scope_ref:
+            return None
+
+        entity_set_id = str(scope_ref.get("entity_set_id", "")).strip()
+        if entity_set_id:
+            entity_set = self._find_entity_set_by_id(history, entity_set_id)
+            if entity_set:
+                return self._scope_from_entity_set(entity_set)
+
+        entity_type = str(scope_ref.get("entity_type", "")).strip().lower()
+        if entity_type:
+            latest = self._find_latest_entity_set(history, entity_type)
+            if latest:
+                return self._scope_from_entity_set(latest)
+
+        current_scope = self._current_focus.get(session_id)
+        if isinstance(current_scope, dict) and current_scope:
+            return dict(current_scope)
+        return None
+
     def _find_latest_entity_set(self, history: deque[dict[str, Any]], entity_type: str) -> dict[str, Any] | None:
         for turn in reversed(history):
             for entity_set in reversed(turn.get("entity_sets", [])):
@@ -239,6 +299,17 @@ class SessionContextStore:
     def _list_recent_focus_candidates(self, history: deque[dict[str, Any]], session_id: str) -> list[dict[str, Any]]:
         candidates: list[dict[str, Any]] = []
         seen_types: set[str] = set()
+
+        current_scope = self._current_focus.get(session_id)
+        if isinstance(current_scope, dict) and current_scope:
+            current_set_id = str(current_scope.get("entity_set_id", "")).strip()
+            current_set = self._find_entity_set_by_id(history, current_set_id)
+            if current_set:
+                current_type = str(current_set.get("entity_type", "")).strip().lower()
+                if current_type:
+                    candidates.append(current_set)
+                    seen_types.add(current_type)
+
         focus_stack = self._active_focus_stack.get(session_id, [])
         for item in reversed(focus_stack):
             entity_type = str(item.get("entity_type", "")).strip().lower()
@@ -294,8 +365,11 @@ class SessionContextStore:
         top_confidence, top_candidate = scored[0]
         second_confidence = scored[1][0] if len(scored) > 1 else 0.0
         confidence_gap = top_confidence - second_confidence
-        # Policy: auto-pick above threshold, ask clarify below threshold when ambiguous.
-        needs_clarification = len(scored) > 1 and top_confidence < self._clarify_confidence_threshold
+        # Policy: ask clarification when confidence is low OR top-two candidates are too close.
+        needs_clarification = len(scored) > 1 and (
+            top_confidence < self._clarify_confidence_threshold
+            or confidence_gap < self._clarify_confidence_gap_threshold
+        )
 
         ambiguity_info = {
             "is_ambiguous": len(scored) > 1,
@@ -381,19 +455,30 @@ class SessionContextStore:
         operation = self._infer_operation(question, source_entity_type, normalized_target)
         relationship = self.ENTITY_GRAPH.get((source_entity_type, normalized_target), {})
 
+        source_scope = self._scope_from_entity_set(source_set)
+        anchor_scope = self._resolve_session_scope(session_id, history, self._root_anchor.get(session_id))
+        if anchor_scope and not anchor_scope.get("scope_ids") and not anchor_scope.get("scope_values"):
+            anchor_scope = None
+
+        scope_values_for_filter = source_scope.get("scope_ids") or source_scope.get("scope_values") or []
+        preview_source_values = source_scope.get("preview") or []
+        source_key_field = str(source_scope.get("key_field", "")).strip().lower()
+
         return {
             "is_followup": True,
             "source_entity_type": source_entity_type,
             "source_entity_set_id": source_set.get("entity_set_id"),
             "source_turn_id": source_set.get("source_turn_id"),
             "source_key_field": source_key_field,
-            "source_values": source_values,
+            "source_values": scope_values_for_filter,
             "preview_source_values": preview_source_values,
             "target_entity_type": normalized_target,
             "operation": operation,
             "detail_level": "detail" if operation == "detail_lookup" else "summary",
             "relationship_path": relationship.get("relationship_path", []),
             "must_preserve_source_columns": relationship.get("must_preserve_source_columns", []),
+            "source_scope": source_scope,
+            "anchor_scope": anchor_scope,
         }, ambiguity_info
 
     def record_turn(
@@ -408,6 +493,11 @@ class SessionContextStore:
     ) -> None:
         if not session_id:
             return
+        if self._is_topic_reset(question):
+            self._root_anchor.pop(session_id, None)
+            self._current_focus.pop(session_id, None)
+            self._active_focus_stack.pop(session_id, None)
+
         self._turn_counters[session_id] += 1
         turn_id = f"turn_{self._turn_counters[session_id]}"
 
@@ -438,8 +528,33 @@ class SessionContextStore:
         if len(self._active_focus_stack[session_id]) > max_focus_stack:
             self._active_focus_stack[session_id] = self._active_focus_stack[session_id][-max_focus_stack:]
 
+        is_followup_turn = bool(resolved_reference) or self._looks_like_followup(question) or self._looks_like_refinement_followup(question)
+        if entity_sets:
+            next_focus = entity_sets[-1]
+            if isinstance(resolved_reference, dict) and resolved_reference:
+                target_entity_type = str(resolved_reference.get("target_entity_type", "")).strip().lower()
+                if target_entity_type:
+                    matched = next((item for item in reversed(entity_sets) if str(item.get("entity_type", "")).strip().lower() == target_entity_type), None)
+                    if matched:
+                        next_focus = matched
+
+            self._current_focus[session_id] = self._scope_from_entity_set(next_focus)
+
+            if not is_followup_turn:
+                anchor_set = self._select_anchor_entity_set(entity_sets, planner)
+                if anchor_set:
+                    self._root_anchor[session_id] = self._scope_from_entity_set(anchor_set)
+            elif session_id not in self._root_anchor:
+                self._root_anchor[session_id] = self._scope_from_entity_set(entity_sets[0])
+
     def get_followup_context(self, session_id: str, question: str) -> dict[str, Any] | None:
         if not session_id:
+            return None
+
+        if self._is_topic_reset(question):
+            self._root_anchor.pop(session_id, None)
+            self._current_focus.pop(session_id, None)
+            self._active_focus_stack.pop(session_id, None)
             return None
 
         history = self._history.get(session_id)
@@ -450,6 +565,8 @@ class SessionContextStore:
             return None
 
         resolved_reference, ambiguity_info = self._build_resolved_reference(session_id, history, question)
+        root_anchor = self._resolve_session_scope(session_id, history, self._root_anchor.get(session_id))
+        current_focus = self._resolve_session_scope(session_id, history, self._current_focus.get(session_id))
         if not resolved_reference:
             latest = history[-1]
             columns = latest.get("columns", [])
@@ -470,14 +587,22 @@ class SessionContextStore:
                 "focus_values": focus_values,
                 "scope_size": len(focus_values),
                 "ambiguity": ambiguity_info,
+                "current_focus": current_focus,
+                "root_anchor": root_anchor,
             }
 
-        source_values = resolved_reference.get("source_values") or []
+        source_scope = resolved_reference.get("source_scope") or {}
+        source_values = source_scope.get("scope_ids") or source_scope.get("scope_values") or []
         if not isinstance(source_values, list) or not source_values:
             return None
 
-        focus_dimension = str(resolved_reference.get("source_key_field", "")).strip().lower()
+        focus_dimension = str(source_scope.get("key_field", "")).strip().lower() or str(resolved_reference.get("source_key_field", "")).strip().lower()
         previous = history[-1]
+
+        anchor_scope = resolved_reference.get("anchor_scope") or root_anchor
+        anchor_values = []
+        if isinstance(anchor_scope, dict):
+            anchor_values = anchor_scope.get("scope_ids") or anchor_scope.get("scope_values") or []
 
         return {
             "previous_question": previous.get("question", ""),
@@ -485,9 +610,53 @@ class SessionContextStore:
             "previous_planner": previous.get("planner") or {},
             "focus_dimension": focus_dimension,
             "focus_values": source_values,
-            "preview_focus_values": resolved_reference.get("preview_source_values", []) or source_values[: self._max_values],
+            "preview_focus_values": source_scope.get("preview") or resolved_reference.get("preview_source_values", []) or source_values[: self._max_values],
             "scope_size": len(source_values),
+            "anchor_dimension": str((anchor_scope or {}).get("key_field", "")).strip().lower() if isinstance(anchor_scope, dict) else "",
+            "anchor_values": anchor_values if isinstance(anchor_values, list) else [],
             "resolved_reference": resolved_reference,
             "ambiguity": ambiguity_info,
+            "current_focus": current_focus,
+            "root_anchor": root_anchor,
             "active_focus_stack": list(self._active_focus_stack.get(session_id, [])),
         }
+
+    def _entity_type_from_planner(self, planner: dict[str, Any] | None) -> str | None:
+        if not isinstance(planner, dict) or not planner:
+            return None
+
+        intent = str(planner.get("intent", "")).strip().lower()
+        if intent in self.ENTITY_CONFIG:
+            return intent
+
+        dimensions = planner.get("dimensions") or []
+        if isinstance(dimensions, list):
+            for dimension in dimensions:
+                normalized = str(dimension).strip().lower()
+                mapped = self.DIMENSION_TO_ENTITY_TYPE.get(normalized)
+                if mapped:
+                    return mapped
+        return None
+
+    def _select_anchor_entity_set(
+        self,
+        entity_sets: list[dict[str, Any]],
+        planner: dict[str, Any] | None,
+    ) -> dict[str, Any] | None:
+        if not entity_sets:
+            return None
+
+        expected_type = self._entity_type_from_planner(planner)
+        if expected_type:
+            matched = next(
+                (
+                    item
+                    for item in entity_sets
+                    if str(item.get("entity_type", "")).strip().lower() == expected_type
+                ),
+                None,
+            )
+            if matched:
+                return matched
+
+        return entity_sets[0]

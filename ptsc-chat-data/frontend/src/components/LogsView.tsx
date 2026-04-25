@@ -17,6 +17,55 @@ function formatTs(value?: string): string {
   return d.toLocaleString('vi-VN');
 }
 
+function renderScopeCard(
+  title: string,
+  scope?: {
+    entity_type?: string;
+    entity_set_id?: string;
+    key_field?: string;
+    value_field?: string;
+    count?: number;
+    preview?: string[];
+  },
+) {
+  const hasScope = Boolean(scope?.entity_type || scope?.entity_set_id || scope?.key_field || (scope?.count ?? 0) > 0);
+  if (!hasScope) {
+    return (
+      <div className="rounded border border-slate-200 bg-slate-50 p-3 text-xs text-slate-500">
+        <p className="font-semibold text-slate-600">{title}</p>
+        <p className="mt-2">Không có scope khả dụng cho query hiện tại.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+      <p className="font-semibold text-slate-700">{title}</p>
+      <div className="mt-2 grid grid-cols-1 md:grid-cols-2 gap-2">
+        <p><span className="text-slate-500">Entity:</span> {scope?.entity_type || '-'}</p>
+        <p><span className="text-slate-500">Count:</span> {scope?.count ?? 0}</p>
+        <p><span className="text-slate-500">Key field:</span> {scope?.key_field || '-'}</p>
+        <p><span className="text-slate-500">Value field:</span> {scope?.value_field || '-'}</p>
+      </div>
+      <p className="mt-2"><span className="text-slate-500">Entity set:</span> {scope?.entity_set_id || '-'}</p>
+      <div className="mt-2">
+        <p className="text-slate-500">Preview values</p>
+        {scope?.preview?.length ? (
+          <div className="mt-1 flex flex-wrap gap-1.5">
+            {scope.preview.map((value, idx) => (
+              <span key={`${title}-${idx}`} className="rounded bg-white border border-slate-200 px-2 py-0.5 text-[11px] text-slate-700">
+                {value}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-1 text-slate-500">-</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function LogsView({ currentData }: { currentData?: QueryResponse }) {
   const [logs, setLogs] = useState<LogsResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -42,6 +91,7 @@ export function LogsView({ currentData }: { currentData?: QueryResponse }) {
 
   const latestEval: EvalRunResult | undefined = useMemo(() => logs?.latest_eval, [logs]);
   const stageMetrics = currentData?.observability?.stage_metrics || [];
+  const debugMetadata = currentData?.debug_metadata;
 
   const onRunEvals = async () => {
     setRunningEval(true);
@@ -153,6 +203,60 @@ export function LogsView({ currentData }: { currentData?: QueryResponse }) {
           </div>
         ) : (
           <p className="mt-2 text-xs text-slate-500">Chưa có stage metrics cho query hiện tại.</p>
+        )}
+      </section>
+
+      <section className="rounded border border-slate-200 bg-white p-4">
+        <h3 className="text-xs font-bold uppercase tracking-wide text-slate-600">Current Follow-up Scope Debug</h3>
+        {debugMetadata ? (
+          <div className="mt-3 space-y-3">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              {renderScopeCard('Source Scope', debugMetadata.source_scope)}
+              {renderScopeCard('Anchor Scope', debugMetadata.anchor_scope)}
+            </div>
+
+            <div className="rounded border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+              <p className="font-semibold text-slate-700">Resolved Reference</p>
+              <div className="mt-2 grid grid-cols-1 md:grid-cols-2 gap-2">
+                <p><span className="text-slate-500">Source entity:</span> {debugMetadata.answer_scope?.source_entity_type || '-'}</p>
+                <p><span className="text-slate-500">Target entity:</span> {debugMetadata.answer_scope?.target_entity_type || '-'}</p>
+                <p><span className="text-slate-500">Operation:</span> {debugMetadata.answer_scope?.operation || '-'}</p>
+                <p><span className="text-slate-500">Source key:</span> {debugMetadata.answer_scope?.source_key_field || '-'}</p>
+              </div>
+            </div>
+
+            <div className="rounded border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+              <p className="font-semibold text-slate-700">Filters Applied</p>
+              {debugMetadata.filters_applied?.length ? (
+                <div className="mt-2 overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-left text-slate-500">
+                        <th className="py-1.5 pr-3">Scope</th>
+                        <th className="py-1.5 pr-3">Field</th>
+                        <th className="py-1.5 pr-3">Values</th>
+                        <th className="py-1.5">Applied</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {debugMetadata.filters_applied.map((filter, idx) => (
+                        <tr key={`filter-${idx}`} className="border-b border-slate-100 last:border-none">
+                          <td className="py-1.5 pr-3">{filter.scope_role || '-'}</td>
+                          <td className="py-1.5 pr-3">{filter.filter_field || '-'}</td>
+                          <td className="py-1.5 pr-3">{filter.value_count ?? 0}</td>
+                          <td className="py-1.5">{filter.applied ? 'yes' : 'no'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="mt-2 text-slate-500">Không có filter scope cho query hiện tại.</p>
+              )}
+            </div>
+          </div>
+        ) : (
+          <p className="mt-2 text-xs text-slate-500">Chưa có debug metadata cho query hiện tại.</p>
         )}
       </section>
 
