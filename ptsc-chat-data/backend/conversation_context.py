@@ -2,6 +2,8 @@ from collections import defaultdict, deque
 from typing import Any
 import re
 
+from metadata_registry import REGISTRY
+
 
 FOLLOWUP_MARKERS = re.compile(
     r"((các|những|nhóm|list|danh\s*sách).*(này|trên|đó|kể\s*trên|vừa\s*(nêu|nói|nhắc|liệt\s*kê)|đang\s*(nhắc\s*tới|đề\s*cập)))|"
@@ -44,70 +46,37 @@ class SessionContextStore:
         self._clarify_confidence_gap_threshold = max(0.0, min(1.0, float(clarify_confidence_gap_threshold)))
 
     ENTITY_CONFIG: dict[str, dict[str, list[str] | str]] = {
-        "project": {
-            "name_fields": ["project_name"],
-            "id_fields": ["project_id"],
-            "fallback_key": "project_name",
-        },
-        "customer": {
-            "name_fields": ["customer_name"],
-            "id_fields": ["customer_id"],
-            "fallback_key": "customer_name",
-        },
-        "contract": {
-            "name_fields": ["contract_name"],
-            "id_fields": ["contract_id"],
-            "fallback_key": "contract_name",
-        },
+        spec.entity_type: {
+            "name_fields": [spec.label_field],
+            "id_fields": [spec.id_field],
+            "fallback_key": spec.label_field,
+        }
+        for spec in REGISTRY.entities
     }
 
-    DIMENSION_TO_ENTITY_TYPE = {
-        "project_name": "project",
-        "project_id": "project",
-        "customer_name": "customer",
-        "customer_id": "customer",
-        "contract_name": "contract",
-        "contract_id": "contract",
-    }
+    DIMENSION_TO_ENTITY_TYPE = dict(REGISTRY.dimension_to_entity_type)
 
-    ENTITY_GRAPH: dict[tuple[str, str], dict[str, Any]] = {
-        ("project", "customer"): {
-            "relationship_path": ["project", "contract", "customer"],
-            "must_preserve_source_columns": ["project_name"],
-        },
-        ("customer", "project"): {
-            "relationship_path": ["customer", "contract", "project"],
-            "must_preserve_source_columns": ["customer_name"],
-        },
-        ("project", "contract"): {
-            "relationship_path": ["project", "contract"],
-            "must_preserve_source_columns": ["project_name"],
-        },
-        ("contract", "project"): {
-            "relationship_path": ["contract", "project"],
-            "must_preserve_source_columns": ["contract_name"],
-        },
-        ("customer", "contract"): {
-            "relationship_path": ["customer", "contract"],
-            "must_preserve_source_columns": ["customer_name"],
-        },
-        ("contract", "customer"): {
-            "relationship_path": ["contract", "customer"],
-            "must_preserve_source_columns": ["contract_name"],
-        },
-    }
+    ENTITY_GRAPH: dict[tuple[str, str], dict[str, Any]] = {}
+    for _src in REGISTRY.entities:
+        for _dst in REGISTRY.entities:
+            if _src.entity_type == _dst.entity_type:
+                continue
+            _path = REGISTRY.relationship_graph.find_path(_src.table, _dst.table)
+            if not _path:
+                continue
+            _entity_path = [
+                REGISTRY.entity_by_table[table_name].entity_type
+                for table_name in _path.tables
+                if table_name in REGISTRY.entity_by_table
+            ]
+            ENTITY_GRAPH[(_src.entity_type, _dst.entity_type)] = {
+                "relationship_path": _entity_path,
+                "must_preserve_source_columns": [_src.label_field],
+            }
 
-    SOURCE_ENTITY_PATTERN = {
-        "project": re.compile(r"(các|những|danh\s*sách|list|nhóm).*(dự\s*án|du\s*an|project).*(này|đó|trên|kể\s*trên)", flags=re.IGNORECASE),
-        "customer": re.compile(r"(các|những|danh\s*sách|list|nhóm).*(khách\s*hàng|khach\s*hang|customer).*(này|đó|trên|kể\s*trên)", flags=re.IGNORECASE),
-        "contract": re.compile(r"(các|những|danh\s*sách|list|nhóm).*(hợp\s*đồng|hop\s*dong|contract).*(này|đó|trên|kể\s*trên)", flags=re.IGNORECASE),
-    }
+    SOURCE_ENTITY_PATTERN = dict(REGISTRY.source_patterns)
 
-    TARGET_ENTITY_PATTERN = {
-        "project": re.compile(r"(dự\s*án|du\s*an|projects?)", flags=re.IGNORECASE),
-        "customer": re.compile(r"(khách\s*hàng|khach\s*hang|customers?)", flags=re.IGNORECASE),
-        "contract": re.compile(r"(hợp\s*đồng|hop\s*dong|contracts?)", flags=re.IGNORECASE),
-    }
+    TARGET_ENTITY_PATTERN = dict(REGISTRY.target_patterns)
 
     @staticmethod
     def _looks_like_followup(question: str) -> bool:
@@ -123,7 +92,10 @@ class SessionContextStore:
 
     @staticmethod
     def _select_focus_dimension(columns: list[str], rows: list[dict[str, Any]]) -> str | None:
-        preferred = ("project_name", "customer_name", "contract_name", "business_unit")
+        preferred = tuple(
+            list(dict.fromkeys([spec.label_field for spec in REGISTRY.entities]))
+            + ["business_unit"]
+        )
         for col in preferred:
             if col in columns and any(isinstance(row.get(col), str) for row in rows):
                 return col
@@ -392,25 +364,10 @@ class SessionContextStore:
         return top_candidate, ambiguity_info
 
     def _detect_source_entity_type(self, question: str) -> str | None:
-        q = (question or "").strip()
-        for entity_type, pattern in self.SOURCE_ENTITY_PATTERN.items():
-            if pattern.search(q):
-                return entity_type
-        if re.search(r"(các\s*cái\s*này|nhóm\s*này|danh\s*sách\s*này|những\s*điều\s*này)", q, flags=re.IGNORECASE):
-            return "generic"
-        return None
+        return REGISTRY.detect_source_entity_type(question)
 
     def _detect_target_entity_type(self, question: str) -> str | None:
-        q = (question or "").strip()
-        best_match: tuple[int, str] | None = None
-        for entity_type, pattern in self.TARGET_ENTITY_PATTERN.items():
-            for match in pattern.finditer(q):
-                position = match.start()
-                if best_match is None or position > best_match[0]:
-                    best_match = (position, entity_type)
-        if not best_match:
-            return None
-        return best_match[1]
+        return REGISTRY.detect_target_entity_type(question)
 
     @staticmethod
     def _infer_operation(question: str, source_entity_type: str, target_entity_type: str | None) -> str:

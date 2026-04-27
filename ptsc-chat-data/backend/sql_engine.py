@@ -1,4 +1,5 @@
 from mdm import mdm_resolver, ENTITY_ALIASES
+from metadata_registry import QUERY_COMPILER, REGISTRY
 from schemas import EntityResolution, QueryPlan
 from cache import get_query_cache, set_query_cache
 from llm import generate_sql
@@ -31,6 +32,9 @@ Quy tắc ánh xạ thực thể theo ý định câu hỏi:
     Khi tính doanh thu theo khách hàng từ fact_project_finance, dùng đường join: fact_project_finance -> dim_project -> dim_contract -> dim_customer.
 - Nếu câu hỏi hỏi về dự án, dimension chính là dim_project.project_name.
 - Nếu câu hỏi hỏi về hợp đồng, dimension chính là dim_contract.contract_name.
+- Nếu câu hỏi hỏi về tài sản, dimension chính là dim_asset.asset_name (ưu tiên fact_asset_utilization cho KPI vận hành tài sản).
+- Nếu câu hỏi hỏi về nhà cung cấp, dimension chính là dim_vendor.vendor_name (ưu tiên fact_purchase_order cho KPI mua sắm).
+- Nếu câu hỏi hỏi về gói công việc, dimension chính là dim_work_package.work_package_name (ưu tiên fact_work_progress cho KPI tiến độ/EV/SPI).
 - KHÔNG thay thế dimension chính bằng dimension khác (ví dụ hỏi khách hàng nhưng trả project_name).
 
 Quy tắc ngữ cảnh hội thoại (conversation_context):
@@ -51,21 +55,22 @@ Quy tắc bám theo planner payload:
 """
 
 INTENT_KEYWORD_PATTERNS = {
-        "customer": re.compile(r"(khách\s*hàng|khach\s*hang|customer)", flags=re.IGNORECASE),
-        "contract": re.compile(r"(hợp\s*đồng|hop\s*dong|contract)", flags=re.IGNORECASE),
-        "project": re.compile(r"(dự\s*án|du\s*an|project)", flags=re.IGNORECASE),
+    "customer": re.compile(r"(khách\s*hàng|khach\s*hang|customer)", flags=re.IGNORECASE),
+    "contract": re.compile(r"(hợp\s*đồng|hop\s*dong|contract)", flags=re.IGNORECASE),
+    "project": re.compile(r"(dự\s*án|du\s*an|project)", flags=re.IGNORECASE),
+    "asset": re.compile(r"(tài\s*sản|tai\s*san|asset)", flags=re.IGNORECASE),
+    "vendor": re.compile(r"(nhà\s*cung\s*cấp|nha\s*cung\s*cap|vendor|supplier)", flags=re.IGNORECASE),
+    "work_package": re.compile(r"(gói\s*công\s*việc|goi\s*cong\s*viec|work\s*package|wbs)", flags=re.IGNORECASE),
+    "employee": re.compile(r"(nhân\s*sự|nhan\s*su|employee|staff)", flags=re.IGNORECASE),
+    "business_unit": re.compile(r"(đơn\s*vị\s*kinh\s*doanh|don\s*vi\s*kinh\s*doanh|business\s*unit|\bbu\b)", flags=re.IGNORECASE),
+    "service_type": re.compile(r"(dịch\s*vụ|dich\s*vu|service\s*type|service)", flags=re.IGNORECASE),
 }
 
-ENTITY_TYPE_TO_DIMENSION = {
-    "project": "project_name",
-    "customer": "customer_name",
-    "contract": "contract_name",
-}
+ENTITY_TYPE_TO_DIMENSION = dict(REGISTRY.entity_type_to_dimension)
 
-MEMORY_ID_LOOKUP_CONFIG = (
-    ("project_name", "project_id", "dim_project"),
-    ("customer_name", "customer_id", "dim_customer"),
-    ("contract_name", "contract_id", "dim_contract"),
+MEMORY_ID_LOOKUP_CONFIG = tuple(
+    (spec.label_field, spec.id_field, spec.table)
+    for spec in REGISTRY.entities
 )
 
 def extract_tables(sql: str) -> list[str]:
@@ -133,7 +138,17 @@ def build_ngrams(tokens: list[str], max_n: int = 3) -> list[str]:
 
 
 def _detect_primary_dimension_intent(question: str) -> str | None:
-    for intent in ("customer", "contract", "project"):
+    for intent in (
+        "customer",
+        "contract",
+        "project",
+        "asset",
+        "vendor",
+        "work_package",
+        "employee",
+        "business_unit",
+        "service_type",
+    ):
         if INTENT_KEYWORD_PATTERNS[intent].search(question):
             return intent
     return None
@@ -150,6 +165,18 @@ def _sql_matches_intent(sql: str, intent: str | None) -> bool:
         return "dim_contract" in sql_lower or "contract_name" in sql_lower
     if intent == "project":
         return "dim_project" in sql_lower or "project_name" in sql_lower
+    if intent == "asset":
+        return "dim_asset" in sql_lower or "asset_name" in sql_lower
+    if intent == "vendor":
+        return "dim_vendor" in sql_lower or "vendor_name" in sql_lower
+    if intent == "work_package":
+        return "dim_work_package" in sql_lower or "work_package_name" in sql_lower
+    if intent == "employee":
+        return "dim_employee" in sql_lower or "full_name" in sql_lower
+    if intent == "business_unit":
+        return "dim_business_unit" in sql_lower or "unit_name" in sql_lower
+    if intent == "service_type":
+        return "dim_service_type" in sql_lower or "service_name" in sql_lower
     return True
 
 
@@ -204,6 +231,7 @@ def _sql_matches_followup_context(sql: str, conversation_context: dict[str, Any]
     resolved = conversation_context.get("resolved_reference") or {}
 
     if isinstance(resolved, dict) and resolved:
+        operation = str(resolved.get("operation", "")).strip().lower()
         source_scope = resolved.get("source_scope") or {}
         anchor_scope = resolved.get("anchor_scope") or {}
 
@@ -219,7 +247,7 @@ def _sql_matches_followup_context(sql: str, conversation_context: dict[str, Any]
                     required_filters.append((resolved_dimension, normalized))
 
         anchor_filter = _extract_scope_filter(anchor_scope if isinstance(anchor_scope, dict) else {})
-        if anchor_filter:
+        if anchor_filter and operation in {"", "relationship_lookup"}:
             required_filters.append(anchor_filter)
 
     if not required_filters:
@@ -313,6 +341,12 @@ def _metric_alias_candidates(metric: str) -> set[str]:
         "profit": {"profit"},
         "cost": {"cost"},
         "margin": {"margin"},
+        "earned_value": {"earned_value"},
+        "spi": {"spi"},
+        "procurement_value": {"procurement_value", "po_value"},
+        "total_man_days": {"total_man_days", "man_days"},
+        "asset_utilization_rate": {"asset_utilization_rate"},
+        "asset_downtime_hours": {"asset_downtime_hours", "downtime_hours"},
     }
     return mapping.get(metric, {metric})
 
@@ -322,6 +356,18 @@ def _required_tables_for_plan(plan: QueryPlan) -> list[str]:
     intent = plan.intent
     metric = (plan.ranking_metric or (plan.kpis[0] if plan.kpis else "revenue")).strip().lower()
     is_detail = plan.detail_level == "detail" or plan.query_mode == "breakdown"
+
+    metric_table_map = {
+        "earned_value": {"fact_work_progress", "dim_work_package"},
+        "spi": {"fact_work_progress", "dim_work_package"},
+        "procurement_value": {"fact_purchase_order", "dim_vendor", "dim_contract"},
+        "total_man_days": {"fact_manpower", "dim_project", "dim_employee"},
+        "asset_utilization_rate": {"fact_asset_utilization", "dim_asset"},
+        "asset_downtime_hours": {"fact_asset_utilization", "dim_asset"},
+    }
+
+    if metric in metric_table_map:
+        tables.update(metric_table_map[metric])
 
     if intent == "project":
         tables.update({"dim_project", "fact_project_finance"})
@@ -576,7 +622,7 @@ async def run_pipeline(
     planner = await build_query_plan(question, primary_intent, conversation_context)
 
     resolved_reference = (conversation_context or {}).get("resolved_reference") or {}
-    if isinstance(resolved_reference, dict) and str(resolved_reference.get("operation", "")).strip().lower() == "relationship_lookup":
+    if isinstance(resolved_reference, dict) and resolved_reference:
         planner.strategy = "deterministic"
 
     planner_profile = _planner_profile_name(planner)
@@ -595,6 +641,17 @@ async def run_pipeline(
     sql: str | None = None
     if planner.strategy == "deterministic":
         sql = build_deterministic_sql(planner, conversation_context)
+        if not sql:
+            metric = (planner.ranking_metric or (planner.kpis[0] if planner.kpis else "")).strip().lower()
+            dimension = planner.dimensions[0] if planner.dimensions else ""
+            compiled_sql, _debug = QUERY_COMPILER.compile_metric_query(
+                metric=metric,
+                dimension_field=dimension,
+                limit=planner.limit,
+                conversation_context=conversation_context,
+            )
+            if compiled_sql:
+                sql = compiled_sql
         if sql:
             sql = validate_sql_or_raise(sql)
 

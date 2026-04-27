@@ -22,6 +22,7 @@ class MDMResolver:
         self.known_projects = []
         self.known_customers = []
         self.known_contracts = []
+        self.known_assets = []
     
     async def load_from_db(self, db_path: str = "./ptsc_demo.db"):
         try:
@@ -32,6 +33,8 @@ class MDMResolver:
                     self.known_customers = [row[0] for row in await cursor.fetchall()]
                 async with db.execute("SELECT contract_name FROM dim_contract") as cursor:
                     self.known_contracts = [row[0] for row in await cursor.fetchall()]
+                async with db.execute("SELECT asset_name FROM dim_asset") as cursor:
+                    self.known_assets = [row[0] for row in await cursor.fetchall()]
         except Exception as e:
             print(f"MDM Load skipped: {e}")
 
@@ -64,6 +67,11 @@ class MDMResolver:
             res = rapidfuzz.process.extractOne(raw, self.known_contracts)
             if res and res[1] > best_score:
                 best_match, best_score, best_type = res[0], res[1], "contract"
+
+        if self.known_assets:
+            res = rapidfuzz.process.extractOne(raw, self.known_assets)
+            if res and res[1] > best_score:
+                best_match, best_score, best_type = res[0], res[1], "asset"
 
         if best_match and best_score >= 75.0:
             return EntityResolution(

@@ -4,7 +4,17 @@ from typing import Literal, Optional, Any
 class EntityResolution(BaseModel):
     raw_input: str
     canonical: str
-    entity_type: Literal["project", "contract", "customer", "asset"]
+    entity_type: Literal[
+        "business_unit",
+        "customer",
+        "service_type",
+        "employee",
+        "vendor",
+        "asset",
+        "project",
+        "contract",
+        "work_package",
+    ]
     confidence: float
     resolution_method: Literal["alias", "fuzzy", "exact"]
 
@@ -37,7 +47,18 @@ class ChartSelection(BaseModel):
 
 
 class QueryPlan(BaseModel):
-    intent: Literal["customer", "project", "contract", "generic"] = "generic"
+    intent: Literal[
+        "business_unit",
+        "customer",
+        "service_type",
+        "employee",
+        "vendor",
+        "asset",
+        "project",
+        "contract",
+        "work_package",
+        "generic",
+    ] = "generic"
     query_mode: Literal["ranking", "comparison", "trend", "risk", "breakdown", "generic"] = "generic"
     strategy: Literal["deterministic", "llm"] = "llm"
     complexity: Literal["low", "medium", "hard"] = "medium"

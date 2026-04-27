@@ -1,98 +1,469 @@
 KPI_DEFINITIONS = {
-  "revenue":           "SUM(f.revenue) FROM fact_project_finance f",
-  "project_value":     "SUM(c.contract_value) FROM dim_contract c",
-  "cost":              "SUM(f.cost) FROM fact_project_finance f",
-  "profit":            "SUM(f.revenue - f.cost) FROM fact_project_finance f",
-  "margin":            "ROUND(SUM(f.revenue - f.cost) / NULLIF(SUM(f.revenue), 0), 4)",
+  "revenue": "SUM(f.revenue) FROM fact_project_finance f",
+  "project_value": "SUM(c.contract_value) FROM dim_contract c",
+  "cost": "SUM(f.cost) FROM fact_project_finance f",
+  "profit": "SUM(f.revenue - f.cost) FROM fact_project_finance f",
+  "margin": "ROUND(SUM(f.revenue - f.cost) / NULLIF(SUM(f.revenue), 0), 4)",
   "contract_progress": "ROUND(SUM(b.billed_value) / NULLIF(MAX(c.contract_value), 0), 4)",
-  "project_progress":  "AVG(f.actual_progress)",
-  "duration_vs_plan":  "estimated_duration_months_actual = elapsed_months / NULLIF(AVG(f.actual_progress), 0); estimated_duration_months_plan = elapsed_months / NULLIF(MAX(p.planned_progress), 0)",
-  "delay_flag":        "AVG(f.actual_progress) < MAX(p.planned_progress)",
-  "billing_gap":       "MAX(c.contract_value) - SUM(b.billed_value)"
+  "project_progress": "AVG(f.actual_progress)",
+  "duration_vs_plan": "estimated_duration_months_actual = elapsed_months / NULLIF(AVG(f.actual_progress), 0); estimated_duration_months_plan = elapsed_months / NULLIF(MAX(p.planned_progress), 0)",
+  "delay_flag": "AVG(f.actual_progress) < MAX(p.planned_progress)",
+  "billing_gap": "MAX(c.contract_value) - SUM(b.billed_value)",
+  "earned_value": "SUM(wp.earned_value) FROM fact_work_progress wp",
+  "spi": "ROUND(SUM(wp.earned_value) / NULLIF(SUM(wp.planned_value_to_date), 0), 4)",
+  "procurement_value": "SUM(po.po_value) FROM fact_purchase_order po",
+  "total_man_days": "SUM(mp.man_days) FROM fact_manpower mp",
+  "asset_utilization_rate": "ROUND(SUM(au.utilization_hours) / NULLIF(SUM(au.utilization_hours + au.downtime_hours), 0), 4)",
+  "asset_downtime_hours": "SUM(au.downtime_hours) FROM fact_asset_utilization au"
 }
 
+ALLOWED_TABLES = [
+  "dim_business_unit",
+  "dim_customer",
+  "dim_service_type",
+  "dim_employee",
+  "dim_vendor",
+  "dim_asset",
+  "dim_project",
+  "dim_contract",
+  "dim_work_package",
+  "fact_project_finance",
+  "fact_contract_billing",
+  "fact_work_progress",
+  "fact_purchase_order",
+  "fact_manpower",
+  "fact_asset_utilization",
+]
 
-def _humanize_field_name(field: str) -> str:
-  raw = str(field or "").strip().lower()
-  if not raw:
-    return str(field or "")
+SCHEMA_DDL = """
+CREATE TABLE IF NOT EXISTS dim_business_unit (
+  business_unit_id   TEXT PRIMARY KEY,
+  unit_code          TEXT NOT NULL UNIQUE,
+  unit_name          TEXT NOT NULL,
+  operation_zone     TEXT NOT NULL,
+  manager_name       TEXT,
+  established_date   DATE
+);
 
-  token_map = {
-    "project": "dự án",
-    "contract": "hợp đồng",
-    "customer": "khách hàng",
-    "value": "giá trị",
-    "count": "số lượng",
-    "actual": "thực tế",
-    "planned": "kế hoạch",
-    "progress": "tiến độ",
-    "avg": "trung bình",
-    "average": "trung bình",
-    "sum": "tổng",
-    "total": "tổng",
-    "revenue": "doanh thu",
-    "cost": "chi phí",
-    "profit": "lợi nhuận",
-    "margin": "biên lợi nhuận",
-    "duration": "thời lượng",
-    "delay": "trễ",
-    "flag": "cờ",
-    "gap": "chênh lệch",
-    "billed": "đã thanh toán",
-    "billing": "thanh toán",
-    "name": "tên",
-    "month": "tháng",
-    "year": "năm",
-    "period": "kỳ",
-  }
+CREATE TABLE IF NOT EXISTS dim_customer (
+  customer_id        TEXT PRIMARY KEY,
+  customer_name      TEXT NOT NULL,
+  customer_type      TEXT NOT NULL,
+  industry_segment   TEXT,
+  country            TEXT,
+  risk_tier          TEXT
+);
 
-  if "_" not in raw:
-    return token_map.get(raw, raw)
+CREATE TABLE IF NOT EXISTS dim_service_type (
+  service_type_id    TEXT PRIMARY KEY,
+  service_code       TEXT NOT NULL UNIQUE,
+  service_name       TEXT NOT NULL,
+  category           TEXT NOT NULL
+);
 
-  tokens = [token for token in raw.split("_") if token]
-  if not tokens:
-    return raw
+CREATE TABLE IF NOT EXISTS dim_employee (
+  employee_id        TEXT PRIMARY KEY,
+  full_name          TEXT NOT NULL,
+  title              TEXT NOT NULL,
+  department         TEXT NOT NULL,
+  hire_date          DATE,
+  skill_band         TEXT
+);
 
-  if len(tokens) == 2 and tokens[1] == "name" and tokens[0] in {"project", "contract", "customer"}:
-    return f"tên {token_map[tokens[0]]}"
+CREATE TABLE IF NOT EXISTS dim_vendor (
+  vendor_id          TEXT PRIMARY KEY,
+  vendor_name        TEXT NOT NULL,
+  vendor_type        TEXT NOT NULL,
+  country            TEXT,
+  rating             REAL
+);
 
-  if len(tokens) >= 2 and tokens[-1] in {"avg", "average"}:
-    base_tokens = tokens[:-1]
-    if base_tokens == ["actual", "progress"]:
-      return "tiến độ thực tế trung bình"
-    translated = [token_map.get(token, token) for token in base_tokens]
-    return f"{' '.join(translated)} trung bình".strip()
+CREATE TABLE IF NOT EXISTS dim_asset (
+  asset_id           TEXT PRIMARY KEY,
+  asset_name         TEXT NOT NULL,
+  asset_type         TEXT NOT NULL,
+  business_unit_id   TEXT REFERENCES dim_business_unit,
+  commissioning_date DATE,
+  status             TEXT NOT NULL,
+  owner_department   TEXT
+);
 
-  if len(tokens) >= 2 and tokens[-1] == "count":
-    base_tokens = tokens[:-1]
-    translated = [token_map.get(token, token) for token in base_tokens]
-    return f"số lượng {' '.join(translated)}".strip()
+CREATE TABLE IF NOT EXISTS dim_project (
+  project_id         TEXT PRIMARY KEY,
+  project_name       TEXT NOT NULL,
+  business_unit      TEXT NOT NULL,
+  business_unit_id   TEXT REFERENCES dim_business_unit,
+  project_manager_id TEXT REFERENCES dim_employee,
+  project_type       TEXT,
+  start_date         DATE NOT NULL,
+  end_date           DATE,
+  planned_progress   REAL NOT NULL
+);
 
-  if "progress" in tokens:
-    if tokens == ["actual", "progress"]:
-      return "tiến độ thực tế"
-    if tokens == ["planned", "progress"]:
-      return "tiến độ kế hoạch"
+CREATE TABLE IF NOT EXISTS dim_contract (
+  contract_id        TEXT PRIMARY KEY,
+  contract_name      TEXT NOT NULL,
+  project_id         TEXT REFERENCES dim_project,
+  customer_id        TEXT REFERENCES dim_customer,
+  service_type_id    TEXT REFERENCES dim_service_type,
+  contract_type      TEXT,
+  contract_value     REAL NOT NULL,
+  signed_date        DATE NOT NULL,
+  status             TEXT NOT NULL
+);
 
-  if len(tokens) == 2 and tokens[1] == "value":
-    noun = token_map.get(tokens[0], tokens[0])
-    return f"giá trị {noun}"
+CREATE TABLE IF NOT EXISTS dim_work_package (
+  work_package_id    TEXT PRIMARY KEY,
+  work_package_name  TEXT NOT NULL,
+  contract_id        TEXT REFERENCES dim_contract,
+  project_id         TEXT REFERENCES dim_project,
+  wp_owner_id        TEXT REFERENCES dim_employee,
+  planned_start_date DATE,
+  planned_end_date   DATE,
+  weight             REAL NOT NULL
+);
 
-  translated_tokens = [token_map.get(token, token) for token in tokens]
-  return " ".join(translated_tokens).strip()
+CREATE TABLE IF NOT EXISTS fact_project_finance (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id         TEXT REFERENCES dim_project,
+  date               DATE NOT NULL,
+  revenue            REAL NOT NULL,
+  cost               REAL NOT NULL,
+  actual_progress    REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS fact_contract_billing (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+  contract_id        TEXT REFERENCES dim_contract,
+  billing_date       DATE NOT NULL,
+  billed_value       REAL NOT NULL,
+  invoice_number     TEXT
+);
+
+CREATE TABLE IF NOT EXISTS fact_work_progress (
+  id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+  work_package_id      TEXT REFERENCES dim_work_package,
+  period_month         DATE NOT NULL,
+  percent_complete     REAL NOT NULL,
+  earned_value         REAL NOT NULL,
+  planned_value_to_date REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS fact_purchase_order (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+  po_number          TEXT NOT NULL UNIQUE,
+  contract_id        TEXT REFERENCES dim_contract,
+  vendor_id          TEXT REFERENCES dim_vendor,
+  po_date            DATE NOT NULL,
+  po_value           REAL NOT NULL,
+  po_status          TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS fact_manpower (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id         TEXT REFERENCES dim_project,
+  employee_id        TEXT REFERENCES dim_employee,
+  period_month       DATE NOT NULL,
+  man_days           REAL NOT NULL,
+  role_on_project    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS fact_asset_utilization (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+  asset_id           TEXT REFERENCES dim_asset,
+  project_id         TEXT REFERENCES dim_project,
+  period_month       DATE NOT NULL,
+  utilization_hours  REAL NOT NULL,
+  downtime_hours     REAL NOT NULL,
+  operating_cost     REAL NOT NULL
+);
+"""
+
+TABLE_METADATA = {
+  "dim_business_unit": {
+    "table_type": "entity",
+    "primary_key": "business_unit_id",
+    "label": "đơn vị kinh doanh",
+  },
+  "dim_customer": {
+    "table_type": "entity",
+    "primary_key": "customer_id",
+    "label": "khách hàng",
+  },
+  "dim_service_type": {
+    "table_type": "entity",
+    "primary_key": "service_type_id",
+    "label": "loại dịch vụ",
+  },
+  "dim_employee": {
+    "table_type": "entity",
+    "primary_key": "employee_id",
+    "label": "nhân sự",
+  },
+  "dim_vendor": {
+    "table_type": "entity",
+    "primary_key": "vendor_id",
+    "label": "nhà thầu",
+  },
+  "dim_asset": {
+    "table_type": "entity",
+    "primary_key": "asset_id",
+    "label": "tài sản",
+  },
+  "dim_project": {
+    "table_type": "entity",
+    "primary_key": "project_id",
+    "label": "dự án",
+  },
+  "dim_contract": {
+    "table_type": "entity",
+    "primary_key": "contract_id",
+    "label": "hợp đồng",
+  },
+  "dim_work_package": {
+    "table_type": "entity",
+    "primary_key": "work_package_id",
+    "label": "gói công việc",
+  },
+  "fact_project_finance": {
+    "table_type": "fact",
+    "primary_key": "id",
+    "label": "tài chính dự án theo tháng",
+  },
+  "fact_contract_billing": {
+    "table_type": "fact",
+    "primary_key": "id",
+    "label": "thanh toán hợp đồng",
+  },
+  "fact_work_progress": {
+    "table_type": "fact",
+    "primary_key": "id",
+    "label": "tiến độ gói công việc",
+  },
+  "fact_purchase_order": {
+    "table_type": "fact",
+    "primary_key": "id",
+    "label": "đơn mua hàng",
+  },
+  "fact_manpower": {
+    "table_type": "fact",
+    "primary_key": "id",
+    "label": "nhân lực dự án",
+  },
+  "fact_asset_utilization": {
+    "table_type": "fact",
+    "primary_key": "id",
+    "label": "hiệu suất sử dụng tài sản",
+  },
+}
+
+JOIN_PATHS = [
+  {
+    "left_table": "dim_project",
+    "right_table": "dim_business_unit",
+    "join_condition": "dim_project.business_unit_id = dim_business_unit.business_unit_id",
+    "relationship": "many-to-one",
+    "reverse_relationship": "one-to-many",
+  },
+  {
+    "left_table": "dim_contract",
+    "right_table": "dim_project",
+    "join_condition": "dim_contract.project_id = dim_project.project_id",
+    "relationship": "many-to-one",
+    "reverse_relationship": "one-to-many",
+  },
+  {
+    "left_table": "dim_contract",
+    "right_table": "dim_customer",
+    "join_condition": "dim_contract.customer_id = dim_customer.customer_id",
+    "relationship": "many-to-one",
+    "reverse_relationship": "one-to-many",
+  },
+  {
+    "left_table": "dim_contract",
+    "right_table": "dim_service_type",
+    "join_condition": "dim_contract.service_type_id = dim_service_type.service_type_id",
+    "relationship": "many-to-one",
+    "reverse_relationship": "one-to-many",
+  },
+  {
+    "left_table": "dim_work_package",
+    "right_table": "dim_contract",
+    "join_condition": "dim_work_package.contract_id = dim_contract.contract_id",
+    "relationship": "many-to-one",
+    "reverse_relationship": "one-to-many",
+  },
+  {
+    "left_table": "fact_project_finance",
+    "right_table": "dim_project",
+    "join_condition": "fact_project_finance.project_id = dim_project.project_id",
+    "relationship": "many-to-one",
+    "reverse_relationship": "one-to-many",
+  },
+  {
+    "left_table": "fact_contract_billing",
+    "right_table": "dim_contract",
+    "join_condition": "fact_contract_billing.contract_id = dim_contract.contract_id",
+    "relationship": "many-to-one",
+    "reverse_relationship": "one-to-many",
+  },
+  {
+    "left_table": "fact_work_progress",
+    "right_table": "dim_work_package",
+    "join_condition": "fact_work_progress.work_package_id = dim_work_package.work_package_id",
+    "relationship": "many-to-one",
+    "reverse_relationship": "one-to-many",
+  },
+  {
+    "left_table": "fact_purchase_order",
+    "right_table": "dim_contract",
+    "join_condition": "fact_purchase_order.contract_id = dim_contract.contract_id",
+    "relationship": "many-to-one",
+    "reverse_relationship": "one-to-many",
+  },
+  {
+    "left_table": "fact_purchase_order",
+    "right_table": "dim_vendor",
+    "join_condition": "fact_purchase_order.vendor_id = dim_vendor.vendor_id",
+    "relationship": "many-to-one",
+    "reverse_relationship": "one-to-many",
+  },
+  {
+    "left_table": "fact_manpower",
+    "right_table": "dim_project",
+    "join_condition": "fact_manpower.project_id = dim_project.project_id",
+    "relationship": "many-to-one",
+    "reverse_relationship": "one-to-many",
+  },
+  {
+    "left_table": "fact_manpower",
+    "right_table": "dim_employee",
+    "join_condition": "fact_manpower.employee_id = dim_employee.employee_id",
+    "relationship": "many-to-one",
+    "reverse_relationship": "one-to-many",
+  },
+  {
+    "left_table": "fact_asset_utilization",
+    "right_table": "dim_asset",
+    "join_condition": "fact_asset_utilization.asset_id = dim_asset.asset_id",
+    "relationship": "many-to-one",
+    "reverse_relationship": "one-to-many",
+  },
+  {
+    "left_table": "fact_asset_utilization",
+    "right_table": "dim_project",
+    "join_condition": "fact_asset_utilization.project_id = dim_project.project_id",
+    "relationship": "many-to-one",
+    "reverse_relationship": "one-to-many",
+  },
+  {
+    "left_table": "dim_project",
+    "right_table": "dim_employee",
+    "join_condition": "dim_project.project_manager_id = dim_employee.employee_id",
+    "relationship": "many-to-one",
+    "reverse_relationship": "one-to-many",
+  },
+]
+
+MANY_TO_MANY_RELATIONSHIPS = [
+  {
+    "left_entity": "dim_project",
+    "right_entity": "dim_employee",
+    "bridge_table": "fact_manpower",
+    "description": "Một dự án có nhiều nhân sự và một nhân sự có thể tham gia nhiều dự án",
+  },
+  {
+    "left_entity": "dim_contract",
+    "right_entity": "dim_vendor",
+    "bridge_table": "fact_purchase_order",
+    "description": "Một hợp đồng có nhiều nhà thầu và một nhà thầu có thể tham gia nhiều hợp đồng",
+  },
+  {
+    "left_entity": "dim_project",
+    "right_entity": "dim_asset",
+    "bridge_table": "fact_asset_utilization",
+    "description": "Một dự án dùng nhiều tài sản và một tài sản có thể phục vụ nhiều dự án theo thời gian",
+  },
+]
+
+METRIC_SOURCES = {
+  "revenue": {
+    "source_table": "fact_project_finance",
+    "formula": "SUM(revenue)",
+    "join_path": ["fact_project_finance -> dim_project"],
+  },
+  "cost": {
+    "source_table": "fact_project_finance",
+    "formula": "SUM(cost)",
+    "join_path": ["fact_project_finance -> dim_project"],
+  },
+  "profit": {
+    "source_table": "fact_project_finance",
+    "formula": "SUM(revenue - cost)",
+    "join_path": ["fact_project_finance -> dim_project"],
+  },
+  "contract_progress": {
+    "source_table": "fact_contract_billing",
+    "formula": "SUM(billed_value) / MAX(dim_contract.contract_value)",
+    "join_path": ["fact_contract_billing -> dim_contract"],
+  },
+  "billing_gap": {
+    "source_table": "fact_contract_billing",
+    "formula": "MAX(dim_contract.contract_value) - SUM(billed_value)",
+    "join_path": ["fact_contract_billing -> dim_contract"],
+  },
+  "earned_value": {
+    "source_table": "fact_work_progress",
+    "formula": "SUM(earned_value)",
+    "join_path": ["fact_work_progress -> dim_work_package -> dim_contract -> dim_project"],
+  },
+  "spi": {
+    "source_table": "fact_work_progress",
+    "formula": "SUM(earned_value) / SUM(planned_value_to_date)",
+    "join_path": ["fact_work_progress -> dim_work_package"],
+  },
+  "procurement_value": {
+    "source_table": "fact_purchase_order",
+    "formula": "SUM(po_value)",
+    "join_path": ["fact_purchase_order -> dim_contract", "fact_purchase_order -> dim_vendor"],
+  },
+  "total_man_days": {
+    "source_table": "fact_manpower",
+    "formula": "SUM(man_days)",
+    "join_path": ["fact_manpower -> dim_project", "fact_manpower -> dim_employee"],
+  },
+  "asset_utilization_rate": {
+    "source_table": "fact_asset_utilization",
+    "formula": "SUM(utilization_hours) / SUM(utilization_hours + downtime_hours)",
+    "join_path": ["fact_asset_utilization -> dim_asset", "fact_asset_utilization -> dim_project"],
+  },
+  "asset_downtime_hours": {
+    "source_table": "fact_asset_utilization",
+    "formula": "SUM(downtime_hours)",
+    "join_path": ["fact_asset_utilization -> dim_asset"],
+  },
+}
 
 FIELD_METADATA = {
-  "contract_name": {
-    "label": "tên hợp đồng",
-    "aliases": ["hợp đồng", "tên HĐ", "tên hợp đồng"],
-  },
   "project_name": {
     "label": "tên dự án",
     "aliases": ["dự án", "tên dự án"],
   },
+  "contract_name": {
+    "label": "tên hợp đồng",
+    "aliases": ["hợp đồng", "tên hợp đồng"],
+  },
   "customer_name": {
     "label": "tên khách hàng",
     "aliases": ["khách hàng", "tên khách hàng"],
+  },
+  "vendor_name": {
+    "label": "tên nhà thầu",
+    "aliases": ["nhà thầu", "vendor"],
+  },
+  "asset_name": {
+    "label": "tên tài sản",
+    "aliases": ["tài sản", "asset"],
   },
   "revenue": {
     "label": "doanh thu",
@@ -118,77 +489,46 @@ FIELD_METADATA = {
     "label": "giá trị chưa thanh toán",
     "aliases": ["công nợ", "phần chưa thanh toán", "billing gap"],
   },
+  "earned_value": {
+    "label": "giá trị hoàn thành",
+    "aliases": ["earned value", "EV"],
+  },
+  "spi": {
+    "label": "chỉ số hiệu suất tiến độ",
+    "aliases": ["SPI", "hiệu suất tiến độ"],
+  },
+  "total_man_days": {
+    "label": "tổng công lao động",
+    "aliases": ["man-days", "ngày công"],
+  },
+  "asset_utilization_rate": {
+    "label": "tỷ lệ sử dụng tài sản",
+    "aliases": ["hiệu suất tài sản", "utilization"],
+  },
 }
 
-
-def field_label(field: str) -> str:
-  known = FIELD_METADATA.get(field, {}).get("label")
-  if known:
-    return known
-  return _humanize_field_name(field)
-
-
-def field_labels(fields: list[str]) -> dict[str, str]:
-  return {field: field_label(field) for field in fields}
-
-ALLOWED_TABLES = [
-  "dim_project", "fact_project_finance",
-  "dim_contract", "fact_contract_billing", "dim_customer"
-]
-
-SCHEMA_DDL = """
-CREATE TABLE IF NOT EXISTS dim_project (
-  project_id     TEXT PRIMARY KEY,
-  project_name   TEXT NOT NULL,
-  business_unit  TEXT NOT NULL,           -- e.g. "Offshore", "Onshore", "Marine"
-  start_date     DATE NOT NULL,
-  end_date       DATE,
-  planned_progress REAL NOT NULL          -- 0.0 to 1.0
-);
-
-CREATE TABLE IF NOT EXISTS fact_project_finance (
-  id             INTEGER PRIMARY KEY AUTOINCREMENT,
-  project_id     TEXT REFERENCES dim_project,
-  date           DATE NOT NULL,           -- monthly grain
-  revenue        REAL NOT NULL,
-  cost           REAL NOT NULL,
-  actual_progress REAL NOT NULL           -- 0.0 to 1.0
-);
-
-CREATE TABLE IF NOT EXISTS dim_contract (
-  contract_id    TEXT PRIMARY KEY,
-  contract_name  TEXT NOT NULL,
-  project_id     TEXT REFERENCES dim_project,
-  customer_id    TEXT REFERENCES dim_customer,
-  contract_value REAL NOT NULL,
-  signed_date    DATE NOT NULL,
-  status         TEXT NOT NULL            -- "active", "completed", "pending"
-);
-
-CREATE TABLE IF NOT EXISTS fact_contract_billing (
-  id             INTEGER PRIMARY KEY AUTOINCREMENT,
-  contract_id    TEXT REFERENCES dim_contract,
-  billing_date   DATE NOT NULL,
-  billed_value   REAL NOT NULL,
-  invoice_number TEXT
-);
-
-CREATE TABLE IF NOT EXISTS dim_customer (
-  customer_id    TEXT PRIMARY KEY,
-  customer_name  TEXT NOT NULL,
-  customer_type  TEXT NOT NULL            -- "internal", "external"
-);
-"""
-
-
 FIELD_LABELS = {
+  "business_unit_id": "mã đơn vị kinh doanh",
+  "unit_name": "đơn vị kinh doanh",
+  "service_type_id": "mã loại dịch vụ",
+  "service_name": "loại dịch vụ",
+  "employee_id": "mã nhân sự",
+  "full_name": "nhân sự",
+  "vendor_id": "mã nhà thầu",
+  "vendor_name": "nhà thầu",
+  "asset_id": "mã tài sản",
+  "asset_name": "tài sản",
   "project_id": "mã dự án",
   "project_name": "tên dự án",
   "business_unit": "đơn vị kinh doanh",
+  "project_type": "loại dự án",
   "customer_id": "mã khách hàng",
   "customer_name": "khách hàng",
   "contract_id": "mã hợp đồng",
   "contract_name": "hợp đồng",
+  "service_type": "dịch vụ",
+  "work_package_id": "mã gói công việc",
+  "work_package_name": "gói công việc",
   "project_value": "giá trị dự án",
   "contract_value": "giá trị hợp đồng",
   "revenue": "doanh thu",
@@ -201,7 +541,96 @@ FIELD_LABELS = {
   "actual_progress_avg": "tiến độ thực tế trung bình",
   "planned_progress": "tiến độ kế hoạch",
   "period": "kỳ",
+  "period_month": "tháng",
+  "earned_value": "giá trị hoàn thành",
+  "planned_value_to_date": "giá trị kế hoạch lũy kế",
+  "percent_complete": "phần trăm hoàn thành",
+  "po_value": "giá trị đơn mua",
+  "man_days": "ngày công",
+  "utilization_hours": "giờ sử dụng",
+  "downtime_hours": "giờ dừng máy",
+  "asset_utilization_rate": "tỷ lệ sử dụng tài sản",
 }
+
+
+def _humanize_field_name(field: str) -> str:
+  raw = str(field or "").strip().lower()
+  if not raw:
+    return str(field or "")
+
+  token_map = {
+    "project": "dự án",
+    "contract": "hợp đồng",
+    "customer": "khách hàng",
+    "vendor": "nhà thầu",
+    "employee": "nhân sự",
+    "asset": "tài sản",
+    "work": "công việc",
+    "package": "gói",
+    "value": "giá trị",
+    "count": "số lượng",
+    "actual": "thực tế",
+    "planned": "kế hoạch",
+    "progress": "tiến độ",
+    "avg": "trung bình",
+    "average": "trung bình",
+    "sum": "tổng",
+    "total": "tổng",
+    "revenue": "doanh thu",
+    "cost": "chi phí",
+    "profit": "lợi nhuận",
+    "margin": "biên lợi nhuận",
+    "duration": "thời lượng",
+    "delay": "trễ",
+    "flag": "cờ",
+    "gap": "chênh lệch",
+    "billed": "đã thanh toán",
+    "billing": "thanh toán",
+    "name": "tên",
+    "month": "tháng",
+    "year": "năm",
+    "period": "kỳ",
+    "utilization": "sử dụng",
+    "downtime": "dừng máy",
+    "hours": "giờ",
+    "man": "lao động",
+    "days": "ngày",
+  }
+
+  if "_" not in raw:
+    return token_map.get(raw, raw)
+
+  tokens = [token for token in raw.split("_") if token]
+  if not tokens:
+    return raw
+
+  if len(tokens) == 2 and tokens[1] == "name" and tokens[0] in {"project", "contract", "customer", "vendor", "asset"}:
+    return f"tên {token_map[tokens[0]]}"
+
+  if len(tokens) >= 2 and tokens[-1] in {"avg", "average"}:
+    base_tokens = tokens[:-1]
+    translated = [token_map.get(token, token) for token in base_tokens]
+    return f"{' '.join(translated)} trung bình".strip()
+
+  if len(tokens) >= 2 and tokens[-1] == "count":
+    base_tokens = tokens[:-1]
+    translated = [token_map.get(token, token) for token in base_tokens]
+    return f"số lượng {' '.join(translated)}".strip()
+
+  translated_tokens = [token_map.get(token, token) for token in tokens]
+  return " ".join(translated_tokens).strip()
+
+
+def field_label(field: str) -> str:
+  key = str(field or "").strip()
+  if not key:
+    return ""
+  if key in FIELD_LABELS:
+    return FIELD_LABELS[key]
+  known = FIELD_METADATA.get(key, {}).get("label")
+  if known:
+    return known
+  return _humanize_field_name(key)
 
 
 def field_labels(columns: list[str]) -> dict[str, str]:
@@ -210,8 +639,5 @@ def field_labels(columns: list[str]) -> dict[str, str]:
     key = str(col).strip()
     if not key:
       continue
-    if key in FIELD_LABELS:
-      labels[key] = FIELD_LABELS[key]
-      continue
-    labels[key] = key.replace("_", " ")
+    labels[key] = field_label(key)
   return labels

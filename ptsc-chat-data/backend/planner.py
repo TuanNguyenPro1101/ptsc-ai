@@ -5,6 +5,7 @@ from typing import Any
 
 from config import settings
 from llm import generate_structured_output
+from metadata_registry import QUERY_COMPILER, REGISTRY
 from semantic import KPI_DEFINITIONS
 from schemas import QueryPlan
 
@@ -23,6 +24,12 @@ INTENT_PATTERN = {
     "customer": re.compile(r"(khach\s*hang|khách\s*hàng|customer)", flags=re.IGNORECASE),
     "project": re.compile(r"(du\s*an|dự\s*án|project)", flags=re.IGNORECASE),
     "contract": re.compile(r"(hop\s*dong|hợp\s*đồng|contract|billing|cong\s*no|công\s*nợ)", flags=re.IGNORECASE),
+    "asset": re.compile(r"(tai\s*san|tài\s*sản|asset)", flags=re.IGNORECASE),
+    "vendor": re.compile(r"(nha\s*cung\s*cap|nhà\s*cung\s*cấp|vendor|supplier)", flags=re.IGNORECASE),
+    "work_package": re.compile(r"(goi\s*cong\s*viec|gói\s*công\s*việc|work\s*package|wbs)", flags=re.IGNORECASE),
+    "employee": re.compile(r"(nhan\s*su|nhân\s*sự|nhân\s*viên|employee|staff)", flags=re.IGNORECASE),
+    "business_unit": re.compile(r"(don\s*vi\s*kinh\s*doanh|đơn\s*vị\s*kinh\s*doanh|business\s*unit|\bbu\b)", flags=re.IGNORECASE),
+    "service_type": re.compile(r"(loai\s*dich\s*vu|loại\s*dịch\s*vụ|service\s*type|service)", flags=re.IGNORECASE),
 }
 
 MODE_PATTERN = {
@@ -59,33 +66,39 @@ KPI_KEYWORDS = {
     "project_progress": re.compile(r"(progress|tien\s*do|ti[eế]n\s*độ)", flags=re.IGNORECASE),
     "contract_progress": re.compile(r"(billing\s*progress|ti[eế]n\s*độ\s*billing|billing\s*cham|billing\s*chậm|\bbilling\b)", flags=re.IGNORECASE),
     "billing_gap": re.compile(r"(billing\s*gap|ch[eê]nh\s*l[eệ]ch\s*billing|cong\s*no|công\s*nợ)", flags=re.IGNORECASE),
+    "earned_value": re.compile(r"(earned\s*value|\bev\b|gia\s*tri\s*hoan\s*thanh|giá\s*trị\s*hoàn\s*thành)", flags=re.IGNORECASE),
+    "spi": re.compile(r"(\bspi\b|schedule\s*performance|chi\s*so\s*hieu\s*suat\s*tien\s*do|chỉ\s*số\s*hiệu\s*suất\s*tiến\s*độ)", flags=re.IGNORECASE),
+    "procurement_value": re.compile(r"(gia\s*tri\s*po|giá\s*trị\s*po|po\s*value|mua\s*sam|mua\s*sắm|procurement)", flags=re.IGNORECASE),
+    "total_man_days": re.compile(r"(man\s*days?|ngay\s*cong|ngày\s*công|nhan\s*cong|nhân\s*công)", flags=re.IGNORECASE),
+    "asset_utilization_rate": re.compile(r"(asset\s*utilization|hieu\s*suat\s*tai\s*san|hiệu\s*suất\s*tài\s*sản|ty\s*le\s*su\s*dung\s*tai\s*san|tỷ\s*lệ\s*sử\s*dụng\s*tài\s*sản)", flags=re.IGNORECASE),
+    "asset_downtime_hours": re.compile(r"(downtime|gio\s*dung\s*may|giờ\s*dừng\s*máy)", flags=re.IGNORECASE),
 }
 
 KPI_PRIORITY = {
-    "duration_vs_plan": 0,
-    "billing_gap": 1,
-    "contract_progress": 2,
-    "project_value": 3,
-    "profit": 4,
-    "margin": 5,
-    "revenue": 6,
-    "cost": 7,
-    "project_progress": 8,
+    "asset_utilization_rate": 0,
+    "asset_downtime_hours": 1,
+    "spi": 2,
+    "earned_value": 3,
+    "procurement_value": 4,
+    "total_man_days": 5,
+    "duration_vs_plan": 6,
+    "billing_gap": 7,
+    "contract_progress": 8,
+    "project_value": 9,
+    "profit": 10,
+    "margin": 11,
+    "revenue": 12,
+    "cost": 13,
+    "project_progress": 14,
 }
 
-VALID_DIMENSIONS = {"customer_name", "project_name", "contract_name"}
+VALID_DIMENSIONS = set(REGISTRY.dimension_to_entity_type.keys())
 
-ENTITY_TYPE_TO_DIMENSION = {
-    "project": "project_name",
-    "customer": "customer_name",
-    "contract": "contract_name",
-}
+ENTITY_TYPE_TO_DIMENSION = dict(REGISTRY.entity_type_to_dimension)
 
-ENTITY_TYPE_TO_ID_FIELD = {
-    "project": "project_id",
-    "customer": "customer_id",
-    "contract": "contract_id",
-}
+ENTITY_TYPE_TO_ID_FIELD = dict(REGISTRY.entity_type_to_id_field)
+
+SUPPORTED_INTENTS = set(REGISTRY.entity_by_type.keys()) | {"generic"}
 
 DETAIL_COVERAGE_BY_INTENT = {
     "project": [
@@ -256,6 +269,48 @@ DETERMINISTIC_PROFILE_REGISTRY: dict[tuple[str, str, str, str], dict[str, Any]] 
         "coverage_profile": ["revenue"],
         "ranking_metric": "revenue",
     },
+    ("generic", "ranking", "summary", "asset_utilization_rate"): {
+        "dimensions": ["asset_name"],
+        "requested_fields": ["asset_name", "asset_utilization_rate"],
+        "coverage_profile": ["asset_name", "asset_utilization_rate"],
+        "ranking_metric": "asset_utilization_rate",
+        "time_grain": "none",
+    },
+    ("generic", "ranking", "summary", "asset_downtime_hours"): {
+        "dimensions": ["asset_name"],
+        "requested_fields": ["asset_name", "asset_downtime_hours"],
+        "coverage_profile": ["asset_name", "asset_downtime_hours"],
+        "ranking_metric": "asset_downtime_hours",
+        "time_grain": "none",
+    },
+    ("generic", "ranking", "summary", "procurement_value"): {
+        "dimensions": ["vendor_name"],
+        "requested_fields": ["vendor_name", "procurement_value"],
+        "coverage_profile": ["vendor_name", "procurement_value"],
+        "ranking_metric": "procurement_value",
+        "time_grain": "none",
+    },
+    ("generic", "ranking", "summary", "earned_value"): {
+        "dimensions": ["work_package_name"],
+        "requested_fields": ["work_package_name", "earned_value"],
+        "coverage_profile": ["work_package_name", "earned_value"],
+        "ranking_metric": "earned_value",
+        "time_grain": "none",
+    },
+    ("generic", "ranking", "summary", "spi"): {
+        "dimensions": ["work_package_name"],
+        "requested_fields": ["work_package_name", "spi"],
+        "coverage_profile": ["work_package_name", "spi"],
+        "ranking_metric": "spi",
+        "time_grain": "none",
+    },
+    ("generic", "ranking", "summary", "total_man_days"): {
+        "dimensions": ["project_name"],
+        "requested_fields": ["project_name", "total_man_days"],
+        "coverage_profile": ["project_name", "total_man_days"],
+        "ranking_metric": "total_man_days",
+        "time_grain": "none",
+    },
 }
 
 
@@ -274,7 +329,7 @@ def _match_text(text: str) -> str:
 
 def _detect_intent(question: str, primary_intent: str | None) -> str:
     search_text = _match_text(question)
-    if primary_intent in {"customer", "project", "contract"}:
+    if primary_intent in SUPPORTED_INTENTS:
         return primary_intent
     for key, pattern in INTENT_PATTERN.items():
         if pattern.search(search_text):
@@ -364,12 +419,9 @@ def _detect_kpis(question: str) -> list[str]:
 
 
 def _dimension_for_intent(intent: str) -> list[str]:
-    if intent == "customer":
-        return ["customer_name"]
-    if intent == "project":
-        return ["project_name"]
-    if intent == "contract":
-        return ["contract_name"]
+    dimension = ENTITY_TYPE_TO_DIMENSION.get(intent)
+    if dimension:
+        return [dimension]
     return []
 
 
@@ -429,7 +481,7 @@ def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
     dimensions = [d for d in plan.dimensions if d in VALID_DIMENSIONS]
     kpis = [k for k in plan.kpis if k in KPI_DEFINITIONS]
 
-    intent = plan.intent if plan.intent in {"customer", "project", "contract", "generic"} else "generic"
+    intent = plan.intent if plan.intent in SUPPORTED_INTENTS else "generic"
     query_mode = plan.query_mode if plan.query_mode in {"ranking", "comparison", "trend", "risk", "breakdown", "generic"} else "generic"
     strategy = plan.strategy if plan.strategy in {"deterministic", "llm"} else "llm"
     complexity = plan.complexity if plan.complexity in {"low", "medium", "hard"} else "medium"
@@ -519,7 +571,7 @@ def _apply_resolved_reference_to_fallback(
         return fallback
 
     updated = fallback.model_copy(deep=True)
-    updated.intent = target_entity_type if target_entity_type in {"project", "customer", "contract"} else fallback.intent
+    updated.intent = target_entity_type if target_entity_type in SUPPORTED_INTENTS else fallback.intent
     updated.dimensions = [target_dimension]
     updated.detail_level = "detail" if detail_level == "detail" else "summary"
 
@@ -850,6 +902,15 @@ def _relationship_sql_for_context(
     if not source_key_field or not isinstance(source_values, list) or not source_values:
         return None
 
+    compiled_sql, _debug = QUERY_COMPILER.compile_relationship_lookup(
+        source_entity_type=source_type,
+        target_entity_type=target_type,
+        conversation_context=conversation_context,
+        limit=limit,
+    )
+    if compiled_sql:
+        return compiled_sql
+
     if source_type == "project" and target_type == "customer":
         where_clause = _build_followup_where_clause(
             conversation_context,
@@ -1021,6 +1082,97 @@ def build_deterministic_sql(
     relationship_sql = _relationship_sql_for_context(plan, conversation_context, limit)
     if relationship_sql:
         return relationship_sql
+
+    if metric in {"asset_utilization_rate", "asset_downtime_hours"} and (dimension or "asset_name") == "asset_name":
+        metric_expr = (
+            "ROUND(SUM(au.utilization_hours) / NULLIF(SUM(au.utilization_hours + au.downtime_hours), 0), 4)"
+            if metric == "asset_utilization_rate"
+            else "SUM(au.downtime_hours)"
+        )
+        sql = (
+            "SELECT a.asset_name AS asset_name, "
+            f"{metric_expr} AS {metric} "
+            "FROM fact_asset_utilization au "
+            "JOIN dim_asset a ON a.asset_id = au.asset_id"
+        )
+        sql = _apply_where_clause(
+            sql,
+            _build_followup_where_clause(
+                conversation_context,
+                {
+                    "asset_name": "a.asset_name",
+                    "asset_id": "a.asset_id",
+                    "project_id": "au.project_id",
+                },
+            ),
+        )
+        return f"{sql} GROUP BY a.asset_name ORDER BY {metric} DESC LIMIT {limit}"
+
+    if metric == "procurement_value" and (dimension or "vendor_name") == "vendor_name":
+        sql = (
+            "SELECT v.vendor_name AS vendor_name, "
+            "SUM(po.po_value) AS procurement_value "
+            "FROM fact_purchase_order po "
+            "JOIN dim_vendor v ON v.vendor_id = po.vendor_id"
+        )
+        sql = _apply_where_clause(
+            sql,
+            _build_followup_where_clause(
+                conversation_context,
+                {
+                    "vendor_name": "v.vendor_name",
+                    "vendor_id": "v.vendor_id",
+                    "contract_id": "po.contract_id",
+                },
+            ),
+        )
+        return f"{sql} GROUP BY v.vendor_name ORDER BY procurement_value DESC LIMIT {limit}"
+
+    if metric in {"earned_value", "spi"} and (dimension or "work_package_name") == "work_package_name":
+        metric_expr = (
+            "SUM(wp.earned_value)"
+            if metric == "earned_value"
+            else "ROUND(SUM(wp.earned_value) / NULLIF(SUM(wp.planned_value_to_date), 0), 4)"
+        )
+        sql = (
+            "SELECT w.work_package_name AS work_package_name, "
+            f"{metric_expr} AS {metric} "
+            "FROM fact_work_progress wp "
+            "JOIN dim_work_package w ON w.work_package_id = wp.work_package_id"
+        )
+        sql = _apply_where_clause(
+            sql,
+            _build_followup_where_clause(
+                conversation_context,
+                {
+                    "work_package_name": "w.work_package_name",
+                    "work_package_id": "w.work_package_id",
+                    "project_id": "w.project_id",
+                    "contract_id": "w.contract_id",
+                },
+            ),
+        )
+        return f"{sql} GROUP BY w.work_package_name ORDER BY {metric} DESC LIMIT {limit}"
+
+    if metric == "total_man_days" and (dimension or "project_name") == "project_name":
+        sql = (
+            "SELECT p.project_name AS project_name, "
+            "SUM(mp.man_days) AS total_man_days "
+            "FROM fact_manpower mp "
+            "JOIN dim_project p ON p.project_id = mp.project_id"
+        )
+        sql = _apply_where_clause(
+            sql,
+            _build_followup_where_clause(
+                conversation_context,
+                {
+                    "project_name": "p.project_name",
+                    "project_id": "p.project_id",
+                    "employee_id": "mp.employee_id",
+                },
+            ),
+        )
+        return f"{sql} GROUP BY p.project_name ORDER BY total_man_days DESC LIMIT {limit}"
 
     # Detail/breakdown templates must run before summary metric branches.
     if is_detail and (dimension or "project_name") == "project_name":
