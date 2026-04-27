@@ -445,12 +445,9 @@ def _build_requested_fields(intent: str, detail_level: str, kpis: list[str]) -> 
 
 def _build_coverage_profile(intent: str, detail_level: str, kpis: list[str]) -> list[str]:
     if detail_level == "detail":
-        if intent == "project":
-            return ["project_name", "project_value", "revenue", "profit"]
-        if intent == "customer":
-            return ["customer_name", "revenue", "profit"]
-        if intent == "contract":
-            return ["contract_name", "contract_progress", "billing_gap"]
+        defaults = _dimension_for_intent(intent)
+        defaults.extend(DETAIL_COVERAGE_BY_INTENT.get(intent, DETAIL_COVERAGE_BY_INTENT["generic"]))
+        return _normalize_fields(defaults)
     dimension = _dimension_for_intent(intent)
     return _normalize_fields((dimension[:1] + (kpis[:1] or ["revenue"])))
 
@@ -880,193 +877,6 @@ def _metric_expr(metric: str) -> str:
     return mapping.get(metric, "SUM(f.revenue)")
 
 
-def _relationship_sql_for_context(
-    plan: QueryPlan,
-    conversation_context: dict[str, Any] | None,
-    limit: int,
-) -> str | None:
-    if not conversation_context:
-        return None
-
-    resolved = conversation_context.get("resolved_reference") or {}
-    if not isinstance(resolved, dict) or not resolved:
-        return None
-
-    if str(resolved.get("operation", "")).strip().lower() != "relationship_lookup":
-        return None
-
-    source_type = str(resolved.get("source_entity_type", "")).strip().lower()
-    target_type = str(resolved.get("target_entity_type", "")).strip().lower()
-    source_key_field = str(resolved.get("source_key_field", "")).strip().lower()
-    source_values = resolved.get("source_values") or []
-    if not source_key_field or not isinstance(source_values, list) or not source_values:
-        return None
-
-    compiled_sql, _debug = QUERY_COMPILER.compile_relationship_lookup(
-        source_entity_type=source_type,
-        target_entity_type=target_type,
-        conversation_context=conversation_context,
-        limit=limit,
-    )
-    if compiled_sql:
-        return compiled_sql
-
-    if source_type == "project" and target_type == "customer":
-        where_clause = _build_followup_where_clause(
-            conversation_context,
-            {
-                "project_id": "p.project_id",
-                "project_name": "p.project_name",
-                "customer_id": "cu.customer_id",
-                "customer_name": "cu.customer_name",
-                "contract_id": "ct.contract_id",
-                "contract_name": "ct.contract_name",
-            },
-        )
-        if not where_clause:
-            return None
-        return (
-            "SELECT "
-            "p.project_name AS project_name, "
-            "cu.customer_name AS customer_name "
-            "FROM dim_project p "
-            "JOIN dim_contract ct ON ct.project_id = p.project_id "
-            "JOIN dim_customer cu ON cu.customer_id = ct.customer_id "
-            f"WHERE {where_clause} "
-            "GROUP BY p.project_name, cu.customer_name "
-            "ORDER BY p.project_name ASC, cu.customer_name ASC "
-            f"LIMIT {limit}"
-        )
-
-    if source_type == "customer" and target_type == "project":
-        where_clause = _build_followup_where_clause(
-            conversation_context,
-            {
-                "customer_id": "cu.customer_id",
-                "customer_name": "cu.customer_name",
-                "project_id": "p.project_id",
-                "project_name": "p.project_name",
-                "contract_id": "ct.contract_id",
-                "contract_name": "ct.contract_name",
-            },
-        )
-        if not where_clause:
-            return None
-        return (
-            "SELECT "
-            "cu.customer_name AS customer_name, "
-            "p.project_name AS project_name "
-            "FROM dim_customer cu "
-            "JOIN dim_contract ct ON ct.customer_id = cu.customer_id "
-            "JOIN dim_project p ON p.project_id = ct.project_id "
-            f"WHERE {where_clause} "
-            "GROUP BY cu.customer_name, p.project_name "
-            "ORDER BY cu.customer_name ASC, p.project_name ASC "
-            f"LIMIT {limit}"
-        )
-
-    if source_type == "project" and target_type == "contract":
-        where_clause = _build_followup_where_clause(
-            conversation_context,
-            {
-                "project_id": "p.project_id",
-                "project_name": "p.project_name",
-                "contract_id": "ct.contract_id",
-                "contract_name": "ct.contract_name",
-                "customer_id": "ct.customer_id",
-            },
-        )
-        if not where_clause:
-            return None
-        return (
-            "SELECT "
-            "p.project_name AS project_name, "
-            "ct.contract_name AS contract_name "
-            "FROM dim_project p "
-            "JOIN dim_contract ct ON ct.project_id = p.project_id "
-            f"WHERE {where_clause} "
-            "GROUP BY p.project_name, ct.contract_name "
-            "ORDER BY p.project_name ASC, ct.contract_name ASC "
-            f"LIMIT {limit}"
-        )
-
-    if source_type == "contract" and target_type == "project":
-        where_clause = _build_followup_where_clause(
-            conversation_context,
-            {
-                "contract_id": "ct.contract_id",
-                "contract_name": "ct.contract_name",
-                "project_id": "p.project_id",
-                "project_name": "p.project_name",
-            },
-        )
-        if not where_clause:
-            return None
-        return (
-            "SELECT "
-            "ct.contract_name AS contract_name, "
-            "p.project_name AS project_name "
-            "FROM dim_contract ct "
-            "JOIN dim_project p ON p.project_id = ct.project_id "
-            f"WHERE {where_clause} "
-            "GROUP BY ct.contract_name, p.project_name "
-            "ORDER BY ct.contract_name ASC, p.project_name ASC "
-            f"LIMIT {limit}"
-        )
-
-    if source_type == "contract" and target_type == "customer":
-        where_clause = _build_followup_where_clause(
-            conversation_context,
-            {
-                "contract_id": "ct.contract_id",
-                "contract_name": "ct.contract_name",
-                "customer_id": "cu.customer_id",
-                "customer_name": "cu.customer_name",
-                "project_id": "ct.project_id",
-            },
-        )
-        if not where_clause:
-            return None
-        return (
-            "SELECT "
-            "ct.contract_name AS contract_name, "
-            "cu.customer_name AS customer_name "
-            "FROM dim_contract ct "
-            "JOIN dim_customer cu ON cu.customer_id = ct.customer_id "
-            f"WHERE {where_clause} "
-            "GROUP BY ct.contract_name, cu.customer_name "
-            "ORDER BY ct.contract_name ASC, cu.customer_name ASC "
-            f"LIMIT {limit}"
-        )
-
-    if source_type == "customer" and target_type == "contract":
-        where_clause = _build_followup_where_clause(
-            conversation_context,
-            {
-                "customer_id": "cu.customer_id",
-                "customer_name": "cu.customer_name",
-                "contract_id": "ct.contract_id",
-                "contract_name": "ct.contract_name",
-                "project_id": "ct.project_id",
-            },
-        )
-        if not where_clause:
-            return None
-        return (
-            "SELECT "
-            "cu.customer_name AS customer_name, "
-            "ct.contract_name AS contract_name "
-            "FROM dim_customer cu "
-            "JOIN dim_contract ct ON ct.customer_id = cu.customer_id "
-            f"WHERE {where_clause} "
-            "GROUP BY cu.customer_name, ct.contract_name "
-            "ORDER BY cu.customer_name ASC, ct.contract_name ASC "
-            f"LIMIT {limit}"
-        )
-
-    return None
-
-
 def build_deterministic_sql(
     plan: QueryPlan,
     conversation_context: dict[str, Any] | None,
@@ -1079,9 +889,18 @@ def build_deterministic_sql(
     limit = max(1, min(100, int(plan.limit or 20)))
     is_detail = plan.query_mode == "breakdown" or plan.detail_level == "detail"
 
-    relationship_sql = _relationship_sql_for_context(plan, conversation_context, limit)
-    if relationship_sql:
-        return relationship_sql
+    resolved = (conversation_context or {}).get("resolved_reference") or {}
+    if isinstance(resolved, dict) and str(resolved.get("operation", "")).strip().lower() == "relationship_lookup":
+        source_type = str(resolved.get("source_entity_type", "")).strip().lower()
+        target_type = str(resolved.get("target_entity_type", "")).strip().lower()
+        relationship_sql, _debug = QUERY_COMPILER.compile_relationship_lookup(
+            source_entity_type=source_type,
+            target_entity_type=target_type,
+            conversation_context=conversation_context,
+            limit=limit,
+        )
+        if relationship_sql:
+            return relationship_sql
 
     if metric in {"asset_utilization_rate", "asset_downtime_hours"} and (dimension or "asset_name") == "asset_name":
         metric_expr = (

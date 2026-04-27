@@ -1,6 +1,7 @@
 from collections import defaultdict, deque
 from typing import Any
 import re
+import time
 
 from metadata_registry import REGISTRY
 
@@ -25,6 +26,11 @@ TOPIC_RESET_MARKERS = re.compile(
     flags=re.IGNORECASE,
 )
 
+SCOPE_BACKTRACK_MARKERS = re.compile(
+    r"(quay\s*lại|trở\s*lại|back\s*to|nhóm\s*vừa\s*rồi|vừa\s*rồi|ban\s*đầu|initial\s*group|original\s*group)",
+    flags=re.IGNORECASE,
+)
+
 
 class SessionContextStore:
     def __init__(
@@ -32,16 +38,22 @@ class SessionContextStore:
         max_turns: int = 6,
         max_rows: int = 100,
         max_values: int = 8,
+        max_sessions: int = 500,
+        session_ttl_seconds: int = 7200,
         clarify_confidence_threshold: float = 0.88,
         clarify_confidence_gap_threshold: float = 0.12,
     ):
         self._history: dict[str, deque[dict[str, Any]]] = defaultdict(lambda: deque(maxlen=max_turns))
         self._turn_counters: dict[str, int] = defaultdict(int)
         self._active_focus_stack: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        self._scope_stack: dict[str, list[dict[str, Any]]] = defaultdict(list)
         self._root_anchor: dict[str, dict[str, Any]] = {}
         self._current_focus: dict[str, dict[str, Any]] = {}
+        self._last_access: dict[str, float] = {}
         self._max_rows = max_rows
         self._max_values = max_values
+        self._max_sessions = max(1, int(max_sessions))
+        self._session_ttl_seconds = max(60, int(session_ttl_seconds))
         self._clarify_confidence_threshold = max(0.0, min(1.0, float(clarify_confidence_threshold)))
         self._clarify_confidence_gap_threshold = max(0.0, min(1.0, float(clarify_confidence_gap_threshold)))
 
@@ -89,6 +101,90 @@ class SessionContextStore:
     @staticmethod
     def _is_topic_reset(question: str) -> bool:
         return bool(TOPIC_RESET_MARKERS.search((question or "").strip()))
+
+    @staticmethod
+    def _looks_like_scope_backtrack(question: str) -> bool:
+        return bool(SCOPE_BACKTRACK_MARKERS.search((question or "").strip()))
+
+    def _drop_session(self, session_id: str) -> None:
+        self._history.pop(session_id, None)
+        self._turn_counters.pop(session_id, None)
+        self._active_focus_stack.pop(session_id, None)
+        self._scope_stack.pop(session_id, None)
+        self._root_anchor.pop(session_id, None)
+        self._current_focus.pop(session_id, None)
+        self._last_access.pop(session_id, None)
+
+    def _touch_session(self, session_id: str) -> None:
+        self._last_access[session_id] = time.time()
+
+    def _evict_expired_sessions(self) -> None:
+        now = time.time()
+        expired = [
+            session_id
+            for session_id, last_access in self._last_access.items()
+            if now - last_access > self._session_ttl_seconds
+        ]
+        for session_id in expired:
+            self._drop_session(session_id)
+
+    def _evict_if_oversize(self) -> None:
+        while len(self._last_access) > self._max_sessions:
+            evict_id = min(self._last_access.items(), key=lambda item: item[1])[0]
+            self._drop_session(evict_id)
+
+    def _prepare_session_access(self, session_id: str) -> None:
+        self._evict_expired_sessions()
+        self._touch_session(session_id)
+        self._evict_if_oversize()
+
+    def _push_scope(self, session_id: str, scope: dict[str, Any]) -> None:
+        if not isinstance(scope, dict) or not scope:
+            return
+        self._scope_stack[session_id].append(dict(scope))
+        max_scopes = max(6, self._history[session_id].maxlen * 4)
+        if len(self._scope_stack[session_id]) > max_scopes:
+            self._scope_stack[session_id] = self._scope_stack[session_id][-max_scopes:]
+
+    def pop_scope(self, session_id: str, entity_type: str | None = None) -> dict[str, Any] | None:
+        stack = self._scope_stack.get(session_id, [])
+        if not stack:
+            return None
+
+        if entity_type:
+            normalized = str(entity_type).strip().lower()
+            for idx in range(len(stack) - 1, -1, -1):
+                scope = stack[idx]
+                if str(scope.get("entity_type", "")).strip().lower() == normalized:
+                    picked = dict(scope)
+                    self._scope_stack[session_id] = stack[: idx + 1]
+                    self._current_focus[session_id] = picked
+                    return picked
+            return None
+
+        picked = dict(stack[-1])
+        self._scope_stack[session_id] = stack[:-1] if len(stack) > 1 else stack
+        self._current_focus[session_id] = picked
+        return picked
+
+    def _resolve_scope_backtrack(self, session_id: str, history: deque[dict[str, Any]], question: str) -> dict[str, Any] | None:
+        stack = self._scope_stack.get(session_id, [])
+        if not stack:
+            return None
+
+        q = (question or "").strip().lower()
+        if re.search(r"(ban\s*đầu|ban\s*dau|original|initial)", q, flags=re.IGNORECASE):
+            root_scope = self._resolve_session_scope(session_id, history, self._root_anchor.get(session_id))
+            if root_scope:
+                return root_scope
+
+        target_type = self._detect_target_entity_type(question)
+        if target_type:
+            for scope in reversed(stack):
+                if str(scope.get("entity_type", "")).strip().lower() == target_type:
+                    return dict(scope)
+
+        return dict(stack[-1])
 
     @staticmethod
     def _select_focus_dimension(columns: list[str], rows: list[dict[str, Any]]) -> str | None:
@@ -450,10 +546,12 @@ class SessionContextStore:
     ) -> None:
         if not session_id:
             return
+        self._prepare_session_access(session_id)
         if self._is_topic_reset(question):
             self._root_anchor.pop(session_id, None)
             self._current_focus.pop(session_id, None)
             self._active_focus_stack.pop(session_id, None)
+            self._scope_stack.pop(session_id, None)
 
         self._turn_counters[session_id] += 1
         turn_id = f"turn_{self._turn_counters[session_id]}"
@@ -496,6 +594,7 @@ class SessionContextStore:
                         next_focus = matched
 
             self._current_focus[session_id] = self._scope_from_entity_set(next_focus)
+            self._push_scope(session_id, self._current_focus[session_id])
 
             if not is_followup_turn:
                 anchor_set = self._select_anchor_entity_set(entity_sets, planner)
@@ -507,16 +606,46 @@ class SessionContextStore:
     def get_followup_context(self, session_id: str, question: str) -> dict[str, Any] | None:
         if not session_id:
             return None
+        self._prepare_session_access(session_id)
 
         if self._is_topic_reset(question):
             self._root_anchor.pop(session_id, None)
             self._current_focus.pop(session_id, None)
             self._active_focus_stack.pop(session_id, None)
+            self._scope_stack.pop(session_id, None)
             return None
 
         history = self._history.get(session_id)
         if not history:
             return None
+
+        if self._looks_like_scope_backtrack(question):
+            backtrack_scope = self._resolve_scope_backtrack(session_id, history, question)
+            if backtrack_scope:
+                self._current_focus[session_id] = dict(backtrack_scope)
+                self._push_scope(session_id, backtrack_scope)
+                focus_values = backtrack_scope.get("scope_ids") or backtrack_scope.get("scope_values") or []
+                if isinstance(focus_values, list) and focus_values:
+                    return {
+                        "previous_question": (history[-1] if history else {}).get("question", ""),
+                        "previous_sql": (history[-1] if history else {}).get("sql", ""),
+                        "previous_planner": (history[-1] if history else {}).get("planner") or {},
+                        "focus_dimension": str(backtrack_scope.get("key_field", "")).strip().lower(),
+                        "focus_values": focus_values,
+                        "preview_focus_values": backtrack_scope.get("preview") or focus_values[: self._max_values],
+                        "scope_size": len(focus_values),
+                        "ambiguity": {
+                            "is_ambiguous": False,
+                            "requires_clarification": False,
+                            "confidence": 1.0,
+                            "reason": "scope_backtrack",
+                            "candidates": [],
+                        },
+                        "current_focus": dict(backtrack_scope),
+                        "root_anchor": self._resolve_session_scope(session_id, history, self._root_anchor.get(session_id)),
+                        "scope_stack": list(self._scope_stack.get(session_id, [])),
+                        "active_focus_stack": list(self._active_focus_stack.get(session_id, [])),
+                    }
 
         if not self._looks_like_followup(question) and not self._looks_like_refinement_followup(question):
             return None
@@ -546,6 +675,7 @@ class SessionContextStore:
                 "ambiguity": ambiguity_info,
                 "current_focus": current_focus,
                 "root_anchor": root_anchor,
+                "scope_stack": list(self._scope_stack.get(session_id, [])),
             }
 
         source_scope = resolved_reference.get("source_scope") or {}
@@ -575,6 +705,7 @@ class SessionContextStore:
             "ambiguity": ambiguity_info,
             "current_focus": current_focus,
             "root_anchor": root_anchor,
+            "scope_stack": list(self._scope_stack.get(session_id, [])),
             "active_focus_stack": list(self._active_focus_stack.get(session_id, [])),
         }
 

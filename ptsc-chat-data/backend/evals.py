@@ -4,6 +4,7 @@ import time
 from datetime import datetime, timezone
 
 from config import settings
+from conversation_context import SessionContextStore
 from schemas import EvalCaseResult, EvalRunResult, EvalSuiteResult
 from sql_engine import _detect_primary_dimension_intent, _sql_matches_intent, run_pipeline
 
@@ -49,6 +50,36 @@ SQL_CORRECTNESS_CASES = [
     "top 10 customers by revenue",
     "billing chậm theo tháng",
     "so sánh doanh thu và chi phí theo quý của dự án",
+]
+
+MULTI_TURN_GOLDEN_SEQUENCES = [
+    {
+        "name": "vendor_to_contract_to_customer",
+        "turns": [
+            "vendor có po lớn nhất",
+            "liên quan hợp đồng nào",
+            "thuộc khách hàng nào",
+        ],
+        "expected_entities": ["vendor", "contract", "customer"],
+    },
+    {
+        "name": "asset_to_project_to_business_unit",
+        "turns": [
+            "asset downtime cao nhất",
+            "phục vụ dự án nào",
+            "business unit nào chịu trách nhiệm",
+        ],
+        "expected_entities": ["asset", "project", "business_unit"],
+    },
+    {
+        "name": "work_package_to_owner_to_contract",
+        "turns": [
+            "work package chậm tiến độ",
+            "ai phụ trách",
+            "thuộc hợp đồng nào",
+        ],
+        "expected_entities": ["work_package", "employee", "contract"],
+    },
 ]
 
 _LAST_EVAL_RESULT: dict | None = None
@@ -113,6 +144,9 @@ async def run_golden_query_evals(db_path: str) -> EvalSuiteResult:
     for case in GOLDEN_QUERY_CASES:
         cases.append(await _run_golden_eval_case(case, db_path))
 
+    for sequence in MULTI_TURN_GOLDEN_SEQUENCES:
+        cases.append(await _run_multiturn_golden_sequence(sequence, db_path))
+
     passed = sum(1 for case in cases if case.passed)
     total = len(cases)
     pass_rate = (passed / total) if total else 0.0
@@ -123,6 +157,75 @@ async def run_golden_query_evals(db_path: str) -> EvalSuiteResult:
         pass_rate=round(pass_rate, 4),
         cases=cases,
     )
+
+
+async def _run_multiturn_golden_sequence(sequence: dict, db_path: str) -> EvalCaseResult:
+    started = time.perf_counter()
+    name = str(sequence.get("name", "multi_turn"))
+    turns = [str(turn).strip() for turn in sequence.get("turns", []) if str(turn).strip()]
+    expected_entities = [str(ent).strip().lower() for ent in sequence.get("expected_entities", []) if str(ent).strip()]
+
+    if not turns or len(turns) < 2:
+        return EvalCaseResult(
+            question=name,
+            passed=False,
+            score=0.0,
+            checks={"valid_sequence": False},
+            detail="Sequence requires at least 2 turns",
+            latency_ms=int((time.perf_counter() - started) * 1000),
+        )
+
+    store = SessionContextStore(max_values=10)
+    session_id = f"eval_{name}"
+    resolved_chain: list[str] = []
+
+    try:
+        previous_context = None
+        for idx, turn in enumerate(turns):
+            result = await run_pipeline(turn, db_path, conversation_context=previous_context)
+            store.record_turn(
+                session_id=session_id,
+                question=result.get("question", turn),
+                sql=result.get("sql", ""),
+                columns=result.get("columns", []),
+                rows=result.get("rows", []),
+                planner=result.get("planner") or {},
+                resolved_reference=(previous_context or {}).get("resolved_reference") if isinstance(previous_context, dict) else None,
+            )
+
+            if idx < len(turns) - 1:
+                previous_context = store.get_followup_context(session_id, turns[idx + 1])
+                if previous_context and isinstance(previous_context, dict):
+                    resolved = previous_context.get("resolved_reference") or {}
+                    if isinstance(resolved, dict):
+                        source_type = str(resolved.get("source_entity_type", "")).strip().lower()
+                        if source_type:
+                            resolved_chain.append(source_type)
+
+        root = store.get_followup_context(session_id, "quay lại các dự án ban đầu")
+        checks = {
+            "multi_turn_runs": True,
+            "has_context_chain": len(resolved_chain) >= 1,
+            "contains_expected_entities": all(entity in resolved_chain or entity == expected_entities[-1] for entity in expected_entities[:-1]) if expected_entities else True,
+            "supports_backtrack_phrase": bool(root),
+        }
+        score = sum(1 for ok in checks.values() if ok) / max(len(checks), 1)
+        return EvalCaseResult(
+            question=name,
+            passed=all(checks.values()),
+            score=round(score, 4),
+            checks=checks,
+            latency_ms=int((time.perf_counter() - started) * 1000),
+        )
+    except Exception as e:
+        return EvalCaseResult(
+            question=name,
+            passed=False,
+            score=0.0,
+            checks={"pipeline_execution": False},
+            detail=str(e),
+            latency_ms=int((time.perf_counter() - started) * 1000),
+        )
 
 
 async def _run_sql_correctness_case(question: str, db_path: str) -> EvalCaseResult:
