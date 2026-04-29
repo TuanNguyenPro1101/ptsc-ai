@@ -178,18 +178,26 @@ async def _run_multiturn_golden_sequence(sequence: dict, db_path: str) -> EvalCa
     store = SessionContextStore(max_values=10)
     session_id = f"eval_{name}"
     resolved_chain: list[str] = []
+    turn_entities: list[str] = []
+    scope_transitions_ok = True
+    scope_filters_present = True
 
     try:
         previous_context = None
         for idx, turn in enumerate(turns):
             result = await run_pipeline(turn, db_path, conversation_context=previous_context)
+            planner = result.get("planner") or {}
+            turn_entity = str((planner or {}).get("intent", "")).strip().lower()
+            if turn_entity:
+                turn_entities.append(turn_entity)
+
             store.record_turn(
                 session_id=session_id,
                 question=result.get("question", turn),
                 sql=result.get("sql", ""),
                 columns=result.get("columns", []),
                 rows=result.get("rows", []),
-                planner=result.get("planner") or {},
+                planner=planner,
                 resolved_reference=(previous_context or {}).get("resolved_reference") if isinstance(previous_context, dict) else None,
             )
 
@@ -199,14 +207,44 @@ async def _run_multiturn_golden_sequence(sequence: dict, db_path: str) -> EvalCa
                     resolved = previous_context.get("resolved_reference") or {}
                     if isinstance(resolved, dict):
                         source_type = str(resolved.get("source_entity_type", "")).strip().lower()
+                        target_type = str(resolved.get("target_entity_type", "")).strip().lower()
+                        source_scope = resolved.get("source_scope") or {}
+                        source_ids = source_scope.get("scope_ids") or source_scope.get("scope_values") or []
+
                         if source_type:
                             resolved_chain.append(source_type)
 
+                        if expected_entities and idx < len(expected_entities):
+                            expected_current = expected_entities[idx]
+                            if source_type and source_type != expected_current:
+                                scope_transitions_ok = False
+                            if idx + 1 < len(expected_entities):
+                                expected_next = expected_entities[idx + 1]
+                                if target_type and target_type != expected_next:
+                                    scope_transitions_ok = False
+
+                        if not isinstance(source_ids, list) or not source_ids:
+                            scope_filters_present = False
+                else:
+                    scope_transitions_ok = False
+
         root = store.get_followup_context(session_id, "quay lại các dự án ban đầu")
+        expected_turn_len = min(len(turns), len(expected_entities))
+        turn_entity_alignment = (
+            len(turn_entities) >= expected_turn_len
+            and all(
+                str(turn_entities[i]).strip().lower() == str(expected_entities[i]).strip().lower()
+                for i in range(expected_turn_len)
+            )
+        ) if expected_entities else True
+
         checks = {
             "multi_turn_runs": True,
             "has_context_chain": len(resolved_chain) >= 1,
             "contains_expected_entities": all(entity in resolved_chain or entity == expected_entities[-1] for entity in expected_entities[:-1]) if expected_entities else True,
+            "turn_entities_match_expected": turn_entity_alignment,
+            "scope_transition_match": scope_transitions_ok,
+            "scope_filters_present": scope_filters_present,
             "supports_backtrack_phrase": bool(root),
         }
         score = sum(1 for ok in checks.values() if ok) / max(len(checks), 1)

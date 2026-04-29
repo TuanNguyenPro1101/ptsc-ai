@@ -335,7 +335,8 @@ class MetadataRegistry:
         # Structured edges used by graph compiler and shortest-path resolver.
         edges = [
             RelationshipEdge("dim_project", "dim_business_unit", "business_unit_id", "business_unit_id", "many_to_one", "project_business_unit", cost=1.2),
-            RelationshipEdge("dim_project", "dim_employee", "project_manager_id", "employee_id", "many_to_one", "project_manager", cost=0.9),
+            # Do not rely on dim_project.project_manager_id directly because legacy DBs can miss this column.
+            # Project <-> Employee relationships are resolved through fact_manpower edges below.
             RelationshipEdge("dim_asset", "dim_business_unit", "business_unit_id", "business_unit_id", "many_to_one", "asset_business_unit", cost=1.6),
             RelationshipEdge("dim_contract", "dim_project", "project_id", "project_id", "many_to_one", "contract_project", cost=0.8),
             RelationshipEdge("dim_contract", "dim_customer", "customer_id", "customer_id", "many_to_one", "contract_customer", cost=0.8),
@@ -515,6 +516,37 @@ class QueryCompiler:
         self.registry = registry
 
     @staticmethod
+    def _merge_path_segments(*segments: PathResolution | None) -> PathResolution | None:
+        tables: list[str] = []
+        edges: list[RelationshipEdge] = []
+        total_cost = 0.0
+
+        for segment in segments:
+            if not segment:
+                return None
+            for table in segment.tables:
+                if table not in tables:
+                    tables.append(table)
+            for edge in segment.edges:
+                if any(
+                    existing.from_table == edge.from_table
+                    and existing.to_table == edge.to_table
+                    and existing.from_field == edge.from_field
+                    and existing.to_field == edge.to_field
+                    for existing in edges
+                ):
+                    continue
+                edges.append(edge)
+            total_cost += segment.total_cost
+
+        return PathResolution(
+            tables=tables,
+            edges=edges,
+            total_cost=total_cost,
+            fanout_risk=sum(1 for table in tables if table.startswith("fact_")) > 1,
+        )
+
+    @staticmethod
     def _alias_for_table(table: str, used: dict[str, int]) -> str:
         preferred = {
             "dim_project": "p",
@@ -608,6 +640,123 @@ class QueryCompiler:
             fanout_risk=fact_count > 1,
         )
 
+    def _build_metric_group_sql(
+        self,
+        metric_specs: list[MetricSpec],
+        dimension_field: str,
+        *,
+        conversation_context: dict[str, Any] | None,
+        for_subquery: bool,
+        limit: int,
+        order_metric: str | None,
+    ) -> tuple[str | None, dict[str, Any]]:
+        if not metric_specs:
+            return None, {"reason": "no_metrics"}
+
+        dimension_entity = self.registry.dimension_to_entity_type.get(dimension_field)
+        dimension_spec = self.registry.entity_by_type.get(dimension_entity or "") if dimension_entity else None
+
+        unsupported = [
+            spec.metric
+            for spec in metric_specs
+            if dimension_entity and dimension_entity not in spec.supported_dimensions
+        ]
+        if unsupported:
+            return None, {
+                "reason": "unsupported_dimension_for_metric",
+                "dimension": dimension_entity,
+                "metrics": unsupported,
+            }
+
+        scope_filters = ScopeCompiler._scope_filters_from_context(conversation_context)
+        filter_keys = {field_name for field_name, _values, _role in scope_filters}
+
+        needed_tables: set[str] = set()
+        for spec in metric_specs:
+            needed_tables.update(self._resolve_tables_for_metric(spec, dimension_entity, filter_keys))
+
+        source_table = metric_specs[0].source_table
+        network = self._build_join_network(source_table, sorted(needed_tables), preferred_tables={source_table})
+        if not network:
+            return None, {
+                "reason": "join_network_not_found",
+                "needed_tables": sorted(needed_tables),
+                "metric_sources": sorted({spec.source_table for spec in metric_specs}),
+            }
+
+        alias_used: dict[str, int] = {}
+        alias_by_table: dict[str, str] = {}
+        for table in network.tables:
+            alias_by_table[table] = self._alias_for_table(table, alias_used)
+
+        field_expr_map: dict[str, str] = {}
+        for spec in self.registry.entities:
+            table_alias = alias_by_table.get(spec.table)
+            if not table_alias:
+                continue
+            field_expr_map[spec.id_field] = f"{table_alias}.{spec.id_field}"
+            field_expr_map[spec.label_field] = f"{table_alias}.{spec.label_field}"
+
+        select_parts: list[str] = []
+        group_parts: list[str] = []
+        label_field = ""
+
+        if dimension_spec:
+            dim_alias = alias_by_table.get(dimension_spec.table)
+            if not dim_alias:
+                return None, {
+                    "reason": "dimension_alias_missing",
+                    "dimension": dimension_entity,
+                    "needed_tables": sorted(needed_tables),
+                }
+            label_field = dimension_spec.label_field
+            dim_id_expr = f"{dim_alias}.{dimension_spec.id_field}"
+            dim_label_expr = f"{dim_alias}.{dimension_spec.label_field}"
+            if for_subquery:
+                select_parts.append(f"{dim_id_expr} AS __dim_id")
+                group_parts.append(dim_id_expr)
+            select_parts.append(f"{dim_label_expr} AS {dimension_spec.label_field}")
+            group_parts.append(dim_label_expr)
+
+        for metric_spec in metric_specs:
+            src_alias = alias_by_table[metric_spec.source_table]
+            expression_kwargs = {
+                "src": src_alias,
+                "contract": alias_by_table.get("dim_contract", "dc"),
+            }
+            metric_expr = metric_spec.expression.format(**expression_kwargs)
+            select_parts.append(f"{metric_expr} AS {metric_spec.metric}")
+
+        base_alias = alias_by_table[source_table]
+        from_sql = f"FROM {source_table} {base_alias}"
+        join_sql_parts = [
+            f"JOIN {edge.to_table} {alias_by_table[edge.to_table]} ON {alias_by_table[edge.from_table]}.{edge.from_field} = {alias_by_table[edge.to_table]}.{edge.to_field}"
+            for edge in network.edges
+        ]
+
+        compiled_scopes, scope_debug = ScopeCompiler.compile(conversation_context, field_expr_map)
+        where_sql = ""
+        if compiled_scopes:
+            where_sql = " WHERE " + " AND ".join(item.sql for item in compiled_scopes)
+
+        sql = f"SELECT {', '.join(select_parts)} {from_sql} {' '.join(join_sql_parts)}{where_sql}"
+        if group_parts:
+            sql += f" GROUP BY {', '.join(group_parts)}"
+
+        if not for_subquery:
+            available_metrics = {spec.metric for spec in metric_specs}
+            selected_order_metric = order_metric if order_metric in available_metrics else metric_specs[0].metric
+            sql += f" ORDER BY {selected_order_metric} DESC LIMIT {max(1, min(100, int(limit)))}"
+
+        return sql.strip(), {
+            "metric_source": source_table,
+            "join_path": network.tables,
+            "fanout_risk": network.fanout_risk,
+            "filters_applied": scope_debug,
+            "dimension_label_field": label_field,
+            "metrics": [spec.metric for spec in metric_specs],
+        }
+
     def compile_relationship_lookup(
         self,
         source_entity_type: str,
@@ -620,11 +769,28 @@ class QueryCompiler:
         if not source_spec or not target_spec:
             return None, {"reason": "unknown_entity"}
 
-        path = self.registry.relationship_graph.find_path(
-            source_spec.table,
-            target_spec.table,
-            preferred_tables={source_spec.table, target_spec.table},
-        )
+        path: PathResolution | None = None
+        if target_entity_type == "employee" and source_entity_type in {"project", "contract"}:
+            bridge_to_manpower = self.registry.relationship_graph.find_path(
+                source_spec.table,
+                "fact_manpower",
+                preferred_tables={source_spec.table, "fact_manpower"},
+                prefer_dimension_edges=False,
+            )
+            manpower_to_employee = self.registry.relationship_graph.find_path(
+                "fact_manpower",
+                target_spec.table,
+                preferred_tables={"fact_manpower", target_spec.table},
+                prefer_dimension_edges=False,
+            )
+            path = self._merge_path_segments(bridge_to_manpower, manpower_to_employee)
+
+        if not path:
+            path = self.registry.relationship_graph.find_path(
+                source_spec.table,
+                target_spec.table,
+                preferred_tables={source_spec.table, target_spec.table},
+            )
         if not path:
             return None, {"reason": "path_not_found"}
 
@@ -676,85 +842,103 @@ class QueryCompiler:
 
     def compile_metric_query(
         self,
-        metric: str,
+        metric: str | list[str],
         dimension_field: str,
         *,
         limit: int,
         conversation_context: dict[str, Any] | None = None,
+        order_metric: str | None = None,
     ) -> tuple[str | None, dict[str, Any]]:
-        metric_spec = self.registry.metric_by_name.get(metric)
-        if not metric_spec:
+        metric_names_raw = [metric] if isinstance(metric, str) else list(metric or [])
+        metric_names: list[str] = []
+        for name in metric_names_raw:
+            cleaned = str(name).strip()
+            if cleaned and cleaned not in metric_names:
+                metric_names.append(cleaned)
+        if not metric_names:
             return None, {"reason": "metric_not_supported"}
 
+        metric_specs: list[MetricSpec] = []
+        unsupported: list[str] = []
+        for name in metric_names:
+            spec = self.registry.metric_by_name.get(name)
+            if not spec:
+                unsupported.append(name)
+            else:
+                metric_specs.append(spec)
+        if unsupported:
+            return None, {"reason": "metric_not_supported", "metrics": unsupported}
+
+        by_source: dict[str, list[MetricSpec]] = {}
+        for spec in metric_specs:
+            by_source.setdefault(spec.source_table, []).append(spec)
+
+        if len(by_source) == 1:
+            single_sql, single_debug = self._build_metric_group_sql(
+                metric_specs=metric_specs,
+                dimension_field=dimension_field,
+                conversation_context=conversation_context,
+                for_subquery=False,
+                limit=limit,
+                order_metric=order_metric if order_metric in metric_names else metric_names[0],
+            )
+            if single_sql:
+                return single_sql, single_debug
+            return None, single_debug
+
         dimension_entity = self.registry.dimension_to_entity_type.get(dimension_field)
-        filter_keys = {
-            str(item.get("filter_field", "")).strip().lower()
-            for item in (conversation_context or {}).get("debug_scope_filters", [])
-            if isinstance(item, dict)
+        dimension_spec = self.registry.entity_by_type.get(dimension_entity or "") if dimension_entity else None
+        if not dimension_spec:
+            return None, {
+                "reason": "multi_source_requires_dimension",
+                "metrics": metric_names,
+            }
+
+        subqueries: list[tuple[str, str, list[str], dict[str, Any]]] = []
+        for idx, source_table in enumerate(sorted(by_source.keys())):
+            specs = by_source[source_table]
+            subquery_sql, debug = self._build_metric_group_sql(
+                metric_specs=specs,
+                dimension_field=dimension_field,
+                conversation_context=conversation_context,
+                for_subquery=True,
+                limit=limit,
+                order_metric=None,
+            )
+            if not subquery_sql:
+                return None, debug
+            alias = f"s{idx}"
+            subqueries.append((alias, subquery_sql, [spec.metric for spec in specs], debug))
+
+        base_alias, base_sql, _base_metrics, _base_debug = subqueries[0]
+        select_parts = [f"{base_alias}.{dimension_spec.label_field} AS {dimension_spec.label_field}"]
+        for metric_name in metric_names:
+            metric_alias = "0"
+            for alias, _sql, metric_list, _debug in subqueries:
+                if metric_name in metric_list:
+                    metric_alias = f"COALESCE({alias}.{metric_name}, 0)"
+                    break
+            select_parts.append(f"{metric_alias} AS {metric_name}")
+
+        sql_parts = [f"SELECT {', '.join(select_parts)}", f"FROM ({base_sql}) {base_alias}"]
+        for alias, subquery_sql, _metric_list, _debug in subqueries[1:]:
+            sql_parts.append(f"LEFT JOIN ({subquery_sql}) {alias} ON {base_alias}.__dim_id = {alias}.__dim_id")
+
+        selected_order_metric = order_metric if order_metric in metric_names else metric_names[0]
+        sql_parts.append(f"ORDER BY {selected_order_metric} DESC LIMIT {max(1, min(100, int(limit)))}")
+
+        debug_payload: dict[str, Any] = {
+            "metric_source": sorted(by_source.keys()),
+            "join_path": sorted({table for _a, _s, _m, d in subqueries for table in d.get("join_path", [])}),
+            "fanout_risk": len(by_source) > 1,
+            "filters_applied": [
+                item
+                for _a, _s, _m, d in subqueries
+                for item in (d.get("filters_applied") or [])
+            ],
+            "subqueries": len(subqueries),
         }
-        needed_tables = self._resolve_tables_for_metric(metric_spec, dimension_entity, filter_keys)
-        network = self._build_join_network(metric_spec.source_table, needed_tables, preferred_tables={metric_spec.source_table})
-        if not network:
-            return None, {"reason": "join_network_not_found", "needed_tables": needed_tables}
-
-        alias_used: dict[str, int] = {}
-        alias_by_table: dict[str, str] = {}
-        for table in network.tables:
-            alias_by_table[table] = self._alias_for_table(table, alias_used)
-
-        src_alias = alias_by_table[metric_spec.source_table]
-        dimension_expr = ""
-        select_dimension = ""
-        group_by = ""
-        order_by = metric
-
-        field_expr_map: dict[str, str] = {}
-        for spec in self.registry.entities:
-            table_alias = alias_by_table.get(spec.table)
-            if not table_alias:
-                continue
-            field_expr_map[spec.id_field] = f"{table_alias}.{spec.id_field}"
-            field_expr_map[spec.label_field] = f"{table_alias}.{spec.label_field}"
-
-        if dimension_entity and dimension_entity in self.registry.entity_by_type:
-            dimension_spec = self.registry.entity_by_type[dimension_entity]
-            dim_alias = alias_by_table.get(dimension_spec.table)
-            if dim_alias:
-                dimension_expr = f"{dim_alias}.{dimension_spec.label_field}"
-                select_dimension = f"{dimension_expr} AS {dimension_spec.label_field}, "
-                group_by = f"GROUP BY {dimension_expr} "
-
-        expression_kwargs = {
-            "src": src_alias,
-            "contract": alias_by_table.get("dim_contract", "dc"),
-        }
-        metric_expr = metric_spec.expression.format(**expression_kwargs)
-
-        base_alias = alias_by_table[metric_spec.source_table]
-        from_sql = f"FROM {metric_spec.source_table} {base_alias}"
-        join_sql_parts = [
-            f"JOIN {edge.to_table} {alias_by_table[edge.to_table]} ON {alias_by_table[edge.from_table]}.{edge.from_field} = {alias_by_table[edge.to_table]}.{edge.to_field}"
-            for edge in network.edges
-        ]
-
-        compiled_scopes, scope_debug = ScopeCompiler.compile(conversation_context, field_expr_map)
-        where_sql = ""
-        if compiled_scopes:
-            where_sql = "WHERE " + " AND ".join(item.sql for item in compiled_scopes)
-
-        sql = (
-            f"SELECT {select_dimension}{metric_expr} AS {metric} "
-            f"{from_sql} {' '.join(join_sql_parts)} "
-            f"{where_sql} {group_by}"
-            f"ORDER BY {order_by} DESC LIMIT {max(1, min(100, int(limit)))}"
-        ).strip()
-
-        return sql, {
-            "metric_source": metric_spec.source_table,
-            "join_path": network.tables,
-            "fanout_risk": network.fanout_risk,
-            "filters_applied": scope_debug,
-        }
+        return " ".join(sql_parts), debug_payload
 
 
 REGISTRY = MetadataRegistry()

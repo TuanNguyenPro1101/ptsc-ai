@@ -17,7 +17,7 @@ from mock_data import init_db
 from mdm import mdm_resolver
 from sql_engine import run_pipeline
 from semantic import field_labels
-from conversation_context import SessionContextStore
+from conversation_store import build_conversation_state_store
 from insight import generate_insight_payload, generate_chart_configs
 from evals import get_latest_eval_result, run_all_evals
 from observability import (
@@ -43,7 +43,10 @@ app.add_middleware(
 )
 
 DB_PATH = settings.DB_PATH
-session_context_store = SessionContextStore(
+session_context_store = build_conversation_state_store(
+    store_type=settings.CONVERSATION_STORE,
+    redis_url=settings.REDIS_URL,
+    session_ttl_seconds=settings.SESSION_TTL_SECONDS,
     clarify_confidence_threshold=settings.AMBIGUITY_CLARIFY_CONFIDENCE_THRESHOLD,
     clarify_confidence_gap_threshold=settings.AMBIGUITY_CONFIDENCE_GAP_THRESHOLD,
 )
@@ -243,6 +246,7 @@ def _build_logs_summary(items: list[dict]) -> LogsSummary:
 
 @app.on_event("startup")
 async def startup_event():
+    settings.validate_runtime_settings()
     settings.validate_required_settings()
     await init_db(DB_PATH)
     await mdm_resolver.load_from_db(DB_PATH)

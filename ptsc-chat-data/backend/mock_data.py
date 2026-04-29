@@ -83,6 +83,127 @@ async def _has_column(db: aiosqlite.Connection, table: str, column: str) -> bool
     return any(str(row[1]) == column for row in rows)
 
 
+def _normalize_label(value: str | None) -> str:
+    return str(value or "").strip().lower()
+
+
+async def _ensure_dim_project_star_schema(db: aiosqlite.Connection) -> bool:
+    async with db.execute("PRAGMA table_info(dim_project)") as cursor:
+        rows = await cursor.fetchall()
+    columns = [str(row[1]) for row in rows]
+    has_business_unit_text = "business_unit" in columns
+    has_business_unit_id = "business_unit_id" in columns
+
+    if has_business_unit_id and not has_business_unit_text:
+        return False
+
+    async with db.execute(
+        "SELECT business_unit_id, unit_code, unit_name, operation_zone FROM dim_business_unit ORDER BY business_unit_id"
+    ) as cursor:
+        unit_rows = await cursor.fetchall()
+
+    if not unit_rows:
+        return False
+
+    by_unit_id: set[str] = {str(row[0]) for row in unit_rows if row and row[0]}
+    by_alias: dict[str, str] = {}
+    zone_default: dict[str, str] = {}
+    default_business_unit_id = str(unit_rows[0][0])
+
+    for unit_id_raw, unit_code, unit_name, zone in unit_rows:
+        unit_id = str(unit_id_raw)
+        for raw_alias in (unit_code, unit_name, zone):
+            alias = _normalize_label(raw_alias)
+            if alias and alias not in by_alias:
+                by_alias[alias] = unit_id
+        zone_key = _normalize_label(zone)
+        if zone_key and zone_key not in zone_default:
+            zone_default[zone_key] = unit_id
+
+    async with db.execute("SELECT * FROM dim_project") as cursor:
+        old_rows = await cursor.fetchall()
+        old_columns = [str(col[0]) for col in (cursor.description or [])]
+
+    old_col_set = set(old_columns)
+    old_index = {name: idx for idx, name in enumerate(old_columns)}
+
+    def pick(row: tuple, column: str, default=None):
+        idx = old_index.get(column)
+        if idx is None:
+            return default
+        value = row[idx]
+        return value if value is not None else default
+
+    migrated_rows: list[tuple[str, str, str, str | None, str | None, str, str | None, float]] = []
+    for row in old_rows:
+        project_id = str(pick(row, "project_id", "")).strip()
+        project_name = str(pick(row, "project_name", "")).strip() or project_id
+
+        direct_bu_id = str(pick(row, "business_unit_id", "")).strip() if "business_unit_id" in old_col_set else ""
+        business_unit_text = str(pick(row, "business_unit", "")).strip() if "business_unit" in old_col_set else ""
+
+        resolved_bu_id = ""
+        if direct_bu_id in by_unit_id:
+            resolved_bu_id = direct_bu_id
+        if not resolved_bu_id and business_unit_text:
+            alias_key = _normalize_label(business_unit_text)
+            resolved_bu_id = by_alias.get(alias_key, "")
+            if not resolved_bu_id:
+                resolved_bu_id = zone_default.get(alias_key, "")
+        if not resolved_bu_id:
+            resolved_bu_id = default_business_unit_id
+
+        project_manager_id = str(pick(row, "project_manager_id", "")).strip() if "project_manager_id" in old_col_set else ""
+        project_type = str(pick(row, "project_type", "")).strip() if "project_type" in old_col_set else ""
+        start_date = str(pick(row, "start_date", "")).strip() or "2023-01-01"
+        end_date_raw = pick(row, "end_date", None)
+        end_date = str(end_date_raw).strip() if end_date_raw is not None else None
+        planned_progress_raw = pick(row, "planned_progress", 0.0)
+        planned_progress = float(planned_progress_raw or 0.0)
+
+        migrated_rows.append(
+            (
+                project_id,
+                project_name,
+                resolved_bu_id,
+                project_manager_id or None,
+                project_type or None,
+                start_date,
+                end_date,
+                planned_progress,
+            )
+        )
+
+    await db.execute("PRAGMA foreign_keys = OFF")
+    await db.execute("ALTER TABLE dim_project RENAME TO dim_project_legacy")
+    await db.execute(
+        """
+        CREATE TABLE dim_project (
+          project_id         TEXT PRIMARY KEY,
+          project_name       TEXT NOT NULL,
+          business_unit_id   TEXT NOT NULL REFERENCES dim_business_unit,
+          project_manager_id TEXT REFERENCES dim_employee,
+          project_type       TEXT,
+          start_date         DATE NOT NULL,
+          end_date           DATE,
+          planned_progress   REAL NOT NULL
+        )
+        """
+    )
+    await db.executemany(
+        """
+        INSERT INTO dim_project
+        (project_id, project_name, business_unit_id, project_manager_id, project_type, start_date, end_date, planned_progress)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        migrated_rows,
+    )
+    await db.execute("DROP TABLE dim_project_legacy")
+    await db.execute("PRAGMA foreign_keys = ON")
+    await db.commit()
+    return True
+
+
 async def init_db(db_path: str = "./ptsc_demo.db"):
     async with aiosqlite.connect(db_path, uri=db_path.startswith("file:")) as db:
         await db.executescript(SCHEMA_DDL)
@@ -104,6 +225,10 @@ async def init_db(db_path: str = "./ptsc_demo.db"):
             """,
             business_units,
         )
+
+        migrated_project_schema = await _ensure_dim_project_star_schema(db)
+        if migrated_project_schema:
+            print("Schema migration complete: dim_project now follows star schema with business_unit_id.")
 
         service_types = [
             ("SVT-001", "DRL", "Khoan khai thác", "Upstream"),
@@ -237,39 +362,34 @@ async def init_db(db_path: str = "./ptsc_demo.db"):
         # Projects
         max_project_idx = await _get_max_index(db, "dim_project", "project_id", 4)
         employee_pool = await _load_id_pool(db, "dim_employee", "employee_id")
-        project_has_business_unit_id = await _has_column(db, "dim_project", "business_unit_id")
         project_has_manager = await _has_column(db, "dim_project", "project_manager_id")
         project_has_type = await _has_column(db, "dim_project", "project_type")
 
-        bus = ["Offshore", "Onshore", "Marine"]
+        bu_candidates_by_zone = {
+            "offshore": ["BU-001", "BU-002"],
+            "onshore": ["BU-003", "BU-004"],
+            "marine": ["BU-005", "BU-006"],
+        }
+        zones = ["Offshore", "Onshore", "Marine"]
         project_start = max_project_idx + 1
         project_end = max(TARGET_PROJECTS, max_project_idx)
         for i in range(project_start, project_end + 1):
             start_date = datetime(2023, 1, 1) + timedelta(days=random.randint(0, 300))
             planned = random.uniform(0.5, 1.0)
             project_id = f"PRJ-{i:03d}"
-            business_unit = random.choice(bus)
+            zone = random.choice(zones)
+            zone_key = _normalize_label(zone)
+            bu_candidates = bu_candidates_by_zone.get(zone_key, ["BU-001"])
+            business_unit_id = random.choice(bu_candidates)
             await db.execute(
                 """
                 INSERT INTO dim_project
-                (project_id, project_name, business_unit, start_date, end_date, planned_progress)
+                (project_id, project_name, business_unit_id, start_date, end_date, planned_progress)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (project_id, get_vietnamese_project(i), business_unit, start_date.strftime("%Y-%m-%d"), None, planned),
+                (project_id, get_vietnamese_project(i), business_unit_id, start_date.strftime("%Y-%m-%d"), None, planned),
             )
             inserted_projects += 1
-
-            if project_has_business_unit_id:
-                if business_unit == "Offshore":
-                    bu_candidates = ["BU-001", "BU-002"]
-                elif business_unit == "Onshore":
-                    bu_candidates = ["BU-003", "BU-004"]
-                else:
-                    bu_candidates = ["BU-005", "BU-006"]
-                await db.execute(
-                    "UPDATE dim_project SET business_unit_id = ? WHERE project_id = ?",
-                    (random.choice(bu_candidates), project_id),
-                )
             if project_has_manager:
                 await db.execute(
                     "UPDATE dim_project SET project_manager_id = ? WHERE project_id = ?",

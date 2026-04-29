@@ -923,6 +923,21 @@ class TestSessionContextStore:
         # Refinement — context vẫn phải có entity từ turn trước
         assert context is not None
 
+    def test_temporal_refinement_followup_detected(self) -> None:
+        store = self._store()
+        store.record_turn(
+            session_id="s7_temporal",
+            question="thông tin nhân sự",
+            sql="SELECT full_name, total_man_days, revenue FROM employee_report LIMIT 20",
+            columns=["full_name", "total_man_days", "revenue"],
+            rows=[{"full_name": "A", "total_man_days": 12, "revenue": 100}],
+            planner={"intent": "employee", "dimensions": ["full_name"], "kpis": ["total_man_days"]},
+        )
+        context = store.get_followup_context("s7_temporal", "chỉ tính trong năm gần nhất thì sao?")
+        assert context is not None
+        assert context.get("previous_planner")
+        assert context.get("previous_columns") == ["full_name", "total_man_days", "revenue"]
+
     def test_no_followup_marker_returns_fresh_context(self) -> None:
         store = self._store()
         store.record_turn(

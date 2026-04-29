@@ -7,8 +7,12 @@ from semantic import KPI_DEFINITIONS, SCHEMA_DDL, ALLOWED_TABLES, field_labels
 from planner import build_query_plan, build_deterministic_sql, heuristic_plan
 from config import settings
 import aiosqlite
+import sqlite3
 import re
 import json
+import os
+import time
+from pathlib import Path
 from typing import Any
 
 SQL_SYSTEM_PROMPT = """Bạn là một chuyên gia phân tích dữ liệu và kỹ sư SQL làm việc cho PTSC.
@@ -41,6 +45,10 @@ Quy tắc ngữ cảnh hội thoại (conversation_context):
 - Nếu payload có conversation_context với focus_dimension và focus_values, coi đây là phạm vi bắt buộc của câu hỏi follow-up.
 - SQL follow-up PHẢI lọc theo focus_values (ví dụ dùng WHERE <focus_dimension> IN (...)) thay vì mở rộng toàn bộ dữ liệu.
 - Khi user nói "các ... này" hoặc "như trên", ưu tiên phạm vi conversation_context hơn mọi suy diễn khác.
+- Nếu conversation_context có previous_sql / previous_columns / previous_planner và câu hỏi chỉ đang refine thêm giới hạn thời gian/top-N,
+    PHẢI giữ nguyên entity chính và cấu trúc kết quả trước đó nếu không có yêu cầu đổi entity.
+- Với refinement về thời gian như "năm gần nhất", "quý gần nhất", "tháng gần nhất", "năm nay":
+    giữ các cột chính của kết quả trước đó, thêm cột period hoặc year tương ứng khi cần, và áp dụng filter thời gian thay vì đổi sang entity khác.
 - Nếu conversation_context.resolved_reference tồn tại, đây là nguồn truth cho follow-up:
     source_entity_type/source_key_field/source_values dùng để lọc phạm vi,
     source_scope là phạm vi trực tiếp đang được user nhắc tới,
@@ -64,6 +72,15 @@ INTENT_KEYWORD_PATTERNS = {
     "employee": re.compile(r"(nhân\s*sự|nhan\s*su|employee|staff)", flags=re.IGNORECASE),
     "business_unit": re.compile(r"(đơn\s*vị\s*kinh\s*doanh|don\s*vi\s*kinh\s*doanh|business\s*unit|\bbu\b)", flags=re.IGNORECASE),
     "service_type": re.compile(r"(dịch\s*vụ|dich\s*vu|service\s*type|service)", flags=re.IGNORECASE),
+}
+
+STRICT_SCHEMA_INTENTS = {
+    "vendor",
+    "asset",
+    "work_package",
+    "employee",
+    "business_unit",
+    "service_type",
 }
 
 ENTITY_TYPE_TO_DIMENSION = dict(REGISTRY.entity_type_to_dimension)
@@ -318,6 +335,10 @@ def _extract_limit_value(sql: str) -> int | None:
     return int(match.group(1))
 
 
+def _is_schema_mismatch_error(err: Exception) -> bool:
+    return "SQL không tương thích schema hiện tại" in str(err)
+
+
 def _extract_order_by_clause(sql: str) -> str:
     clauses = re.findall(r"\border\s+by\s+(.+?)(?:\blimit\b|$)", sql, flags=re.IGNORECASE | re.DOTALL)
     if not clauses:
@@ -356,6 +377,11 @@ def _required_tables_for_plan(plan: QueryPlan) -> list[str]:
     intent = plan.intent
     metric = (plan.ranking_metric or (plan.kpis[0] if plan.kpis else "revenue")).strip().lower()
     is_detail = plan.detail_level == "detail" or plan.query_mode == "breakdown"
+    has_metric_kpi = any(str(k).strip().lower() in REGISTRY.metric_by_name for k in (plan.kpis or []))
+
+    if is_detail and intent in STRICT_SCHEMA_INTENTS and not has_metric_kpi:
+        entity_spec = REGISTRY.entity_by_type.get(intent)
+        return [entity_spec.table] if entity_spec else []
 
     metric_table_map = {
         "earned_value": {"fact_work_progress", "dim_work_package"},
@@ -392,6 +418,13 @@ def _required_tables_for_plan(plan: QueryPlan) -> list[str]:
 
 
 def _required_columns_for_plan(plan: QueryPlan) -> list[str]:
+    detail_mode = plan.detail_level == "detail" or plan.query_mode == "breakdown"
+    has_metric_kpi = any(str(k).strip().lower() in REGISTRY.metric_by_name for k in (plan.kpis or []))
+    if detail_mode and plan.intent in STRICT_SCHEMA_INTENTS and not has_metric_kpi:
+        entity_spec = REGISTRY.entity_by_type.get(plan.intent)
+        if entity_spec and entity_spec.default_detail_fields:
+            return [str(col).strip() for col in entity_spec.default_detail_fields if str(col).strip()]
+
     coverage = [str(col).strip() for col in plan.coverage_profile if str(col).strip()]
     if coverage:
         return coverage
@@ -413,6 +446,8 @@ def _validate_sql_result_against_plan(
     sql_lower = sql.lower()
     order_clause = _extract_order_by_clause(sql)
     detail_mode = plan.detail_level == "detail" or plan.query_mode == "breakdown"
+    has_metric_kpi = any(str(k).strip().lower() in REGISTRY.metric_by_name for k in (plan.kpis or []))
+    strict_detail_mode = detail_mode and plan.intent in STRICT_SCHEMA_INTENTS and not has_metric_kpi
     resolved = (conversation_context or {}).get("resolved_reference") or {}
     is_relationship_lookup = isinstance(resolved, dict) and str(resolved.get("operation", "")).strip().lower() == "relationship_lookup"
 
@@ -449,7 +484,7 @@ def _validate_sql_result_against_plan(
             violations.append(f"Thiếu cột quan hệ nguồn/đích: {', '.join(missing)}")
 
     metric = (plan.ranking_metric or (plan.kpis[0] if plan.kpis else "")).strip().lower()
-    if not is_relationship_lookup and metric and plan.intent != "generic":
+    if not is_relationship_lookup and metric and plan.intent != "generic" and not strict_detail_mode:
         aliases = _metric_alias_candidates(metric)
         if not any(alias in normalized_columns for alias in aliases):
             if metric not in sql_lower:
@@ -472,13 +507,51 @@ def _validate_sql_result_against_plan(
 
 
 async def _execute_sql_query(db_path: str, sql: str) -> tuple[list[dict], list[str]]:
-    async with aiosqlite.connect(db_path, uri=db_path.startswith("file:")) as db:
-        db.row_factory = aiosqlite.Row
-        async with db.execute(sql) as cursor:
-            fetched = await cursor.fetchmany(settings.MAX_RESULT_ROWS + 1)
-            rows = [dict(row) for row in fetched[:settings.MAX_RESULT_ROWS]]
-            columns = [col[0] for col in cursor.description] if cursor.description else []
-            return rows, columns
+    query_text = str(sql or "").strip().lower()
+    is_read_query = bool(re.match(r"^(select|with)\b", query_text, flags=re.IGNORECASE))
+
+    connect_target = db_path
+    connect_uri = db_path.startswith("file:")
+    if is_read_query:
+        if connect_uri:
+            if "mode=" not in connect_target.lower() and not connect_target.lower().startswith("file::memory:"):
+                delimiter = "&" if "?" in connect_target else "?"
+                connect_target = f"{connect_target}{delimiter}mode=ro"
+        elif os.path.exists(db_path):
+            resolved = Path(db_path).resolve().as_posix()
+            connect_target = f"file:{resolved}?mode=ro"
+            connect_uri = True
+
+    timeout_seconds = max(float(settings.SQL_TIMEOUT_SECONDS or 0), 0.0)
+    progress_steps = max(int(settings.SQL_PROGRESS_HANDLER_STEPS or 10000), 1)
+
+    try:
+        async with aiosqlite.connect(connect_target, uri=connect_uri) as db:
+            db.row_factory = aiosqlite.Row
+            deadline = time.monotonic() + timeout_seconds if timeout_seconds > 0 else None
+
+            def _progress_handler() -> int:
+                if deadline is None:
+                    return 0
+                return 1 if time.monotonic() > deadline else 0
+
+            await db.set_progress_handler(_progress_handler, progress_steps)
+            async with db.execute(sql) as cursor:
+                fetched = await cursor.fetchmany(settings.MAX_RESULT_ROWS + 1)
+                rows = [dict(row) for row in fetched[:settings.MAX_RESULT_ROWS]]
+                columns = [col[0] for col in cursor.description] if cursor.description else []
+                await db.set_progress_handler(None, 0)
+                return rows, columns
+    except sqlite3.OperationalError as exc:
+        raw_message = str(exc).strip()
+        lowered = raw_message.lower()
+        if "interrupted" in lowered:
+            raise TimeoutError(
+                f"SQL execution exceeded timeout ({timeout_seconds:.1f}s)"
+            ) from exc
+        if "no such column" in lowered or "no such table" in lowered:
+            raise ValueError(f"SQL không tương thích schema hiện tại: {raw_message}") from exc
+        raise
 
 
 async def _enrich_rows_with_memory_ids(
@@ -578,10 +651,19 @@ async def run_pipeline(
     db_path: str = "./ptsc_demo.db",
     conversation_context: dict[str, Any] | None = None,
 ):
+    primary_intent = _detect_primary_dimension_intent(question)
+    heuristic = heuristic_plan(question, primary_intent=primary_intent)
+    heuristic_profile = _planner_profile_name(heuristic)
+    cache_meta = {
+        "primary_intent": primary_intent or "",
+        "heuristic_profile": heuristic_profile,
+        "followup": bool(conversation_context),
+    }
+
     # Step 1: Cache
     use_cache = conversation_context is None
     if use_cache:
-        cached = get_query_cache(question)
+        cached = get_query_cache(question, cache_meta=cache_meta)
         if cached:
             cached["cached"] = True
             return cached
@@ -618,8 +700,12 @@ async def run_pipeline(
         max_rows=settings.MAX_RESULT_ROWS
     )
     prompt_entities = _prepare_entities_for_prompt(entities, question)
-    primary_intent = _detect_primary_dimension_intent(question)
     planner = await build_query_plan(question, primary_intent, conversation_context)
+
+    if planner.intent in STRICT_SCHEMA_INTENTS and planner.complexity != "hard":
+        planner.strategy = "deterministic"
+        if planner.detail_level == "detail":
+            planner.query_mode = "breakdown"
 
     resolved_reference = (conversation_context or {}).get("resolved_reference") or {}
     if isinstance(resolved_reference, dict) and resolved_reference:
@@ -634,7 +720,7 @@ async def run_pipeline(
 
     # Keep compatibility with monkeypatched tests that expect sql_engine.generate_sql to be used.
     if uses_external_sql_generator:
-        planner = heuristic_plan(question, primary_intent=primary_intent)
+        planner = planner.model_copy(deep=True)
         planner.strategy = "llm"
         planner_profile = _planner_profile_name(planner)
 
@@ -669,6 +755,8 @@ async def run_pipeline(
         "required_columns": required_columns,
         "required_tables": required_tables,
         "conversation_context": conversation_context,
+        "previous_sql": (conversation_context or {}).get("previous_sql", "") if isinstance(conversation_context, dict) else "",
+        "previous_columns": (conversation_context or {}).get("previous_columns", []) if isinstance(conversation_context, dict) else [],
         "resolved_entities": [
             {
                 "raw_input": e.raw_input,
@@ -687,6 +775,25 @@ async def run_pipeline(
 
     if not sql:
         sql = await _generate_sql_from_payload(user_payload)
+
+    planner_intent = str((planner.intent or "")).strip().lower()
+    if planner_intent in STRICT_SCHEMA_INTENTS and not _sql_matches_intent(sql, planner_intent):
+        correction_attempts += 1
+        correction_reasons.append("planner_intent_mismatch")
+        correction_payload = {
+            **user_payload,
+            "previous_sql": sql,
+            "force_mode": "saving",
+            "violation": (
+                f"SQL trước đó không bám đúng schema intent '{planner_intent}'. "
+                "Hãy tạo lại SQL chỉ theo đúng entity chính của planner."
+            ),
+        }
+        sql = await _generate_sql_from_payload(correction_payload)
+        if not _sql_matches_intent(sql, planner_intent):
+            raise ValueError(
+                f"Không thể tạo SQL đúng intent schema mới '{planner_intent}'."
+            )
 
     if primary_intent and not _sql_matches_intent(sql, primary_intent):
         correction_attempts += 1
@@ -723,7 +830,52 @@ async def run_pipeline(
             raise ValueError("Không thể tạo SQL bám đúng ngữ cảnh hội thoại của câu hỏi trước.")
 
     # Step 4: Execute + validate against planner coverage profile.
-    rows, columns = await _execute_sql_query(db_path, sql)
+    try:
+        rows, columns = await _execute_sql_query(db_path, sql)
+    except ValueError as exec_error:
+        if not _is_schema_mismatch_error(exec_error):
+            raise
+
+        correction_attempts += 1
+        correction_reasons.append("schema_mismatch")
+        correction_payload = {
+            **user_payload,
+            "previous_sql": sql,
+            "force_mode": "saving",
+            "violation": (
+                f"{exec_error}. SQL đã dùng cột/bảng không tồn tại trong schema runtime. "
+                "Hãy tạo lại SQL chỉ dùng bảng/cột hiện có theo SCHEMA_DDL và giữ đúng intent/planner."
+            ),
+        }
+        sql = await _generate_sql_from_payload(correction_payload)
+
+        if primary_intent and not _sql_matches_intent(sql, primary_intent):
+            raise ValueError("Không thể tạo SQL đúng intent sau khi sửa lỗi schema runtime.")
+        if conversation_context and not _sql_matches_followup_context(sql, conversation_context):
+            raise ValueError("Không thể giữ đúng phạm vi follow-up sau khi sửa lỗi schema runtime.")
+
+        rows, columns = await _execute_sql_query(db_path, sql)
+    except TimeoutError as timeout_error:
+        correction_attempts += 1
+        correction_reasons.append("sql_timeout")
+        correction_payload = {
+            **user_payload,
+            "previous_sql": sql,
+            "force_mode": "saving",
+            "violation": (
+                f"{timeout_error}. SQL quá nặng hoặc thiếu điều kiện lọc. "
+                "Hãy tạo lại SQL nhẹ hơn theo đúng planner, ưu tiên index-friendly filters, nhóm/limit hợp lý."
+            ),
+        }
+        sql = await _generate_sql_from_payload(correction_payload)
+
+        if primary_intent and not _sql_matches_intent(sql, primary_intent):
+            raise ValueError("Không thể tạo SQL đúng intent sau khi sửa lỗi timeout runtime.")
+        if conversation_context and not _sql_matches_followup_context(sql, conversation_context):
+            raise ValueError("Không thể giữ đúng phạm vi follow-up sau khi sửa lỗi timeout runtime.")
+
+        rows, columns = await _execute_sql_query(db_path, sql)
+
     rows = await _enrich_rows_with_memory_ids(db_path, rows, columns)
 
     plan_violations = [] if uses_external_sql_generator else _validate_sql_result_against_plan(sql, columns, planner, conversation_context)
@@ -782,5 +934,5 @@ async def run_pipeline(
     }
 
     if use_cache:
-        set_query_cache(question, result)
+        set_query_cache(question, result, cache_meta=cache_meta)
     return result

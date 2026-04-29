@@ -16,6 +16,11 @@ FOLLOWUP_MARKERS = re.compile(
 REFINEMENT_MARKERS = re.compile(
     r"(top\s*\d+|lấy\s*(top\s*)?\d+|limit\s*\d+|chỉ\s*(lấy\s*)?top\s*\d+|"
     r"chỉ\s*lấy\s*\d+|giảm\s*còn\s*\d+|rút\s*gọn\s*còn\s*\d+|"
+    r"chỉ\s*tính\s*trong\s*(năm|quý|tháng)\s*(gần\s*nhất|mới\s*nhất)|"
+    r"(năm|quý|tháng)\s*(gần\s*nhất|mới\s*nhất)|"
+    r"trong\s*(năm|quý|tháng)\s*(gần\s*nhất|mới\s*nhất)|"
+    r"(năm|quý|tháng)\s*nay|hiện\s*tại|mới\s*nhất|"
+    r"latest\s*(year|quarter|month)|current\s*(year|quarter|month)|"
     r"just\s*top\s*\d+|only\s*top\s*\d+|only\s*\d+|"
     r"top\s*\d+\s*(thôi|nha|nhé)|lấy\s*top\s*\d+\s*thôi)",
     flags=re.IGNORECASE,
@@ -27,7 +32,9 @@ TOPIC_RESET_MARKERS = re.compile(
 )
 
 SCOPE_BACKTRACK_MARKERS = re.compile(
-    r"(quay\s*lại|trở\s*lại|back\s*to|nhóm\s*vừa\s*rồi|vừa\s*rồi|ban\s*đầu|initial\s*group|original\s*group)",
+    r"(quay\s*lại|trở\s*lại|trở\s*về|xem\s*lại|back\s*to|"
+    r"như\s*câu\s*trước|nhóm\s*cũ|danh\s*sách\s*trước|"
+    r"nhóm\s*vừa\s*rồi|vừa\s*rồi|ban\s*đầu|initial\s*group|original\s*group)",
     flags=re.IGNORECASE,
 )
 
@@ -137,6 +144,12 @@ class SessionContextStore:
         self._evict_expired_sessions()
         self._touch_session(session_id)
         self._evict_if_oversize()
+
+    def clear_session(self, session_id: str) -> None:
+        self._drop_session(session_id)
+
+    def evict_expired(self) -> None:
+        self._evict_expired_sessions()
 
     def _push_scope(self, session_id: str, scope: dict[str, Any]) -> None:
         if not isinstance(scope, dict) or not scope:
@@ -629,6 +642,7 @@ class SessionContextStore:
                     return {
                         "previous_question": (history[-1] if history else {}).get("question", ""),
                         "previous_sql": (history[-1] if history else {}).get("sql", ""),
+                        "previous_columns": list((history[-1] if history else {}).get("columns", []) or []),
                         "previous_planner": (history[-1] if history else {}).get("planner") or {},
                         "focus_dimension": str(backtrack_scope.get("key_field", "")).strip().lower(),
                         "focus_values": focus_values,
@@ -668,6 +682,7 @@ class SessionContextStore:
             return {
                 "previous_question": latest.get("question", ""),
                 "previous_sql": latest.get("sql", ""),
+                "previous_columns": list(latest.get("columns", []) or []),
                 "previous_planner": latest.get("planner") or {},
                 "focus_dimension": focus_dimension,
                 "focus_values": focus_values,
@@ -694,6 +709,7 @@ class SessionContextStore:
         return {
             "previous_question": previous.get("question", ""),
             "previous_sql": previous.get("sql", ""),
+            "previous_columns": list(previous.get("columns", []) or []),
             "previous_planner": previous.get("planner") or {},
             "focus_dimension": focus_dimension,
             "focus_values": source_values,

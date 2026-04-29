@@ -1,0 +1,158 @@
+import json
+import sys
+import time
+from pathlib import Path
+
+BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from conversation_store import build_conversation_state_store
+from config import Settings
+from observability import (
+    activate_trace,
+    begin_trace,
+    configure_trace_store,
+    finalize_trace,
+    get_recent_traces,
+    record_llm_usage,
+    reset_trace,
+)
+
+
+class FakeRedisClient:
+    def __init__(self):
+        self._data: dict[str, tuple[str, float | None]] = {}
+
+    def _is_expired(self, key: str) -> bool:
+        if key not in self._data:
+            return True
+        _value, expires_at = self._data[key]
+        return expires_at is not None and time.time() >= expires_at
+
+    def get(self, key: str):
+        if self._is_expired(key):
+            self._data.pop(key, None)
+            return None
+        return self._data[key][0]
+
+    def set(self, key: str, value: str, ex: int | None = None):
+        expires_at = time.time() + int(ex) if ex else None
+        self._data[key] = (value, expires_at)
+
+    def delete(self, key: str):
+        self._data.pop(key, None)
+
+
+def test_redis_conversation_state_store_roundtrip_with_fake_adapter() -> None:
+    fake = FakeRedisClient()
+    store = build_conversation_state_store(
+        store_type="redis",
+        redis_url="redis://unused-local",
+        session_ttl_seconds=3600,
+        redis_client=fake,
+    )
+
+    session_id = "phase2_state_roundtrip"
+    store.record_turn(
+        session_id=session_id,
+        question="top 3 dự án theo lợi nhuận",
+        sql="SELECT project_id, project_name FROM dim_project LIMIT 3",
+        columns=["project_id", "project_name"],
+        rows=[
+            {"project_id": "P001", "project_name": "Project A"},
+            {"project_id": "P002", "project_name": "Project B"},
+            {"project_id": "P003", "project_name": "Project C"},
+        ],
+        planner={"intent": "project", "dimensions": ["project_name"]},
+    )
+
+    # New store instance should still resolve context from Redis-persisted state.
+    store_rehydrated = build_conversation_state_store(
+        store_type="redis",
+        redis_url="redis://unused-local",
+        session_ttl_seconds=3600,
+        redis_client=fake,
+    )
+
+    context = store_rehydrated.get_followup_context(session_id, "các dự án này")
+    assert context is not None
+    assert context.get("focus_dimension") in {"project_id", "project_name"}
+    assert isinstance(context.get("focus_values"), list)
+    assert context.get("focus_values")
+
+
+def test_redis_conversation_state_store_clear_session() -> None:
+    fake = FakeRedisClient()
+    store = build_conversation_state_store(
+        store_type="redis",
+        redis_url="redis://unused-local",
+        session_ttl_seconds=3600,
+        redis_client=fake,
+    )
+
+    session_id = "phase2_clear"
+    store.record_turn(
+        session_id=session_id,
+        question="top khách hàng",
+        sql="SELECT customer_id, customer_name FROM dim_customer",
+        columns=["customer_id", "customer_name"],
+        rows=[{"customer_id": "C001", "customer_name": "Customer A"}],
+    )
+
+    store.clear_session(session_id)
+    assert store.get_followup_context(session_id, "các khách hàng này") is None
+
+
+def test_build_redis_store_requires_redis_url() -> None:
+    try:
+        build_conversation_state_store(
+            store_type="redis",
+            redis_url="",
+            session_ttl_seconds=3600,
+        )
+        assert False, "expected RuntimeError when redis_url is missing"
+    except RuntimeError as exc:
+        assert "REDIS_URL" in str(exc)
+
+
+def test_trace_jsonl_store_persists_finalize_and_can_reload_after_reset(tmp_path: Path) -> None:
+    trace_file = tmp_path / "trace_log.jsonl"
+
+    configure_trace_store(store_type="jsonl", trace_log_file=str(trace_file))
+
+    trace_id = begin_trace("phase2 observability", "s_phase2")
+    token = activate_trace(trace_id)
+    try:
+        record_llm_usage(
+            kind="sql",
+            model="gpt-5.4-nano-2026-03-17",
+            usage={"prompt_tokens": 60, "completion_tokens": 10, "total_tokens": 70},
+            duration_ms=25,
+        )
+        finalize_trace(trace_id, total_latency_ms=120)
+    finally:
+        reset_trace(token)
+
+    assert trace_file.exists()
+    lines = [line for line in trace_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert lines
+    payload = json.loads(lines[-1])
+    assert payload.get("trace_id") == trace_id
+
+    # Simulate process memory reset by rebuilding trace store from persisted file.
+    configure_trace_store(store_type="jsonl", trace_log_file=str(trace_file))
+    recent = get_recent_traces(limit=5)
+    assert any(str(item.get("trace_id", "")) == trace_id for item in recent)
+
+    # Reset to default in-memory to avoid side effects on other tests.
+    configure_trace_store(store_type="in_memory")
+
+
+def test_settings_validate_runtime_fails_fast_for_redis_without_url() -> None:
+    cfg = Settings(CONVERSATION_STORE="redis", REDIS_URL="")
+    try:
+        cfg.validate_runtime_settings()
+        assert False, "expected ValueError when CONVERSATION_STORE=redis and REDIS_URL is empty"
+    except ValueError as exc:
+        assert "REDIS_URL" in str(exc)

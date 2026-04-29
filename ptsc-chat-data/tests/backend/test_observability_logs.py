@@ -19,7 +19,12 @@ def test_observability_trace_aggregates_stage_and_llm_usage() -> None:
         record_llm_usage(
             kind="sql",
             model="gpt-5.4-nano-2026-03-17",
-            usage={"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120},
+            usage={
+                "prompt_tokens": 100,
+                "prompt_tokens_details": {"cached_tokens": 40},
+                "completion_tokens": 20,
+                "total_tokens": 120,
+            },
             duration_ms=210,
         )
         summary = finalize_trace(trace_id, total_latency_ms=420)
@@ -28,6 +33,7 @@ def test_observability_trace_aggregates_stage_and_llm_usage() -> None:
 
     assert summary["trace_id"] == trace_id
     assert summary["total_tokens"] == 120
+    assert summary["cached_input_tokens"] == 40
     assert summary["estimated_cost_usd"] > 0
     assert any(stage["stage"] == "llm_sql" for stage in summary["stage_metrics"])
 

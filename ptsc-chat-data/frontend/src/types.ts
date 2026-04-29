@@ -49,6 +49,7 @@ export interface StageMetric {
   stage: string;
   latency_ms: number;
   input_tokens: number;
+  cached_input_tokens: number;
   output_tokens: number;
   total_tokens: number;
   estimated_cost_usd: number;
@@ -60,6 +61,7 @@ export interface ObservabilitySummary {
   trace_id: string;
   total_latency_ms: number;
   input_tokens: number;
+  cached_input_tokens: number;
   output_tokens: number;
   total_tokens: number;
   estimated_cost_usd: number;

@@ -91,8 +91,7 @@ CREATE TABLE IF NOT EXISTS dim_asset (
 CREATE TABLE IF NOT EXISTS dim_project (
   project_id         TEXT PRIMARY KEY,
   project_name       TEXT NOT NULL,
-  business_unit      TEXT NOT NULL,
-  business_unit_id   TEXT REFERENCES dim_business_unit,
+  business_unit_id   TEXT NOT NULL REFERENCES dim_business_unit,
   project_manager_id TEXT REFERENCES dim_employee,
   project_type       TEXT,
   start_date         DATE NOT NULL,

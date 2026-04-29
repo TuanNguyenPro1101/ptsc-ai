@@ -1,3 +1,5 @@
+import asyncio
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -11,6 +13,7 @@ if str(BACKEND_DIR) not in sys.path:
 from schemas import QueryRequest
 from sql_engine import (
     _detect_primary_dimension_intent,
+    _execute_sql_query,
     _prepare_entities_for_prompt,
     _sql_matches_followup_context,
     _sql_matches_intent,
@@ -49,6 +52,19 @@ def test_query_request_rejects_invalid_session_id() -> None:
 def test_query_request_accepts_valid_payload() -> None:
     req = QueryRequest(question="Doanh thu theo tháng", session_id="session_123")
     assert req.session_id == "session_123"
+
+
+def test_execute_sql_query_maps_schema_operational_error_to_value_error(tmp_path: Path) -> None:
+    db_path = tmp_path / "guardrails_schema_error.db"
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("CREATE TABLE dim_project (project_id TEXT)")
+        conn.commit()
+    finally:
+        conn.close()
+
+    with pytest.raises(ValueError, match="SQL không tương thích schema hiện tại"):
+        asyncio.run(_execute_sql_query(str(db_path), "SELECT project_manager_id FROM dim_project"))
 
 
 def test_detect_primary_dimension_customer_intent() -> None:
@@ -483,6 +499,18 @@ def test_multiturn_cohort_filters_keep_anchor_when_applicable() -> None:
     assert q4_sql is not None
     assert "cu.customer_id in ('c001', 'c002')" in q4_sql.lower()
     assert "ct.project_id in ('p001', 'p002', 'p003')" in q4_sql.lower()
+
+
+def test_planner_keeps_all_requested_finance_kpis_for_business_unit() -> None:
+    plan = heuristic_plan("So sánh chi tiết doanh thu, chi phí và lợi nhuận của tất cả đơn vị kinh doanh")
+    assert plan.intent == "business_unit"
+    assert set(plan.kpis) >= {"revenue", "cost", "profit"}
+
+
+def test_planner_business_unit_without_explicit_kpi_keeps_kpis_empty() -> None:
+    plan = heuristic_plan("liệt kê đơn vị kinh doanh")
+    assert plan.intent == "business_unit"
+    assert plan.kpis == []
 
 
 def test_session_context_store_keeps_full_scope_values_for_followup() -> None:

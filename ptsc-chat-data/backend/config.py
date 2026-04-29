@@ -15,6 +15,12 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000"
     MAX_RESULT_ROWS: int = 100
     SQL_TIMEOUT_SECONDS: float = 30.0
+    CONVERSATION_STORE: str = "in_memory"
+    REDIS_URL: str = ""
+    TRACE_STORE: str = "in_memory"
+    TRACE_LOG_FILE: str = "trace_log.jsonl"
+    SESSION_TTL_SECONDS: int = 7200
+    SQL_PROGRESS_HANDLER_STEPS: int = 10000
     AMBIGUITY_CLARIFY_CONFIDENCE_THRESHOLD: float = 0.88
     AMBIGUITY_CONFIDENCE_GAP_THRESHOLD: float = 0.12
 
@@ -29,6 +35,24 @@ class Settings(BaseSettings):
             raise ValueError("OPENAI_API_KEY is still set to placeholder. Update .env with a real key.")
         if not self.OPENAI_API_KEY.startswith("sk-"):
             raise ValueError("OPENAI_API_KEY format appears invalid. It should start with 'sk-'.")
+
+    def validate_runtime_settings(self) -> None:
+        conversation_store = str(self.CONVERSATION_STORE or "").strip().lower()
+        if conversation_store not in {"in_memory", "redis"}:
+            raise ValueError("CONVERSATION_STORE must be one of: in_memory, redis")
+
+        trace_store = str(self.TRACE_STORE or "").strip().lower()
+        if trace_store not in {"in_memory", "jsonl"}:
+            raise ValueError("TRACE_STORE must be one of: in_memory, jsonl")
+
+        if conversation_store == "redis" and not str(self.REDIS_URL or "").strip():
+            raise ValueError("CONVERSATION_STORE=redis requires REDIS_URL to be set")
+
+        if self.SESSION_TTL_SECONDS <= 0:
+            raise ValueError("SESSION_TTL_SECONDS must be greater than 0")
+
+        if self.SQL_PROGRESS_HANDLER_STEPS <= 0:
+            raise ValueError("SQL_PROGRESS_HANDLER_STEPS must be greater than 0")
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

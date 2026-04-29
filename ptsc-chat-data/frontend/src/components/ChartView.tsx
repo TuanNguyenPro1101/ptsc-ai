@@ -193,8 +193,8 @@ export function ChartView({
   };
 
   return (
-    <div className="flex flex-col h-full relative">
-      <div className="flex-1">
+    <div className="flex flex-col h-full w-full relative min-w-0">
+      <div className="flex-1 w-full h-full min-w-0 min-h-[280px]">
         <ResponsiveContainer width="100%" height="100%">
           {renderChart()}
         </ResponsiveContainer>

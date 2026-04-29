@@ -7,6 +7,8 @@ if str(BACKEND_DIR) not in sys.path:
 
 from conversation_context import SessionContextStore
 from metadata_registry import QUERY_COMPILER, REGISTRY
+from planner import build_deterministic_sql
+from schemas import QueryPlan
 
 
 def test_entity_registry_contains_required_entities() -> None:
@@ -66,6 +68,29 @@ def test_query_compiler_relationship_lookup_sql() -> None:
     assert debug.get("join_path")
 
 
+def test_query_compiler_project_employee_uses_manpower_path() -> None:
+    context = {
+        "resolved_reference": {
+            "operation": "relationship_lookup",
+            "source_scope": {
+                "key_field": "project_id",
+                "scope_ids": ["PRJ-001", "PRJ-002"],
+            },
+        }
+    }
+    sql, debug = QUERY_COMPILER.compile_relationship_lookup(
+        source_entity_type="project",
+        target_entity_type="employee",
+        conversation_context=context,
+        limit=15,
+    )
+    assert sql is not None
+    assert "JOIN dim_employee" in sql
+    assert "project_manager_id" not in sql
+    assert "project_id IN ('PRJ-001', 'PRJ-002')" in sql
+    assert debug.get("join_path")
+
+
 def test_query_compiler_metric_query_procurement_value() -> None:
     context = {
         "resolved_reference": {
@@ -87,6 +112,88 @@ def test_query_compiler_metric_query_procurement_value() -> None:
     assert "SUM(" in sql
     assert "AS procurement_value" in sql
     assert debug.get("metric_source") == "fact_purchase_order"
+
+
+def test_query_compiler_business_unit_multi_kpi_uses_finance_join_path() -> None:
+    sql, debug = QUERY_COMPILER.compile_metric_query(
+        metric=["revenue", "cost", "profit"],
+        dimension_field="unit_name",
+        limit=15,
+        conversation_context=None,
+    )
+    assert sql is not None
+    lower_sql = sql.lower()
+    assert "from fact_project_finance" in lower_sql
+    assert "join dim_project" in lower_sql
+    assert "join dim_business_unit" in lower_sql
+    assert "as revenue" in lower_sql
+    assert "as cost" in lower_sql
+    assert "as profit" in lower_sql
+    assert debug.get("fanout_risk") is False
+
+
+def test_query_compiler_metric_query_rejects_unsupported_dimension() -> None:
+    sql, debug = QUERY_COMPILER.compile_metric_query(
+        metric="total_man_days",
+        dimension_field="service_name",
+        limit=10,
+        conversation_context=None,
+    )
+    assert sql is None
+    assert debug.get("reason") == "unsupported_dimension_for_metric"
+
+
+def test_business_unit_detail_with_kpi_prefers_metric_compiler() -> None:
+    plan = QueryPlan(
+        intent="business_unit",
+        query_mode="breakdown",
+        strategy="deterministic",
+        complexity="medium",
+        detail_level="detail",
+        dimensions=["unit_name"],
+        kpis=["revenue", "cost", "profit"],
+        ranking_metric="revenue",
+        requested_fields=["unit_name", "revenue", "cost", "profit"],
+        coverage_profile=["unit_name", "revenue", "cost", "profit"],
+        time_grain="none",
+        limit=20,
+        hard_reasoning=False,
+        rationale="test",
+    )
+
+    sql = build_deterministic_sql(plan, conversation_context=None)
+    assert sql is not None
+    lower_sql = sql.lower()
+    assert "from fact_project_finance" in lower_sql
+    assert "join dim_project" in lower_sql
+    assert "join dim_business_unit" in lower_sql
+    assert "from dim_business_unit e" not in lower_sql
+    assert "order by revenue desc" in lower_sql
+
+
+def test_business_unit_detail_without_kpi_falls_back_to_entity_detail() -> None:
+    plan = QueryPlan(
+        intent="business_unit",
+        query_mode="breakdown",
+        strategy="deterministic",
+        complexity="medium",
+        detail_level="detail",
+        dimensions=["unit_name"],
+        kpis=[],
+        ranking_metric="",
+        requested_fields=["unit_name", "unit_code", "operation_zone"],
+        coverage_profile=["unit_name", "unit_code", "operation_zone"],
+        time_grain="none",
+        limit=20,
+        hard_reasoning=False,
+        rationale="test",
+    )
+
+    sql = build_deterministic_sql(plan, conversation_context=None)
+    assert sql is not None
+    lower_sql = sql.lower()
+    assert "from dim_business_unit e" in lower_sql
+    assert "fact_project_finance" not in lower_sql
 
 
 def test_session_context_detects_vendor_followup() -> None:

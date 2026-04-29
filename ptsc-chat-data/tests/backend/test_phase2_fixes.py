@@ -245,6 +245,39 @@ def test_customer_detail_query_is_served_by_deterministic_profile(tmp_path: Path
         sql_engine.generate_sql = original_generate_sql
 
 
+def test_business_unit_detail_multi_kpi_query_uses_finance_join_path(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "ptsc_demo.db")
+    _run(init_db(db_path))
+    cache.clear()
+
+    original_generate_sql = sql_engine.generate_sql
+
+    async def should_not_call_generate_sql(_system_prompt: str, _user_prompt: str) -> str:
+        raise AssertionError("generate_sql should not be called for deterministic business_unit detail KPI query")
+
+    should_not_call_generate_sql.__module__ = "llm"
+    sql_engine.generate_sql = should_not_call_generate_sql
+    try:
+        result = _run(
+            sql_engine.run_pipeline(
+                "So sánh chi tiết doanh thu, chi phí và lợi nhuận của tất cả đơn vị kinh doanh",
+                db_path,
+            )
+        )
+    finally:
+        sql_engine.generate_sql = original_generate_sql
+
+    lower_sql = str(result.get("sql", "")).lower()
+    lower_cols = {str(col).lower() for col in result.get("columns", [])}
+
+    assert {"unit_name", "revenue", "cost", "profit"}.issubset(lower_cols)
+    assert "fact_project_finance" in lower_sql
+    assert "dim_project" in lower_sql
+    assert "dim_business_unit" in lower_sql
+    assert "from dim_business_unit e" not in lower_sql
+    assert result.get("sql_generation_attempts", 0) == 0
+
+
 @pytest.mark.parametrize(
     "question,focus_dimension,expected_alias",
     [
@@ -393,3 +426,110 @@ def test_refinement_followup_keeps_previous_customer_detail_semantics(
     assert "customer_name" in lower_cols_q2
     assert "project_count" in lower_cols_q2
     assert "contract_count" in lower_cols_q2
+
+
+def test_temporal_refinement_followup_keeps_previous_employee_semantics(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "ptsc_demo.db")
+    _run(init_db(db_path))
+    cache.clear()
+
+    store = SessionContextStore(max_values=20)
+    previous_plan = QueryPlan(
+        intent="employee",
+        query_mode="generic",
+        strategy="deterministic",
+        complexity="low",
+        detail_level="summary",
+        dimensions=["full_name"],
+        kpis=["total_man_days"],
+        ranking_metric="revenue",
+        requested_fields=["full_name", "total_man_days", "revenue"],
+        coverage_profile=["full_name", "total_man_days", "revenue"],
+        time_grain="none",
+        limit=20,
+        rationale="heuristic-planner",
+    )
+    store.record_turn(
+        session_id="session_refine_employee_time",
+        question="thông tin nhân sự",
+        sql="SELECT full_name, total_man_days, revenue FROM employee_report LIMIT 20",
+        columns=["full_name", "total_man_days", "revenue"],
+        rows=[
+            {"full_name": "Nhân sự A", "total_man_days": 120.0, "revenue": 5000.0},
+            {"full_name": "Nhân sự B", "total_man_days": 100.0, "revenue": 4500.0},
+        ],
+        planner=previous_plan.model_dump(),
+    )
+
+    q2 = "chỉ tính trong năm gần nhất thì sao?"
+    q2_context = store.get_followup_context("session_refine_employee_time", q2)
+    assert q2_context is not None
+    assert q2_context.get("previous_columns") == ["full_name", "total_man_days", "revenue"]
+
+    original_generate_sql = sql_engine.generate_sql
+
+    async def fake_generate_sql(_system_prompt: str, user_prompt: str) -> str:
+        payload = json.loads(user_prompt)
+        planner = payload.get("planner") or {}
+        assert planner.get("intent") == "employee"
+        assert planner.get("time_grain") == "year"
+        assert payload.get("previous_columns") == ["full_name", "total_man_days", "revenue"]
+        return (
+            "SELECT e.full_name AS full_name, "
+            "strftime('%Y', mp.period_month) AS period, "
+            "SUM(mp.man_days) AS total_man_days, "
+            "SUM(COALESCE(f.revenue, 0)) AS revenue "
+            "FROM fact_manpower mp "
+            "JOIN dim_employee e ON e.employee_id = mp.employee_id "
+            "LEFT JOIN fact_project_finance f "
+            "ON f.project_id = mp.project_id "
+            "AND strftime('%Y', f.date) = strftime('%Y', mp.period_month) "
+            "WHERE e.full_name IN ('Nhân sự A', 'Nhân sự B') "
+            "AND strftime('%Y', mp.period_month) = (SELECT MAX(strftime('%Y', period_month)) FROM fact_manpower) "
+            "GROUP BY e.full_name, strftime('%Y', mp.period_month) "
+            "ORDER BY revenue DESC LIMIT 20"
+        )
+
+    sql_engine.generate_sql = fake_generate_sql
+    try:
+        q2_result = _run(sql_engine.run_pipeline(q2, db_path, conversation_context=q2_context))
+    finally:
+        sql_engine.generate_sql = original_generate_sql
+
+    lower_sql_q2 = q2_result["sql"].lower()
+    lower_cols_q2 = {str(col).lower() for col in q2_result["columns"]}
+
+    assert "from fact_manpower" in lower_sql_q2
+    assert "strftime('%y', mp.period_month) as period" in lower_sql_q2
+    assert "max(strftime('%y', period_month))" in lower_sql_q2
+    assert {"full_name", "period", "total_man_days", "revenue"}.issubset(lower_cols_q2)
+
+
+def test_pipeline_detail_asset_stays_on_asset_schema(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "ptsc_demo.db")
+    _run(init_db(db_path))
+    cache.clear()
+
+    result = _run(sql_engine.run_pipeline("chi tiet tinh hinh tai san", db_path))
+    planner = result.get("planner") or {}
+    sql_lower = str(result.get("sql", "")).lower()
+
+    assert planner.get("intent") == "asset"
+    assert planner.get("detail_level") == "detail"
+    assert "from dim_asset" in sql_lower
+    assert "fact_project_finance" not in sql_lower
+
+
+def test_pipeline_detail_employee_stays_on_employee_schema(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "ptsc_demo.db")
+    _run(init_db(db_path))
+    cache.clear()
+
+    result = _run(sql_engine.run_pipeline("chi tiet danh sach nhan su", db_path))
+    planner = result.get("planner") or {}
+    sql_lower = str(result.get("sql", "")).lower()
+
+    assert planner.get("intent") == "employee"
+    assert planner.get("detail_level") == "detail"
+    assert "from dim_employee" in sql_lower
+    assert "fact_project_finance" not in sql_lower

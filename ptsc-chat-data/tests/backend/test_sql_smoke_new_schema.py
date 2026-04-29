@@ -20,9 +20,10 @@ SMOKE_SQL_CASES = [
     {
         "name": "business_unit_project_rollup",
         "sql": (
-            "SELECT p.business_unit AS business_unit, COUNT(DISTINCT p.project_id) AS project_count "
+            "SELECT bu.unit_name AS business_unit, COUNT(DISTINCT p.project_id) AS project_count "
             "FROM dim_project p "
-            "GROUP BY p.business_unit "
+            "JOIN dim_business_unit bu ON bu.business_unit_id = p.business_unit_id "
+            "GROUP BY bu.unit_name "
             "ORDER BY project_count DESC LIMIT 10"
         ),
         "expected_columns": ["business_unit", "project_count"],

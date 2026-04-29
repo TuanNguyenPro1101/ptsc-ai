@@ -51,15 +51,17 @@ export function InsightView({ insight }: { insight: InsightResponse }) {
         </div>
 
         <div className="mt-4 pt-4 border-t border-slate-100">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-slate-400 uppercase">Nguồn dữ liệu:</span>
-            <div className="flex gap-2">
-              {(insight.data_sources || []).map((source, i) => (
-                <span key={i} className="px-2 py-1 bg-slate-100 text-[10px] rounded border border-slate-200 text-slate-500 font-mono text-center">
-                  {source}
-                </span>
-              ))}
-            </div>
+          <span className="text-[11px] font-bold text-slate-400 uppercase">Nguồn dữ liệu:</span>
+          <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2 max-h-32 overflow-y-auto pr-1">
+            {(insight.data_sources || []).map((source, i) => (
+              <span
+                key={i}
+                title={source}
+                className="px-2 py-1.5 bg-slate-100 text-[10px] rounded border border-slate-200 text-slate-600 font-mono leading-tight break-all"
+              >
+                {source}
+              </span>
+            ))}
           </div>
         </div>
       </div>

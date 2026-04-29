@@ -171,6 +171,45 @@ def test_build_deterministic_sql_for_contract_detail_contains_progress_and_gap()
     assert "LIMIT 10" in sql
 
 
+def test_build_deterministic_sql_for_asset_detail_uses_asset_entity_columns() -> None:
+    plan = heuristic_plan("chi tiết tình hình tài sản", primary_intent="asset")
+    sql = build_deterministic_sql(plan, conversation_context=None)
+
+    assert plan.intent == "asset"
+    assert plan.detail_level == "detail"
+    assert sql is not None
+    assert "from dim_asset" in sql.lower()
+    assert "asset_name" in sql.lower()
+    assert "fact_project_finance" not in sql.lower()
+
+
+def test_build_deterministic_sql_for_employee_detail_uses_employee_entity_columns() -> None:
+    plan = heuristic_plan("chi tiết danh sách nhân sự", primary_intent="employee")
+    sql = build_deterministic_sql(plan, conversation_context=None)
+
+    assert plan.intent == "employee"
+    assert plan.detail_level == "detail"
+    assert sql is not None
+    assert "from dim_employee" in sql.lower()
+    assert "full_name" in sql.lower()
+    assert "fact_project_finance" not in sql.lower()
+
+
+def test_heuristic_plan_business_unit_multi_kpi_detail_preserves_profile_fields() -> None:
+    plan = heuristic_plan(
+        "so sánh chi tiết doanh thu, chi phí và lợi nhuận của tất cả đơn vị kinh doanh",
+        primary_intent="business_unit",
+    )
+
+    assert plan.intent == "business_unit"
+    assert plan.query_mode == "breakdown"
+    assert plan.detail_level == "detail"
+    assert plan.dimensions == ["unit_name"]
+    assert set(plan.kpis) >= {"revenue", "cost", "profit"}
+    assert set(plan.requested_fields) >= {"unit_name", "revenue", "cost", "profit"}
+    assert set(plan.coverage_profile) >= {"unit_name", "revenue", "cost", "profit"}
+
+
 def test_contract_detail_branch_is_not_shadowed_by_summary_metric_branch() -> None:
     plan = QueryPlan(
         intent="contract",

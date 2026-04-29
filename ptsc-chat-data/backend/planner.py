@@ -53,6 +53,15 @@ REFINEMENT_ONLY_PATTERN = re.compile(
     flags=re.IGNORECASE,
 )
 
+TEMPORAL_REFINEMENT_PATTERN = re.compile(
+    r"(chỉ\s*tính\s*trong\s*(năm|quý|tháng)\s*(gần\s*nhất|mới\s*nhất)|"
+    r"trong\s*(năm|quý|tháng)\s*(gần\s*nhất|mới\s*nhất)|"
+    r"(năm|quý|tháng)\s*(gần\s*nhất|mới\s*nhất)|"
+    r"(năm|quý|tháng)\s*nay|hiện\s*tại|latest\s*(year|quarter|month)|"
+    r"current\s*(year|quarter|month))",
+    flags=re.IGNORECASE,
+)
+
 KPI_KEYWORDS = {
     "revenue": re.compile(r"(revenue|doanh\s*thu)", flags=re.IGNORECASE),
     "project_value": re.compile(r"(gia\s*tri|giá\s*trị|value|contract\s*value)", flags=re.IGNORECASE),
@@ -90,6 +99,28 @@ KPI_PRIORITY = {
     "revenue": 12,
     "cost": 13,
     "project_progress": 14,
+}
+
+DEFAULT_KPI_BY_INTENT = {
+    "project": "revenue",
+    "customer": "revenue",
+    "contract": "billing_gap",
+    "vendor": "procurement_value",
+    "asset": "asset_utilization_rate",
+    "work_package": "work_progress",
+    "employee": "total_man_days",
+    "business_unit": "revenue",
+    "service_type": "billed_value",
+    "generic": "revenue",
+}
+
+COMPILER_FIRST_INTENTS = {
+    "vendor",
+    "asset",
+    "work_package",
+    "employee",
+    "business_unit",
+    "service_type",
 }
 
 VALID_DIMENSIONS = set(REGISTRY.dimension_to_entity_type.keys())
@@ -130,6 +161,45 @@ DETAIL_COVERAGE_BY_INTENT = {
         "billed_value",
         "contract_progress",
         "billing_gap",
+    ],
+    "vendor": [
+        "vendor_name",
+        "vendor_type",
+        "country",
+        "rating",
+        "procurement_value",
+    ],
+    "asset": [
+        "asset_name",
+        "asset_type",
+        "asset_utilization_rate",
+        "asset_downtime_hours",
+    ],
+    "work_package": [
+        "work_package_name",
+        "work_progress",
+        "spi",
+        "earned_value",
+    ],
+    "employee": [
+        "full_name",
+        "title",
+        "department",
+        "total_man_days",
+    ],
+    "business_unit": [
+        "unit_name",
+        "unit_code",
+        "operation_zone",
+        "revenue",
+        "cost",
+        "profit",
+        "margin",
+    ],
+    "service_type": [
+        "service_name",
+        "service_code",
+        "category",
     ],
     "generic": ["revenue"],
 }
@@ -359,6 +429,10 @@ def _detect_time_grain(question: str) -> str:
     return "none"
 
 
+def _is_temporal_refinement_candidate(question: str) -> bool:
+    return bool(TEMPORAL_REFINEMENT_PATTERN.search(_match_text(question)))
+
+
 def _detect_detail_level(question: str, query_mode: str) -> str:
     search_text = _match_text(question)
     if query_mode == "breakdown":
@@ -406,7 +480,12 @@ def _detect_limit(question: str) -> int:
     return 20
 
 
-def _detect_kpis(question: str) -> list[str]:
+def _default_kpi_for_intent(intent: str) -> str:
+    normalized_intent = str(intent or "").strip().lower()
+    return DEFAULT_KPI_BY_INTENT.get(normalized_intent, DEFAULT_KPI_BY_INTENT["generic"])
+
+
+def _detect_kpis(question: str, *, intent: str = "generic") -> list[str]:
     search_text = _match_text(question)
     selected: list[str] = []
     for kpi_name, pattern in KPI_KEYWORDS.items():
@@ -415,7 +494,7 @@ def _detect_kpis(question: str) -> list[str]:
     if selected:
         selected = sorted(set(selected), key=lambda name: KPI_PRIORITY.get(name, 99))
         return selected[:3]
-    return ["revenue"]
+    return []
 
 
 def _dimension_for_intent(intent: str) -> list[str]:
@@ -434,9 +513,39 @@ def _normalize_fields(fields: list[str]) -> list[str]:
     return cleaned
 
 
+def _build_entity_detail_sql(
+    intent: str,
+    *,
+    limit: int,
+    conversation_context: dict[str, Any] | None,
+) -> str | None:
+    entity_spec = REGISTRY.entity_by_type.get(str(intent or "").strip().lower())
+    if not entity_spec:
+        return None
+
+    alias = "e"
+    select_fields = _normalize_fields(entity_spec.default_detail_fields or [entity_spec.id_field, entity_spec.label_field])
+    if not select_fields:
+        return None
+
+    select_sql = ", ".join(f"{alias}.{field} AS {field}" for field in select_fields)
+    sql = f"SELECT {select_sql} FROM {entity_spec.table} {alias}"
+
+    alias_map = {field: f"{alias}.{field}" for field in select_fields}
+    alias_map.setdefault(entity_spec.id_field, f"{alias}.{entity_spec.id_field}")
+    alias_map.setdefault(entity_spec.label_field, f"{alias}.{entity_spec.label_field}")
+    sql = _apply_where_clause(sql, _build_followup_where_clause(conversation_context, alias_map))
+
+    sort_field = entity_spec.canonical_sort_field if entity_spec.canonical_sort_field in select_fields else entity_spec.label_field
+    return f"{sql} ORDER BY {alias}.{sort_field} ASC LIMIT {limit}"
+
+
 def _build_requested_fields(intent: str, detail_level: str, kpis: list[str]) -> list[str]:
     defaults = _dimension_for_intent(intent)
     if detail_level == "detail":
+        if intent in COMPILER_FIRST_INTENTS and kpis:
+            defaults.extend(kpis[:3])
+            return _normalize_fields(defaults)
         defaults.extend(DETAIL_COVERAGE_BY_INTENT.get(intent, DETAIL_COVERAGE_BY_INTENT["generic"]))
     else:
         defaults.extend(kpis[:1] or ["revenue"])
@@ -445,6 +554,10 @@ def _build_requested_fields(intent: str, detail_level: str, kpis: list[str]) -> 
 
 def _build_coverage_profile(intent: str, detail_level: str, kpis: list[str]) -> list[str]:
     if detail_level == "detail":
+        if intent in COMPILER_FIRST_INTENTS and kpis:
+            defaults = _dimension_for_intent(intent)
+            defaults.extend(kpis[:3])
+            return _normalize_fields(defaults)
         defaults = _dimension_for_intent(intent)
         defaults.extend(DETAIL_COVERAGE_BY_INTENT.get(intent, DETAIL_COVERAGE_BY_INTENT["generic"]))
         return _normalize_fields(defaults)
@@ -489,10 +602,11 @@ def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
 
     if not dimensions:
         dimensions = _dimension_for_intent(intent)
-    if not kpis:
-        kpis = ["revenue"]
+    if not kpis and intent not in COMPILER_FIRST_INTENTS:
+        kpis = [_default_kpi_for_intent(intent)]
 
-    ranking_metric = str(plan.ranking_metric or kpis[0]).strip() or kpis[0]
+    fallback_metric = _default_kpi_for_intent(intent)
+    ranking_metric = str(plan.ranking_metric or (kpis[0] if kpis else fallback_metric)).strip() or fallback_metric
 
     requested_fields = _normalize_fields(plan.requested_fields)
     if not requested_fields:
@@ -503,18 +617,22 @@ def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
         coverage_profile = _build_coverage_profile(intent, detail_level, kpis)
 
     if strategy == "deterministic":
-        profile = _resolve_deterministic_profile(intent, query_mode, detail_level, kpis[0])
+        profile_metric = kpis[0] if kpis else fallback_metric
+        profile = _resolve_deterministic_profile(intent, query_mode, detail_level, profile_metric)
         if profile:
             profile_dimensions = _normalize_fields(profile.get("dimensions", []))
             if profile_dimensions:
                 dimensions = profile_dimensions
 
             profile_requested = _normalize_fields(profile.get("requested_fields", []))
-            if profile_requested:
+            should_apply_profile_fields = not (
+                intent in COMPILER_FIRST_INTENTS and bool(kpis)
+            )
+            if profile_requested and should_apply_profile_fields:
                 requested_fields = profile_requested
 
             profile_coverage = _normalize_fields(profile.get("coverage_profile", []))
-            if profile_coverage:
+            if profile_coverage and should_apply_profile_fields:
                 coverage_profile = profile_coverage
 
             profile_metric = str(profile.get("ranking_metric", "")).strip()
@@ -525,6 +643,12 @@ def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
             if profile_grain in {"month", "quarter", "year", "none"}:
                 if time_grain == "none" or query_mode in {"trend", "comparison"}:
                     time_grain = profile_grain
+
+    # Schema-new intents should default to deterministic routing to avoid drifting into legacy finance SQL.
+    if intent in COMPILER_FIRST_INTENTS and complexity != "hard":
+        strategy = "deterministic"
+        if detail_level == "detail":
+            query_mode = "breakdown"
 
     limit = max(1, min(100, int(plan.limit or 20)))
 
@@ -544,6 +668,21 @@ def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
         hard_reasoning=bool(plan.hard_reasoning or complexity == "hard"),
         rationale=plan.rationale or "",
     )
+
+
+def _merge_kpis_with_fallback(planned: QueryPlan, fallback: QueryPlan) -> QueryPlan:
+    fallback_kpis = [k for k in (fallback.kpis or []) if k in KPI_DEFINITIONS]
+    if not fallback_kpis:
+        return planned
+
+    merged = planned.model_copy(deep=True)
+    merged_kpis = [k for k in (merged.kpis or []) if k in KPI_DEFINITIONS]
+    for kpi in fallback_kpis:
+        if kpi not in merged_kpis:
+            merged_kpis.append(kpi)
+    merged.kpis = merged_kpis[:3]
+
+    return merged
 
 
 def _apply_resolved_reference_to_fallback(
@@ -586,7 +725,8 @@ def _apply_resolved_reference_to_fallback(
 
 def _is_refinement_candidate(question: str) -> bool:
     search_text = _match_text(question)
-    if not REFINEMENT_ONLY_PATTERN.search(search_text):
+    is_temporal_refinement = _is_temporal_refinement_candidate(question)
+    if not REFINEMENT_ONLY_PATTERN.search(search_text) and not is_temporal_refinement:
         return False
 
     semantic_mode_patterns = (
@@ -595,7 +735,7 @@ def _is_refinement_candidate(question: str) -> bool:
         MODE_PATTERN["risk"],
         MODE_PATTERN["breakdown"],
     )
-    if any(pattern.search(search_text) for pattern in semantic_mode_patterns):
+    if not is_temporal_refinement and any(pattern.search(search_text) for pattern in semantic_mode_patterns):
         return False
     if HARD_PATTERN.search(search_text):
         return False
@@ -655,8 +795,28 @@ def _apply_refinement_followup_to_fallback(
         return fallback
 
     updated = previous_plan.model_copy(deep=True)
-    # Keep previous semantic intent/profile, but apply new top-N from refinement question.
+    # Keep previous semantic intent/profile, but apply lightweight refinement changes only.
     updated.limit = fallback.limit
+
+    if _is_temporal_refinement_candidate(question):
+        detected_grain = _detect_time_grain(question)
+        if detected_grain != "none":
+            updated.time_grain = detected_grain
+
+        previous_columns = []
+        if isinstance(conversation_context, dict):
+            raw_previous_columns = conversation_context.get("previous_columns") or []
+            if isinstance(raw_previous_columns, list):
+                previous_columns = [str(col).strip() for col in raw_previous_columns if str(col).strip()]
+
+        if previous_columns:
+            requested = _normalize_fields([*previous_columns, "period"])
+            updated.requested_fields = requested
+            updated.coverage_profile = requested
+
+        # Temporal refinement should preserve previous shape, so prefer LLM over generic deterministic templates.
+        updated.strategy = "llm"
+
     updated.rationale = f"{previous_plan.rationale}|refinement-followup" if previous_plan.rationale else "refinement-followup"
 
     return _sanitize_plan(updated)
@@ -667,7 +827,7 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
     query_mode = _detect_mode(question)
     detail_level = _detect_detail_level(question, query_mode)
     hard_reasoning = bool(HARD_PATTERN.search(_match_text(question)))
-    kpis = _detect_kpis(question)
+    kpis = _detect_kpis(question, intent=intent)
 
     complexity = "hard" if hard_reasoning else ("medium" if query_mode in {"comparison", "trend", "risk", "breakdown"} else "low")
     strategy = "deterministic" if (not hard_reasoning and query_mode in {"ranking", "comparison", "trend", "breakdown", "generic"}) else "llm"
@@ -723,7 +883,9 @@ async def build_query_plan(
             force_mode="saving",
             max_validation_retries=1,
         )
-        return _apply_resolved_reference_to_fallback(_sanitize_plan(planned), conversation_context)
+        merged = _merge_kpis_with_fallback(planned, fallback)
+        refined = _apply_refinement_followup_to_fallback(question, _sanitize_plan(merged), conversation_context)
+        return _apply_resolved_reference_to_fallback(refined, conversation_context)
     except Exception:
         return fallback
 
@@ -885,7 +1047,8 @@ def build_deterministic_sql(
         return None
 
     dimension = plan.dimensions[0] if plan.dimensions else ""
-    metric = plan.kpis[0] if plan.kpis else "revenue"
+    metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "revenue")
+    valid_kpis = [k for k in plan.kpis if k in REGISTRY.metric_by_name]
     limit = max(1, min(100, int(plan.limit or 20)))
     is_detail = plan.query_mode == "breakdown" or plan.detail_level == "detail"
 
@@ -902,50 +1065,37 @@ def build_deterministic_sql(
         if relationship_sql:
             return relationship_sql
 
-    if metric in {"asset_utilization_rate", "asset_downtime_hours"} and (dimension or "asset_name") == "asset_name":
-        metric_expr = (
-            "ROUND(SUM(au.utilization_hours) / NULLIF(SUM(au.utilization_hours + au.downtime_hours), 0), 4)"
-            if metric == "asset_utilization_rate"
-            else "SUM(au.downtime_hours)"
-        )
-        sql = (
-            "SELECT a.asset_name AS asset_name, "
-            f"{metric_expr} AS {metric} "
-            "FROM fact_asset_utilization au "
-            "JOIN dim_asset a ON a.asset_id = au.asset_id"
-        )
-        sql = _apply_where_clause(
-            sql,
-            _build_followup_where_clause(
-                conversation_context,
-                {
-                    "asset_name": "a.asset_name",
-                    "asset_id": "a.asset_id",
-                    "project_id": "au.project_id",
-                },
-            ),
-        )
-        return f"{sql} GROUP BY a.asset_name ORDER BY {metric} DESC LIMIT {limit}"
+    if plan.intent in COMPILER_FIRST_INTENTS:
+        if valid_kpis:
+            selected_order_metric = plan.ranking_metric if plan.ranking_metric in valid_kpis else valid_kpis[0]
+            compiled_sql, _debug = QUERY_COMPILER.compile_metric_query(
+                metric=valid_kpis,
+                dimension_field=(dimension or ENTITY_TYPE_TO_DIMENSION.get(plan.intent, "")),
+                limit=limit,
+                conversation_context=conversation_context,
+                order_metric=selected_order_metric,
+            )
+            if compiled_sql:
+                return compiled_sql
 
-    if metric == "procurement_value" and (dimension or "vendor_name") == "vendor_name":
-        sql = (
-            "SELECT v.vendor_name AS vendor_name, "
-            "SUM(po.po_value) AS procurement_value "
-            "FROM fact_purchase_order po "
-            "JOIN dim_vendor v ON v.vendor_id = po.vendor_id"
+        detail_sql = _build_entity_detail_sql(
+            plan.intent,
+            limit=limit,
+            conversation_context=conversation_context,
         )
-        sql = _apply_where_clause(
-            sql,
-            _build_followup_where_clause(
-                conversation_context,
-                {
-                    "vendor_name": "v.vendor_name",
-                    "vendor_id": "v.vendor_id",
-                    "contract_id": "po.contract_id",
-                },
-            ),
+        if detail_sql:
+            return detail_sql
+
+    if metric in {"asset_utilization_rate", "asset_downtime_hours", "procurement_value"}:
+        compiled_sql, _debug = QUERY_COMPILER.compile_metric_query(
+            metric=metric,
+            dimension_field=(dimension or ""),
+            limit=limit,
+            conversation_context=conversation_context,
+            order_metric=plan.ranking_metric if plan.ranking_metric == metric else metric,
         )
-        return f"{sql} GROUP BY v.vendor_name ORDER BY procurement_value DESC LIMIT {limit}"
+        if compiled_sql:
+            return compiled_sql
 
     if metric in {"earned_value", "spi"} and (dimension or "work_package_name") == "work_package_name":
         metric_expr = (
@@ -997,7 +1147,7 @@ def build_deterministic_sql(
     if is_detail and (dimension or "project_name") == "project_name":
         sql = (
             "SELECT p.project_name AS project_name, "
-            "p.business_unit AS business_unit, "
+            "COALESCE(bu.unit_name, '') AS business_unit, "
             "ROUND(COALESCE(c.project_value, 0), 2) AS project_value, "
             "COALESCE(c.contract_count, 0) AS contract_count, "
             "ROUND(COALESCE(f.revenue, 0), 2) AS revenue, "
@@ -1006,6 +1156,7 @@ def build_deterministic_sql(
             "ROUND(COALESCE(f.actual_progress_avg, 0), 4) AS actual_progress_avg, "
             "ROUND(p.planned_progress, 4) AS planned_progress "
             "FROM dim_project p "
+            "LEFT JOIN dim_business_unit bu ON bu.business_unit_id = p.business_unit_id "
             "LEFT JOIN ("
             "SELECT fp.project_id AS project_id, "
             "SUM(fp.revenue) AS revenue, "
