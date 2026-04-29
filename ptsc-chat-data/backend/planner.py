@@ -77,7 +77,14 @@ KPI_KEYWORDS = {
     "billing_gap": re.compile(r"(billing\s*gap|ch[eê]nh\s*l[eệ]ch\s*billing|cong\s*no|công\s*nợ)", flags=re.IGNORECASE),
     "earned_value": re.compile(r"(earned\s*value|\bev\b|gia\s*tri\s*hoan\s*thanh|giá\s*trị\s*hoàn\s*thành)", flags=re.IGNORECASE),
     "spi": re.compile(r"(\bspi\b|schedule\s*performance|chi\s*so\s*hieu\s*suat\s*tien\s*do|chỉ\s*số\s*hiệu\s*suất\s*tiến\s*độ)", flags=re.IGNORECASE),
-    "procurement_value": re.compile(r"(gia\s*tri\s*po|giá\s*trị\s*po|po\s*value|mua\s*sam|mua\s*sắm|procurement)", flags=re.IGNORECASE),
+    "procurement_value": re.compile(
+        r"(\bpo\b|purchase\s*order|đơn\s*mua\s*hàng|don\s*mua\s*hang|"
+        r"gia\s*tri\s*po|giá\s*trị\s*po|po\s*value|"
+        r"mua\s*sam|mua\s*sắm|procurement|"
+        r"nhà\s*thầu.*lớn\s*nhất|nha\s*thau.*lon\s*nhat|"
+        r"giá\s*trị\s*đặt\s*hàng|gia\s*tri\s*dat\s*hang)",
+        flags=re.IGNORECASE,
+    ),
     "total_man_days": re.compile(r"(man\s*days?|ngay\s*cong|ngày\s*công|nhan\s*cong|nhân\s*công)", flags=re.IGNORECASE),
     "asset_utilization_rate": re.compile(r"(asset\s*utilization|hieu\s*suat\s*tai\s*san|hiệu\s*suất\s*tài\s*sản|ty\s*le\s*su\s*dung\s*tai\s*san|tỷ\s*lệ\s*sử\s*dụng\s*tài\s*sản)", flags=re.IGNORECASE),
     "asset_downtime_hours": re.compile(r"(downtime|gio\s*dung\s*may|giờ\s*dừng\s*máy)", flags=re.IGNORECASE),
@@ -112,6 +119,30 @@ DEFAULT_KPI_BY_INTENT = {
     "business_unit": "revenue",
     "service_type": "billed_value",
     "generic": "revenue",
+}
+
+DEFAULT_METRIC_BY_INTENT = {
+    "vendor": "procurement_value",
+    "asset": "asset_utilization_rate",
+    "work_package": "work_progress",
+    "employee": "total_man_days",
+    "business_unit": "revenue",
+    "service_type": "billed_value",
+    "project": "revenue",
+    "customer": "revenue",
+    "contract": "billing_gap",
+    "generic": "revenue",
+}
+
+RISK_METRIC_BY_ENTITY = {
+    "project": "progress_gap",
+    "work_package": "spi",
+    "contract": "billing_gap",
+    "asset": "asset_downtime_hours",
+    "vendor": "procurement_value",
+    "employee": "total_man_days",
+    "business_unit": "profit",
+    "service_type": "billing_gap",
 }
 
 COMPILER_FIRST_INTENTS = {
@@ -583,7 +614,9 @@ def _resolve_deterministic_profile(intent: str, query_mode: str, detail_level: s
     for key in candidates:
         profile = DETERMINISTIC_PROFILE_REGISTRY.get(key)
         if profile:
-            return dict(profile)
+            payload = dict(profile)
+            payload["_profile_intent"] = key[0]
+            return payload
     return None
 
 
@@ -620,8 +653,12 @@ def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
         profile_metric = kpis[0] if kpis else fallback_metric
         profile = _resolve_deterministic_profile(intent, query_mode, detail_level, profile_metric)
         if profile:
+            profile_intent = str(profile.get("_profile_intent", "")).strip().lower()
             profile_dimensions = _normalize_fields(profile.get("dimensions", []))
-            if profile_dimensions:
+            should_apply_profile_dimensions = not (
+                intent in COMPILER_FIRST_INTENTS and bool(kpis)
+            ) and (profile_intent == intent)
+            if profile_dimensions and should_apply_profile_dimensions:
                 dimensions = profile_dimensions
 
             profile_requested = _normalize_fields(profile.get("requested_fields", []))
@@ -828,6 +865,12 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
     detail_level = _detect_detail_level(question, query_mode)
     hard_reasoning = bool(HARD_PATTERN.search(_match_text(question)))
     kpis = _detect_kpis(question, intent=intent)
+    if query_mode == "risk":
+        risk_metric = RISK_METRIC_BY_ENTITY.get(intent)
+        if risk_metric:
+            if risk_metric not in kpis:
+                kpis = [risk_metric, *kpis]
+            kpis = kpis[:3]
 
     complexity = "hard" if hard_reasoning else ("medium" if query_mode in {"comparison", "trend", "risk", "breakdown"} else "low")
     strategy = "deterministic" if (not hard_reasoning and query_mode in {"ranking", "comparison", "trend", "breakdown", "generic"}) else "llm"
@@ -841,7 +884,7 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
             detail_level=detail_level,
             dimensions=_dimension_for_intent(intent),
             kpis=kpis,
-            ranking_metric=kpis[0] if kpis else "revenue",
+            ranking_metric=(RISK_METRIC_BY_ENTITY.get(intent) if query_mode == "risk" else None) or (kpis[0] if kpis else "revenue"),
             requested_fields=_build_requested_fields(intent, detail_level, kpis),
             coverage_profile=_build_coverage_profile(intent, detail_level, kpis),
             time_grain=_detect_time_grain(question),
@@ -1069,10 +1112,18 @@ def build_deterministic_sql(
             return relationship_sql
 
     if plan.intent in COMPILER_FIRST_INTENTS:
-        if valid_kpis:
-            selected_order_metric = plan.ranking_metric if plan.ranking_metric in valid_kpis else valid_kpis[0]
+        fallback_metric = DEFAULT_METRIC_BY_INTENT.get(plan.intent, DEFAULT_METRIC_BY_INTENT["generic"])
+        ranking_metric = str(plan.ranking_metric or "").strip().lower()
+        effective_kpis = list(valid_kpis)
+        if not effective_kpis and ranking_metric and ranking_metric in REGISTRY.metric_by_name:
+            effective_kpis = [ranking_metric]
+        if not effective_kpis and fallback_metric in REGISTRY.metric_by_name:
+            effective_kpis = [fallback_metric]
+
+        if effective_kpis:
+            selected_order_metric = plan.ranking_metric if plan.ranking_metric in effective_kpis else effective_kpis[0]
             compiled_sql, _debug = QUERY_COMPILER.compile_metric_query(
-                metric=valid_kpis,
+                metric=effective_kpis,
                 dimension_field=(dimension or ENTITY_TYPE_TO_DIMENSION.get(plan.intent, "")),
                 limit=limit,
                 conversation_context=conversation_context,

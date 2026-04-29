@@ -143,6 +143,21 @@ def test_query_compiler_metric_query_rejects_unsupported_dimension() -> None:
     assert debug.get("reason") == "unsupported_dimension_for_metric"
 
 
+def test_query_compiler_supports_service_type_for_billing_gap() -> None:
+    sql, debug = QUERY_COMPILER.compile_metric_query(
+        metric="billing_gap",
+        dimension_field="service_name",
+        limit=10,
+        conversation_context=None,
+    )
+    assert sql is not None
+    lower_sql = sql.lower()
+    assert "from fact_contract_billing" in lower_sql
+    assert "join dim_contract" in lower_sql
+    assert "join dim_service_type" in lower_sql
+    assert debug.get("reason") is None
+
+
 def test_business_unit_detail_with_kpi_prefers_metric_compiler() -> None:
     plan = QueryPlan(
         intent="business_unit",
@@ -192,8 +207,9 @@ def test_business_unit_detail_without_kpi_falls_back_to_entity_detail() -> None:
     sql = build_deterministic_sql(plan, conversation_context=None)
     assert sql is not None
     lower_sql = sql.lower()
-    assert "from dim_business_unit e" in lower_sql
-    assert "fact_project_finance" not in lower_sql
+    assert "from fact_project_finance" in lower_sql
+    assert "join dim_business_unit" in lower_sql
+    assert "as revenue" in lower_sql
 
 
 def test_session_context_detects_vendor_followup() -> None:

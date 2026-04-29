@@ -11,6 +11,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from schemas import QueryRequest
+from schemas import QueryPlan
 from sql_engine import (
     _detect_primary_dimension_intent,
     _execute_sql_query,
@@ -23,6 +24,7 @@ from schemas import EntityResolution
 from conversation_context import SessionContextStore
 from planner import build_deterministic_sql, heuristic_plan
 from config import settings
+from sql_engine import _apply_compiler_temporal_filter
 
 
 def test_validate_sql_adds_limit_when_missing() -> None:
@@ -113,6 +115,34 @@ def test_execute_sql_query_interrupts_when_timeout_exceeded(monkeypatch: pytest.
     finally:
         monkeypatch.setattr(settings, "SQL_TIMEOUT_SECONDS", original_timeout)
         monkeypatch.setattr(settings, "SQL_PROGRESS_HANDLER_STEPS", original_steps)
+
+
+def test_compiler_temporal_filter_applies_for_quarter_hint() -> None:
+    plan = QueryPlan(
+        intent="vendor",
+        query_mode="ranking",
+        strategy="deterministic",
+        complexity="low",
+        detail_level="summary",
+        dimensions=["vendor_name"],
+        kpis=[],
+        ranking_metric="procurement_value",
+        requested_fields=["vendor_name", "procurement_value"],
+        coverage_profile=["vendor_name", "procurement_value"],
+        time_grain="quarter",
+        limit=5,
+        hard_reasoning=False,
+        rationale="test",
+    )
+
+    sql = build_deterministic_sql(plan, conversation_context=None)
+    assert sql is not None
+
+    filtered = _apply_compiler_temporal_filter("vendor nào có giá trị PO lớn nhất quý 1 2024", plan, sql)
+    lower_sql = filtered.lower()
+    assert "where" in lower_sql
+    assert "strftime('%Y', po.po_date) = '2024'" in filtered
+    assert "/ 3 + 1) = 1" in filtered
 
 
 def test_detect_primary_dimension_customer_intent() -> None:

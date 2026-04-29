@@ -24,6 +24,64 @@ def test_heuristic_plan_prefers_deterministic_for_top_customer() -> None:
     assert plan.strategy == "deterministic"
 
 
+def test_sanitize_plan_does_not_override_compiler_first_dimension_with_generic_profile() -> None:
+    raw_plan = QueryPlan(
+        intent="employee",
+        query_mode="ranking",
+        strategy="deterministic",
+        complexity="low",
+        detail_level="summary",
+        dimensions=["full_name"],
+        kpis=["total_man_days"],
+        ranking_metric="total_man_days",
+        requested_fields=["full_name", "total_man_days"],
+        coverage_profile=["full_name", "total_man_days"],
+        time_grain="none",
+        limit=10,
+        hard_reasoning=False,
+        rationale="test",
+    )
+
+    sanitized = planner_module._sanitize_plan(raw_plan)
+    assert sanitized.dimensions == ["full_name"]
+
+
+def test_compiler_first_uses_ranking_metric_when_kpis_empty() -> None:
+    plan = QueryPlan(
+        intent="vendor",
+        query_mode="ranking",
+        strategy="deterministic",
+        complexity="low",
+        detail_level="summary",
+        dimensions=["vendor_name"],
+        kpis=[],
+        ranking_metric="procurement_value",
+        requested_fields=["vendor_name"],
+        coverage_profile=["vendor_name"],
+        time_grain="none",
+        limit=5,
+        hard_reasoning=False,
+        rationale="test",
+    )
+
+    sql = build_deterministic_sql(plan, conversation_context=None)
+    assert sql is not None
+    lower_sql = sql.lower()
+    assert "from fact_purchase_order" in lower_sql
+    assert "as procurement_value" in lower_sql
+
+
+def test_heuristic_plan_detects_procurement_from_bare_po_keyword() -> None:
+    plan = heuristic_plan("vendor nào có po nhiều nhất", primary_intent="vendor")
+    assert "procurement_value" in plan.kpis
+
+
+def test_heuristic_plan_routes_risk_metric_by_entity() -> None:
+    plan = heuristic_plan("hợp đồng nào đang chậm", primary_intent="contract")
+    assert plan.query_mode == "risk"
+    assert plan.kpis[0] == "billing_gap"
+
+
 def test_build_query_plan_skips_llm_for_deterministic_customer_top5() -> None:
     original_generate_structured_output = planner_module.generate_structured_output
 

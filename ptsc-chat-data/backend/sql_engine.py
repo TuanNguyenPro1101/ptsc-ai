@@ -12,6 +12,7 @@ import re
 import json
 import os
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -121,6 +122,110 @@ def _extract_table_aliases(sql: str) -> dict[str, str]:
         if alias and alias not in SQL_RESERVED_KEYWORDS:
             aliases[alias] = table
     return aliases
+
+
+def _parse_temporal_hint(question: str) -> dict[str, int] | None:
+    raw = str(question or "")
+    normalized = normalize_text(raw)
+    now = datetime.now()
+
+    quarter_match = re.search(r"(?:quy|quý|q)\s*([1-4])(?:\s*(?:nam|năm)?\s*(20\d{2}))?", raw, flags=re.IGNORECASE)
+    if not quarter_match:
+        quarter_match = re.search(r"(?:quy|q)\s*([1-4])(?:\s*(20\d{2}))?", normalized, flags=re.IGNORECASE)
+    if quarter_match:
+        quarter = int(quarter_match.group(1))
+        year = int(quarter_match.group(2)) if quarter_match.group(2) else now.year
+        return {"year": year, "quarter": quarter}
+
+    month_match = re.search(r"(?:thang|tháng|month)\s*(1[0-2]|[1-9])(?:\s*(?:nam|năm)?\s*(20\d{2}))?", raw, flags=re.IGNORECASE)
+    if not month_match:
+        month_match = re.search(r"(?:thang|month)\s*(1[0-2]|[1-9])(?:\s*(20\d{2}))?", normalized, flags=re.IGNORECASE)
+    if month_match:
+        month = int(month_match.group(1))
+        year = int(month_match.group(2)) if month_match.group(2) else now.year
+        return {"year": year, "month": month}
+
+    year_match = re.search(r"\b(20\d{2})\b", raw)
+    if year_match:
+        return {"year": int(year_match.group(1))}
+
+    if re.search(r"(năm\s*nay|nam\s*nay|current\s*year)", raw, flags=re.IGNORECASE):
+        return {"year": now.year}
+    if re.search(r"(quý\s*này|quy\s*nay|current\s*quarter)", raw, flags=re.IGNORECASE):
+        quarter = ((now.month - 1) // 3) + 1
+        return {"year": now.year, "quarter": quarter}
+    if re.search(r"(tháng\s*này|thang\s*nay|current\s*month)", raw, flags=re.IGNORECASE):
+        return {"year": now.year, "month": now.month}
+    return None
+
+
+def _build_temporal_sql_clause(date_expr: str, hint: dict[str, int]) -> str | None:
+    year = hint.get("year")
+    quarter = hint.get("quarter")
+    month = hint.get("month")
+
+    if year and quarter:
+        return (
+            f"strftime('%Y', {date_expr}) = '{year:04d}' "
+            f"AND ((cast(strftime('%m', {date_expr}) as integer) - 1) / 3 + 1) = {quarter}"
+        )
+    if year and month:
+        return (
+            f"strftime('%Y', {date_expr}) = '{year:04d}' "
+            f"AND cast(strftime('%m', {date_expr}) as integer) = {month}"
+        )
+    if year:
+        return f"strftime('%Y', {date_expr}) = '{year:04d}'"
+    return None
+
+
+def _inject_where_condition(sql: str, condition: str) -> str:
+    lowered = sql.lower()
+    if condition.lower() in lowered:
+        return sql
+
+    markers = [
+        lowered.find(" group by "),
+        lowered.find(" order by "),
+        lowered.find(" limit "),
+    ]
+    markers = [idx for idx in markers if idx >= 0]
+    insert_at = min(markers) if markers else len(sql)
+
+    head = sql[:insert_at].rstrip()
+    tail = sql[insert_at:]
+    if re.search(r"\bwhere\b", head, flags=re.IGNORECASE):
+        head = f"{head} AND {condition}"
+    else:
+        head = f"{head} WHERE {condition}"
+    return f"{head}{tail}"
+
+
+def _apply_compiler_temporal_filter(question: str, planner: QueryPlan, sql: str) -> str:
+    if planner.intent not in STRICT_SCHEMA_INTENTS:
+        return sql
+
+    hint = _parse_temporal_hint(question)
+    if not hint:
+        return sql
+
+    metric_name = (planner.ranking_metric or (planner.kpis[0] if planner.kpis else "")).strip().lower()
+    spec = REGISTRY.metric_by_name.get(metric_name)
+    if not spec or not spec.date_field:
+        return sql
+
+    alias_map = _extract_table_aliases(sql)
+    source_alias = spec.source_table
+    for alias, table_name in alias_map.items():
+        if table_name == spec.source_table and alias != spec.source_table:
+            source_alias = alias
+            break
+    date_expr = f"{source_alias}.{spec.date_field}"
+    temporal_clause = _build_temporal_sql_clause(date_expr, hint)
+    if not temporal_clause:
+        return sql
+
+    return _inject_where_condition(sql, temporal_clause)
 
 
 def _split_select_items(select_clause: str) -> list[str]:
@@ -852,6 +957,7 @@ async def run_pipeline(
             if compiled_sql:
                 sql = compiled_sql
         if sql:
+            sql = _apply_compiler_temporal_filter(question, planner, sql)
             sql = validate_sql_or_raise(sql)
 
     required_columns = _required_columns_for_plan(planner)
