@@ -74,6 +74,9 @@ def main() -> int:
         "Top 5 dự án theo lợi nhuận",
         "Doanh thu theo tháng của năm nay",
         "Hợp đồng nào đang billing chậm",
+        "Top 5 nhà thầu theo giá trị PO",
+        "Tài sản nào có downtime cao nhất",
+        "Gói công việc nào có SPI thấp nhất",
     ]
 
     checks: list[CheckResult] = []

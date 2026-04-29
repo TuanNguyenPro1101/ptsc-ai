@@ -136,6 +136,7 @@ DEFAULT_METRIC_BY_INTENT = {
 
 RISK_METRIC_BY_ENTITY = {
     "project": "progress_gap",
+    "customer": "billing_gap",
     "work_package": "spi",
     "contract": "billing_gap",
     "asset": "asset_downtime_hours",
@@ -544,6 +545,15 @@ def _normalize_fields(fields: list[str]) -> list[str]:
     return cleaned
 
 
+def _merge_relationship_fields(source_fields: list[str], target_fields: list[str]) -> list[str]:
+    merged: list[str] = []
+    for field in [*source_fields, *target_fields]:
+        value = str(field).strip()
+        if value and value not in merged:
+            merged.append(value)
+    return merged
+
+
 def _build_entity_detail_sql(
     intent: str,
     *,
@@ -748,12 +758,12 @@ def _apply_resolved_reference_to_fallback(
     updated.dimensions = [target_dimension]
     updated.detail_level = "detail" if detail_level == "detail" else "summary"
 
-    if operation == "relationship_lookup" and source_dimension and source_dimension != target_dimension:
+    if operation == "relationship_lookup" and source_dimension:
         updated.query_mode = "comparison"
         updated.strategy = "deterministic"
-        requested = [source_dimension, target_dimension]
-        updated.requested_fields = _normalize_fields(requested)
-        updated.coverage_profile = _normalize_fields(requested)
+        requested = _merge_relationship_fields([source_dimension], [target_dimension])
+        updated.requested_fields = requested
+        updated.coverage_profile = requested
         if not updated.ranking_metric:
             updated.ranking_metric = updated.kpis[0] if updated.kpis else "revenue"
 

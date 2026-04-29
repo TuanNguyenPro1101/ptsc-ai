@@ -96,6 +96,15 @@ SQL_RESERVED_KEYWORDS = {
     "full", "cross", "having", "union", "select", "from", "by", "and", "or", "desc", "asc",
 }
 
+KNOWN_FIELD_NAMES = {
+    *(field.lower() for columns in SCHEMA_COLUMNS.values() for field in columns),
+    *(spec.id_field.lower() for spec in REGISTRY.entities),
+    *(spec.label_field.lower() for spec in REGISTRY.entities),
+    *(field.lower() for spec in REGISTRY.entities for field in spec.default_detail_fields),
+    *(metric.lower() for metric in REGISTRY.metric_by_name.keys()),
+    "period",
+}
+
 def extract_tables(sql: str) -> list[str]:
     tables = re.findall(r"\b(?:from|join)\s+([a-zA-Z_][a-zA-Z0-9_]*)", sql, flags=re.IGNORECASE)
     return sorted({t.lower() for t in tables})
@@ -300,6 +309,9 @@ def _validate_sql_column_references(sql: str) -> None:
         col = candidate.lower()
         if col in SQL_RESERVED_KEYWORDS:
             continue
+
+        if col not in KNOWN_FIELD_NAMES and not re.search(rf"\bas\s+{re.escape(candidate)}\b", sql, flags=re.IGNORECASE):
+            raise ValueError(f"Unknown selected column: {candidate}")
 
         if referenced_tables and any(col in SCHEMA_COLUMNS.get(table, set()) for table in referenced_tables):
             continue
