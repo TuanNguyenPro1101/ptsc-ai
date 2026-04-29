@@ -1,3 +1,4 @@
+import asyncio
 import sys
 import unicodedata
 from pathlib import Path
@@ -10,6 +11,8 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import main
+import planner as planner_module
+from observability import activate_trace, begin_trace, finalize_trace, reset_trace
 from planner import build_deterministic_sql, heuristic_plan
 from schemas import ChartConfig, InsightResponse, QueryPlan
 
@@ -19,6 +22,75 @@ def test_heuristic_plan_prefers_deterministic_for_top_customer() -> None:
     assert plan.intent == "customer"
     assert plan.query_mode == "ranking"
     assert plan.strategy == "deterministic"
+
+
+def test_build_query_plan_skips_llm_for_deterministic_customer_top5() -> None:
+    original_generate_structured_output = planner_module.generate_structured_output
+
+    async def should_not_call_planner_llm(**_kwargs):
+        raise AssertionError("generate_structured_output should not be called for deterministic query")
+
+    planner_module.generate_structured_output = should_not_call_planner_llm
+    try:
+        trace_id = begin_trace("top 5 khách hàng theo doanh thu", "session_planner_det")
+        token = activate_trace(trace_id)
+        try:
+            plan = asyncio.run(
+                planner_module.build_query_plan(
+                    "top 5 khách hàng theo doanh thu",
+                    primary_intent="customer",
+                    conversation_context=None,
+                )
+            )
+            summary = finalize_trace(trace_id, total_latency_ms=50)
+        finally:
+            reset_trace(token)
+
+        assert plan.strategy == "deterministic"
+        assert plan.complexity != "hard"
+        assert not any(stage.get("stage") == "llm_planner" for stage in summary.get("stage_metrics", []))
+    finally:
+        planner_module.generate_structured_output = original_generate_structured_output
+
+
+def test_build_query_plan_skips_llm_for_q1_business_unit_multi_kpi() -> None:
+    original_generate_structured_output = planner_module.generate_structured_output
+
+    async def should_not_call_planner_llm(**_kwargs):
+        raise AssertionError("generate_structured_output should not be called for deterministic business_unit query")
+
+    planner_module.generate_structured_output = should_not_call_planner_llm
+    try:
+        plan = asyncio.run(
+            planner_module.build_query_plan(
+                "So sánh chi tiết doanh thu, chi phí và lợi nhuận của tất cả đơn vị kinh doanh",
+                primary_intent="business_unit",
+                conversation_context=None,
+            )
+        )
+
+        assert plan.intent == "business_unit"
+        assert plan.query_mode == "breakdown"
+        assert plan.strategy == "deterministic"
+        assert set(plan.kpis) >= {"revenue", "cost", "profit"}
+    finally:
+        planner_module.generate_structured_output = original_generate_structured_output
+
+
+@pytest.mark.parametrize(
+    "question,primary_intent",
+    [
+        ("Tại sao doanh thu tháng 3 giảm?", "project"),
+        ("Vì sao lợi nhuận giảm?", "project"),
+        ("Lý do billing chậm là gì?", "contract"),
+    ],
+)
+def test_heuristic_plan_marks_vietnamese_why_queries_as_hard(question: str, primary_intent: str) -> None:
+    plan = heuristic_plan(question, primary_intent=primary_intent)
+
+    assert plan.hard_reasoning is True
+    assert plan.complexity == "hard"
+    assert plan.strategy == "llm"
 
 
 def test_build_deterministic_sql_for_monthly_project_trend() -> None:
@@ -363,3 +435,72 @@ def test_query_stream_emits_progressive_events() -> None:
         main.generate_insight_payload = original_insight
         main.generate_chart_configs = original_charts
         main.settings.OPENAI_API_KEY = original_api_key
+
+
+def test_query_stream_rate_limit_blocks_second_request() -> None:
+    async def fake_run_pipeline(_question: str, _db_path: str, conversation_context=None):
+        return {
+            "question": "top 5 customers by revenue",
+            "sql": "SELECT customer_name, revenue FROM dim_customer LIMIT 5",
+            "columns": ["customer_name", "revenue"],
+            "rows": [{"customer_name": "A", "revenue": 100}],
+            "entity_resolutions": [],
+            "cached": False,
+            "tables_used": ["dim_customer"],
+            "query_mode": "ranking",
+            "planner": {},
+        }
+
+    async def fake_insight(_question: str, _sql: str, _rows: list[dict], tables: list[str]) -> InsightResponse:
+        return InsightResponse(
+            summary="ok",
+            trends=[],
+            anomalies=[],
+            causes=[],
+            actions=[],
+            confidence=0.9,
+            data_sources=tables,
+        )
+
+    async def fake_charts(_question: str, _sql: str, _rows: list[dict], _columns: list[str], _tables: list[str]):
+        return []
+
+    original_run_pipeline = main.run_pipeline
+    original_insight = main.generate_insight_payload
+    original_charts = main.generate_chart_configs
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_rate_limit_enabled = main.settings.RATE_LIMIT_ENABLED
+    original_rate_limit_window = main.settings.RATE_LIMIT_WINDOW_SECONDS
+    original_rate_limit_max = main.settings.RATE_LIMIT_MAX_REQUESTS
+
+    main.run_pipeline = fake_run_pipeline
+    main.generate_insight_payload = fake_insight
+    main.generate_chart_configs = fake_charts
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.RATE_LIMIT_ENABLED = True
+    main.settings.RATE_LIMIT_WINDOW_SECONDS = 60
+    main.settings.RATE_LIMIT_MAX_REQUESTS = 1
+    main._RATE_LIMIT_EVENTS.clear()
+
+    try:
+        with TestClient(main.app) as client:
+            first = client.post(
+                "/api/query/stream",
+                json={"question": "first", "session_id": "session_stream_rate_limit"},
+            )
+            second = client.post(
+                "/api/query/stream",
+                json={"question": "second", "session_id": "session_stream_rate_limit"},
+            )
+
+            assert first.status_code == 200
+            assert second.status_code == 429
+    finally:
+        main.run_pipeline = original_run_pipeline
+        main.generate_insight_payload = original_insight
+        main.generate_chart_configs = original_charts
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.RATE_LIMIT_ENABLED = original_rate_limit_enabled
+        main.settings.RATE_LIMIT_WINDOW_SECONDS = original_rate_limit_window
+        main.settings.RATE_LIMIT_MAX_REQUESTS = original_rate_limit_max
+        main._RATE_LIMIT_EVENTS.clear()

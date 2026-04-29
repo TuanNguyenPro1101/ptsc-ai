@@ -2,6 +2,7 @@ import { lazy, Suspense, useMemo, useState } from 'react';
 import { ChartConfig, QueryResponse } from '../types';
 import { TaskCard } from './TaskCard';
 import { ActivitySquare, LayoutDashboard, Table as TableIcon } from 'lucide-react';
+import { ErrorBoundary } from './ErrorBoundary';
 
 const InsightView = lazy(async () => {
   const mod = await import('./InsightView');
@@ -206,9 +207,11 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
 
             <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
               <div className="xl:col-span-2 flex flex-col h-full">
-                <Suspense fallback={<div className="bg-white p-5 rounded-lg border border-slate-200 text-sm text-slate-500">Đang tải insight...</div>}>
-                  <InsightView insight={data.insight} />
-                </Suspense>
+                <ErrorBoundary area="insight">
+                  <Suspense fallback={<div className="bg-white p-5 rounded-lg border border-slate-200 text-sm text-slate-500">Đang tải insight...</div>}>
+                    <InsightView insight={data.insight} />
+                  </Suspense>
+                </ErrorBoundary>
               </div>
               
               <div className="flex flex-col gap-4">
@@ -256,9 +259,11 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
                       </div>
 
                       <div className="h-[320px]">
-                        <Suspense fallback={<div className="h-full flex items-center justify-center text-gray-500">Đang tải biểu đồ...</div>}>
-                          <ChartView config={chart} data={data.rows} columnLabels={data.column_labels} />
-                        </Suspense>
+                        <ErrorBoundary area="chart">
+                          <Suspense fallback={<div className="h-full flex items-center justify-center text-gray-500">Đang tải biểu đồ...</div>}>
+                            <ChartView config={chart} data={data.rows} columnLabels={data.column_labels} />
+                          </Suspense>
+                        </ErrorBoundary>
                       </div>
                     </article>
                   ))}
@@ -274,16 +279,20 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
 
         {activeTab === 'data' && (
           <div className="h-full bg-white rounded-lg border border-slate-200 overflow-hidden shadow-sm flex flex-col min-h-[400px]">
-             <Suspense fallback={<div className="p-8 text-center text-gray-500">Đang tải bảng dữ liệu...</div>}>
-               <TableView columns={data.columns} rows={data.rows} columnLabels={data.column_labels} />
-             </Suspense>
+             <ErrorBoundary area="table">
+               <Suspense fallback={<div className="p-8 text-center text-gray-500">Đang tải bảng dữ liệu...</div>}>
+                 <TableView columns={data.columns} rows={data.rows} columnLabels={data.column_labels} />
+               </Suspense>
+             </ErrorBoundary>
           </div>
         )}
 
         {activeTab === 'logs' && (
-          <Suspense fallback={<div className="bg-white p-5 rounded-lg border border-slate-200 text-sm text-slate-500">Đang tải logs...</div>}>
-            <LogsView currentData={data} />
-          </Suspense>
+          <ErrorBoundary area="logs">
+            <Suspense fallback={<div className="bg-white p-5 rounded-lg border border-slate-200 text-sm text-slate-500">Đang tải logs...</div>}>
+              <LogsView currentData={data} />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
       </div>

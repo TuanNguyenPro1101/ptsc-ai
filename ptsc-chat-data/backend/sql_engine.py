@@ -3,7 +3,7 @@ from metadata_registry import QUERY_COMPILER, REGISTRY
 from schemas import EntityResolution, QueryPlan
 from cache import get_query_cache, set_query_cache
 from llm import generate_sql
-from semantic import KPI_DEFINITIONS, SCHEMA_DDL, ALLOWED_TABLES, field_labels
+from semantic import KPI_DEFINITIONS, SCHEMA_DDL, SCHEMA_COLUMNS, ALLOWED_TABLES, field_labels
 from planner import build_query_plan, build_deterministic_sql, heuristic_plan
 from config import settings
 import aiosqlite
@@ -90,9 +90,120 @@ MEMORY_ID_LOOKUP_CONFIG = tuple(
     for spec in REGISTRY.entities
 )
 
+SQL_RESERVED_KEYWORDS = {
+    "as", "on", "where", "group", "order", "limit", "join", "left", "right", "inner", "outer",
+    "full", "cross", "having", "union", "select", "from", "by", "and", "or", "desc", "asc",
+}
+
 def extract_tables(sql: str) -> list[str]:
     tables = re.findall(r"\b(?:from|join)\s+([a-zA-Z_][a-zA-Z0-9_]*)", sql, flags=re.IGNORECASE)
     return sorted({t.lower() for t in tables})
+
+
+def _extract_subquery_aliases(sql: str) -> set[str]:
+    aliases: set[str] = set()
+    pattern = re.compile(r"\b(?:from|join)\s*\([^\)]*\)\s*(?:as\s+)?([a-zA-Z_][a-zA-Z0-9_]*)", flags=re.IGNORECASE)
+    for match in pattern.findall(sql):
+        aliases.add(match.lower())
+    return aliases
+
+
+def _extract_table_aliases(sql: str) -> dict[str, str]:
+    aliases: dict[str, str] = {}
+    pattern = re.compile(
+        r"\b(?:from|join)\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*(?:as\s+)?([a-zA-Z_][a-zA-Z0-9_]*)?",
+        flags=re.IGNORECASE,
+    )
+    for table_name, alias_name in pattern.findall(sql):
+        table = table_name.lower()
+        aliases[table] = table
+        alias = (alias_name or "").lower()
+        if alias and alias not in SQL_RESERVED_KEYWORDS:
+            aliases[alias] = table
+    return aliases
+
+
+def _split_select_items(select_clause: str) -> list[str]:
+    items: list[str] = []
+    current: list[str] = []
+    depth = 0
+    for ch in select_clause:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        if ch == "," and depth == 0:
+            item = "".join(current).strip()
+            if item:
+                items.append(item)
+            current = []
+            continue
+        current.append(ch)
+    last = "".join(current).strip()
+    if last:
+        items.append(last)
+    return items
+
+
+def _extract_select_clause(sql: str) -> str:
+    lowered = sql.lower()
+    select_idx = lowered.find("select")
+    if select_idx < 0:
+        return ""
+    from_idx = lowered.find(" from ", select_idx)
+    if from_idx < 0:
+        return ""
+    return sql[select_idx + len("select"):from_idx].strip()
+
+
+def _validate_sql_column_references(sql: str) -> None:
+    aliases = _extract_table_aliases(sql)
+    subquery_aliases = _extract_subquery_aliases(sql)
+
+    for alias_name, column_name in re.findall(r"\b([a-zA-Z_][a-zA-Z0-9_]*)\.([a-zA-Z_][a-zA-Z0-9_]*)\b", sql):
+        alias = alias_name.lower()
+        column = column_name.lower()
+
+        if column == "*" or alias in subquery_aliases:
+            continue
+
+        resolved_table = aliases.get(alias)
+        if not resolved_table:
+            if alias in SCHEMA_COLUMNS:
+                resolved_table = alias
+            else:
+                continue
+
+        table_columns = SCHEMA_COLUMNS.get(resolved_table, set())
+        if table_columns and column not in table_columns:
+            raise ValueError(f"Unknown column reference: {alias_name}.{column_name}")
+
+    select_clause = _extract_select_clause(sql)
+    if not select_clause:
+        return
+
+    referenced_tables = {table for table in aliases.values() if table in SCHEMA_COLUMNS}
+    for item in _split_select_items(select_clause):
+        raw = item.strip()
+        if not raw or raw == "*" or "." in raw:
+            continue
+
+        candidate = re.sub(r"\s+as\s+[a-zA-Z_][a-zA-Z0-9_]*$", "", raw, flags=re.IGNORECASE).strip()
+        if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", candidate):
+            continue
+
+        col = candidate.lower()
+        if col in SQL_RESERVED_KEYWORDS:
+            continue
+
+        if referenced_tables and any(col in SCHEMA_COLUMNS.get(table, set()) for table in referenced_tables):
+            continue
+
+        # Allow aggregate aliases or computed labels projected as bare identifiers.
+        if re.search(rf"\bas\s+{re.escape(candidate)}\b", sql, flags=re.IGNORECASE):
+            continue
+
+        raise ValueError(f"Unknown selected column: {candidate}")
 
 
 def validate_sql_or_raise(sql: str) -> str:
@@ -127,6 +238,8 @@ def validate_sql_or_raise(sql: str) -> str:
     disallowed_tables = [t for t in used_tables if t not in allowed]
     if disallowed_tables:
         raise ValueError(f"Disallowed table access: {', '.join(disallowed_tables)}")
+
+    _validate_sql_column_references(sql_no_trailing)
 
     limit_match = re.search(r"\blimit\s+(\d+)\b", sql_no_trailing, flags=re.IGNORECASE)
     if limit_match:

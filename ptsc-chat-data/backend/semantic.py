@@ -1,3 +1,5 @@
+import re
+
 KPI_DEFINITIONS = {
   "revenue": "SUM(f.revenue) FROM fact_project_finance f",
   "project_value": "SUM(c.contract_value) FROM dim_contract c",
@@ -177,6 +179,31 @@ CREATE TABLE IF NOT EXISTS fact_asset_utilization (
   operating_cost     REAL NOT NULL
 );
 """
+
+
+def _parse_schema_columns(schema_ddl: str) -> dict[str, set[str]]:
+  schema_columns: dict[str, set[str]] = {}
+  table_pattern = re.compile(
+    r"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*\((.*?)\);",
+    flags=re.IGNORECASE | re.DOTALL,
+  )
+  for table_name, body in table_pattern.findall(schema_ddl):
+    columns: set[str] = set()
+    for raw_line in body.splitlines():
+      line = raw_line.strip().rstrip(",")
+      if not line:
+        continue
+      lowered = line.lower()
+      if lowered.startswith(("primary key", "foreign key", "constraint", "unique", "check")):
+        continue
+      match = re.match(r"([a-zA-Z_][a-zA-Z0-9_]*)\s+", line)
+      if match:
+        columns.add(match.group(1))
+    schema_columns[table_name.lower()] = columns
+  return schema_columns
+
+
+SCHEMA_COLUMNS = _parse_schema_columns(SCHEMA_DDL)
 
 TABLE_METADATA = {
   "dim_business_unit": {

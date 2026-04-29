@@ -16,7 +16,7 @@ Rules:
 - Prefer deterministic strategy for simple ranking/comparison/trend questions.
 - Use llm strategy only when hard reasoning is required.
 - Keep dimensions and KPIs aligned with question intent.
-- If user asks causes, forecast, scenario, explain why/what next -> complexity=hard and hard_reasoning=true.
+- If user asks causes, forecast, scenario, explain why/what next, or Vietnamese "tại sao/vì sao" -> complexity=hard and hard_reasoning=true.
 - Use one primary dimension when possible.
 """
 
@@ -41,7 +41,7 @@ MODE_PATTERN = {
 }
 
 HARD_PATTERN = re.compile(
-    r"(nguyen\s*nhan|nguyên\s*nhân|why|cause|what\s*next|tiếp\s*theo|du\s*bao|dự\s*báo|kich\s*ban|kịch\s*bản|scenario|explain)",
+    r"(nguyen\s*nhan|nguyên\s*nhân|tai\s*sao|tại\s*sao|vi\s*sao|vì\s*sao|ly\s*do|lý\s*do|why|cause|what\s*next|tiếp\s*theo|du\s*bao|dự\s*báo|kich\s*ban|kịch\s*bản|scenario|explain)",
     flags=re.IGNORECASE,
 )
 
@@ -860,6 +860,9 @@ async def build_query_plan(
     fallback = heuristic_plan(question, primary_intent=primary_intent)
     fallback = _apply_refinement_followup_to_fallback(question, fallback, conversation_context)
     fallback = _apply_resolved_reference_to_fallback(fallback, conversation_context)
+
+    if fallback.strategy == "deterministic" and fallback.complexity != "hard":
+        return fallback
 
     payload = {
         "question": question,

@@ -135,6 +135,10 @@ class QueryLogEntry(BaseModel):
     correction_attempts: int = 0
     correction_reasons: list[str] = Field(default_factory=list)
     sql_generation_attempts: int = 0
+    planner_llm_calls: int = 0
+    sql_retry_count: int = 0
+    schema_validation_failures: int = 0
+    sql_timeout: int = 0
     observability: Optional[ObservabilitySummary] = None
 
 

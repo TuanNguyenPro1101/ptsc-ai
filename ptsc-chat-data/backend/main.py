@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 import asyncio
@@ -10,6 +10,7 @@ import logging
 from datetime import datetime
 from statistics import mean
 from typing import Any
+from collections import deque, defaultdict
 
 from config import settings
 from schemas import LogsResponse, LogsSummary, QueryLogEntry, QueryRequest, QueryResponse, TaskRequest
@@ -50,6 +51,76 @@ session_context_store = build_conversation_state_store(
     clarify_confidence_threshold=settings.AMBIGUITY_CLARIFY_CONFIDENCE_THRESHOLD,
     clarify_confidence_gap_threshold=settings.AMBIGUITY_CONFIDENCE_GAP_THRESHOLD,
 )
+
+_RATE_LIMIT_EVENTS: dict[str, deque[float]] = defaultdict(deque)
+_ALERT_STATE: dict[str, int] = {"consecutive_schema_validation_failures": 0}
+
+
+def _rate_limit_key(req: QueryRequest, client_host: str | None) -> str:
+    session = str(req.session_id or "").strip()
+    if session:
+        return f"session:{session}"
+    return f"ip:{str(client_host or 'unknown').strip()}"
+
+
+def _check_rate_limit(req: QueryRequest, client_host: str | None) -> None:
+    if not settings.RATE_LIMIT_ENABLED:
+        return
+
+    now = time.time()
+    window = float(settings.RATE_LIMIT_WINDOW_SECONDS)
+    max_requests = int(settings.RATE_LIMIT_MAX_REQUESTS)
+    key = _rate_limit_key(req, client_host)
+    bucket = _RATE_LIMIT_EVENTS[key]
+
+    while bucket and (now - bucket[0]) > window:
+        bucket.popleft()
+
+    if len(bucket) >= max_requests:
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"Rate limit exceeded for {key}. "
+                f"Try again in ~{int(window)} seconds."
+            ),
+        )
+
+    bucket.append(now)
+
+
+def _count_planner_llm_calls(observability: dict | None) -> int:
+    if not isinstance(observability, dict):
+        return 0
+    total = 0
+    for stage in observability.get("stage_metrics", []) or []:
+        if not isinstance(stage, dict):
+            continue
+        if str(stage.get("stage", "")).strip() == "llm_planner":
+            total += int(stage.get("llm_calls", 0) or 0)
+    return total
+
+
+def _emit_runtime_alerts(correction_attempts: int, correction_reasons: list[str] | None) -> None:
+    reasons = [str(item).strip().lower() for item in (correction_reasons or []) if str(item).strip()]
+    has_schema_failure = "schema_mismatch" in reasons
+
+    if has_schema_failure:
+        _ALERT_STATE["consecutive_schema_validation_failures"] += 1
+    else:
+        _ALERT_STATE["consecutive_schema_validation_failures"] = 0
+
+    if correction_attempts > 1:
+        logger.warning(
+            "High correction attempts detected: correction_attempts=%s reasons=%s",
+            correction_attempts,
+            reasons,
+        )
+
+    if _ALERT_STATE["consecutive_schema_validation_failures"] >= 3:
+        logger.warning(
+            "Consecutive schema validation failures detected: count=%s",
+            _ALERT_STATE["consecutive_schema_validation_failures"],
+        )
 
 
 def _build_debug_metadata(followup_context: dict[str, Any] | None, sql: str) -> dict[str, Any]:
@@ -175,6 +246,12 @@ def _append_query_log(
     sql_generation_attempts: int = 0,
     observability: dict | None = None,
 ) -> None:
+    reasons = [str(item).strip().lower() for item in (correction_reasons or []) if str(item).strip()]
+    planner_llm_calls = _count_planner_llm_calls(observability)
+    sql_retry_count = max(int(correction_attempts), 0)
+    schema_validation_failures = sum(1 for reason in reasons if reason == "schema_mismatch")
+    sql_timeout = sum(1 for reason in reasons if reason == "sql_timeout")
+
     log_entry = {
         "ts": datetime.now().isoformat(),
         "question": req.question,
@@ -189,6 +266,10 @@ def _append_query_log(
         "correction_attempts": correction_attempts,
         "correction_reasons": correction_reasons or [],
         "sql_generation_attempts": sql_generation_attempts,
+        "planner_llm_calls": planner_llm_calls,
+        "sql_retry_count": sql_retry_count,
+        "schema_validation_failures": schema_validation_failures,
+        "sql_timeout": sql_timeout,
         "observability": observability,
     }
     with open(settings.LOG_FILE, "a", encoding="utf-8") as f:
@@ -321,7 +402,8 @@ async def run_evals_endpoint():
         raise HTTPException(status_code=500, detail="Could not run eval suites")
 
 @app.post("/api/query", response_model=QueryResponse)
-async def query(req: QueryRequest):
+async def query(req: QueryRequest, request: Request):
+    _check_rate_limit(req, request.client.host if request.client else None)
     start = time.time()
     trace_id = begin_trace(req.question, req.session_id)
     trace_token = activate_trace(trace_id)
@@ -405,6 +487,10 @@ async def query(req: QueryRequest):
             sql_generation_attempts=int(res.get("sql_generation_attempts", 0) or 0),
             observability=observability,
         )
+        _emit_runtime_alerts(
+            correction_attempts=int(res.get("correction_attempts", 0) or 0),
+            correction_reasons=res.get("correction_reasons", []),
+        )
 
         return response
     except ValueError as e:
@@ -427,7 +513,9 @@ async def query(req: QueryRequest):
 
 
 @app.post("/api/query/stream")
-async def query_stream(req: QueryRequest):
+async def query_stream(req: QueryRequest, request: Request):
+    _check_rate_limit(req, request.client.host if request.client else None)
+
     async def event_generator():
         start = time.time()
         trace_id = begin_trace(req.question, req.session_id)
@@ -525,6 +613,10 @@ async def query_stream(req: QueryRequest):
                 correction_reasons=res.get("correction_reasons", []),
                 sql_generation_attempts=int(res.get("sql_generation_attempts", 0) or 0),
                 observability=observability,
+            )
+            _emit_runtime_alerts(
+                correction_attempts=int(res.get("correction_attempts", 0) or 0),
+                correction_reasons=res.get("correction_reasons", []),
             )
 
             done_response = QueryResponse(

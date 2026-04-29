@@ -24,6 +24,14 @@ This folder is the canonical source of truth for running and developing the PTSC
 2. Set `OPENAI_API_KEY` in `.env`.
 3. Optional: adjust CORS and runtime limits in `.env`.
 
+### Production Runtime Controls
+
+- `PRODUCTION_MODE=true` enables strict startup validation for production safety.
+- `RATE_LIMIT_ENABLED=true` turns on per-session/IP request throttling for `/api/query` and `/api/query/stream`.
+- Tune with:
+	- `RATE_LIMIT_WINDOW_SECONDS`
+	- `RATE_LIMIT_MAX_REQUESTS`
+
 ## Run (Linux/macOS)
 
 From `ptsc-chat-data`:
@@ -74,6 +82,15 @@ cd frontend
 npm install
 npm run build
 npm run test:run
+```
+
+## Production Readiness
+
+- Full production checklist: `docs/production-checklist.md`
+- Automated smoke suite:
+
+```bash
+python scripts/production_smoke.py --base-url http://localhost:8000
 ```
 
 ## LLM Interaction Logs

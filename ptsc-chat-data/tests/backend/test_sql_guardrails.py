@@ -22,6 +22,7 @@ from sql_engine import (
 from schemas import EntityResolution
 from conversation_context import SessionContextStore
 from planner import build_deterministic_sql, heuristic_plan
+from config import settings
 
 
 def test_validate_sql_adds_limit_when_missing() -> None:
@@ -42,6 +43,33 @@ def test_validate_sql_rejects_non_select() -> None:
 def test_validate_sql_rejects_disallowed_table() -> None:
     with pytest.raises(ValueError, match="Disallowed table access"):
         validate_sql_or_raise("SELECT * FROM sqlite_master")
+
+
+def test_validate_sql_rejects_hallucinated_total_revenue_column() -> None:
+    with pytest.raises(ValueError, match="Unknown selected column|Unknown column reference"):
+        validate_sql_or_raise("SELECT total_revenue FROM fact_project_finance")
+
+
+def test_validate_sql_rejects_legacy_project_business_unit_column() -> None:
+    with pytest.raises(ValueError, match="Unknown column reference"):
+        validate_sql_or_raise("SELECT p.business_unit FROM dim_project p")
+
+
+def test_validate_sql_rejects_unknown_qualified_column() -> None:
+    with pytest.raises(ValueError, match="Unknown column reference"):
+        validate_sql_or_raise("SELECT p.no_such_col FROM dim_project p")
+
+
+def test_validate_sql_accepts_business_unit_multi_kpi_compiler_sql() -> None:
+    sql = (
+        "SELECT bu.unit_name AS unit_name, SUM(fp.revenue) AS revenue, SUM(fp.cost) AS cost, "
+        "SUM(fp.revenue) - SUM(fp.cost) AS profit "
+        "FROM fact_project_finance fp "
+        "JOIN dim_project p ON p.project_id = fp.project_id "
+        "JOIN dim_business_unit bu ON bu.business_unit_id = p.business_unit_id "
+        "GROUP BY bu.unit_name ORDER BY revenue DESC LIMIT 20"
+    )
+    assert validate_sql_or_raise(sql).lower().startswith("select")
 
 
 def test_query_request_rejects_invalid_session_id() -> None:
@@ -65,6 +93,26 @@ def test_execute_sql_query_maps_schema_operational_error_to_value_error(tmp_path
 
     with pytest.raises(ValueError, match="SQL không tương thích schema hiện tại"):
         asyncio.run(_execute_sql_query(str(db_path), "SELECT project_manager_id FROM dim_project"))
+
+
+def test_execute_sql_query_interrupts_when_timeout_exceeded(monkeypatch: pytest.MonkeyPatch) -> None:
+    original_timeout = settings.SQL_TIMEOUT_SECONDS
+    original_steps = settings.SQL_PROGRESS_HANDLER_STEPS
+    monkeypatch.setattr(settings, "SQL_TIMEOUT_SECONDS", 0.001)
+    monkeypatch.setattr(settings, "SQL_PROGRESS_HANDLER_STEPS", 10)
+
+    heavy_sql = (
+        "WITH RECURSIVE cnt(x) AS ("
+        "SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 100000000"
+        ") SELECT sum(x) FROM cnt"
+    )
+
+    try:
+        with pytest.raises(TimeoutError, match="SQL execution exceeded timeout"):
+            asyncio.run(_execute_sql_query(":memory:", heavy_sql))
+    finally:
+        monkeypatch.setattr(settings, "SQL_TIMEOUT_SECONDS", original_timeout)
+        monkeypatch.setattr(settings, "SQL_PROGRESS_HANDLER_STEPS", original_steps)
 
 
 def test_detect_primary_dimension_customer_intent() -> None:

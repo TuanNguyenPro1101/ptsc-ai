@@ -106,3 +106,73 @@ def test_api_query_returns_409_for_ambiguous_generic_followup() -> None:
         main.session_context_store = original_store
         main.run_pipeline = original_run_pipeline
         main.settings.OPENAI_API_KEY = original_api_key
+
+
+def test_api_query_rate_limit_blocks_second_request() -> None:
+    async def fake_run_pipeline(_question: str, _db_path: str, conversation_context=None):
+        return {
+            "question": "q",
+            "sql": "SELECT customer_name FROM dim_customer LIMIT 1",
+            "columns": ["customer_name"],
+            "rows": [{"customer_name": "A"}],
+            "entity_resolutions": [],
+            "cached": False,
+            "tables_used": ["dim_customer"],
+            "query_mode": "lookup",
+            "planner": {},
+        }
+
+    async def fake_insight(_question: str, _sql: str, _rows: list[dict], tables: list[str]):
+        return {
+            "summary": "ok",
+            "trends": [],
+            "anomalies": [],
+            "causes": [],
+            "actions": [],
+            "confidence": 0.9,
+            "data_sources": tables,
+        }
+
+    async def fake_charts(_question: str, _sql: str, _rows: list[dict], _columns: list[str], _tables: list[str]):
+        return []
+
+    original_run_pipeline = main.run_pipeline
+    original_insight = main.generate_insight_payload
+    original_charts = main.generate_chart_configs
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_rate_limit_enabled = main.settings.RATE_LIMIT_ENABLED
+    original_rate_limit_window = main.settings.RATE_LIMIT_WINDOW_SECONDS
+    original_rate_limit_max = main.settings.RATE_LIMIT_MAX_REQUESTS
+
+    main.run_pipeline = fake_run_pipeline
+    main.generate_insight_payload = fake_insight
+    main.generate_chart_configs = fake_charts
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.RATE_LIMIT_ENABLED = True
+    main.settings.RATE_LIMIT_WINDOW_SECONDS = 60
+    main.settings.RATE_LIMIT_MAX_REQUESTS = 1
+    main._RATE_LIMIT_EVENTS.clear()
+
+    try:
+        with TestClient(main.app) as client:
+            first = client.post(
+                "/api/query",
+                json={"question": "first", "session_id": "session_rate_limit"},
+            )
+            second = client.post(
+                "/api/query",
+                json={"question": "second", "session_id": "session_rate_limit"},
+            )
+
+            assert first.status_code == 200
+            assert second.status_code == 429
+            assert "Rate limit exceeded" in second.json().get("detail", "")
+    finally:
+        main.run_pipeline = original_run_pipeline
+        main.generate_insight_payload = original_insight
+        main.generate_chart_configs = original_charts
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.RATE_LIMIT_ENABLED = original_rate_limit_enabled
+        main.settings.RATE_LIMIT_WINDOW_SECONDS = original_rate_limit_window
+        main.settings.RATE_LIMIT_MAX_REQUESTS = original_rate_limit_max
+        main._RATE_LIMIT_EVENTS.clear()

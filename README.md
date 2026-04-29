@@ -97,6 +97,11 @@ bash start.sh
 VITE_API_BASE_URL=http://localhost:8000/api
 ```
 
+Production deployment checklist and smoke validation:
+
+- Checklist: `ptsc-chat-data/docs/production-checklist.md`
+- Smoke script: `ptsc-chat-data/scripts/production_smoke.py`
+
 ## Verification Commands
 
 Backend tests:

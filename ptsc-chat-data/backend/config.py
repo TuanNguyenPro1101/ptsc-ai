@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     TRACE_LOG_FILE: str = "trace_log.jsonl"
     SESSION_TTL_SECONDS: int = 7200
     SQL_PROGRESS_HANDLER_STEPS: int = 10000
+    PRODUCTION_MODE: bool = False
+    RATE_LIMIT_ENABLED: bool = False
+    RATE_LIMIT_WINDOW_SECONDS: int = 60
+    RATE_LIMIT_MAX_REQUESTS: int = 30
     AMBIGUITY_CLARIFY_CONFIDENCE_THRESHOLD: float = 0.88
     AMBIGUITY_CONFIDENCE_GAP_THRESHOLD: float = 0.12
 
@@ -53,6 +57,33 @@ class Settings(BaseSettings):
 
         if self.SQL_PROGRESS_HANDLER_STEPS <= 0:
             raise ValueError("SQL_PROGRESS_HANDLER_STEPS must be greater than 0")
+
+        if self.RATE_LIMIT_WINDOW_SECONDS <= 0:
+            raise ValueError("RATE_LIMIT_WINDOW_SECONDS must be greater than 0")
+
+        if self.RATE_LIMIT_MAX_REQUESTS <= 0:
+            raise ValueError("RATE_LIMIT_MAX_REQUESTS must be greater than 0")
+
+        if self.PRODUCTION_MODE:
+            localhost_origins = [
+                origin
+                for origin in self.cors_origins_list
+                if "localhost" in origin.lower() or "127.0.0.1" in origin.lower()
+            ]
+            if localhost_origins:
+                raise ValueError(
+                    "PRODUCTION_MODE requires CORS_ORIGINS without localhost/127.0.0.1 entries"
+                )
+
+            if conversation_store != "redis":
+                raise ValueError("PRODUCTION_MODE requires CONVERSATION_STORE=redis")
+
+            if trace_store != "jsonl":
+                raise ValueError("PRODUCTION_MODE requires TRACE_STORE=jsonl")
+
+            db_path = str(self.DB_PATH or "").strip().lower()
+            if db_path in {":memory:", "file::memory:"}:
+                raise ValueError("PRODUCTION_MODE requires DB_PATH to be a persistent file path")
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
