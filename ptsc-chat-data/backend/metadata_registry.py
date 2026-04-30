@@ -379,6 +379,11 @@ class MetadataRegistry:
             MetricSpec("asset_utilization_rate", "fact_asset_utilization", "ROUND(SUM({src}.utilization_hours) / NULLIF(SUM({src}.utilization_hours + {src}.downtime_hours), 0), 4)", "ratio", "period_month", ["asset_id", "project_id", "period_month"], ["asset", "project", "business_unit", "customer"]),
             MetricSpec("asset_downtime_hours", "fact_asset_utilization", "SUM({src}.downtime_hours)", "sum", "period_month", ["asset_id", "project_id", "period_month"], ["asset", "project", "business_unit", "customer"]),
             MetricSpec("operating_cost", "fact_asset_utilization", "SUM({src}.operating_cost)", "sum", "period_month", ["asset_id", "project_id", "period_month"], ["asset", "project", "business_unit", "customer"]),
+            MetricSpec("contract_risk_score", "dim_contract", "AVG({src}.contract_risk_score)", "avg", "signed_date", ["contract_id", "signed_date"], ["contract", "project", "customer", "service_type"]),
+            MetricSpec("project_risk_score", "dim_project", "AVG({src}.project_risk_score)", "avg", "start_date", ["project_id", "start_date"], ["project", "business_unit"]),
+            MetricSpec("customer_revenue_risk_score", "dim_customer", "AVG({src}.customer_revenue_risk_score)", "avg", None, ["customer_id"], ["customer"]),
+            MetricSpec("currency_usd_exposure", "dim_contract", "SUM({src}.currency_usd_exposure)", "sum", "signed_date", ["contract_id", "signed_date"], ["contract", "project", "customer", "service_type"]),
+            MetricSpec("fx_impact_5pct", "dim_contract", "SUM({src}.currency_usd_exposure) * 0.05", "sum", "signed_date", ["contract_id", "signed_date"], ["contract", "project", "customer", "service_type"]),
         ]
 
     def detect_source_entity_type(self, question: str) -> str | None:

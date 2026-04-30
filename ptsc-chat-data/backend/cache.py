@@ -6,7 +6,7 @@ from typing import Any
 from config import settings
 
 cache = diskcache.Cache(settings.CACHE_DIR)
-CACHE_KEY_VERSION = "sql-v6-planner-intent-scope"
+CACHE_KEY_VERSION = "sql-v7-intent-temporal-riskfx"
 
 def _normalize_cache_meta(cache_meta: dict[str, Any] | None) -> str:
     if not cache_meta:

@@ -16,7 +16,12 @@ KPI_DEFINITIONS = {
   "procurement_value": "SUM(po.po_value) FROM fact_purchase_order po",
   "total_man_days": "SUM(mp.man_days) FROM fact_manpower mp",
   "asset_utilization_rate": "ROUND(SUM(au.utilization_hours) / NULLIF(SUM(au.utilization_hours + au.downtime_hours), 0), 4)",
-  "asset_downtime_hours": "SUM(au.downtime_hours) FROM fact_asset_utilization au"
+  "asset_downtime_hours": "SUM(au.downtime_hours) FROM fact_asset_utilization au",
+  "contract_risk_score": "AVG(c.contract_risk_score) FROM dim_contract c",
+  "project_risk_score": "AVG(p.project_risk_score) FROM dim_project p",
+  "customer_revenue_risk_score": "AVG(cu.customer_revenue_risk_score) FROM dim_customer cu",
+  "currency_usd_exposure": "SUM(c.currency_usd_exposure) FROM dim_contract c",
+  "fx_impact_5pct": "SUM(c.currency_usd_exposure) * 0.05 FROM dim_contract c"
 }
 
 ALLOWED_TABLES = [
@@ -53,7 +58,12 @@ CREATE TABLE IF NOT EXISTS dim_customer (
   customer_type      TEXT NOT NULL,
   industry_segment   TEXT,
   country            TEXT,
-  risk_tier          TEXT
+  risk_tier          TEXT,
+  revenue_concentration_risk TEXT,
+  revenue_loss_probability REAL,
+  customer_financial_health TEXT,
+  contract_payment_performance REAL,
+  customer_revenue_risk_score REAL
 );
 
 CREATE TABLE IF NOT EXISTS dim_service_type (
@@ -98,7 +108,11 @@ CREATE TABLE IF NOT EXISTS dim_project (
   project_type       TEXT,
   start_date         DATE NOT NULL,
   end_date           DATE,
-  planned_progress   REAL NOT NULL
+  planned_progress   REAL NOT NULL,
+  project_risk_score REAL,
+  risk_category      TEXT,
+  schedule_delay_flag INTEGER,
+  cost_overrun_flag  INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS dim_contract (
@@ -110,7 +124,15 @@ CREATE TABLE IF NOT EXISTS dim_contract (
   contract_type      TEXT,
   contract_value     REAL NOT NULL,
   signed_date        DATE NOT NULL,
-  status             TEXT NOT NULL
+  status             TEXT NOT NULL,
+  contract_currency  TEXT,
+  currency_usd_exposure REAL,
+  contract_risk_score REAL,
+  risk_category      TEXT,
+  schedule_risk_level TEXT,
+  financial_risk_level TEXT,
+  performance_risk_level TEXT,
+  billing_deviation_flag INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS dim_work_package (
@@ -138,7 +160,9 @@ CREATE TABLE IF NOT EXISTS fact_contract_billing (
   contract_id        TEXT REFERENCES dim_contract,
   billing_date       DATE NOT NULL,
   billed_value       REAL NOT NULL,
-  invoice_number     TEXT
+  invoice_number     TEXT,
+  billing_currency   TEXT,
+  exchange_rate_on_date REAL
 );
 
 CREATE TABLE IF NOT EXISTS fact_work_progress (
@@ -438,6 +462,31 @@ METRIC_SOURCES = {
     "formula": "MAX(dim_contract.contract_value) - SUM(billed_value)",
     "join_path": ["fact_contract_billing -> dim_contract"],
   },
+  "contract_risk_score": {
+    "source_table": "dim_contract",
+    "formula": "AVG(contract_risk_score)",
+    "join_path": ["dim_contract"],
+  },
+  "project_risk_score": {
+    "source_table": "dim_project",
+    "formula": "AVG(project_risk_score)",
+    "join_path": ["dim_project"],
+  },
+  "customer_revenue_risk_score": {
+    "source_table": "dim_customer",
+    "formula": "AVG(customer_revenue_risk_score)",
+    "join_path": ["dim_customer"],
+  },
+  "currency_usd_exposure": {
+    "source_table": "dim_contract",
+    "formula": "SUM(currency_usd_exposure)",
+    "join_path": ["dim_contract"],
+  },
+  "fx_impact_5pct": {
+    "source_table": "dim_contract",
+    "formula": "SUM(currency_usd_exposure) * 0.05",
+    "join_path": ["dim_contract"],
+  },
   "earned_value": {
     "source_table": "fact_work_progress",
     "formula": "SUM(earned_value)",
@@ -531,6 +580,26 @@ FIELD_METADATA = {
     "label": "tỷ lệ sử dụng tài sản",
     "aliases": ["hiệu suất tài sản", "utilization"],
   },
+  "contract_risk_score": {
+    "label": "điểm rủi ro hợp đồng",
+    "aliases": ["rủi ro hợp đồng", "contract risk"],
+  },
+  "project_risk_score": {
+    "label": "điểm rủi ro dự án",
+    "aliases": ["rủi ro dự án", "project risk"],
+  },
+  "customer_revenue_risk_score": {
+    "label": "điểm rủi ro mất doanh thu khách hàng",
+    "aliases": ["rủi ro mất doanh thu", "revenue risk"],
+  },
+  "currency_usd_exposure": {
+    "label": "giá trị phơi nhiễm USD",
+    "aliases": ["phơi nhiễm usd", "usd exposure"],
+  },
+  "fx_impact_5pct": {
+    "label": "tác động tỷ giá USD tăng 5%",
+    "aliases": ["tác động tỷ giá", "fx impact"],
+  },
 }
 
 FIELD_LABELS = {
@@ -576,6 +645,25 @@ FIELD_LABELS = {
   "utilization_hours": "giờ sử dụng",
   "downtime_hours": "giờ dừng máy",
   "asset_utilization_rate": "tỷ lệ sử dụng tài sản",
+  "contract_risk_score": "điểm rủi ro hợp đồng",
+  "project_risk_score": "điểm rủi ro dự án",
+  "customer_revenue_risk_score": "điểm rủi ro mất doanh thu khách hàng",
+  "revenue_concentration_risk": "rủi ro tập trung doanh thu",
+  "revenue_loss_probability": "xác suất mất doanh thu",
+  "customer_financial_health": "sức khỏe tài chính khách hàng",
+  "contract_payment_performance": "hiệu suất thanh toán hợp đồng",
+  "contract_currency": "đồng tiền hợp đồng",
+  "currency_usd_exposure": "giá trị phơi nhiễm USD",
+  "fx_impact_5pct": "tác động tỷ giá USD tăng 5%",
+  "risk_category": "nhóm rủi ro",
+  "schedule_delay_flag": "cờ chậm tiến độ",
+  "cost_overrun_flag": "cờ vượt chi phí",
+  "schedule_risk_level": "mức rủi ro tiến độ",
+  "financial_risk_level": "mức rủi ro tài chính",
+  "performance_risk_level": "mức rủi ro thực thi",
+  "billing_deviation_flag": "cờ lệch billing",
+  "billing_currency": "đồng tiền thanh toán",
+  "exchange_rate_on_date": "tỷ giá tại ngày thanh toán",
 }
 
 
@@ -621,6 +709,15 @@ def _humanize_field_name(field: str) -> str:
     "hours": "giờ",
     "man": "lao động",
     "days": "ngày",
+    "risk": "rủi ro",
+    "currency": "đồng tiền",
+    "exposure": "phơi nhiễm",
+    "exchange": "tỷ giá",
+    "rate": "tỷ lệ",
+    "deviation": "lệch",
+    "financial": "tài chính",
+    "performance": "thực thi",
+    "category": "nhóm",
   }
 
   if "_" not in raw:

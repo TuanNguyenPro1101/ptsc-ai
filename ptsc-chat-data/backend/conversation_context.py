@@ -437,6 +437,16 @@ class SessionContextStore:
                         }
                     ],
                 }
+            # The user explicitly named an entity type that is not in the recent focus candidates
+            # (e.g., Q13 returned project-level rows so "contract" was never stored as a scope).
+            # Do NOT ask for clarification — trust the explicit mention and let the LLM proceed.
+            return None, {
+                "is_ambiguous": False,
+                "requires_clarification": False,
+                "confidence": 0.9,
+                "reason": "explicit_source_no_candidate",
+                "candidates": [],
+            }
 
         scored: list[tuple[float, dict[str, Any]]] = []
         for index, candidate in enumerate(candidates):

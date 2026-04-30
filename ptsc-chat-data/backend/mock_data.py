@@ -83,6 +83,264 @@ async def _has_column(db: aiosqlite.Connection, table: str, column: str) -> bool
     return any(str(row[1]) == column for row in rows)
 
 
+async def _ensure_column(db: aiosqlite.Connection, table: str, column: str, column_type: str) -> None:
+    if await _has_column(db, table, column):
+        return
+    await db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {column_type}")
+
+
+async def _ensure_enrichment_columns(db: aiosqlite.Connection) -> None:
+    await _ensure_column(db, "dim_customer", "risk_tier", "TEXT")
+    await _ensure_column(db, "dim_customer", "revenue_concentration_risk", "TEXT")
+    await _ensure_column(db, "dim_customer", "revenue_loss_probability", "REAL")
+    await _ensure_column(db, "dim_customer", "customer_financial_health", "TEXT")
+    await _ensure_column(db, "dim_customer", "contract_payment_performance", "REAL")
+    await _ensure_column(db, "dim_customer", "customer_revenue_risk_score", "REAL")
+
+    await _ensure_column(db, "dim_project", "project_risk_score", "REAL")
+    await _ensure_column(db, "dim_project", "risk_category", "TEXT")
+    await _ensure_column(db, "dim_project", "schedule_delay_flag", "INTEGER")
+    await _ensure_column(db, "dim_project", "cost_overrun_flag", "INTEGER")
+
+    await _ensure_column(db, "dim_contract", "contract_currency", "TEXT")
+    await _ensure_column(db, "dim_contract", "currency_usd_exposure", "REAL")
+    await _ensure_column(db, "dim_contract", "contract_risk_score", "REAL")
+    await _ensure_column(db, "dim_contract", "risk_category", "TEXT")
+    await _ensure_column(db, "dim_contract", "schedule_risk_level", "TEXT")
+    await _ensure_column(db, "dim_contract", "financial_risk_level", "TEXT")
+    await _ensure_column(db, "dim_contract", "performance_risk_level", "TEXT")
+    await _ensure_column(db, "dim_contract", "billing_deviation_flag", "INTEGER")
+
+    await _ensure_column(db, "fact_contract_billing", "billing_currency", "TEXT")
+    await _ensure_column(db, "fact_contract_billing", "exchange_rate_on_date", "REAL")
+
+
+async def _backfill_enrichment_fields(db: aiosqlite.Connection) -> None:
+    await db.execute(
+        """
+        UPDATE dim_customer
+        SET revenue_concentration_risk = COALESCE(revenue_concentration_risk,
+            CASE
+                WHEN lower(COALESCE(risk_tier, 'medium')) = 'high' THEN 'high'
+                WHEN lower(COALESCE(risk_tier, 'medium')) = 'low' THEN 'low'
+                ELSE 'medium'
+            END
+        ),
+        revenue_loss_probability = COALESCE(revenue_loss_probability,
+            CASE
+                WHEN lower(COALESCE(risk_tier, 'medium')) = 'high' THEN 0.65
+                WHEN lower(COALESCE(risk_tier, 'medium')) = 'low' THEN 0.12
+                ELSE 0.35
+            END
+        ),
+        customer_financial_health = COALESCE(customer_financial_health,
+            CASE
+                WHEN lower(COALESCE(risk_tier, 'medium')) = 'high' THEN 'stressed'
+                WHEN lower(COALESCE(risk_tier, 'medium')) = 'low' THEN 'stable'
+                ELSE 'watchlist'
+            END
+        )
+        """
+    )
+
+    await db.execute(
+        """
+        WITH customer_perf AS (
+            SELECT
+                dc.customer_id AS customer_id,
+                CASE WHEN SUM(dc.contract_value) > 0
+                    THEN ROUND(SUM(COALESCE(fb.billed_value, 0)) / SUM(dc.contract_value), 4)
+                    ELSE 0
+                END AS pay_perf
+            FROM dim_contract dc
+            LEFT JOIN fact_contract_billing fb ON fb.contract_id = dc.contract_id
+            GROUP BY dc.customer_id
+        )
+        UPDATE dim_customer
+        SET contract_payment_performance = COALESCE(contract_payment_performance,
+            (SELECT cp.pay_perf FROM customer_perf cp WHERE cp.customer_id = dim_customer.customer_id)
+        )
+        """
+    )
+
+    await db.execute(
+        """
+        UPDATE dim_customer
+        SET customer_revenue_risk_score = COALESCE(customer_revenue_risk_score,
+            ROUND(
+                100.0 * (
+                    0.6 * COALESCE(revenue_loss_probability, 0) +
+                    0.4 * (1.0 - COALESCE(contract_payment_performance, 0))
+                ),
+                2
+            )
+        )
+        """
+    )
+
+    await db.execute(
+        """
+        WITH project_stats AS (
+            SELECT
+                p.project_id AS project_id,
+                AVG(COALESCE(f.actual_progress, 0)) AS actual_progress_avg,
+                MAX(COALESCE(p.planned_progress, 0)) AS planned_progress,
+                SUM(COALESCE(f.revenue, 0)) AS total_revenue,
+                SUM(COALESCE(f.cost, 0)) AS total_cost
+            FROM dim_project p
+            LEFT JOIN fact_project_finance f ON f.project_id = p.project_id
+            GROUP BY p.project_id
+        )
+        UPDATE dim_project
+        SET schedule_delay_flag = COALESCE(schedule_delay_flag,
+                CASE WHEN (
+                    SELECT ps.actual_progress_avg FROM project_stats ps WHERE ps.project_id = dim_project.project_id
+                ) + 0.15 < (
+                    SELECT ps.planned_progress FROM project_stats ps WHERE ps.project_id = dim_project.project_id
+                ) THEN 1 ELSE 0 END
+            ),
+            cost_overrun_flag = COALESCE(cost_overrun_flag,
+                CASE WHEN (
+                    SELECT ps.total_cost FROM project_stats ps WHERE ps.project_id = dim_project.project_id
+                ) > (
+                    SELECT ps.total_revenue * 0.9 FROM project_stats ps WHERE ps.project_id = dim_project.project_id
+                ) THEN 1 ELSE 0 END
+            )
+        """
+    )
+
+    await db.execute(
+        """
+        UPDATE dim_project
+        SET project_risk_score = COALESCE(project_risk_score,
+            ROUND(
+                100.0 * (
+                    0.55 * COALESCE(schedule_delay_flag, 0) +
+                    0.45 * COALESCE(cost_overrun_flag, 0)
+                ),
+                2
+            )
+        ),
+        risk_category = COALESCE(risk_category,
+            CASE
+                WHEN COALESCE(project_risk_score, 0) >= 70 THEN 'high'
+                WHEN COALESCE(project_risk_score, 0) >= 40 THEN 'medium'
+                ELSE 'low'
+            END
+        )
+        """
+    )
+
+    await db.execute(
+        """
+        UPDATE dim_contract
+        SET contract_currency = COALESCE(contract_currency,
+            CASE abs(random()) % 10
+                WHEN 0 THEN 'VND'
+                WHEN 1 THEN 'SGD'
+                WHEN 2 THEN 'EUR'
+                ELSE 'USD'
+            END
+        )
+        """
+    )
+
+    await db.execute(
+        """
+        UPDATE dim_contract
+        SET currency_usd_exposure = COALESCE(currency_usd_exposure,
+            CASE
+                WHEN contract_currency = 'USD' THEN contract_value
+                WHEN contract_currency = 'SGD' THEN contract_value * 0.74
+                WHEN contract_currency = 'EUR' THEN contract_value * 1.08
+                ELSE 0
+            END
+        )
+        """
+    )
+
+    await db.execute(
+        """
+        WITH billing_ratio AS (
+            SELECT
+                dc.contract_id AS contract_id,
+                CASE WHEN dc.contract_value > 0
+                    THEN SUM(COALESCE(fb.billed_value, 0)) / dc.contract_value
+                    ELSE 0
+                END AS billed_ratio
+            FROM dim_contract dc
+            LEFT JOIN fact_contract_billing fb ON fb.contract_id = dc.contract_id
+            GROUP BY dc.contract_id
+        )
+        UPDATE dim_contract
+        SET billing_deviation_flag = COALESCE(billing_deviation_flag,
+                CASE WHEN (
+                    SELECT br.billed_ratio FROM billing_ratio br WHERE br.contract_id = dim_contract.contract_id
+                ) > 1.02 THEN 1 ELSE 0 END
+            ),
+            contract_risk_score = COALESCE(contract_risk_score,
+                ROUND(
+                    100.0 * (
+                        0.5 * COALESCE(billing_deviation_flag, 0) +
+                        0.3 * CASE WHEN lower(COALESCE(status, 'active')) IN ('pending') THEN 1 ELSE 0 END +
+                        0.2 * CASE WHEN contract_currency <> 'VND' THEN 1 ELSE 0 END
+                    ),
+                    2
+                )
+            )
+        """
+    )
+
+    await db.execute(
+        """
+        UPDATE dim_contract
+        SET risk_category = COALESCE(risk_category,
+                CASE
+                    WHEN COALESCE(contract_risk_score, 0) >= 70 THEN 'high'
+                    WHEN COALESCE(contract_risk_score, 0) >= 40 THEN 'medium'
+                    ELSE 'low'
+                END
+            ),
+            schedule_risk_level = COALESCE(schedule_risk_level,
+                CASE
+                    WHEN COALESCE(contract_risk_score, 0) >= 70 THEN 'high'
+                    WHEN COALESCE(contract_risk_score, 0) >= 40 THEN 'medium'
+                    ELSE 'low'
+                END
+            ),
+            financial_risk_level = COALESCE(financial_risk_level,
+                CASE
+                    WHEN COALESCE(currency_usd_exposure, 0) > 0 THEN 'medium'
+                    ELSE 'low'
+                END
+            ),
+            performance_risk_level = COALESCE(performance_risk_level,
+                CASE
+                    WHEN COALESCE(billing_deviation_flag, 0) = 1 THEN 'high'
+                    ELSE 'medium'
+                END
+            )
+        """
+    )
+
+    await db.execute(
+        """
+        UPDATE fact_contract_billing
+        SET billing_currency = COALESCE(billing_currency,
+                (SELECT dc.contract_currency FROM dim_contract dc WHERE dc.contract_id = fact_contract_billing.contract_id)
+            ),
+            exchange_rate_on_date = COALESCE(exchange_rate_on_date,
+                CASE
+                    WHEN COALESCE(billing_currency, '') = 'USD' THEN 1.0
+                    WHEN COALESCE(billing_currency, '') = 'SGD' THEN 0.74 + ((abs(random()) % 7) - 3) * 0.005
+                    WHEN COALESCE(billing_currency, '') = 'EUR' THEN 1.08 + ((abs(random()) % 7) - 3) * 0.007
+                    ELSE 1.0
+                END
+            )
+        """
+    )
+
+
 def _normalize_label(value: str | None) -> str:
     return str(value or "").strip().lower()
 
@@ -207,6 +465,7 @@ async def _ensure_dim_project_star_schema(db: aiosqlite.Connection) -> bool:
 async def init_db(db_path: str = "./ptsc_demo.db"):
     async with aiosqlite.connect(db_path, uri=db_path.startswith("file:")) as db:
         await db.executescript(SCHEMA_DDL)
+        await _ensure_enrichment_columns(db)
 
         # Static dimensions
         business_units = [
@@ -264,6 +523,8 @@ async def init_db(db_path: str = "./ptsc_demo.db"):
             and existing_vendors >= TARGET_VENDORS
             and existing_assets >= TARGET_ASSETS
         ):
+            await _backfill_enrichment_fields(db)
+            await db.commit()
             print("Schema ready. Seed data already enriched; skipping top-up.")
             return
 
@@ -640,6 +901,8 @@ async def init_db(db_path: str = "./ptsc_demo.db"):
                             (asset_id, pid, period.strftime("%Y-%m-01"), util, downtime, op_cost),
                         )
                         inserted_asset_util += 1
+
+                await _backfill_enrichment_fields(db)
 
         await db.commit()
         inserted_total = (

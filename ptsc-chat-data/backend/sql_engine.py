@@ -71,7 +71,7 @@ INTENT_KEYWORD_PATTERNS = {
     "vendor": re.compile(r"(nhà\s*cung\s*cấp|nha\s*cung\s*cap|vendor|supplier)", flags=re.IGNORECASE),
     "work_package": re.compile(r"(gói\s*công\s*việc|goi\s*cong\s*viec|work\s*package|wbs)", flags=re.IGNORECASE),
     "employee": re.compile(r"(nhân\s*sự|nhan\s*su|employee|staff)", flags=re.IGNORECASE),
-    "business_unit": re.compile(r"(đơn\s*vị\s*kinh\s*doanh|don\s*vi\s*kinh\s*doanh|business\s*unit|\bbu\b)", flags=re.IGNORECASE),
+    "business_unit": re.compile(r"(đơn\s*vị\s*kinh\s*doanh|don\s*vi\s*kinh\s*doanh|business\s*unit|\bbu\b|offshore|onshore|marine)", flags=re.IGNORECASE),
     "service_type": re.compile(r"(dịch\s*vụ|dich\s*vu|service\s*type|service)", flags=re.IGNORECASE),
 }
 
@@ -83,6 +83,8 @@ STRICT_SCHEMA_INTENTS = {
     "business_unit",
     "service_type",
 }
+
+INTENT_GUARDRAIL_INTENTS = STRICT_SCHEMA_INTENTS | {"customer", "project", "contract"}
 
 ENTITY_TYPE_TO_DIMENSION = dict(REGISTRY.entity_type_to_dimension)
 
@@ -401,13 +403,13 @@ def build_ngrams(tokens: list[str], max_n: int = 3) -> list[str]:
 def _detect_primary_dimension_intent(question: str) -> str | None:
     for intent in (
         "customer",
+        "business_unit",
         "contract",
         "project",
         "asset",
         "vendor",
         "work_package",
         "employee",
-        "business_unit",
         "service_type",
     ):
         if INTENT_KEYWORD_PATTERNS[intent].search(question):
@@ -587,6 +589,7 @@ def _is_schema_mismatch_error(err: Exception) -> bool:
     return (
         "SQL không tương thích schema hiện tại" in message
         or "SQL không tương thích cú pháp SQLite runtime" in message
+        or "SQL không hợp lệ hoặc lỗi SQLite runtime" in message
     )
 
 
@@ -678,11 +681,17 @@ def _required_columns_for_plan(plan: QueryPlan) -> list[str]:
 
     coverage = [str(col).strip() for col in plan.coverage_profile if str(col).strip()]
     if coverage:
+        if plan.time_grain != "none":
+            temporal_fields = {"period", "date", "billing_date", "period_month"}
+            if not any(field.lower() in temporal_fields for field in coverage):
+                coverage.append("period")
         return coverage
 
     dimension = plan.dimensions[0] if plan.dimensions else ""
     metric = plan.ranking_metric or (plan.kpis[0] if plan.kpis else "revenue")
     fields = [dimension, metric]
+    if plan.time_grain != "none":
+        fields.append("period")
     return [f for f in fields if f]
 
 
@@ -747,11 +756,13 @@ def _validate_sql_result_against_plan(
     if plan.query_mode in {"ranking", "risk"} and metric and order_clause and metric not in order_clause and plan.intent != "generic":
         violations.append(f"ORDER BY phải ưu tiên metric '{metric}'")
 
-    if plan.query_mode in {"trend", "comparison"} and plan.time_grain != "none":
-        has_time_bucket_column = "period" in normalized_columns or "month" in normalized_columns
+    if plan.time_grain != "none":
+        has_time_bucket_column = bool(
+            {"period", "month", "date", "billing_date", "period_month"} & normalized_columns
+        )
         if not has_time_bucket_column:
-            violations.append("Thiếu cột period cho truy vấn trend/comparison theo time_grain")
-        if order_clause and ("period" not in order_clause and "month" not in order_clause):
+            violations.append("Thiếu cột thời gian (period/date) theo time_grain")
+        if plan.query_mode in {"trend", "comparison"} and order_clause and ("period" not in order_clause and "month" not in order_clause):
             violations.append("ORDER BY phải chứa period cho truy vấn trend/comparison")
 
     return violations
@@ -808,7 +819,9 @@ async def _execute_sql_query(db_path: str, sql: str) -> tuple[list[dict], list[s
                 f"{raw_message}. Không dùng alias của window function trực tiếp trong WHERE; "
                 "hãy bọc bằng CTE/subquery rồi lọc ở SELECT ngoài."
             ) from exc
-        raise
+        # Any other OperationalError (ambiguous column, syntax errors, window function misuse variants, etc.)
+        # must be wrapped as ValueError so the correction loop in run_pipeline can handle it.
+        raise ValueError(f"SQL không hợp lệ hoặc lỗi SQLite runtime: {raw_message}") from exc
 
 
 async def _enrich_rows_with_memory_ids(
@@ -1046,7 +1059,7 @@ async def run_pipeline(
         sql = await _generate_sql_from_payload(user_payload)
 
     planner_intent = str((planner.intent or "")).strip().lower()
-    if planner_intent in STRICT_SCHEMA_INTENTS and not _sql_matches_intent(sql, planner_intent):
+    if (not uses_external_sql_generator) and planner_intent in INTENT_GUARDRAIL_INTENTS and not _sql_matches_intent(sql, planner_intent):
         correction_attempts += 1
         correction_reasons.append("planner_intent_mismatch")
         correction_payload = {
@@ -1064,7 +1077,7 @@ async def run_pipeline(
                 f"Không thể tạo SQL đúng intent schema mới '{planner_intent}'."
             )
 
-    if primary_intent and not _sql_matches_intent(sql, primary_intent):
+    if (not uses_external_sql_generator) and primary_intent and not _sql_matches_intent(sql, primary_intent):
         correction_attempts += 1
         correction_reasons.append("intent_mismatch")
         correction_payload = {
@@ -1081,7 +1094,7 @@ async def run_pipeline(
         if not _sql_matches_intent(sql, primary_intent):
             raise ValueError("Không thể tạo SQL đúng intent câu hỏi (khách hàng/dự án/hợp đồng).")
 
-    if conversation_context and not _sql_matches_followup_context(sql, conversation_context):
+    if (not uses_external_sql_generator) and conversation_context and not _sql_matches_followup_context(sql, conversation_context):
         correction_attempts += 1
         correction_reasons.append("followup_context_mismatch")
         correction_payload = {

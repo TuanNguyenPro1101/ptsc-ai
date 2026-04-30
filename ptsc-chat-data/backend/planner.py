@@ -28,7 +28,7 @@ INTENT_PATTERN = {
     "vendor": re.compile(r"(nha\s*cung\s*cap|nhà\s*cung\s*cấp|vendor|supplier)", flags=re.IGNORECASE),
     "work_package": re.compile(r"(goi\s*cong\s*viec|gói\s*công\s*việc|work\s*package|wbs)", flags=re.IGNORECASE),
     "employee": re.compile(r"(nhan\s*su|nhân\s*sự|nhân\s*viên|employee|staff)", flags=re.IGNORECASE),
-    "business_unit": re.compile(r"(don\s*vi\s*kinh\s*doanh|đơn\s*vị\s*kinh\s*doanh|business\s*unit|\bbu\b)", flags=re.IGNORECASE),
+    "business_unit": re.compile(r"(don\s*vi\s*kinh\s*doanh|đơn\s*vị\s*kinh\s*doanh|business\s*unit|\bbu\b|offshore|onshore|marine)", flags=re.IGNORECASE),
     "service_type": re.compile(r"(loai\s*dich\s*vu|loại\s*dịch\s*vụ|service\s*type|service)", flags=re.IGNORECASE),
 }
 
@@ -88,24 +88,32 @@ KPI_KEYWORDS = {
     "total_man_days": re.compile(r"(man\s*days?|ngay\s*cong|ngày\s*công|nhan\s*cong|nhân\s*công)", flags=re.IGNORECASE),
     "asset_utilization_rate": re.compile(r"(asset\s*utilization|hieu\s*suat\s*tai\s*san|hiệu\s*suất\s*tài\s*sản|ty\s*le\s*su\s*dung\s*tai\s*san|tỷ\s*lệ\s*sử\s*dụng\s*tài\s*sản)", flags=re.IGNORECASE),
     "asset_downtime_hours": re.compile(r"(downtime|gio\s*dung\s*may|giờ\s*dừng\s*máy)", flags=re.IGNORECASE),
+    "fx_impact_5pct": re.compile(r"(ty\s*gia|tỷ\s*giá|usd|ngoai\s*te|ngoại\s*tệ|fx|exchange\s*rate)", flags=re.IGNORECASE),
+    "contract_risk_score": re.compile(r"(rui\s*ro\s*hop\s*dong|rủi\s*ro\s*hợp\s*đồng|contract\s*risk)", flags=re.IGNORECASE),
+    "project_risk_score": re.compile(r"(rui\s*ro\s*du\s*an|rủi\s*ro\s*dự\s*án|project\s*risk)", flags=re.IGNORECASE),
+    "customer_revenue_risk_score": re.compile(r"(rui\s*ro\s*mat\s*doanh\s*thu|rủi\s*ro\s*mất\s*doanh\s*thu|revenue\s*loss\s*risk|de\s*ton\s*thuong|dễ\s*tổn\s*thương)", flags=re.IGNORECASE),
 }
 
 KPI_PRIORITY = {
     "asset_utilization_rate": 0,
     "asset_downtime_hours": 1,
-    "spi": 2,
-    "earned_value": 3,
-    "procurement_value": 4,
-    "total_man_days": 5,
-    "duration_vs_plan": 6,
-    "billing_gap": 7,
-    "contract_progress": 8,
-    "project_value": 9,
-    "profit": 10,
-    "margin": 11,
-    "revenue": 12,
-    "cost": 13,
-    "project_progress": 14,
+    "fx_impact_5pct": 2,
+    "contract_risk_score": 3,
+    "project_risk_score": 4,
+    "customer_revenue_risk_score": 5,
+    "spi": 6,
+    "earned_value": 7,
+    "procurement_value": 8,
+    "total_man_days": 9,
+    "duration_vs_plan": 10,
+    "billing_gap": 11,
+    "contract_progress": 12,
+    "project_value": 13,
+    "profit": 14,
+    "margin": 15,
+    "revenue": 16,
+    "cost": 17,
+    "project_progress": 18,
 }
 
 DEFAULT_KPI_BY_INTENT = {
@@ -135,10 +143,10 @@ DEFAULT_METRIC_BY_INTENT = {
 }
 
 RISK_METRIC_BY_ENTITY = {
-    "project": "progress_gap",
-    "customer": "billing_gap",
+    "project": "project_risk_score",
+    "customer": "customer_revenue_risk_score",
     "work_package": "spi",
-    "contract": "billing_gap",
+    "contract": "contract_risk_score",
     "asset": "asset_downtime_hours",
     "vendor": "procurement_value",
     "employee": "total_man_days",
@@ -433,6 +441,8 @@ def _detect_intent(question: str, primary_intent: str | None) -> str:
     search_text = _match_text(question)
     if primary_intent in SUPPORTED_INTENTS:
         return primary_intent
+    if re.search(r"\b(offshore|onshore|marine)\b", search_text, flags=re.IGNORECASE):
+        return "business_unit"
     for key, pattern in INTENT_PATTERN.items():
         if pattern.search(search_text):
             return key
@@ -1098,6 +1108,10 @@ def _metric_expr(metric: str) -> str:
         "profit": "SUM(f.revenue - f.cost)",
         "margin": "ROUND(SUM(f.revenue - f.cost) / NULLIF(SUM(f.revenue), 0), 4)",
         "project_progress": "AVG(f.actual_progress)",
+        "project_risk_score": "ROUND(COALESCE(MAX(p.project_risk_score), 0), 2)",
+        "customer_revenue_risk_score": "ROUND(COALESCE(MAX(cu.customer_revenue_risk_score), 0), 2)",
+        "contract_risk_score": "ROUND(COALESCE(MAX(ct.contract_risk_score), 0), 2)",
+        "fx_impact_5pct": "ROUND(SUM(COALESCE(ct.currency_usd_exposure, 0)) * 0.05, 2)",
     }
     return mapping.get(metric, "SUM(f.revenue)")
 
@@ -1156,6 +1170,17 @@ def build_deterministic_sql(
         )
         if detail_sql:
             return detail_sql
+
+    if not is_detail and metric in {"contract_risk_score", "fx_impact_5pct", "customer_revenue_risk_score"}:
+        compiled_sql, _debug = QUERY_COMPILER.compile_metric_query(
+            metric=metric,
+            dimension_field=(dimension or ENTITY_TYPE_TO_DIMENSION.get(plan.intent, "")),
+            limit=limit,
+            conversation_context=conversation_context,
+            order_metric=plan.ranking_metric if plan.ranking_metric == metric else metric,
+        )
+        if compiled_sql:
+            return compiled_sql
 
     if metric in {"asset_utilization_rate", "asset_downtime_hours", "procurement_value"}:
         compiled_sql, _debug = QUERY_COMPILER.compile_metric_query(
@@ -1216,8 +1241,15 @@ def build_deterministic_sql(
 
     # Detail/breakdown templates must run before summary metric branches.
     if is_detail and (dimension or "project_name") == "project_name":
+        include_period = plan.time_grain != "none"
+        period_select = (
+            "MAX(f.latest_period) AS period, "
+            if include_period
+            else ""
+        )
         sql = (
             "SELECT p.project_name AS project_name, "
+            f"{period_select}"
             "COALESCE(bu.unit_name, '') AS business_unit, "
             "ROUND(COALESCE(c.project_value, 0), 2) AS project_value, "
             "COALESCE(c.contract_count, 0) AS contract_count, "
@@ -1230,6 +1262,7 @@ def build_deterministic_sql(
             "LEFT JOIN dim_business_unit bu ON bu.business_unit_id = p.business_unit_id "
             "LEFT JOIN ("
             "SELECT fp.project_id AS project_id, "
+            "MAX(fp.date) AS latest_period, "
             "SUM(fp.revenue) AS revenue, "
             "SUM(fp.cost) AS cost, "
             "SUM(fp.revenue - fp.cost) AS profit, "
@@ -1262,8 +1295,15 @@ def build_deterministic_sql(
         return f"{sql} ORDER BY {order_metric} DESC LIMIT {limit}"
 
     if is_detail and (dimension or "customer_name") == "customer_name":
+        include_period = plan.time_grain != "none"
+        period_select = (
+            "MAX(f.latest_period) AS period, "
+            if include_period
+            else ""
+        )
         sql = (
             "SELECT cu.customer_name AS customer_name, "
+            f"{period_select}"
             "COALESCE(c.project_count, 0) AS project_count, "
             "COALESCE(c.contract_count, 0) AS contract_count, "
             "ROUND(COALESCE(c.project_value, 0), 2) AS project_value, "
@@ -1282,6 +1322,7 @@ def build_deterministic_sql(
             ") c ON c.customer_id = cu.customer_id "
             "LEFT JOIN ("
             "SELECT cp.customer_id AS customer_id, "
+            "MAX(fp.date) AS latest_period, "
             "SUM(fp.revenue) AS revenue, "
             "SUM(fp.cost) AS cost, "
             "SUM(fp.revenue - fp.cost) AS profit, "
@@ -1311,8 +1352,15 @@ def build_deterministic_sql(
         return f"{sql} ORDER BY {order_metric} DESC LIMIT {limit}"
 
     if is_detail and (dimension or "contract_name") == "contract_name":
+        include_period = plan.time_grain != "none"
+        period_select = (
+            "MAX(b.latest_period) AS period, "
+            if include_period
+            else ""
+        )
         sql = (
             "SELECT ct.contract_name AS contract_name, "
+            f"{period_select}"
             "p.project_name AS project_name, "
             "cu.customer_name AS customer_name, "
             "ROUND(ct.contract_value, 2) AS project_value, "
@@ -1324,6 +1372,7 @@ def build_deterministic_sql(
             "LEFT JOIN dim_customer cu ON cu.customer_id = ct.customer_id "
             "LEFT JOIN ("
             "SELECT fb.contract_id AS contract_id, "
+            "MAX(fb.billing_date) AS latest_period, "
             "SUM(fb.billed_value) AS billed_value, "
             "ROUND(SUM(fb.billed_value) / NULLIF(MAX(dc.contract_value), 0), 4) AS contract_progress "
             "FROM fact_contract_billing fb "

@@ -1,7 +1,7 @@
 # Demo 15 Cau Hoi - Kich Ban va Ket Qua
 
-Ngay chay demo: 2026-04-30 11:01:49  
-Session id: demo-15q-final-20260430-1105  
+Ngay chay demo: 2026-04-30 16:12:28  
+Session id: demo-15q-fix-20260430d  
 Endpoint: http://127.0.0.1:8001/api/query
 
 ## 1. Muc tieu
@@ -37,21 +37,21 @@ Xac nhan chuoi 15 cau hoi demo da chay on dinh theo dung thu tu, bao gom chuoi b
 
 | # | Status | Latency (ms) | Rows | Intent | Mode | Strategy | Pass |
 |---|---|---:|---:|---|---|---|---|
-| 1 | 200 | 6013 | 5 | project | ranking | deterministic | PASS |
-| 2 | 200 | 5519 | 10 | customer | comparison | deterministic | PASS |
-| 3 | 200 | 10710 | 7 | customer | risk | deterministic | PASS |
-| 4 | 200 | 6140 | 20 | project | comparison | deterministic | PASS |
-| 5 | 200 | 5359 | 0 | project | risk | llm | PASS |
-| 6 | 200 | 6513 | 20 | contract | generic | llm | PASS |
-| 7 | 200 | 5461 | 0 | contract | comparison | deterministic | PASS |
-| 8 | 200 | 7882 | 20 | customer | ranking | deterministic | PASS |
-| 9 | 200 | 6450 | 20 | contract | risk | llm | PASS |
-| 10 | 200 | 5978 | 20 | project | generic | deterministic | PASS |
-| 11 | 200 | 9204 | 20 | contract | risk | deterministic | PASS |
-| 12 | 200 | 6332 | 3 | project | ranking | deterministic | PASS |
-| 13 | 200 | 6083 | 20 | contract | generic | deterministic | PASS |
-| 14 | 200 | 7663 | 20 | contract | ranking | deterministic | PASS |
-| 15 | 200 | 8730 | 20 | contract | ranking | deterministic | PASS |
+| 1 | 200 | 10301 | 5 | project | ranking | deterministic | PASS |
+| 2 | 200 | 10763 | 16 | customer | comparison | deterministic | PASS |
+| 3 | 200 | 8704 | 13 | customer | risk | deterministic | PASS |
+| 4 | 200 | 5949 | 20 | project | comparison | deterministic | PASS |
+| 5 | 200 | 11573 | 5 | project | risk | llm | PASS |
+| 6 | 200 | 9784 | 20 | contract | generic | llm | PASS |
+| 7 | 200 | 11956 | 3 | business_unit | comparison | deterministic | PASS |
+| 8 | 200 | 9928 | 20 | customer | ranking | deterministic | PASS |
+| 9 | 200 | 14761 | 20 | contract | risk | llm | PASS |
+| 10 | 200 | 10284 | 3 | business_unit | breakdown | deterministic | PASS |
+| 11 | 200 | 13149 | 20 | contract | risk | deterministic | PASS |
+| 12 | 200 | 11066 | 3 | project | ranking | deterministic | PASS |
+| 13 | 200 | 9663 | 20 | contract | generic | deterministic | PASS |
+| 14 | 200 | 6805 | 20 | contract | ranking | deterministic | PASS |
+| 15 | 200 | 14065 | 20 | contract | ranking | deterministic | PASS |
 
 ## 5. Tong ket demo
 
@@ -68,7 +68,10 @@ Xac nhan chuoi 15 cau hoi demo da chay on dinh theo dung thu tu, bao gom chuoi b
 
 ## 7. Ghi chu ky thuat (ban fix trong phien nay)
 
-- Canh chinh planner de ranking_metric dong bo voi KPI cho query_mode comparison/trend, tranh correction SQL sai.
-- Mo rong source follow-up pattern de nhan dien "vua phan tich" cho tham chieu ro rang.
-- Xu ly ro hon loi SQLite "misuse of aliased window function" de correction payload huong dan dung CTE/subquery.
-- Script demo dung session id moi theo moi lan chay de tranh lech context giua cac lan test.
+- Tang cuong guardrail intent trong SQL pipeline cho customer/project/contract de giam drift ve bang cong no khong dung context.
+- Uu tien nhan dien business_unit intent khi cau hoi co tu khoa Offshore/Onshore/Marine (cau 7, 10).
+- Bo sung metric tinh san trong insight payload (top_item_share_percent) de tra loi ro cau hoi ty trong doanh thu (cau 2).
+- Bo sung cot thoi gian cho truy van co time_grain va siet validate period/date trong planner validator.
+- Xu ly bao loi SQLite runtime thanh correction loop co the retry (bao gom misuse window alias) thay vi tra 500 som.
+- Enrich schema + mock data cho risk/FX (customer/project/contract/billing) de ho tro cau 8/13/14.
+- Bump cache key version de tranh dung stale SQL sau khi thay doi planner/routing semantics.

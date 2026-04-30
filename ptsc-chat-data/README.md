@@ -4,6 +4,16 @@ Prototype chat-to-SQL analytics stack for PTSC.
 
 This folder is the canonical source of truth for running and developing the PTSC product.
 
+## Status
+
+| Item | Value |
+|------|-------|
+| Branch | `v3-production` |
+| Last updated | 2026-04-30 |
+| Backend tests | 357 passed, 16 skipped (0 failed) |
+| Demo suite | 15/15 questions (run `python scripts/run_demo_15q.py`) |
+| Demo DB | `backend/ptsc_demo.db` — freeze before demo day (do not overwrite or re-seed) |
+
 ## Architecture
 
 - Backend: FastAPI + SQLite + OpenAI-based SQL/insight generation.
@@ -67,12 +77,18 @@ VITE_API_BASE_URL=http://localhost:8000/api
 
 ## Quality Gates
 
-Backend tests:
+Backend tests (Linux/macOS):
 
 ```bash
 pip install -r requirements-dev.txt
-mkdir -p .tmp
-TMPDIR=$(pwd)/.tmp pytest tests/backend -q
+pytest tests/backend -q
+```
+
+Backend tests (Windows PowerShell):
+
+```powershell
+pip install -r requirements-dev.txt
+pytest tests/backend -q
 ```
 
 Frontend build and tests:

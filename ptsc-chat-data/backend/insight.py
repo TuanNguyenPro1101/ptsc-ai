@@ -19,6 +19,7 @@ Quy tắc BẮT BUỘC:
 - Nếu có billing thấp, nêu rõ nguyên nhân/biện pháp.
 - ActionItem phải có priority (high/medium/low) và type (task/alert/report).
 - KHÔNG BỊA SỐ.
+- Nếu payload có computed_metrics.top_item_share_percent thì summary phải nêu rõ nhóm đứng đầu và tỷ trọng % doanh thu/giá trị tương ứng.
 
 Cấu trúc Output JSON:
 {
@@ -414,7 +415,7 @@ async def generate_chart_configs(
     "field_labels": labels_map,
     "numeric_columns": numeric_cols,
     "tables": tables,
-    "sample_rows": rows[:20],
+    "sample_rows": rows[: min(100, len(rows))],
     "force_mode": force_mode,
   }
   user_prompt = (
@@ -470,11 +471,48 @@ async def generate_insight_payload(question: str, sql: str, rows: list[dict], ta
     columns = list(rows[0].keys()) if rows else []
     labels_map = field_labels(columns)
     force_mode = _select_generation_mode(question, rows, columns, kind="insight")
+
+    computed_metrics: dict[str, Any] = {}
+    if rows and columns:
+      numeric_cols = _numeric_columns(rows, columns)
+      first_numeric = numeric_cols[0] if numeric_cols else ""
+      candidate_dim = next(
+        (
+          col
+          for col in columns
+          if col != first_numeric and any(isinstance(row.get(col), str) for row in rows)
+        ),
+        "",
+      )
+
+      if first_numeric and candidate_dim:
+        value_points: list[tuple[str, float]] = []
+        for row in rows:
+          value = _coerce_number(row.get(first_numeric))
+          dim_value = row.get(candidate_dim)
+          if value is None or dim_value is None:
+            continue
+          value_points.append((str(dim_value), float(value)))
+
+        if value_points:
+          total_value = sum(item[1] for item in value_points)
+          top_item = max(value_points, key=lambda item: item[1])
+          share_percent = (top_item[1] / total_value * 100.0) if total_value else 0.0
+          computed_metrics = {
+            "primary_dimension": candidate_dim,
+            "primary_metric": first_numeric,
+            "total_metric_value": round(total_value, 2),
+            "top_item_name": top_item[0],
+            "top_item_value": round(top_item[1], 2),
+            "top_item_share_percent": round(share_percent, 2),
+          }
+
     user_payload = {
       "question": question,
       "sql": sql,
       "field_labels": labels_map,
-      "result_sample": rows[:10],
+      "result_sample": rows[: min(25, len(rows))],
+      "computed_metrics": computed_metrics,
       "tables": tables,
       "force_mode": force_mode,
     }
