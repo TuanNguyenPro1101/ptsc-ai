@@ -5,6 +5,15 @@ import { AlertCircle } from 'lucide-react';
 export function MessageBubble({ message, onRetry }: { message: Message; onRetry?: (id: string) => void }) {
   const isUser = message.role === 'user';
 
+  const assistantStage = useMemo(() => {
+    if (isUser || !message.isLoading) return '';
+    const text = (message.content || '').toLowerCase();
+    if (text.includes('bảng dữ liệu')) return 'Executing SQL';
+    if (text.includes('insight')) return 'Summarizing';
+    if (text.includes('biểu đồ')) return 'Generating Charts';
+    return 'Planning';
+  }, [isUser, message.content, message.isLoading]);
+
   const entitiesToShow = useMemo(() => {
     const data = message.data;
     if (!data?.entity_resolutions?.length) {
@@ -41,15 +50,21 @@ export function MessageBubble({ message, onRetry }: { message: Message; onRetry?
       <div className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} max-w-[85%]`}>
         <div className={`px-4 py-3 text-sm leading-relaxed ${
             isUser 
-              ? 'bg-indigo-600 text-white rounded-2xl rounded-tr-none' 
-              : 'bg-slate-100 border border-slate-200 text-slate-800 rounded-2xl rounded-tl-none'
+              ? 'bg-[var(--accent-navy)] text-white rounded-xl rounded-tr-sm shadow-sm' 
+              : 'bg-white border border-slate-200 text-slate-800 rounded-xl rounded-tl-sm shadow-sm'
           }`}
         >
           {message.isLoading ? (
-            <div className="flex items-center gap-1.5 h-5 px-1">
-              <div className="w-1.5 h-1.5 bg-slate-400 rounded-full animate-bounce [animation-delay:-0.3s]"></div>
-              <div className="w-1.5 h-1.5 bg-slate-400 rounded-full animate-bounce [animation-delay:-0.15s]"></div>
-              <div className="w-1.5 h-1.5 bg-slate-400 rounded-full animate-bounce"></div>
+            <div className="space-y-2">
+              <div className="inline-flex items-center gap-2 rounded bg-cyan-50 border border-cyan-200 px-2 py-1 text-[11px] font-semibold text-cyan-700">
+                <span className="h-1.5 w-1.5 rounded-full bg-cyan-500 animate-pulse" />
+                {assistantStage}
+              </div>
+              <div className="flex items-center gap-1.5 h-5 px-1">
+                <div className="w-1.5 h-1.5 bg-slate-400 rounded-full animate-bounce [animation-delay:-0.3s]"></div>
+                <div className="w-1.5 h-1.5 bg-slate-400 rounded-full animate-bounce [animation-delay:-0.15s]"></div>
+                <div className="w-1.5 h-1.5 bg-slate-400 rounded-full animate-bounce"></div>
+              </div>
             </div>
           ) : message.error ? (
             <div className="space-y-2">

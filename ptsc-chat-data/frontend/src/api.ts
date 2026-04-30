@@ -1,6 +1,12 @@
 import { QueryResponse, ActionItem, QueryStreamEvent, LogsResponse, EvalRunResult } from './types';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api').replace(/\/$/, '');
+const DEFAULT_STREAM_TIMEOUT_MS = 90_000;
+
+function getStreamTimeoutMs(): number {
+  const value = Number(import.meta.env.VITE_STREAM_TIMEOUT_MS ?? DEFAULT_STREAM_TIMEOUT_MS);
+  return Number.isFinite(value) && value > 0 ? value : DEFAULT_STREAM_TIMEOUT_MS;
+}
 
 async function parseErrorMessage(res: Response): Promise<string> {
   const body = await res.json().catch(() => null);
@@ -32,22 +38,33 @@ export async function askQuestionStream(
   sessionId: string,
   onEvent: (event: QueryStreamEvent) => void,
 ): Promise<QueryResponse> {
+  const controller = new AbortController();
+  const timeoutMs = getStreamTimeoutMs();
+  const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
+
   let res: Response;
   try {
     res = await fetch(`${API_BASE}/query/stream`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question, session_id: sessionId })
+      body: JSON.stringify({ question, session_id: sessionId }),
+      signal: controller.signal,
     });
-  } catch {
+  } catch (error) {
+    window.clearTimeout(timeoutId);
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw new Error(`Truy vấn quá thời gian chờ (${Math.round(timeoutMs / 1000)}s). Vui lòng thử lại.`);
+    }
     throw new Error('Không thể kết nối tới máy chủ. Vui lòng thử lại.');
   }
 
   if (!res.ok) {
+    window.clearTimeout(timeoutId);
     throw new Error(await parseErrorMessage(res));
   }
 
   if (!res.body) {
+    window.clearTimeout(timeoutId);
     throw new Error('Máy chủ không hỗ trợ streaming response.');
   }
 
@@ -56,37 +73,46 @@ export async function askQuestionStream(
   let buffer = '';
   let finalResponse: QueryResponse | null = null;
 
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
 
-    buffer += decoder.decode(value, { stream: true });
-    const chunks = buffer.split('\n\n');
-    buffer = chunks.pop() || '';
+      buffer += decoder.decode(value, { stream: true });
+      const chunks = buffer.split('\n\n');
+      buffer = chunks.pop() || '';
 
-    for (const chunk of chunks) {
-      const dataLine = chunk
-        .split('\n')
-        .map((line) => line.trim())
-        .find((line) => line.startsWith('data: '));
-      if (!dataLine) continue;
+      for (const chunk of chunks) {
+        const dataLine = chunk
+          .split('\n')
+          .map((line) => line.trim())
+          .find((line) => line.startsWith('data: '));
+        if (!dataLine) continue;
 
-      try {
-        const payload = JSON.parse(dataLine.slice(6)) as QueryStreamEvent;
-        onEvent(payload);
+        try {
+          const payload = JSON.parse(dataLine.slice(6)) as QueryStreamEvent;
+          onEvent(payload);
 
-        if (payload.event === 'error') {
-          throw new Error(payload.data.detail || 'Có lỗi xảy ra khi xử lý streaming.');
-        }
-        if (payload.event === 'done' && payload.data?.response) {
-          finalResponse = payload.data.response;
-        }
-      } catch (error) {
-        if (error instanceof Error) {
-          throw error;
+          if (payload.event === 'error') {
+            throw new Error(payload.data.detail || 'Có lỗi xảy ra khi xử lý streaming.');
+          }
+          if (payload.event === 'done' && payload.data?.response) {
+            finalResponse = payload.data.response;
+          }
+        } catch (error) {
+          if (error instanceof Error) {
+            throw error;
+          }
         }
       }
     }
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw new Error(`Truy vấn quá thời gian chờ (${Math.round(timeoutMs / 1000)}s). Vui lòng thử lại.`);
+    }
+    throw error;
+  } finally {
+    window.clearTimeout(timeoutId);
   }
 
   if (!finalResponse) {

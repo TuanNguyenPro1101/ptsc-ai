@@ -168,6 +168,20 @@ def _parse_temporal_hint(question: str) -> dict[str, int] | None:
     return None
 
 
+def _is_temporal_refinement_followup(question: str) -> bool:
+    text = normalize_text(question)
+    return bool(
+        re.search(
+            r"(chi\s*tinh\s*trong\s*(nam|quy|thang)\s*(gan\s*nhat|moi\s*nhat)|"
+            r"trong\s*(nam|quy|thang)\s*(gan\s*nhat|moi\s*nhat)|"
+            r"\b(nam|quy|thang)\s*(gan\s*nhat|moi\s*nhat)\b|"
+            r"\b(nam|quy|thang)\s*nay\b|latest\s*(year|quarter|month)|current\s*(year|quarter|month))",
+            text,
+            flags=re.IGNORECASE,
+        )
+    )
+
+
 def _build_temporal_sql_clause(date_expr: str, hint: dict[str, int]) -> str | None:
     year = hint.get("year")
     quarter = hint.get("quarter")
@@ -456,6 +470,9 @@ def _sql_matches_followup_context(sql: str, conversation_context: dict[str, Any]
     if not conversation_context:
         return True
 
+    if conversation_context.get("enforce_scope") is False:
+        return True
+
     def _normalize_values(values: list[Any]) -> list[str]:
         out: list[str] = []
         for value in values[:30]:
@@ -566,7 +583,11 @@ def _extract_limit_value(sql: str) -> int | None:
 
 
 def _is_schema_mismatch_error(err: Exception) -> bool:
-    return "SQL không tương thích schema hiện tại" in str(err)
+    message = str(err)
+    return (
+        "SQL không tương thích schema hiện tại" in message
+        or "SQL không tương thích cú pháp SQLite runtime" in message
+    )
 
 
 def _extract_order_by_clause(sql: str) -> str:
@@ -781,6 +802,12 @@ async def _execute_sql_query(db_path: str, sql: str) -> tuple[list[dict], list[s
             ) from exc
         if "no such column" in lowered or "no such table" in lowered:
             raise ValueError(f"SQL không tương thích schema hiện tại: {raw_message}") from exc
+        if "misuse of aliased window function" in lowered:
+            raise ValueError(
+                "SQL không tương thích cú pháp SQLite runtime: "
+                f"{raw_message}. Không dùng alias của window function trực tiếp trong WHERE; "
+                "hãy bọc bằng CTE/subquery rồi lọc ở SELECT ngoài."
+            ) from exc
         raise
 
 
@@ -932,7 +959,18 @@ async def run_pipeline(
     prompt_entities = _prepare_entities_for_prompt(entities, question)
     planner = await build_query_plan(question, primary_intent, conversation_context)
 
-    if planner.intent in STRICT_SCHEMA_INTENTS and planner.complexity != "hard":
+    has_previous_planner = bool(isinstance(conversation_context, dict) and conversation_context.get("previous_planner"))
+    temporal_refinement_followup = has_previous_planner and _is_temporal_refinement_followup(question)
+
+    if temporal_refinement_followup or (isinstance(conversation_context, dict) and conversation_context.get("enforce_scope") is False):
+        planner = planner.model_copy(deep=True)
+        planner.strategy = "llm"
+
+    refinement_force_llm = temporal_refinement_followup or (
+        isinstance(conversation_context, dict) and conversation_context.get("enforce_scope") is False
+    )
+
+    if planner.intent in STRICT_SCHEMA_INTENTS and planner.complexity != "hard" and not refinement_force_llm:
         planner.strategy = "deterministic"
         if planner.detail_level == "detail":
             planner.query_mode = "breakdown"
@@ -1069,13 +1107,19 @@ async def run_pipeline(
 
         correction_attempts += 1
         correction_reasons.append("schema_mismatch")
+        runtime_violation_hint = (
+            ""
+            if "window function" not in str(exec_error).lower()
+            else "Lưu ý: Với window function, không được lọc alias trong WHERE cùng cấp; dùng CTE/subquery trước rồi mới WHERE ở lớp ngoài. "
+        )
         correction_payload = {
             **user_payload,
             "previous_sql": sql,
             "force_mode": "saving",
             "violation": (
-                f"{exec_error}. SQL đã dùng cột/bảng không tồn tại trong schema runtime. "
-                "Hãy tạo lại SQL chỉ dùng bảng/cột hiện có theo SCHEMA_DDL và giữ đúng intent/planner."
+                f"{exec_error}. {runtime_violation_hint}"
+                "Hãy tạo lại SQL tương thích SQLite runtime, chỉ dùng bảng/cột hiện có theo SCHEMA_DDL, "
+                "và giữ đúng intent/planner."
             ),
         }
         sql = await _generate_sql_from_payload(correction_payload)

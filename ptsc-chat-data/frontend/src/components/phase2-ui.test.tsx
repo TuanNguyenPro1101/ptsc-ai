@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { afterEach } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
 import { ResultPanel } from './ResultPanel';
 import { ChatPanel } from './ChatPanel';
 import { ChartView } from './ChartView';
+
+afterEach(() => {
+  cleanup();
+});
 
 describe('Phase 2 UI fixes', () => {
   it('renders KPI summary cards in overview', async () => {
@@ -129,5 +134,37 @@ describe('Phase 2 UI fixes', () => {
     expect(screen.getByText(/Doanh thu và chi phí theo tên dự án/i)).toBeInTheDocument();
     expect(screen.getByText(/Biểu đồ thể hiện doanh thu, chi phí theo tên dự án/i)).toBeInTheDocument();
     expect(screen.queryByText(/revenue|cost|project_name/i)).not.toBeInTheDocument();
+  });
+
+  it('renders enterprise tab labels and no-chart fallback safely', () => {
+    render(
+      <ResultPanel
+        data={{
+          question: 'test',
+          sql: 'SELECT project_name FROM x',
+          columns: ['project_name'],
+          column_labels: { project_name: 'tên dự án' },
+          rows: [{ project_name: 'A' }],
+          charts: [],
+          insight: {
+            summary: 'ok',
+            trends: [],
+            anomalies: [],
+            causes: [],
+            actions: [],
+            confidence: 0.9,
+            data_sources: [],
+          },
+          entity_resolutions: [],
+          cached: false,
+          latency_ms: 1,
+        }}
+      />,
+    );
+
+    expect(screen.getByText('Tổng quan')).toBeInTheDocument();
+    expect(screen.getByText('Dữ liệu')).toBeInTheDocument();
+    expect(screen.getByText('SQL & Logs')).toBeInTheDocument();
+    expect(screen.getByText('Chưa có biểu đồ phù hợp để hiển thị cho kết quả hiện tại.')).toBeInTheDocument();
   });
 });

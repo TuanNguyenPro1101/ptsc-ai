@@ -308,7 +308,7 @@ class MetadataRegistry:
         ]
 
     def _build_source_patterns(self) -> dict[str, re.Pattern[str]]:
-        suffix = r"(này|đó|trên|kể\s*trên|vừa\s*(nêu|nhắc|nói)|vừa\s*rồi|above|these|those|this\s*group)"
+        suffix = r"(này|đó|trên|kể\s*trên|vừa\s*(nêu|nhắc|nói|phân\s*tích|phan\s*tich)|vừa\s*rồi|above|these|those|this\s*group)"
         out: dict[str, re.Pattern[str]] = {}
         for spec in self.entities:
             aliases = [re.escape(alias) for alias in spec.all_aliases if alias.strip()]

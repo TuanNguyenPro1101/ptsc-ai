@@ -339,11 +339,11 @@ async def generate_sql(system_prompt: str, user_prompt: str) -> str:
         logger.exception("LLM SQL generation failed")
         raise RuntimeError(f"LLM SQL generation failed: {e}")
 
-async def generate_insight(system_prompt: str, user_prompt: str) -> dict:
+async def generate_insight(system_prompt: str, user_prompt: str, force_mode: str | None = None) -> dict:
     if not settings.OPENAI_API_KEY:
         return {"summary": "Thiếu API Key", "trends": [], "anomalies": [], "causes": [], "actions": [], "confidence": 0.0, "data_sources": []}
     started = time.perf_counter()
-    selected_model, work_mode = _select_model(user_prompt)
+    selected_model, work_mode = _select_model(user_prompt, force_mode=force_mode)
     try:
         response = await get_client().chat.completions.create(
             model=selected_model,

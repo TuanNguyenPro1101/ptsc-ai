@@ -24,14 +24,14 @@ export function ChatPanel({ messages, suggestions, onSendMessage, onRetryMessage
 
   return (
     <div className="flex flex-col h-full bg-white relative">
-      <div className="flex-none p-4 border-b border-slate-100 flex items-center justify-between bg-[#1E3A5F] text-white">
+      <div className="flex-none p-4 border-b border-slate-100 flex items-center justify-between bg-[var(--accent-navy)] text-white">
         <div className="flex items-center gap-3 min-w-0">
           <img
             src="/logo-ptsc.jpg"
             alt="PTSC logo"
             className="h-8 w-24 rounded bg-white object-contain px-1 py-0.5 shadow-sm"
           />
-          <div className="w-[185px] min-w-0">
+          <div className="w-[195px] min-w-0">
             <h1 className="inline-flex items-center rounded bg-[#FBBF24] px-2 py-[1px] text-[12px] font-extrabold uppercase tracking-[0.14em] text-slate-900 shadow-sm">
               ORCA
             </h1>
@@ -43,7 +43,12 @@ export function ChatPanel({ messages, suggestions, onSendMessage, onRetryMessage
             </div>
           </div>
         </div>
-        <div className="flex items-center">
+        <div className="flex items-center gap-2">
+          <div className="hidden sm:flex items-center gap-1.5 rounded bg-white/10 px-2 py-1 text-[10px]">
+            <span className="h-2 w-2 rounded-full bg-emerald-300" />
+            Online
+          </div>
+          <span className="hidden sm:inline text-[10px] text-slate-200">v3.0</span>
           <button
             type="button"
             onClick={onClearHistory}
@@ -56,7 +61,7 @@ export function ChatPanel({ messages, suggestions, onSendMessage, onRetryMessage
         </div>
       </div>
       
-      <div className="flex-1 overflow-y-auto p-4 space-y-6" ref={scrollRef}>
+      <div className="flex-1 overflow-y-auto p-4 space-y-6 bg-[var(--bg-soft)]" ref={scrollRef}>
         {messages.map(msg => <MessageBubble key={msg.id} message={msg} onRetry={onRetryMessage} />)}
       </div>
 

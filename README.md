@@ -109,7 +109,8 @@ Backend tests:
 ```bash
 cd ptsc-chat-data
 pip install -r requirements-dev.txt
-pytest tests/backend -q
+mkdir -p .tmp
+TMPDIR=$(pwd)/.tmp pytest tests/backend -q
 ```
 
 Frontend build:

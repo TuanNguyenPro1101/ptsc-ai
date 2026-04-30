@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000"
     MAX_RESULT_ROWS: int = 100
     SQL_TIMEOUT_SECONDS: float = 30.0
+    SQL_PIPELINE_TIMEOUT_SECONDS: float = 60.0
+    STREAM_POSTPROCESS_TIMEOUT_SECONDS: float = 45.0
     CONVERSATION_STORE: str = "in_memory"
     REDIS_URL: str = ""
     TRACE_STORE: str = "in_memory"
@@ -22,6 +24,10 @@ class Settings(BaseSettings):
     SESSION_TTL_SECONDS: int = 7200
     SQL_PROGRESS_HANDLER_STEPS: int = 10000
     PRODUCTION_MODE: bool = False
+    ENABLE_PRODUCTION_UPGRADES: bool = False
+    ENABLE_INSIGHT_FALLBACK_FORCE_MODE: bool = False
+    ENABLE_FLEXIBLE_MODEL_PRICING: bool = False
+    ENABLE_ATOMIC_SEED_ENRICHMENT: bool = False
     RATE_LIMIT_ENABLED: bool = False
     RATE_LIMIT_WINDOW_SECONDS: int = 60
     RATE_LIMIT_MAX_REQUESTS: int = 30
@@ -31,6 +37,10 @@ class Settings(BaseSettings):
     @property
     def cors_origins_list(self) -> list[str]:
         return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
+
+    @property
+    def production_upgrades_enabled(self) -> bool:
+        return bool(self.PRODUCTION_MODE or self.ENABLE_PRODUCTION_UPGRADES)
 
     def validate_required_settings(self) -> None:
         if not self.OPENAI_API_KEY:
@@ -57,6 +67,12 @@ class Settings(BaseSettings):
 
         if self.SQL_PROGRESS_HANDLER_STEPS <= 0:
             raise ValueError("SQL_PROGRESS_HANDLER_STEPS must be greater than 0")
+
+        if self.SQL_PIPELINE_TIMEOUT_SECONDS <= 0:
+            raise ValueError("SQL_PIPELINE_TIMEOUT_SECONDS must be greater than 0")
+
+        if self.STREAM_POSTPROCESS_TIMEOUT_SECONDS <= 0:
+            raise ValueError("STREAM_POSTPROCESS_TIMEOUT_SECONDS must be greater than 0")
 
         if self.RATE_LIMIT_WINDOW_SECONDS <= 0:
             raise ValueError("RATE_LIMIT_WINDOW_SECONDS must be greater than 0")

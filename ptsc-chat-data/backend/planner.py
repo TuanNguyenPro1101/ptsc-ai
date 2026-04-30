@@ -54,10 +54,10 @@ REFINEMENT_ONLY_PATTERN = re.compile(
 )
 
 TEMPORAL_REFINEMENT_PATTERN = re.compile(
-    r"(chỉ\s*tính\s*trong\s*(năm|quý|tháng)\s*(gần\s*nhất|mới\s*nhất)|"
-    r"trong\s*(năm|quý|tháng)\s*(gần\s*nhất|mới\s*nhất)|"
-    r"(năm|quý|tháng)\s*(gần\s*nhất|mới\s*nhất)|"
-    r"(năm|quý|tháng)\s*nay|hiện\s*tại|latest\s*(year|quarter|month)|"
+    r"(chỉ\s*tính\s*trong\s*(năm|nam|quý|quy|tháng|thang)\s*(gần\s*nhất|gan\s*nhat|mới\s*nhất|moi\s*nhat)|"
+    r"trong\s*(năm|nam|quý|quy|tháng|thang)\s*(gần\s*nhất|gan\s*nhat|mới\s*nhất|moi\s*nhat)|"
+    r"(năm|nam|quý|quy|tháng|thang)\s*(gần\s*nhất|gan\s*nhat|mới\s*nhất|moi\s*nhat)|"
+    r"(năm|nam|quý|quy|tháng|thang)\s*nay|hiện\s*tại|latest\s*(year|quarter|month)|"
     r"current\s*(year|quarter|month))",
     flags=re.IGNORECASE,
 )
@@ -650,6 +650,10 @@ def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
 
     fallback_metric = _default_kpi_for_intent(intent)
     ranking_metric = str(plan.ranking_metric or (kpis[0] if kpis else fallback_metric)).strip() or fallback_metric
+    # Keep ordering metric aligned with selected KPI for comparison/trend queries
+    # so validation does not force unnecessary SQL regeneration.
+    if query_mode in {"comparison", "trend"} and kpis and ranking_metric not in kpis:
+        ranking_metric = kpis[0]
 
     requested_fields = _normalize_fields(plan.requested_fields)
     if not requested_fields:
@@ -690,6 +694,9 @@ def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
             if profile_grain in {"month", "quarter", "year", "none"}:
                 if time_grain == "none" or query_mode in {"trend", "comparison"}:
                     time_grain = profile_grain
+
+    if query_mode in {"comparison", "trend"} and kpis and ranking_metric not in kpis:
+        ranking_metric = kpis[0]
 
     # Schema-new intents should default to deterministic routing to avoid drifting into legacy finance SQL.
     if intent in COMPILER_FIRST_INTENTS and complexity != "hard":

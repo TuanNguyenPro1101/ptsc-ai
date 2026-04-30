@@ -161,30 +161,30 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
     return [
       { key: 'revenue', label: 'Tổng doanh thu', value: formatMoney(revenue.total), tone: 'text-emerald-700 bg-emerald-50 border-emerald-100' },
       { key: 'cost', label: 'Tổng chi phí', value: formatMoney(cost.total), tone: 'text-amber-700 bg-amber-50 border-amber-100' },
-      { key: 'profit', label: 'Lợi nhuận', value: formatMoney(profitValue), tone: 'text-indigo-700 bg-indigo-50 border-indigo-100' },
+      { key: 'profit', label: 'Lợi nhuận', value: formatMoney(profitValue), tone: 'text-cyan-700 bg-cyan-50 border-cyan-100' },
       { key: 'margin', label: 'Biên lợi nhuận', value: formatPercent(marginValue), tone: 'text-sky-700 bg-sky-50 border-sky-100' },
     ];
   }, [data.columns, data.rows]);
 
   const tabs = [
     { id: 'overview', label: 'Tổng quan', icon: <LayoutDashboard className="w-4 h-4" /> },
-    { id: 'data', label: 'Bảng dữ liệu', icon: <TableIcon className="w-4 h-4" /> },
-    { id: 'logs', label: 'Logs', icon: <ActivitySquare className="w-4 h-4" /> },
+    { id: 'data', label: 'Dữ liệu', icon: <TableIcon className="w-4 h-4" /> },
+    { id: 'logs', label: 'SQL & Logs', icon: <ActivitySquare className="w-4 h-4" /> },
   ] as const;
 
   return (
     <div className="result-panel flex flex-col h-full bg-[#F1F3F5] w-full relative print:h-auto print:bg-white print:overflow-visible">
       {/* Tabs Navigation */}
-      <nav className="flex bg-white border-b border-slate-200 px-6 flex-none print:hidden">
+      <nav className="flex bg-white border-b border-slate-200 px-4 sm:px-6 flex-none print:hidden gap-2">
         {tabs.map(tab => (
           <button
             type="button"
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
-            className={`py-4 px-6 text-sm font-medium flex items-center gap-2 border-b-2 transition-colors ${
+            className={`my-2 py-2.5 px-4 text-sm font-medium flex items-center gap-2 rounded-md transition-colors ${
               activeTab === tab.id 
-                ? 'border-indigo-600 text-indigo-600 font-semibold' 
-                : 'border-transparent text-slate-500 hover:text-slate-800'
+                ? 'bg-cyan-50 text-cyan-700 font-semibold border border-cyan-200' 
+                : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100 border border-transparent'
             }`}
           >
             {tab.icon}
@@ -200,7 +200,7 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
               {kpiSummary.map((kpi) => (
                 <div key={kpi.key} className={`rounded-lg border p-4 ${kpi.tone}`}>
                   <p className="text-xs font-semibold uppercase tracking-wide opacity-80">{kpi.label}</p>
-                  <p className="mt-2 text-lg font-bold leading-tight">{kpi.value}</p>
+                  <p className="mt-2 text-lg font-bold leading-tight orca-tabular text-right">{kpi.value}</p>
                 </div>
               ))}
             </div>
@@ -224,7 +224,7 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
                   )}
                 </div>
 
-                <div className="mt-auto p-4 bg-[#1E3A5F] text-white rounded-lg flex items-center justify-between">
+                <div className="mt-auto p-4 bg-[var(--accent-navy)] text-white rounded-lg flex items-center justify-between">
                   <div className="space-y-0.5">
                     <p className="text-[10px] opacity-70 uppercase tracking-tighter">Độ trễ hệ thống</p>
                     <p className="text-sm font-mono">{data.latency_ms}ms {data.cached ? '(Cached)' : ''}</p>
@@ -258,7 +258,7 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
                         </p>
                       </div>
 
-                      <div className="h-[320px]">
+                      <div className="min-h-[320px] h-[320px]">
                         <ErrorBoundary area="chart">
                           <Suspense fallback={<div className="h-full flex items-center justify-center text-gray-500">Đang tải biểu đồ...</div>}>
                             <ChartView config={chart} data={data.rows} columnLabels={data.column_labels} />

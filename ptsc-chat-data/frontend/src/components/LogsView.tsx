@@ -122,6 +122,15 @@ export function LogsView({ currentData }: { currentData?: QueryResponse }) {
     }
   };
 
+  const copySql = async () => {
+    if (!currentData?.sql) return;
+    try {
+      await navigator.clipboard.writeText(currentData.sql);
+    } catch {
+      // Ignore clipboard errors in restricted environments.
+    }
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -204,6 +213,36 @@ export function LogsView({ currentData }: { currentData?: QueryResponse }) {
         ) : (
           <p className="mt-2 text-xs text-slate-500">Chưa có stage metrics cho query hiện tại.</p>
         )}
+      </section>
+
+      <section className="rounded border border-slate-200 bg-white p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-bold uppercase tracking-wide text-slate-600">SQL & Planner Metadata</h3>
+          <button
+            type="button"
+            onClick={copySql}
+            className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            Copy SQL
+          </button>
+        </div>
+        <pre className="rounded border border-slate-200 bg-slate-950 text-slate-100 text-xs p-3 overflow-x-auto">
+          <code>{currentData?.sql || '-- Chưa có SQL cho query hiện tại --'}</code>
+        </pre>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+          <div className="rounded border border-slate-200 bg-slate-50 p-3">
+            <p><span className="text-slate-500">Intent:</span> {currentData?.planner?.intent || '-'}</p>
+            <p><span className="text-slate-500">Strategy:</span> {currentData?.planner?.strategy || '-'}</p>
+            <p><span className="text-slate-500">Query mode:</span> {currentData?.query_mode || currentData?.planner?.query_mode || '-'}</p>
+            <p><span className="text-slate-500">Cache:</span> {currentData?.cached ? 'yes' : 'no'}</p>
+          </div>
+          <div className="rounded border border-slate-200 bg-slate-50 p-3">
+            <p><span className="text-slate-500">Metrics:</span> {(currentData?.planner?.kpis || []).join(', ') || '-'}</p>
+            <p><span className="text-slate-500">Dimensions:</span> {(currentData?.planner?.dimensions || []).join(', ') || '-'}</p>
+            <p><span className="text-slate-500">Correction attempts:</span> {(currentData as any)?.correction_attempts ?? 0}</p>
+            <p><span className="text-slate-500">Latency:</span> {currentData?.latency_ms ?? 0} ms</p>
+          </div>
+        </div>
       </section>
 
       <section className="rounded border border-slate-200 bg-white p-4">

@@ -16,10 +16,10 @@ FOLLOWUP_MARKERS = re.compile(
 REFINEMENT_MARKERS = re.compile(
     r"(top\s*\d+|lấy\s*(top\s*)?\d+|limit\s*\d+|chỉ\s*(lấy\s*)?top\s*\d+|"
     r"chỉ\s*lấy\s*\d+|giảm\s*còn\s*\d+|rút\s*gọn\s*còn\s*\d+|"
-    r"chỉ\s*tính\s*trong\s*(năm|quý|tháng)\s*(gần\s*nhất|mới\s*nhất)|"
-    r"(năm|quý|tháng)\s*(gần\s*nhất|mới\s*nhất)|"
-    r"trong\s*(năm|quý|tháng)\s*(gần\s*nhất|mới\s*nhất)|"
-    r"(năm|quý|tháng)\s*nay|hiện\s*tại|mới\s*nhất|"
+    r"chỉ\s*tính\s*trong\s*(năm|nam|quý|quy|tháng|thang)\s*(gần\s*nhất|gan\s*nhat|mới\s*nhất|moi\s*nhat)|"
+    r"(năm|nam|quý|quy|tháng|thang)\s*(gần\s*nhất|gan\s*nhat|mới\s*nhất|moi\s*nhat)|"
+    r"trong\s*(năm|nam|quý|quy|tháng|thang)\s*(gần\s*nhất|gan\s*nhat|mới\s*nhất|moi\s*nhat)|"
+    r"(năm|nam|quý|quy|tháng|thang)\s*nay|hiện\s*tại|mới\s*nhất|"
     r"latest\s*(year|quarter|month)|current\s*(year|quarter|month)|"
     r"just\s*top\s*\d+|only\s*top\s*\d+|only\s*\d+|"
     r"top\s*\d+\s*(thôi|nha|nhé)|lấy\s*top\s*\d+\s*thôi)",
@@ -104,6 +104,11 @@ class SessionContextStore:
     @staticmethod
     def _looks_like_refinement_followup(question: str) -> bool:
         return bool(REFINEMENT_MARKERS.search(question.strip().lower()))
+
+    @staticmethod
+    def _normalize_detail_level(value: str | None) -> str:
+        normalized = str(value or "").strip().lower()
+        return "detail" if normalized == "detail" else "summary"
 
     @staticmethod
     def _is_topic_reset(question: str) -> bool:
@@ -507,18 +512,36 @@ class SessionContextStore:
         if not source_set:
             return None, ambiguity_info
 
-        source_entity_type = str(source_set.get("entity_type", "")).strip().lower()
-        source_key_field = str(source_set.get("key_field", "")).strip().lower()
-        source_values = source_set.get("scope_ids") or source_set.get("scope_values") or []
-        if not isinstance(source_values, list) or not source_values:
-            return None, ambiguity_info
+        resolved = self._build_resolved_reference_from_source_set(
+            session_id=session_id,
+            history=history,
+            question=question,
+            source_set=source_set,
+            target_entity_type=target_entity_type,
+        )
+        return resolved, ambiguity_info
 
-        preview_source_values = source_set.get("ids") or source_set.get("values") or []
-        if not isinstance(preview_source_values, list):
-            preview_source_values = []
+    def _build_resolved_reference_from_source_set(
+        self,
+        *,
+        session_id: str,
+        history: deque[dict[str, Any]],
+        question: str,
+        source_set: dict[str, Any],
+        target_entity_type: str | None = None,
+        detail_level_override: str | None = None,
+    ) -> dict[str, Any] | None:
+        source_entity_type = str(source_set.get("entity_type", "")).strip().lower()
+        source_values = source_set.get("scope_ids") or source_set.get("scope_values") or []
+        if not source_entity_type or not isinstance(source_values, list) or not source_values:
+            return None
 
         normalized_target = (target_entity_type or source_entity_type).strip().lower()
         operation = self._infer_operation(question, source_entity_type, normalized_target)
+        override_detail = self._normalize_detail_level(detail_level_override)
+        if operation == "summary_lookup" and override_detail == "detail":
+            operation = "detail_lookup"
+
         relationship = self.ENTITY_GRAPH.get((source_entity_type, normalized_target), {})
 
         source_scope = self._scope_from_entity_set(source_set)
@@ -540,12 +563,12 @@ class SessionContextStore:
             "preview_source_values": preview_source_values,
             "target_entity_type": normalized_target,
             "operation": operation,
-            "detail_level": "detail" if operation == "detail_lookup" else "summary",
+            "detail_level": "detail" if operation == "detail_lookup" else override_detail,
             "relationship_path": relationship.get("relationship_path", []),
             "must_preserve_source_columns": relationship.get("must_preserve_source_columns", []),
             "source_scope": source_scope,
             "anchor_scope": anchor_scope,
-        }, ambiguity_info
+        }
 
     def record_turn(
         self,
@@ -621,6 +644,9 @@ class SessionContextStore:
             return None
         self._prepare_session_access(session_id)
 
+        looks_followup = self._looks_like_followup(question)
+        looks_refinement = self._looks_like_refinement_followup(question)
+
         if self._is_topic_reset(question):
             self._root_anchor.pop(session_id, None)
             self._current_focus.pop(session_id, None)
@@ -631,6 +657,20 @@ class SessionContextStore:
         history = self._history.get(session_id)
         if not history:
             return None
+
+        if not looks_followup and looks_refinement:
+            explicit_source = self._detect_source_entity_type(question)
+            explicit_target = self._detect_target_entity_type(question)
+            if explicit_source or explicit_target:
+                previous_turn = history[-1] if history else {}
+                previous_planner = previous_turn.get("planner") or {}
+                previous_intent = self._entity_type_from_planner(previous_planner)
+                explicit_entity = (explicit_target or explicit_source or "").strip().lower()
+                # Keep refinement context when explicit mention restates the previous intent.
+                if explicit_entity and previous_intent and explicit_entity == previous_intent:
+                    pass
+                else:
+                    return None
 
         if self._looks_like_scope_backtrack(question):
             backtrack_scope = self._resolve_scope_backtrack(session_id, history, question)
@@ -661,10 +701,35 @@ class SessionContextStore:
                         "active_focus_stack": list(self._active_focus_stack.get(session_id, [])),
                     }
 
-        if not self._looks_like_followup(question) and not self._looks_like_refinement_followup(question):
+        if not looks_followup and not looks_refinement:
             return None
 
         resolved_reference, ambiguity_info = self._build_resolved_reference(session_id, history, question)
+        enforce_scope = True
+        if looks_refinement and not looks_followup:
+            previous_turn = history[-1]
+            previous_planner = previous_turn.get("planner") or {}
+            previous_intent = self._entity_type_from_planner(previous_planner)
+            if previous_intent:
+                preferred_source = self._find_latest_entity_set(history, previous_intent)
+                if preferred_source:
+                    resolved_reference = self._build_resolved_reference_from_source_set(
+                        session_id=session_id,
+                        history=history,
+                        question=question,
+                        source_set=preferred_source,
+                        target_entity_type=previous_intent,
+                        detail_level_override=previous_planner.get("detail_level"),
+                    )
+                    ambiguity_info = {
+                        "is_ambiguous": False,
+                        "requires_clarification": False,
+                        "confidence": 1.0,
+                        "reason": "refinement_keep_previous_intent",
+                        "candidates": [],
+                    }
+                    enforce_scope = False
+
         root_anchor = self._resolve_session_scope(session_id, history, self._root_anchor.get(session_id))
         current_focus = self._resolve_session_scope(session_id, history, self._current_focus.get(session_id))
         if not resolved_reference:
@@ -687,6 +752,7 @@ class SessionContextStore:
                 "focus_dimension": focus_dimension,
                 "focus_values": focus_values,
                 "scope_size": len(focus_values),
+                "enforce_scope": enforce_scope,
                 "ambiguity": ambiguity_info,
                 "current_focus": current_focus,
                 "root_anchor": root_anchor,
@@ -718,6 +784,7 @@ class SessionContextStore:
             "anchor_dimension": str((anchor_scope or {}).get("key_field", "")).strip().lower() if isinstance(anchor_scope, dict) else "",
             "anchor_values": anchor_values if isinstance(anchor_values, list) else [],
             "resolved_reference": resolved_reference,
+            "enforce_scope": enforce_scope,
             "ambiguity": ambiguity_info,
             "current_focus": current_focus,
             "root_anchor": root_anchor,

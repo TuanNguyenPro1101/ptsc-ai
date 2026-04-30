@@ -16,8 +16,27 @@ TRACE_ID = contextvars.ContextVar("ptsc_trace_id", default="")
 MODEL_PRICING_PER_1M: dict[str, dict[str, float]] = {
     "gpt-5.4-mini-2026-03-17": {"input": 0.75, "cached_input": 0.075, "output": 4.5},
     "gpt-5.4-nano-2026-03-17": {"input": 0.2, "cached_input": 0.02, "output": 1.25},
+    "gpt-5.4-mini": {"input": 0.75, "cached_input": 0.075, "output": 4.5},
+    "gpt-5.4-nano": {"input": 0.2, "cached_input": 0.02, "output": 1.25},
 }
 DEFAULT_PRICING = {"input": 0.2, "cached_input": 0.02, "output": 0.8}
+
+
+def _resolve_pricing(model: str | None) -> dict[str, float]:
+    normalized = str(model or "").strip().lower()
+    if not normalized:
+        return DEFAULT_PRICING
+
+    direct = MODEL_PRICING_PER_1M.get(normalized)
+    if direct:
+        return direct
+
+    for known_model, pricing in MODEL_PRICING_PER_1M.items():
+        known = str(known_model).strip().lower()
+        if normalized.startswith(known) or known.startswith(normalized):
+            return pricing
+
+    return DEFAULT_PRICING
 
 class TraceStore:
     def begin(self, trace_id: str, question: str, session_id: str) -> None:
@@ -149,7 +168,10 @@ def _stage_bucket(trace: dict[str, Any], stage: str) -> dict[str, Any]:
 
 
 def _estimate_cost_usd(model: str, input_tokens: int, cached_input_tokens: int, output_tokens: int) -> float:
-    pricing = MODEL_PRICING_PER_1M.get(model, DEFAULT_PRICING)
+    if settings.production_upgrades_enabled or settings.ENABLE_FLEXIBLE_MODEL_PRICING:
+        pricing = _resolve_pricing(model)
+    else:
+        pricing = MODEL_PRICING_PER_1M.get(model, DEFAULT_PRICING)
     return (
         ((input_tokens / 1_000_000) * pricing["input"])
         + ((cached_input_tokens / 1_000_000) * pricing["cached_input"])

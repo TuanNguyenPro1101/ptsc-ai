@@ -13,8 +13,11 @@ export function TableView({
   const [page, setPage] = useState(0);
   const rowsPerPage = 20;
   const totalPages = Math.ceil(rows.length / rowsPerPage);
-  
+  const firstColumn = columns[0];
+
   const currentRows = rows.slice(page * rowsPerPage, (page + 1) * rowsPerPage);
+
+  const isNumericColumn = (col: string) => rows.some((row) => typeof row[col] === 'number');
 
   const formatValue = (val: any) => {
     if (val === null || val === undefined) return '-';
@@ -36,32 +39,52 @@ export function TableView({
   };
 
   if (rows.length === 0) {
-    return <div className="p-8 text-center text-gray-500">Không có dữ liệu trong bảng này.</div>;
+    return <div className="p-8 text-center text-gray-500">Không có dữ liệu để hiển thị.</div>;
   }
 
   return (
     <div className="flex flex-col h-full bg-white relative">
       <div className="flex-none p-3 border-b border-gray-200 flex justify-between items-center bg-gray-50">
         <span className="text-xs font-medium text-gray-500 uppercase tracking-wider">Tổng cộng {rows.length} dòng</span>
-        <button onClick={exportCsv} className="flex items-center gap-1.5 text-xs font-medium text-gray-600 hover:text-gray-900 transition-colors">
-          <Download className="w-3.5 h-3.5" /> Xuất Data
+        <button
+          onClick={exportCsv}
+          className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-gray-600 hover:text-gray-900 transition-colors"
+        >
+          <Download className="w-3.5 h-3.5" /> CSV
         </button>
       </div>
       <div className="flex-1 overflow-auto">
         <table className="w-full text-left text-sm text-gray-600 min-w-max">
           <thead className="text-xs text-gray-700 bg-gray-50 sticky top-0 border-b border-gray-200 z-10 shadow-sm">
             <tr>
-              {columns.map(col => (
-                <th key={col} className="px-4 py-3 font-semibold whitespace-nowrap">{columnLabels?.[col] || col}</th>
+              {columns.map((col) => (
+                <th
+                  key={col}
+                  className={`px-4 py-3 font-semibold whitespace-nowrap ${col === firstColumn ? 'sticky left-0 bg-gray-50 z-20 border-r border-gray-200' : ''} ${isNumericColumn(col) ? 'text-right' : ''}`}
+                >
+                  {columnLabels?.[col] || col}
+                </th>
               ))}
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {currentRows.map((row, i) => (
               <tr key={i} className="hover:bg-blue-50/50 transition-colors">
-                {columns.map(col => (
-                  <td key={col} className="px-4 py-2.5 whitespace-nowrap">{formatValue(row[col])}</td>
-                ))}
+                {columns.map((col) => {
+                  const val = row[col];
+                  const numeric = typeof val === 'number';
+                  const semantic = numeric
+                    ? (Number(val) < 0 ? 'text-rose-600' : (/(profit|revenue|margin)/i.test(col) ? 'text-emerald-700' : 'text-slate-700'))
+                    : 'text-slate-700';
+                  return (
+                    <td
+                      key={col}
+                      className={`px-4 py-2.5 whitespace-nowrap ${col === firstColumn ? 'sticky left-0 bg-white border-r border-gray-100 z-10' : ''} ${numeric ? 'text-right orca-tabular' : 'text-left'} ${semantic}`}
+                    >
+                      {formatValue(val)}
+                    </td>
+                  );
+                })}
               </tr>
             ))}
           </tbody>

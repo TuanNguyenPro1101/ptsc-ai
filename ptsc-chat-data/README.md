@@ -11,7 +11,6 @@ This folder is the canonical source of truth for running and developing the PTSC
 - Entry paths:
 	- backend: `ptsc-chat-data/backend`
 	- frontend: `ptsc-chat-data/frontend`
-
 ## Prerequisites
 
 - Python 3.10+
@@ -72,7 +71,8 @@ Backend tests:
 
 ```bash
 pip install -r requirements-dev.txt
-pytest tests/backend -q
+mkdir -p .tmp
+TMPDIR=$(pwd)/.tmp pytest tests/backend -q
 ```
 
 Frontend build and tests:

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { InsightResponse, Message, QueryResponse, QueryStreamEvent } from '../types';
 import { askQuestion, askQuestionStream, getSuggestions } from '../api';
 
@@ -7,6 +7,8 @@ const DEFAULT_SUGGESTIONS = [
   'Top 5 dự án có lợi nhuận cao nhất',
   'Hợp đồng nào có tiến độ billing chậm?',
 ];
+
+const ENABLE_REQUEST_DEDUP = String(import.meta.env.VITE_ENABLE_REQUEST_DEDUP || '').toLowerCase() === 'true';
 
 function createSessionId(): string {
   return crypto.randomUUID().replace(/-/g, '').slice(0, 24);
@@ -233,6 +235,7 @@ export function useChat() {
     }
     return id;
   });
+  const isRequestInFlightRef = useRef(false);
 
   useEffect(() => {
     getSuggestions()
@@ -319,6 +322,10 @@ export function useChat() {
 
   const sendMessage = async (text: string) => {
     if (!text.trim()) return;
+    if (ENABLE_REQUEST_DEDUP && isRequestInFlightRef.current) return;
+    if (ENABLE_REQUEST_DEDUP) {
+      isRequestInFlightRef.current = true;
+    }
 
     setLastUserQuestion(text.trim());
 
@@ -371,12 +378,20 @@ export function useChat() {
       setMessages(prev => prev.map(m => 
         m.id === assistMsgId ? { ...m, isLoading: false, error: getErrorMessage(error), content: "Có lỗi xảy ra khi xử lý yêu cầu." } : m
       ));
+    } finally {
+      if (ENABLE_REQUEST_DEDUP) {
+        isRequestInFlightRef.current = false;
+      }
     }
   };
 
   const retryMessage = async (messageId: string) => {
     const target = messages.find(m => m.id === messageId && m.requestText);
     if (!target?.requestText) return;
+    if (ENABLE_REQUEST_DEDUP && isRequestInFlightRef.current) return;
+    if (ENABLE_REQUEST_DEDUP) {
+      isRequestInFlightRef.current = true;
+    }
 
     setLastUserQuestion(target.requestText);
 
@@ -415,6 +430,10 @@ export function useChat() {
             ? { ...m, isLoading: false, error: getErrorMessage(innerError || error), content: 'Có lỗi xảy ra khi xử lý yêu cầu.' }
             : m
         ));
+      }
+    } finally {
+      if (ENABLE_REQUEST_DEDUP) {
+        isRequestInFlightRef.current = false;
       }
     }
   };

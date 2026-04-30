@@ -50,6 +50,17 @@ SQL_CORRECTNESS_CASES = [
     "top 10 customers by revenue",
     "billing chậm theo tháng",
     "so sánh doanh thu và chi phí theo quý của dự án",
+    "nhà thầu nào có giá trị po lớn nhất trong năm nay",
+    "top nhà thầu theo procurement value",
+    "asset nào downtime cao nhất theo tháng gần nhất",
+    "tỷ lệ sử dụng tài sản theo business unit",
+    "work package nào có spi thấp nhất",
+    "earned value theo work package trong quý này",
+    "nhân sự nào có total man days cao nhất theo dự án",
+    "doanh thu theo đơn vị kinh doanh trong năm nay",
+    "so sánh profit theo service type",
+    "top project theo total man days",
+    "asset utilization rate theo dự án",
 ]
 
 MULTI_TURN_GOLDEN_SEQUENCES = [

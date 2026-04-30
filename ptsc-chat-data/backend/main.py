@@ -224,6 +224,8 @@ def _clarification_prompt_from_ambiguity(ambiguity: dict[str, Any]) -> str:
 
 def _map_runtime_error(detail: str) -> tuple[int, str]:
     lowered = detail.lower()
+    if "timeout" in lowered or "timed out" in lowered:
+        return 504, "Yêu cầu xử lý dữ liệu đã hết thời gian chờ. Vui lòng thử lại."
     if "insufficient_quota" in lowered or "exceeded your current quota" in lowered:
         return 429, "OpenAI quota exceeded. Please update billing/quota for OPENAI_API_KEY."
     if "invalid_api_key" in lowered or "incorrect api key" in lowered:
@@ -414,7 +416,13 @@ async def query(req: QueryRequest, request: Request):
             raise HTTPException(status_code=409, detail=_clarification_prompt_from_ambiguity(ambiguity))
 
         sql_started = time.perf_counter()
-        res = await run_pipeline(req.question, DB_PATH, conversation_context=followup_context)
+        try:
+            res = await asyncio.wait_for(
+                run_pipeline(req.question, DB_PATH, conversation_context=followup_context),
+                timeout=max(float(settings.SQL_PIPELINE_TIMEOUT_SECONDS), 1.0),
+            )
+        except asyncio.TimeoutError as exc:
+            raise RuntimeError("sql_pipeline_timeout") from exc
         record_stage_latency("sql_pipeline", int((time.perf_counter() - sql_started) * 1000))
 
         async def timed_stage(stage_name: str, coro):
@@ -534,7 +542,13 @@ async def query_stream(req: QueryRequest, request: Request):
                 return
 
             sql_started = time.perf_counter()
-            res = await run_pipeline(req.question, DB_PATH, conversation_context=followup_context)
+            try:
+                res = await asyncio.wait_for(
+                    run_pipeline(req.question, DB_PATH, conversation_context=followup_context),
+                    timeout=max(float(settings.SQL_PIPELINE_TIMEOUT_SECONDS), 1.0),
+                )
+            except asyncio.TimeoutError as exc:
+                raise RuntimeError("sql_pipeline_timeout") from exc
             record_stage_latency("sql_pipeline", int((time.perf_counter() - sql_started) * 1000))
             sql_stage_latency = int((time.time() - start) * 1000)
 
@@ -589,10 +603,32 @@ async def query_stream(req: QueryRequest, request: Request):
                 )
             )
 
-            insight = await insight_task
-            yield _sse_envelope("insight", {"insight": insight.model_dump()})
+            postprocess_timeout = max(float(settings.STREAM_POSTPROCESS_TIMEOUT_SECONDS), 1.0)
+            deadline = time.monotonic() + postprocess_timeout
 
-            charts = await chart_task
+            def remaining_timeout() -> float:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise asyncio.TimeoutError()
+                return remaining
+
+            try:
+                insight = await asyncio.wait_for(insight_task, timeout=remaining_timeout())
+                charts = await asyncio.wait_for(chart_task, timeout=remaining_timeout())
+            except asyncio.TimeoutError as exc:
+                for task in (insight_task, chart_task):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(insight_task, chart_task, return_exceptions=True)
+                raise RuntimeError("stream_postprocess_timeout") from exc
+            except Exception:
+                for task in (insight_task, chart_task):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(insight_task, chart_task, return_exceptions=True)
+                raise
+
+            yield _sse_envelope("insight", {"insight": insight.model_dump()})
             chart_payload = {
                 "charts": [chart.model_dump() for chart in charts],
                 "chart_config": charts[0].model_dump() if charts else None,

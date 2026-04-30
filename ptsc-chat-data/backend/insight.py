@@ -2,6 +2,7 @@ from llm import generate_insight as llm_generate_insight
 from llm import generate_structured_output
 from schemas import InsightResponse, ChartConfig, ChartSelection
 from semantic import field_label, field_labels
+from config import settings
 import json
 import re
 from typing import Any
@@ -66,7 +67,7 @@ DEFAULT_CHART_COLORS = ["#1E3A5F", "#F59E0B", "#3B82F6", "#22C55E", "#EF4444"]
 ALLOWED_CHART_TYPES = {"line", "bar", "pie", "combo", "area"}
 
 COMPLEX_ANALYSIS_PATTERN = re.compile(
-  r"(nguyen\s*nhan|nguyên\s*nhân|du\s*bao|dự\s*báo|kich\s*ban|kịch\s*bản|"
+  r"(nguyen\s*nhan|nguyên\s*nhân|tai\s*sao|tại\s*sao|vi\s*sao|vì\s*sao|du\s*bao|dự\s*báo|kich\s*ban|kịch\s*bản|"
   r"rui\s*ro|rủi\s*ro|anomaly|bất\s*thường|explain|why|cause)",
   flags=re.IGNORECASE,
 )
@@ -434,7 +435,8 @@ async def generate_chart_configs(
     )
     raw = selected.model_dump()
   except Exception:
-    raw = await llm_generate_insight(CHART_SYSTEM_PROMPT, user_prompt)
+    fallback_force_mode = force_mode if settings.production_upgrades_enabled or settings.ENABLE_INSIGHT_FALLBACK_FORCE_MODE else None
+    raw = await llm_generate_insight(CHART_SYSTEM_PROMPT, user_prompt, force_mode=fallback_force_mode)
 
   candidates: list[Any] = []
   if isinstance(raw, dict):
@@ -496,7 +498,8 @@ async def generate_insight_payload(question: str, sql: str, rows: list[dict], ta
         f"SQL SỬ DỤNG: {sql}\n\n"
         f"KẾT QUẢ: {json.dumps(rows[:10], ensure_ascii=False)}"
       )
-      payload = await llm_generate_insight(INSIGHT_SYSTEM_PROMPT, fallback_prompt)
+      fallback_force_mode = force_mode if settings.production_upgrades_enabled or settings.ENABLE_INSIGHT_FALLBACK_FORCE_MODE else None
+      payload = await llm_generate_insight(INSIGHT_SYSTEM_PROMPT, fallback_prompt, force_mode=fallback_force_mode)
 
     payload = _sanitize_insight_text_payload(payload, labels_map)
 

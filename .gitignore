@@ -7,6 +7,9 @@ coverage/
 *.jsonl
 *.db
 .cache/
+.tmp/
+.pytest_cache/
+pytest-tmp-*/
 __pycache__/
 *.pyc
 *.pyo

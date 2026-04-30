@@ -28,9 +28,15 @@ jobs:
       - name: Install backend dependencies
         run: pip install -r requirements-dev.txt
 
+      - name: Prepare deterministic pytest temp dir
+        run: mkdir -p .tmp
+
       - name: Run backend tests
         env:
           OPENAI_API_KEY: test-key
+          TMPDIR: ${{ github.workspace }}/ptsc-chat-data/.tmp
+          TMP: ${{ github.workspace }}/ptsc-chat-data/.tmp
+          TEMP: ${{ github.workspace }}/ptsc-chat-data/.tmp
         run: pytest tests/backend -q
 
   frontend-tests:
