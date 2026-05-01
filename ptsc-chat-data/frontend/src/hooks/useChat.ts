@@ -329,9 +329,10 @@ export function useChat() {
 
     setLastUserQuestion(text.trim());
 
-    const userMsg: Message = { id: Date.now().toString(), role: 'user', content: text };
+    const now = new Date().toISOString();
+    const userMsg: Message = { id: Date.now().toString(), role: 'user', content: text, createdAt: now };
     const assistMsgId = (Date.now() + 1).toString();
-    const assistMsg: Message = { id: assistMsgId, role: 'assistant', content: '', isLoading: true, requestText: text };
+    const assistMsg: Message = { id: assistMsgId, role: 'assistant', content: '', isLoading: true, requestText: text, createdAt: now };
 
     setMessages(prev => [...prev, userMsg, assistMsg]);
 

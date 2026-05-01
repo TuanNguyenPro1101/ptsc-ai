@@ -10,17 +10,22 @@ BASE_URL = os.getenv("DEMO_API_URL", "http://127.0.0.1:8000/api/query")
 SESSION_ID = os.getenv("DEMO_SESSION_ID", f"demo-9q-{time.strftime('%Y%m%d-%H%M%S')}")
 OUT_FILE = Path("docs/demo-9q-results.json")
 
-# 9-question demo set: Q1-Q7 (original) + Q12 + Q15
-QUESTIONS = [
-    "Top 5 du an co loi nhuan cao nhat quy 1 nam 2024, kem bien loi nhuan va so sanh voi ke hoach",
-    "Cac du an nay dang phuc vu khach hang nao? Khach hang nao dang chiem ty trong doanh thu lon nhat?",
-    "Trong so cac khach hang vua neu, ai dang co cong no billing cham hoac chua thanh toan tren 30%?",
-    "Du an nao co chi phi tang dot bien tren 20% so voi thang truoc trong 6 thang qua?",
-    "Du an nao dang tre tien do tren 15% nhung van duoc billing binh thuong - tuc la dang billing khong tuong xung voi thuc te thi cong?",
-    "Tai sao doanh thu thang 3 thap hon thang 2 trong khi so luong hop dong active khong giam?",
-    "So sanh hieu qua tai chinh cua 3 don vi Offshore, Onshore va Marine theo bien loi nhuan va toc do thu hoi cong no trong 2024",
-    "Tao bao cao tom tat tinh hinh tai chinh thang nay de toi gui len ban giam doc - bao gom doanh thu, chi phi, loi nhuan, top 3 du an noi bat va 3 rui ro can chu y",
-    "Neu hom nay la ngay hop giao ban cuoi thang, cau hoi nao ban giam doc thuong hoi ban tai chinh nhat - va cau tra loi hien tai la gi?",
+SCREENS = [
+    [
+        "Top 5 dự án có lợi nhuận cao nhất quý 1 năm 2024, kèm biên lợi nhuận và so sánh với kế hoạch",
+        "Các dự án này đang phục vụ khách hàng nào? Khách hàng nào đang chiếm tỷ trọng doanh thu lớn nhất?",
+        "Trong số các khách hàng vừa nêu, ai đang có công nợ billing chậm hoặc chưa thanh toán trên 30%?",
+    ],
+    [
+        "Dự án nào có chi phí tăng đột biến trên 20% so với tháng trước trong 6 tháng qua?",
+        "Dự án nào đang trễ tiến độ trên 15% nhưng vẫn được billing bình thường — tức là đang billing không tương xứng với thực tế thi công?",
+        "Tại sao doanh thu tháng 3 thấp hơn tháng 2 trong khi số lượng hợp đồng active không giảm?",
+        "So sánh hiệu quả tài chính của 3 đơn vị Offshore, Onshore và Marine theo biên lợi nhuận và tốc độ thu hồi công nợ trong 2024",
+    ],
+    [
+        "Tạo báo cáo tóm tắt tình hình tài chính tháng này để tôi gửi lên ban giám đốc — bao gồm doanh thu, chi phí, lợi nhuận, top 3 dự án nổi bật và 3 rủi ro cần chú ý",
+        "Nếu hôm nay là ngày họp giao ban cuối tháng, câu hỏi nào ban giám đốc thường hỏi ban tài chính nhất — và câu trả lời hiện tại là gì?",
+    ],
 ]
 
 _TIME_COL = re.compile(r"period|date|month", re.IGNORECASE)
@@ -96,86 +101,96 @@ def _extract_narrative(insight) -> str:
 
 def run() -> dict:
     results = []
-    for idx, question in enumerate(QUESTIONS, 1):
-        payload = json.dumps({"question": question, "session_id": SESSION_ID}, ensure_ascii=False).encode("utf-8")
-        request = urllib.request.Request(
-            BASE_URL,
-            data=payload,
-            headers={"Content-Type": "application/json; charset=utf-8"},
-            method="POST",
-        )
-        started = time.time()
-        try:
-            with urllib.request.urlopen(request, timeout=180) as response:
-                body = json.loads(response.read().decode("utf-8"))
-            sql = str(body.get("sql", "") or "")
-            rows = body.get("rows", []) or []
-            planner = body.get("planner", {}) or {}
-            insight = body.get("insight", {}) or {}
-            actions = insight.get("actions", []) if isinstance(insight, dict) else []
-            narrative = _extract_narrative(insight)
-            cols = list(rows[0].keys()) if rows else []
+    idx = 0
+    for screen_idx, screen_questions in enumerate(SCREENS, 1):
+        screen_session_id = f"{SESSION_ID}-screen-{screen_idx}"
+        for question in screen_questions:
+            idx += 1
+            payload = json.dumps({"question": question, "session_id": screen_session_id}, ensure_ascii=False).encode("utf-8")
+            request = urllib.request.Request(
+                BASE_URL,
+                data=payload,
+                headers={"Content-Type": "application/json; charset=utf-8"},
+                method="POST",
+            )
+            started = time.time()
+            try:
+                with urllib.request.urlopen(request, timeout=180) as response:
+                    body = json.loads(response.read().decode("utf-8"))
+                sql = str(body.get("sql", "") or "")
+                rows = body.get("rows", []) or []
+                planner = body.get("planner", {}) or {}
+                insight = body.get("insight", {}) or {}
+                actions = insight.get("actions", []) if isinstance(insight, dict) else []
+                narrative = _extract_narrative(insight)
+                cols = list(rows[0].keys()) if rows else []
 
-            base_ok = bool(sql.strip()) and isinstance(rows, list) and "insight" in body
-            gate_ok, gate_reason = True, ""
-            if idx in GATED_QUESTIONS:
-                gate_ok, gate_reason = _quality_gate(idx, rows, cols, planner, narrative, sql)
-            ok = base_ok and gate_ok
+                base_ok = bool(sql.strip()) and isinstance(rows, list) and "insight" in body
+                gate_ok, gate_reason = True, ""
+                if idx in GATED_QUESTIONS:
+                    gate_ok, gate_reason = _quality_gate(idx, rows, cols, planner, narrative, sql)
+                ok = base_ok and gate_ok
 
-            results.append(
-                {
-                    "id": idx,
-                    "question": question,
-                    "ok": ok,
-                    "http_status": 200,
-                    "latency_ms": int((time.time() - started) * 1000),
-                    "rows": len(rows),
-                    "cols": cols,
-                    "intent": planner.get("intent", ""),
-                    "mode": body.get("query_mode", ""),
-                    "strategy": planner.get("strategy", ""),
-                    "actions": len(actions) if isinstance(actions, list) else 0,
-                    "gate_fail": gate_reason,
-                    "error": "",
-                }
-            )
-        except urllib.error.HTTPError as exc:
-            err = exc.read().decode("utf-8", errors="ignore")
-            results.append(
-                {
-                    "id": idx,
-                    "question": question,
-                    "ok": False,
-                    "http_status": exc.code,
-                    "latency_ms": int((time.time() - started) * 1000),
-                    "rows": 0,
-                    "cols": [],
-                    "intent": "",
-                    "mode": "",
-                    "strategy": "",
-                    "actions": 0,
-                    "gate_fail": "",
-                    "error": err[:800],
-                }
-            )
-        except Exception as exc:
-            results.append(
-                {
-                    "id": idx,
-                    "question": question,
-                    "ok": False,
-                    "http_status": 0,
-                    "latency_ms": int((time.time() - started) * 1000),
-                    "rows": 0,
-                    "cols": [],
-                    "intent": "",
-                    "mode": "",
-                    "strategy": "",
-                    "actions": 0,
-                    "gate_fail": "",
-                    "error": str(exc),
-                }
-            )
+                results.append(
+                    {
+                        "id": idx,
+                        "screen": screen_idx,
+                        "session_id": screen_session_id,
+                        "question": question,
+                        "ok": ok,
+                        "http_status": 200,
+                        "latency_ms": int((time.time() - started) * 1000),
+                        "rows": len(rows),
+                        "cols": cols,
+                        "intent": planner.get("intent", ""),
+                        "mode": body.get("query_mode", ""),
+                        "strategy": planner.get("strategy", ""),
+                        "actions": len(actions) if isinstance(actions, list) else 0,
+                        "gate_fail": gate_reason,
+                        "error": "",
+                    }
+                )
+            except urllib.error.HTTPError as exc:
+                err = exc.read().decode("utf-8", errors="ignore")
+                results.append(
+                    {
+                        "id": idx,
+                        "screen": screen_idx,
+                        "session_id": screen_session_id,
+                        "question": question,
+                        "ok": False,
+                        "http_status": exc.code,
+                        "latency_ms": int((time.time() - started) * 1000),
+                        "rows": 0,
+                        "cols": [],
+                        "intent": "",
+                        "mode": "",
+                        "strategy": "",
+                        "actions": 0,
+                        "gate_fail": "",
+                        "error": err[:800],
+                    }
+                )
+            except Exception as exc:
+                results.append(
+                    {
+                        "id": idx,
+                        "screen": screen_idx,
+                        "session_id": screen_session_id,
+                        "question": question,
+                        "ok": False,
+                        "http_status": 0,
+                        "latency_ms": int((time.time() - started) * 1000),
+                        "rows": 0,
+                        "cols": [],
+                        "intent": "",
+                        "mode": "",
+                        "strategy": "",
+                        "actions": 0,
+                        "gate_fail": "",
+                        "error": str(exc),
+                    }
+                )
 
     return {
         "session_id": SESSION_ID,

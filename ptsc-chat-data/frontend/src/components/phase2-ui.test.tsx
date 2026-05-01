@@ -9,8 +9,10 @@ afterEach(() => {
   cleanup();
 });
 
+const NOW = new Date().toISOString();
+
 describe('Phase 2 UI fixes', () => {
-  it('renders KPI summary cards in overview', async () => {
+  it('renders KPI summary cards in overview for ranking mode', async () => {
     render(
       <ResultPanel
         data={{
@@ -44,6 +46,7 @@ describe('Phase 2 UI fixes', () => {
           entity_resolutions: [],
           cached: false,
           latency_ms: 1,
+          query_mode: 'ranking',
         }}
       />
     );
@@ -51,15 +54,44 @@ describe('Phase 2 UI fixes', () => {
     expect(screen.getByText('Tổng doanh thu')).toBeInTheDocument();
     expect(screen.getByText('Tổng chi phí')).toBeInTheDocument();
     expect(screen.getByText('Lợi nhuận')).toBeInTheDocument();
-    expect(screen.getByText('Biên lợi nhuận')).toBeInTheDocument();
+  });
+
+  it('hides KPI cards for trend/risk/generic modes', () => {
+    render(
+      <ResultPanel
+        data={{
+          question: 'test',
+          sql: 'SELECT revenue, cost FROM x',
+          columns: ['revenue', 'cost'],
+          column_labels: {},
+          rows: [{ revenue: 1200, cost: 800 }],
+          charts: [],
+          insight: {
+            summary: 'ok',
+            trends: [],
+            anomalies: [],
+            causes: [],
+            actions: [],
+            confidence: 0.9,
+            data_sources: [],
+          },
+          entity_resolutions: [],
+          cached: false,
+          latency_ms: 1,
+          query_mode: 'trend',
+        }}
+      />
+    );
+
+    expect(screen.queryByText('Tổng doanh thu')).not.toBeInTheDocument();
   });
 
   it('keeps suggestion chips visible even when messages exist', () => {
     render(
       <ChatPanel
         messages={[
-          { id: '1', role: 'user', content: 'hello' },
-          { id: '2', role: 'assistant', content: 'ok' },
+          { id: '1', role: 'user', content: 'hello', createdAt: NOW },
+          { id: '2', role: 'assistant', content: 'ok', createdAt: NOW },
         ]}
         suggestions={['Gợi ý 1', 'Gợi ý 2']}
         onSendMessage={() => {}}
@@ -127,6 +159,7 @@ describe('Phase 2 UI fixes', () => {
           entity_resolutions: [],
           cached: false,
           latency_ms: 1,
+          query_mode: 'ranking',
         }}
       />
     );

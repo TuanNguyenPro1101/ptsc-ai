@@ -131,10 +131,14 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
     return [];
   }, [data.charts, data.chart_config]);
 
+  const FINANCIAL_MODES = new Set(['ranking', 'comparison', 'breakdown']);
+
   const kpiSummary = useMemo(() => {
+    const queryMode = data.query_mode || data.planner?.query_mode || 'generic';
+    if (!FINANCIAL_MODES.has(queryMode)) return null;
+
     const rows = data.rows || [];
     const columns = data.columns || [];
-
     const numericColumns = columns.filter((col) => rows.some((row) => typeof row[col] === 'number'));
 
     const sumByPattern = (patterns: RegExp[]) => {
@@ -150,6 +154,10 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
     const profit = sumByPattern([/profit/i, /loi.?nhuan/i, /lợi.?nhuận/i]);
     const margin = sumByPattern([/margin/i, /ty.?suat/i, /tỷ.?suất/i]);
 
+    if (revenue.matchedCols.length === 0 && cost.matchedCols.length === 0 && profit.matchedCols.length === 0) {
+      return null;
+    }
+
     const profitValue = profit.matchedCols.length > 0 ? profit.total : revenue.total - cost.total;
     const marginValue = margin.matchedCols.length > 0
       ? margin.total / Math.max(rows.length, 1)
@@ -158,13 +166,18 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
     const formatMoney = (val: number) => `${val.toLocaleString('vi-VN', { maximumFractionDigits: 0 })} đ`;
     const formatPercent = (val: number) => `${(val * 100).toLocaleString('vi-VN', { maximumFractionDigits: 2 })}%`;
 
-    return [
-      { key: 'revenue', label: 'Tổng doanh thu', value: formatMoney(revenue.total), tone: 'text-emerald-700 bg-emerald-50 border-emerald-100' },
-      { key: 'cost', label: 'Tổng chi phí', value: formatMoney(cost.total), tone: 'text-amber-700 bg-amber-50 border-amber-100' },
-      { key: 'profit', label: 'Lợi nhuận', value: formatMoney(profitValue), tone: 'text-cyan-700 bg-cyan-50 border-cyan-100' },
-      { key: 'margin', label: 'Biên lợi nhuận', value: formatPercent(marginValue), tone: 'text-sky-700 bg-sky-50 border-sky-100' },
-    ];
-  }, [data.columns, data.rows]);
+    const items = [];
+    if (revenue.matchedCols.length > 0)
+      items.push({ key: 'revenue', label: 'Tổng doanh thu', value: formatMoney(revenue.total), tone: 'text-emerald-700 bg-emerald-50 border-emerald-100' });
+    if (cost.matchedCols.length > 0)
+      items.push({ key: 'cost', label: 'Tổng chi phí', value: formatMoney(cost.total), tone: 'text-amber-700 bg-amber-50 border-amber-100' });
+    if (profit.matchedCols.length > 0 || (revenue.matchedCols.length > 0 && cost.matchedCols.length > 0))
+      items.push({ key: 'profit', label: 'Lợi nhuận', value: formatMoney(profitValue), tone: 'text-cyan-700 bg-cyan-50 border-cyan-100' });
+    if (margin.matchedCols.length > 0 || items.length >= 3)
+      items.push({ key: 'margin', label: 'Biên lợi nhuận', value: formatPercent(marginValue), tone: 'text-sky-700 bg-sky-50 border-sky-100' });
+
+    return items.length > 0 ? items : null;
+  }, [data.columns, data.rows, data.query_mode, data.planner?.query_mode]);
 
   const tabs = [
     { id: 'overview', label: 'Tổng quan', icon: <LayoutDashboard className="w-4 h-4" /> },
@@ -196,14 +209,16 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
       <div className="result-panel-scroll flex-1 p-6 space-y-6 overflow-y-auto print:overflow-visible print:h-auto print:p-4">
         {activeTab === 'overview' && (
           <div className="space-y-6">
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-              {kpiSummary.map((kpi) => (
-                <div key={kpi.key} className={`rounded-lg border p-4 ${kpi.tone}`}>
-                  <p className="text-xs font-semibold uppercase tracking-wide opacity-80">{kpi.label}</p>
-                  <p className="mt-2 text-lg font-bold leading-tight orca-tabular text-right">{kpi.value}</p>
-                </div>
-              ))}
-            </div>
+            {kpiSummary && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                {kpiSummary.map((kpi) => (
+                  <div key={kpi.key} className={`rounded-lg border p-4 ${kpi.tone}`}>
+                    <p className="text-xs font-semibold uppercase tracking-wide opacity-80">{kpi.label}</p>
+                    <p className="mt-2 text-lg font-bold leading-tight orca-tabular text-right">{kpi.value}</p>
+                  </div>
+                ))}
+              </div>
+            )}
 
             <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
               <div className="xl:col-span-2 flex flex-col h-full">
@@ -215,8 +230,8 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
               </div>
               
               <div className="flex flex-col gap-4">
-                <h2 className="text-sm font-bold text-slate-700 px-1">Hành động đề xuất</h2>
                 <div className="bg-white p-4 rounded-lg border border-slate-200 space-y-3 flex-1">
+                  <h2 className="text-sm font-bold text-slate-700 mb-1">Hành động đề xuất</h2>
                   {data.insight.actions && data.insight.actions.length > 0 ? (
                     data.insight.actions.map((act, i) => <TaskCard key={i} action={act} />)
                   ) : (
@@ -226,8 +241,14 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
 
                 <div className="mt-auto p-4 bg-[var(--accent-navy)] text-white rounded-lg flex items-center justify-between">
                   <div className="space-y-0.5">
-                    <p className="text-[10px] opacity-70 uppercase tracking-tighter">Độ trễ hệ thống</p>
-                    <p className="text-sm font-mono">{data.latency_ms}ms {data.cached ? '(Cached)' : ''}</p>
+                    <p className="text-[10px] opacity-70 uppercase tracking-tighter">Trạng thái</p>
+                    <p className="text-sm font-medium">
+                      {data.cached
+                        ? '⚡ Đã phân tích tức thì'
+                        : data.latency_ms < 5000
+                        ? '✓ Đã hoàn thành'
+                        : '✓ Đã phân tích xong'}
+                    </p>
                   </div>
                   <button
                     type="button"

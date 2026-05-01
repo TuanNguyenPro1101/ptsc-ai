@@ -226,7 +226,7 @@ export function LogsView({ currentData }: { currentData?: QueryResponse }) {
             Copy SQL
           </button>
         </div>
-        <pre className="rounded border border-slate-200 bg-slate-950 text-slate-100 text-xs p-3 overflow-x-auto">
+        <pre className="rounded border border-slate-200 bg-slate-950 text-slate-100 text-xs p-3 overflow-auto max-h-48">
           <code>{currentData?.sql || '-- Chưa có SQL cho query hiện tại --'}</code>
         </pre>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">

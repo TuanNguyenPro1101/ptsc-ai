@@ -1,20 +1,21 @@
 import { ActionItem } from '../types';
 import { createTask } from '../api';
 import { useState } from 'react';
+import { Plus, CheckCircle2, Loader2 } from 'lucide-react';
 
 export function TaskCard({ action }: { action: ActionItem }) {
-  const [status, setStatus] = useState<'idle'|'loading'|'done'>('idle');
+  const [status, setStatus] = useState<'idle' | 'loading' | 'done'>('idle');
 
-  const colors = {
-    high: 'text-red-600 bg-red-50',
-    medium: 'text-amber-600 bg-amber-50',
-    low: 'text-slate-500 bg-slate-50',
+  const priorityColors = {
+    high: 'text-red-600 bg-red-50 border-red-200',
+    medium: 'text-amber-600 bg-amber-50 border-amber-200',
+    low: 'text-slate-500 bg-slate-50 border-slate-200',
   };
 
-  const labels = {
-    high: 'Cao',
+  const priorityLabels = {
+    high: 'Ưu tiên cao',
     medium: 'Trung bình',
-    low: 'Thấp'
+    low: 'Thấp',
   };
 
   const handleCreate = async () => {
@@ -29,23 +30,45 @@ export function TaskCard({ action }: { action: ActionItem }) {
   };
 
   return (
-    <button
-      type="button"
-      onClick={handleCreate} 
-      className="group w-full text-left p-3 border border-slate-100 rounded-md hover:bg-slate-50 transition-all cursor-pointer"
-      aria-label={`Tạo hành động: ${action.title}`}
-    >
-      <div className="flex justify-between items-start mb-1">
-        <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded uppercase tracking-wide ${colors[action.priority] || colors.medium}`}>
-          {labels[action.priority]}
+    <div className="p-3 border border-slate-100 rounded-md bg-white hover:bg-slate-50 transition-colors">
+      <div className="flex justify-between items-start mb-1.5">
+        <span
+          className={`text-[10px] font-bold px-1.5 py-0.5 rounded border uppercase tracking-wide ${priorityColors[action.priority] || priorityColors.medium}`}
+        >
+          {priorityLabels[action.priority]}
         </span>
         <span className="text-[10px] text-slate-400 uppercase">
           {action.type === 'report' ? 'Report' : action.target_id || action.type}
         </span>
       </div>
-      <p className="text-xs font-semibold text-slate-800 leading-snug">
-        {status === 'done' ? `✅ Kế hoạch: ${action.title}` : action.title}
+
+      <p className="text-xs font-semibold text-slate-800 leading-snug mb-2">
+        {status === 'done' ? (
+          <span className="flex items-center gap-1 text-emerald-700">
+            <CheckCircle2 className="h-3.5 w-3.5 flex-none" />
+            {action.title}
+          </span>
+        ) : (
+          action.title
+        )}
       </p>
-    </button>
+
+      {status !== 'done' && (
+        <button
+          type="button"
+          onClick={handleCreate}
+          disabled={status === 'loading'}
+          aria-label={`Tạo kế hoạch hành động: ${action.title}`}
+          className="inline-flex items-center gap-1 text-[10px] font-semibold text-cyan-700 border border-cyan-200 bg-cyan-50 hover:bg-cyan-100 px-2 py-1 rounded transition-colors disabled:opacity-60"
+        >
+          {status === 'loading' ? (
+            <Loader2 className="h-3 w-3 animate-spin" />
+          ) : (
+            <Plus className="h-3 w-3" />
+          )}
+          Tạo kế hoạch
+        </button>
+      )}
+    </div>
   );
 }

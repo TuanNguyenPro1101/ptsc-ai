@@ -1,24 +1,93 @@
 import { useMemo } from 'react';
 import { Message } from '../types';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
+
+type StreamStage = 'planning' | 'sql' | 'insight' | 'charts' | 'done';
+
+const STAGES: { key: StreamStage; label: string }[] = [
+  { key: 'planning', label: 'Lập kế hoạch' },
+  { key: 'sql', label: 'Truy vấn SQL' },
+  { key: 'insight', label: 'Phân tích' },
+  { key: 'charts', label: 'Biểu đồ' },
+];
+
+function detectStage(content: string, isLoading: boolean): StreamStage {
+  if (!isLoading) return 'done';
+  if (content.includes('biểu đồ') || content.includes('hoàn thiện')) return 'charts';
+  if (content.includes('insight')) return 'insight';
+  if (content.includes('bảng dữ liệu')) return 'sql';
+  return 'planning';
+}
+
+function stageIndex(stage: StreamStage): number {
+  return STAGES.findIndex(s => s.key === stage);
+}
+
+function LoadingStepper({ stage }: { stage: StreamStage }) {
+  const activeIdx = stageIndex(stage);
+
+  return (
+    <div className="py-1">
+      <div className="flex items-center gap-0">
+        {STAGES.map((s, idx) => {
+          const isDone = idx < activeIdx;
+          const isActive = idx === activeIdx;
+          const isLast = idx === STAGES.length - 1;
+
+          return (
+            <div key={s.key} className="flex items-center">
+              <div className="flex flex-col items-center gap-1">
+                <div
+                  className={`h-5 w-5 rounded-full flex items-center justify-center transition-all ${
+                    isDone
+                      ? 'bg-emerald-500 text-white'
+                      : isActive
+                      ? 'bg-cyan-500 text-white'
+                      : 'bg-slate-200 text-slate-400'
+                  }`}
+                >
+                  {isDone ? (
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  ) : isActive ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <span className="h-1.5 w-1.5 rounded-full bg-current" />
+                  )}
+                </div>
+                <span
+                  className={`text-[9px] font-medium whitespace-nowrap ${
+                    isDone ? 'text-emerald-600' : isActive ? 'text-cyan-600' : 'text-slate-400'
+                  }`}
+                >
+                  {s.label}
+                </span>
+              </div>
+              {!isLast && (
+                <div
+                  className={`h-px w-6 mx-0.5 mb-4 transition-colors ${
+                    idx < activeIdx ? 'bg-emerald-400' : 'bg-slate-200'
+                  }`}
+                />
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 export function MessageBubble({ message, onRetry }: { message: Message; onRetry?: (id: string) => void }) {
   const isUser = message.role === 'user';
 
-  const assistantStage = useMemo(() => {
-    if (isUser || !message.isLoading) return '';
-    const text = (message.content || '').toLowerCase();
-    if (text.includes('bảng dữ liệu')) return 'Executing SQL';
-    if (text.includes('insight')) return 'Summarizing';
-    if (text.includes('biểu đồ')) return 'Generating Charts';
-    return 'Planning';
+  const stage = useMemo(() => {
+    if (isUser || !message.isLoading) return 'done' as StreamStage;
+    return detectStage(message.content || '', true);
   }, [isUser, message.content, message.isLoading]);
 
   const entitiesToShow = useMemo(() => {
     const data = message.data;
-    if (!data?.entity_resolutions?.length) {
-      return [];
-    }
+    if (!data?.entity_resolutions?.length) return [];
 
     const questionLower = (message.requestText || data.question || '').toLowerCase();
     const sqlLower = (data.sql || '').toLowerCase();
@@ -45,27 +114,24 @@ export function MessageBubble({ message, onRetry }: { message: Message; onRetry?
     return uniqueByCanonical.slice(0, 3);
   }, [message.data, message.requestText]);
 
+  const formattedTime = useMemo(() => {
+    const ts = message.createdAt;
+    if (!ts) return '';
+    return new Date(ts).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+  }, [message.createdAt]);
+
   return (
     <div className={`flex w-full ${isUser ? 'justify-end' : 'justify-start'}`}>
       <div className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} max-w-[85%]`}>
-        <div className={`px-4 py-3 text-sm leading-relaxed ${
-            isUser 
-              ? 'bg-[var(--accent-navy)] text-white rounded-xl rounded-tr-sm shadow-sm' 
+        <div
+          className={`px-4 py-3 text-sm leading-relaxed ${
+            isUser
+              ? 'bg-[var(--accent-navy)] text-white rounded-xl rounded-tr-sm shadow-sm'
               : 'bg-white border border-slate-200 text-slate-800 rounded-xl rounded-tl-sm shadow-sm'
           }`}
         >
           {message.isLoading ? (
-            <div className="space-y-2">
-              <div className="inline-flex items-center gap-2 rounded bg-cyan-50 border border-cyan-200 px-2 py-1 text-[11px] font-semibold text-cyan-700">
-                <span className="h-1.5 w-1.5 rounded-full bg-cyan-500 animate-pulse" />
-                {assistantStage}
-              </div>
-              <div className="flex items-center gap-1.5 h-5 px-1">
-                <div className="w-1.5 h-1.5 bg-slate-400 rounded-full animate-bounce [animation-delay:-0.3s]"></div>
-                <div className="w-1.5 h-1.5 bg-slate-400 rounded-full animate-bounce [animation-delay:-0.15s]"></div>
-                <div className="w-1.5 h-1.5 bg-slate-400 rounded-full animate-bounce"></div>
-              </div>
-            </div>
+            <LoadingStepper stage={stage} />
           ) : message.error ? (
             <div className="space-y-2">
               <div className="flex items-start gap-2 text-red-600">
@@ -89,7 +155,10 @@ export function MessageBubble({ message, onRetry }: { message: Message; onRetry?
               {entitiesToShow.length > 0 && (
                 <div className="mt-2 flex flex-wrap gap-1">
                   {entitiesToShow.map((e, idx) => (
-                    <span key={idx} className="text-[10px] bg-white border border-indigo-200 text-indigo-700 px-2 py-0.5 rounded font-medium whitespace-nowrap">
+                    <span
+                      key={idx}
+                      className="text-[10px] bg-white border border-indigo-200 text-indigo-700 px-2 py-0.5 rounded font-medium whitespace-nowrap"
+                    >
                       🔍 {e.canonical}
                     </span>
                   ))}
@@ -98,11 +167,11 @@ export function MessageBubble({ message, onRetry }: { message: Message; onRetry?
             </div>
           )}
         </div>
-        
+
         {!message.isLoading && !message.error && (
           <span className={`text-[10px] text-slate-400 mt-1 ${isUser ? 'mr-1' : 'ml-1'}`}>
             {isUser ? '' : 'PTSC Intelligence • '}
-            {new Date().toLocaleTimeString('vi-VN', {hour: '2-digit', minute:'2-digit'})}
+            {formattedTime}
           </span>
         )}
       </div>

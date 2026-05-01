@@ -42,9 +42,9 @@ export default function App() {
               </p>
               <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-3 text-left">
                 {[
-                  { icon: <Database className="h-4 w-4" />, text: 'Top 5 khách hàng theo doanh thu hiện tại' },
-                  { icon: <Activity className="h-4 w-4" />, text: 'Hợp đồng nào có billing gap cao nhất theo quý này?' },
-                  { icon: <Sparkles className="h-4 w-4" />, text: 'Nhà thầu nào có giá trị PO lớn nhất trong năm nay?' },
+                  { icon: <Database className="h-4 w-4" />, label: 'Hiệu quả dự án', text: 'Top 5 dự án có lợi nhuận cao nhất trong năm nay?' },
+                  { icon: <Activity className="h-4 w-4" />, label: 'Biến động chi phí', text: 'Dự án nào có chi phí tăng đột biến trong 12 tháng gần nhất?' },
+                  { icon: <Sparkles className="h-4 w-4" />, label: 'Rủi ro tiến độ', text: 'Dự án nào đang trễ tiến độ và có billing thấp nhất so với kế hoạch?' },
                 ].map((item, idx) => (
                   <button
                     key={idx}
@@ -52,8 +52,8 @@ export default function App() {
                     onClick={() => sendMessage(item.text)}
                     className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 transition-colors"
                   >
-                    <span className="inline-flex items-center gap-2 font-semibold text-slate-800 mb-1">{item.icon} Truy vấn gợi ý</span>
-                    <span className="block text-xs leading-relaxed">{item.text}</span>
+                    <span className="inline-flex items-center gap-2 font-semibold text-slate-800 mb-1">{item.icon} {item.label}</span>
+                    <span className="block text-xs leading-relaxed text-slate-600">{item.text}</span>
                   </button>
                 ))}
               </div>

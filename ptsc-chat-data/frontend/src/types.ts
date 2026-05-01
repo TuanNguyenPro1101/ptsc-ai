@@ -210,4 +210,5 @@ export interface Message {
   data?: QueryResponse;
   error?: string;
   requestText?: string;
+  createdAt: string;
 }

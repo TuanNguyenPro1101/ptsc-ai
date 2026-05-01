@@ -15,6 +15,7 @@ describe('MessageBubble', () => {
           content: '',
           error: 'Lỗi máy chủ',
           requestText: 'Top doanh thu',
+          createdAt: new Date().toISOString(),
         }}
         onRetry={onRetry}
       />
