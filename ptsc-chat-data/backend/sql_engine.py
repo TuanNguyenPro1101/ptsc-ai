@@ -42,6 +42,15 @@ Quy tắc ánh xạ thực thể theo ý định câu hỏi:
 - Nếu câu hỏi hỏi về gói công việc, dimension chính là dim_work_package.work_package_name (ưu tiên fact_work_progress cho KPI tiến độ/EV/SPI).
 - KHÔNG thay thế dimension chính bằng dimension khác (ví dụ hỏi khách hàng nhưng trả project_name).
 
+Quy tắc so sánh tháng cụ thể (Q6 pattern):
+- Khi câu hỏi so sánh 2 tháng ("tháng 3 thấp hơn tháng 2", "tại sao tháng X so với tháng Y"):
+  1. PHẢI có cột period = strftime('%Y-%m', date) trong SELECT.
+  2. PHẢI filter WHERE date chỉ bao gồm 2 tháng đó (hoặc dùng IN hoặc BETWEEN).
+  3. GROUP BY strftime('%Y-%m', date) AND có thể thêm project_name để phân tích nguyên nhân.
+  4. ORDER BY period ASC để dễ so sánh.
+  5. Nếu không có năm cụ thể, dùng năm có nhiều dữ liệu nhất trong fact_project_finance.
+  6. Luôn SELECT SUM(revenue), COUNT(DISTINCT project_id) AS project_count để so sánh cả doanh thu lẫn số dự án.
+
 Quy tắc ngữ cảnh hội thoại (conversation_context):
 - Nếu payload có conversation_context với focus_dimension và focus_values, coi đây là phạm vi bắt buộc của câu hỏi follow-up.
 - SQL follow-up PHẢI lọc theo focus_values (ví dụ dùng WHERE <focus_dimension> IN (...)) thay vì mở rộng toàn bộ dữ liệu.
@@ -227,25 +236,41 @@ def _inject_where_condition(sql: str, condition: str) -> str:
 
 
 def _apply_compiler_temporal_filter(question: str, planner: QueryPlan, sql: str) -> str:
-    if planner.intent not in STRICT_SCHEMA_INTENTS:
-        return sql
-
     hint = _parse_temporal_hint(question)
     if not hint:
         return sql
 
-    metric_name = (planner.ranking_metric or (planner.kpis[0] if planner.kpis else "")).strip().lower()
-    spec = REGISTRY.metric_by_name.get(metric_name)
-    if not spec or not spec.date_field:
-        return sql
+    if planner.intent in STRICT_SCHEMA_INTENTS:
+        metric_name = (planner.ranking_metric or (planner.kpis[0] if planner.kpis else "")).strip().lower()
+        spec = REGISTRY.metric_by_name.get(metric_name)
+        if not spec or not spec.date_field:
+            return sql
+        alias_map = _extract_table_aliases(sql)
+        source_alias = spec.source_table
+        for alias, table_name in alias_map.items():
+            if table_name == spec.source_table and alias != spec.source_table:
+                source_alias = alias
+                break
+        date_expr = f"{source_alias}.{spec.date_field}"
+    else:
+        # Q1/Q6 fix: apply temporal filter for project/customer/contract intents
+        sql_lower = sql.lower()
+        alias_map = _extract_table_aliases(sql)
+        if "fact_project_finance" in sql_lower:
+            fpf_alias = next(
+                (a for a, t in alias_map.items() if t == "fact_project_finance" and a != "fact_project_finance"),
+                "f",
+            )
+            date_expr = f"{fpf_alias}.date"
+        elif "fact_contract_billing" in sql_lower:
+            fcb_alias = next(
+                (a for a, t in alias_map.items() if t == "fact_contract_billing" and a != "fact_contract_billing"),
+                "b",
+            )
+            date_expr = f"{fcb_alias}.billing_date"
+        else:
+            return sql
 
-    alias_map = _extract_table_aliases(sql)
-    source_alias = spec.source_table
-    for alias, table_name in alias_map.items():
-        if table_name == spec.source_table and alias != spec.source_table:
-            source_alias = alias
-            break
-    date_expr = f"{source_alias}.{spec.date_field}"
     temporal_clause = _build_temporal_sql_clause(date_expr, hint)
     if not temporal_clause:
         return sql
@@ -367,7 +392,20 @@ def validate_sql_or_raise(sql: str) -> str:
             raise ValueError("Forbidden SQL operation detected")
 
     used_tables = extract_tables(sql_no_trailing)
-    allowed = {t.lower() for t in ALLOWED_TABLES}
+    # CTE names defined in WITH clauses are virtual and must be excluded from the
+    # real-table allowlist check (they never map to a physical table).
+    cte_names = {
+        m.lower()
+        for m in re.findall(r"\bwith\s+([a-zA-Z_][a-zA-Z0-9_]*)\s+as\s*\(", sql_no_trailing, flags=re.IGNORECASE)
+    }
+    # Also capture comma-separated CTEs: WITH a AS (...), b AS (...)
+    cte_names |= {
+        m.lower()
+        for m in re.findall(r",\s*([a-zA-Z_][a-zA-Z0-9_]*)\s+as\s*\(", sql_no_trailing, flags=re.IGNORECASE)
+    }
+    # Subquery aliases (FROM (...) alias) are also virtual
+    cte_names |= {a.lower() for a in _extract_subquery_aliases(sql_no_trailing)}
+    allowed = {t.lower() for t in ALLOWED_TABLES} | cte_names
     disallowed_tables = [t for t in used_tables if t not in allowed]
     if disallowed_tables:
         raise ValueError(f"Disallowed table access: {', '.join(disallowed_tables)}")

@@ -84,6 +84,8 @@ class StageMetric(BaseModel):
     estimated_cost_usd: float = 0.0
     llm_calls: int = 0
     models: list[str] = Field(default_factory=list)
+    pricing_source: str = ""
+    unit_price_used: dict[str, float] = Field(default_factory=dict)
 
 
 class ObservabilitySummary(BaseModel):

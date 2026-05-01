@@ -664,19 +664,30 @@ async def init_db(db_path: str = "./ptsc_demo.db"):
 
             current = start_date.replace(day=1)
             month_count = random.randint(PROJECT_MONTH_MIN, PROJECT_MONTH_MAX)
-            for _ in range(month_count):
+            prev_cost: float | None = None
+            for month_idx in range(month_count):
                 month = current.month
                 season_factor = 1.5 if month in [10, 11, 12] else (0.8 if month in [1, 2, 3] else 1.0)
                 rev = random.uniform(500000, 2000000) * season_factor
-                cost = rev * random.uniform(0.6, 0.9)
-                actual = planned - random.uniform(0.05, 0.2) if i % 4 == 0 else planned + random.uniform(-0.05, 0.05)
+                # Q4 enrichment: ~15% of months get a >20% cost spike vs previous month
+                if prev_cost is not None and random.random() < 0.15:
+                    cost = prev_cost * random.uniform(1.25, 1.65)
+                else:
+                    cost = rev * random.uniform(0.6, 0.9)
+                prev_cost = cost
+                # Q5 enrichment: some projects (i%4==0) are delayed with slow actual progress
+                if i % 4 == 0:
+                    delay_factor = random.uniform(0.18, 0.35)
+                    actual = max(planned - delay_factor, 0.05)
+                else:
+                    actual = min(max(planned + random.uniform(-0.05, 0.05), 0), 1)
 
                 await db.execute(
                     """
                     INSERT INTO fact_project_finance (project_id, date, revenue, cost, actual_progress)
                     VALUES (?, ?, ?, ?, ?)
                     """,
-                    (project_id, current.strftime("%Y-%m-01"), rev, cost, min(max(actual, 0), 1)),
+                    (project_id, current.strftime("%Y-%m-01"), rev, round(cost, 2), min(max(actual, 0), 1)),
                 )
                 inserted_finance += 1
 
@@ -731,7 +742,16 @@ async def init_db(db_path: str = "./ptsc_demo.db"):
                     (random.choice(["EPC", "Supply", "Maintenance", "Consulting"]), contract_id),
                 )
 
-            billed_total = val * (0.5 if i % 5 == 0 else 0.95)
+            # Q3 enrichment: varied billing ratios so some customers clearly show >30% unpaid
+            if i % 7 == 0:
+                billed_ratio = random.uniform(0.25, 0.50)   # 50–75% unpaid — clearly delinquent
+            elif i % 4 == 0:
+                billed_ratio = random.uniform(0.55, 0.70)   # 30–45% unpaid
+            elif i % 5 == 0:
+                billed_ratio = random.uniform(0.70, 0.85)   # 15–30% unpaid
+            else:
+                billed_ratio = random.uniform(0.88, 1.00)   # <12% unpaid — healthy
+            billed_total = val * billed_ratio
             installments = random.randint(CONTRACT_INSTALLMENT_MIN, CONTRACT_INSTALLMENT_MAX)
             weights = [random.uniform(0.8, 1.2) for _ in range(installments)]
             weight_sum = sum(weights)

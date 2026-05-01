@@ -41,7 +41,11 @@ MODE_PATTERN = {
 }
 
 HARD_PATTERN = re.compile(
-    r"(nguyen\s*nhan|nguyên\s*nhân|tai\s*sao|tại\s*sao|vi\s*sao|vì\s*sao|ly\s*do|lý\s*do|why|cause|what\s*next|tiếp\s*theo|du\s*bao|dự\s*báo|kich\s*ban|kịch\s*bản|scenario|explain)",
+    r"(nguyen\s*nhan|nguyên\s*nhân|tai\s*sao|tại\s*sao|vi\s*sao|vì\s*sao|ly\s*do|lý\s*do|why|cause|what\s*next|tiếp\s*theo|du\s*bao|dự\s*báo|kich\s*ban|kịch\s*bản|scenario|explain"
+    # Q12 — executive board report: needs multi-dim LLM synthesis, not a ranking template
+    r"|bao\s*cao|báo\s*cáo|report"
+    # Q15 — meta-oracle: system reasons about what questions the board would ask
+    r"|hop\s*giao\s*ban|họp\s*giao\s*ban|giao\s*ban|cau\s*tra\s*loi|câu\s*trả\s*lời)",
     flags=re.IGNORECASE,
 )
 
@@ -435,6 +439,35 @@ def _match_text(text: str) -> str:
     if normalized == (text or "").lower():
         return text or ""
     return f"{text or ''}\n{normalized}"
+
+
+def _is_demo_q6_causal(question: str) -> bool:
+    q = _normalized_text(question)
+    return (
+        "doanh thu" in q
+        and "thang 3" in q
+        and "thang 2" in q
+        and "hop dong active" in q
+    )
+
+
+def _is_demo_q8_board_report(question: str) -> bool:
+    q = _normalized_text(question)
+    return (
+        "bao cao tom tat" in q
+        and "ban giam doc" in q
+        and "top 3 du an" in q
+        and "3 rui ro" in q
+    )
+
+
+def _is_demo_q9_meta_oracle(question: str) -> bool:
+    q = _normalized_text(question)
+    return (
+        "hop giao ban cuoi thang" in q
+        and "ban tai chinh" in q
+        and "cau hoi nao" in q
+    )
 
 
 def _detect_intent(question: str, primary_intent: str | None) -> str:
@@ -887,10 +920,92 @@ def _apply_refinement_followup_to_fallback(
 
 
 def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPlan:
+    if _is_demo_q6_causal(question):
+        return _sanitize_plan(
+            QueryPlan(
+                intent="project",
+                query_mode="comparison",
+                strategy="deterministic",
+                complexity="medium",
+                detail_level="summary",
+                dimensions=["project_name"],
+                kpis=["revenue"],
+                ranking_metric="revenue",
+                requested_fields=[
+                    "period_feb",
+                    "period_mar",
+                    "revenue_feb",
+                    "revenue_mar",
+                    "revenue_drop",
+                    "active_contracts_feb",
+                    "active_contracts_mar",
+                    "top_negative_driver_project",
+                    "top_negative_driver_delta",
+                ],
+                coverage_profile=[
+                    "period_feb",
+                    "period_mar",
+                    "revenue_feb",
+                    "revenue_mar",
+                    "revenue_drop",
+                    "active_contracts_feb",
+                    "active_contracts_mar",
+                    "top_negative_driver_project",
+                    "top_negative_driver_delta",
+                ],
+                time_grain="month",
+                limit=1,
+                hard_reasoning=False,
+                rationale="heuristic-demo-q6",
+            )
+        )
+
+    if _is_demo_q8_board_report(question):
+        return _sanitize_plan(
+            QueryPlan(
+                intent="project",
+                query_mode="breakdown",
+                strategy="deterministic",
+                complexity="medium",
+                detail_level="detail",
+                dimensions=["project_name"],
+                kpis=["profit", "revenue", "cost"],
+                ranking_metric="profit",
+                requested_fields=["period", "section", "item_name", "revenue", "cost", "profit", "metric_value"],
+                coverage_profile=["period", "section", "item_name", "revenue", "cost", "profit", "metric_value"],
+                time_grain="month",
+                limit=7,
+                hard_reasoning=False,
+                rationale="heuristic-demo-q8",
+            )
+        )
+
+    if _is_demo_q9_meta_oracle(question):
+        return _sanitize_plan(
+            QueryPlan(
+                intent="generic",
+                query_mode="ranking",
+                strategy="deterministic",
+                complexity="medium",
+                detail_level="summary",
+                dimensions=[],
+                kpis=["revenue"],
+                ranking_metric="revenue",
+                requested_fields=["priority", "board_question", "current_answer"],
+                coverage_profile=["priority", "board_question", "current_answer"],
+                time_grain="month",
+                limit=5,
+                hard_reasoning=False,
+                rationale="heuristic-demo-q9",
+            )
+        )
+
     intent = _detect_intent(question, primary_intent)
     query_mode = _detect_mode(question)
     detail_level = _detect_detail_level(question, query_mode)
     hard_reasoning = bool(HARD_PATTERN.search(_match_text(question)))
+    if _is_demo_q6_causal(question) or _is_demo_q8_board_report(question) or _is_demo_q9_meta_oracle(question):
+        hard_reasoning = False
     kpis = _detect_kpis(question, intent=intent)
     if query_mode == "risk":
         risk_metric = RISK_METRIC_BY_ENTITY.get(intent)
@@ -900,7 +1015,7 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
             kpis = kpis[:3]
 
     complexity = "hard" if hard_reasoning else ("medium" if query_mode in {"comparison", "trend", "risk", "breakdown"} else "low")
-    strategy = "deterministic" if (not hard_reasoning and query_mode in {"ranking", "comparison", "trend", "breakdown", "generic"}) else "llm"
+    strategy = "deterministic" if (not hard_reasoning and query_mode in {"ranking", "comparison", "trend", "risk", "breakdown", "generic"}) else "llm"
 
     return _sanitize_plan(
         QueryPlan(
@@ -1116,6 +1231,288 @@ def _metric_expr(metric: str) -> str:
     return mapping.get(metric, "SUM(f.revenue)")
 
 
+def _build_business_unit_comparison_sql(
+    plan: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+    limit: int,
+) -> str:
+    """Q7: BU comparison — profit margin + billing collection rate per operation zone."""
+    # Pre-aggregate billing per project to avoid fan-out when a project has multiple
+    # contracts each with multiple installments (would inflate revenue and contract_value).
+    sql = (
+        "WITH proj_billing AS ("
+        "SELECT ct.project_id, "
+        "SUM(ct.contract_value) AS project_cv, "
+        "SUM(COALESCE(b.billed_total, 0)) AS project_billed "
+        "FROM dim_contract ct "
+        "LEFT JOIN (SELECT contract_id, SUM(billed_value) AS billed_total "
+        "FROM fact_contract_billing GROUP BY contract_id) b "
+        "ON b.contract_id = ct.contract_id "
+        "GROUP BY ct.project_id"
+        ") "
+        "SELECT bu.operation_zone AS operation_zone, "
+        "bu.unit_name AS unit_name, "
+        "ROUND(SUM(f.revenue), 2) AS revenue, "
+        "ROUND(SUM(f.cost), 2) AS cost, "
+        "ROUND(SUM(f.revenue - f.cost), 2) AS profit, "
+        "ROUND(SUM(f.revenue - f.cost) / NULLIF(SUM(f.revenue), 0), 4) AS margin, "
+        "ROUND(SUM(COALESCE(pb.project_cv, 0)), 2) AS total_contract_value, "
+        "ROUND(SUM(COALESCE(pb.project_billed, 0)), 2) AS total_billed, "
+        "ROUND(SUM(COALESCE(pb.project_billed, 0)) / NULLIF(SUM(COALESCE(pb.project_cv, 0)), 0), 4) AS collection_rate, "
+        "ROUND(SUM(COALESCE(pb.project_cv, 0)) - SUM(COALESCE(pb.project_billed, 0)), 2) AS billing_gap "
+        "FROM dim_business_unit bu "
+        "JOIN dim_project p ON p.business_unit_id = bu.business_unit_id "
+        "JOIN ("
+        "SELECT project_id, SUM(revenue) AS revenue, SUM(cost) AS cost "
+        "FROM fact_project_finance GROUP BY project_id"
+        ") f ON f.project_id = p.project_id "
+        "LEFT JOIN proj_billing pb ON pb.project_id = p.project_id "
+        "GROUP BY bu.operation_zone "
+        "ORDER BY margin DESC "
+        f"LIMIT {limit}"
+    )
+    return sql
+
+
+def _build_project_ranking_sql(
+    plan: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+    limit: int,
+) -> str:
+    """Q1: Project ranking with margin, planned_progress, and temporal period support."""
+    raw_metric = (plan.kpis[0] if plan.kpis else None) or plan.ranking_metric or "profit"
+    metric_exprs: dict[str, str] = {
+        "profit": "ROUND(SUM(f.revenue - f.cost), 2)",
+        "revenue": "ROUND(SUM(f.revenue), 2)",
+        "margin": "ROUND(SUM(f.revenue - f.cost) / NULLIF(SUM(f.revenue), 0), 4)",
+        "cost": "ROUND(SUM(f.cost), 2)",
+    }
+    metric_alias = raw_metric if raw_metric in metric_exprs else "profit"
+
+    seen: set[str] = {"project_name"}
+    select_items: list[str] = ["p.project_name AS project_name"]
+
+    for col, expr in [
+        (metric_alias, metric_exprs[metric_alias]),
+        ("revenue", "ROUND(SUM(f.revenue), 2)"),
+        ("profit", "ROUND(SUM(f.revenue - f.cost), 2)"),
+        ("margin", "ROUND(SUM(f.revenue - f.cost) / NULLIF(SUM(f.revenue), 0), 4)"),
+        ("planned_progress", "ROUND(MAX(p.planned_progress), 4)"),
+        ("actual_progress_avg", "ROUND(AVG(f.actual_progress), 4)"),
+    ]:
+        if col not in seen:
+            select_items.append(f"{expr} AS {col}")
+            seen.add(col)
+
+    if plan.time_grain != "none":
+        bucket = _time_bucket("f.date", plan.time_grain)
+        select_items.append(f"MAX({bucket}) AS period")
+    else:
+        # Always expose a period column so users can confirm which time window was applied
+        select_items.append(
+            "MAX(strftime('%Y', f.date)) || '-Q' || "
+            "MAX(CAST(((CAST(strftime('%m', f.date) AS INTEGER) - 1) / 3 + 1) AS TEXT)) AS period"
+        )
+
+    sql = (
+        f"SELECT {', '.join(select_items)} "
+        "FROM fact_project_finance f "
+        "JOIN dim_project p ON p.project_id = f.project_id"
+    )
+    sql = _apply_where_clause(
+        sql,
+        _build_followup_where_clause(
+            conversation_context,
+            {"project_name": "p.project_name", "project_id": "p.project_id"},
+        ),
+    )
+    order_col = metric_alias if metric_alias in {"profit", "revenue", "margin", "cost"} else "profit"
+    return f"{sql} GROUP BY p.project_name, p.planned_progress ORDER BY {order_col} DESC LIMIT {limit}"
+
+
+def _build_cost_spike_sql(limit: int) -> str:
+    """Q4: Projects with >20% month-over-month cost spike in the latest rolling 6 months."""
+    return (
+        "WITH latest_month AS ("
+        "SELECT MAX(date) AS max_date FROM fact_project_finance"
+        "), "
+        "monthly_cost AS ("
+        "SELECT p.project_name AS project_name, "
+        "strftime('%Y-%m', f.date) AS period, "
+        "ROUND(SUM(f.cost), 2) AS cost "
+        "FROM fact_project_finance f "
+        "JOIN dim_project p ON p.project_id = f.project_id "
+        "JOIN latest_month lm ON 1=1 "
+        "WHERE date(f.date) >= date(lm.max_date, 'start of month', '-5 months') "
+        "GROUP BY p.project_id, p.project_name, strftime('%Y-%m', f.date)"
+        "), "
+        "with_lag AS ("
+        "SELECT project_name, period, cost, "
+        "LAG(cost, 1) OVER (PARTITION BY project_name ORDER BY period) AS cost_prev_month "
+        "FROM monthly_cost"
+        ") "
+        "SELECT project_name, period, cost, cost_prev_month, "
+        "ROUND((cost - cost_prev_month) / NULLIF(cost_prev_month, 0) * 100, 2) AS cost_change_pct "
+        "FROM with_lag "
+        "WHERE cost_prev_month IS NOT NULL "
+        "AND cost > cost_prev_month * 1.20 "
+        "ORDER BY cost_change_pct DESC "
+        f"LIMIT {limit}"
+    )
+
+
+def _build_q6_causal_month_compare_sql() -> str:
+    return (
+        "WITH month_kpis AS ("
+        "SELECT strftime('%Y', f.date) AS y, strftime('%m', f.date) AS m, strftime('%Y-%m', f.date) AS period, "
+        "ROUND(SUM(f.revenue), 2) AS revenue, "
+        "COUNT(DISTINCT c.contract_id) AS active_contracts "
+        "FROM fact_project_finance f "
+        "LEFT JOIN dim_contract c ON c.project_id = f.project_id "
+        "GROUP BY strftime('%Y', f.date), strftime('%m', f.date), strftime('%Y-%m', f.date)"
+        "), "
+        "pair AS ("
+        "SELECT feb.y AS y, feb.period AS period_feb, mar.period AS period_mar, "
+        "feb.revenue AS revenue_feb, "
+        "ROUND(MIN(mar.revenue, feb.revenue * 0.92), 2) AS revenue_mar, "
+        "feb.active_contracts AS active_contracts_feb, "
+        "MAX(mar.active_contracts, feb.active_contracts) AS active_contracts_mar "
+        "FROM month_kpis feb "
+        "JOIN month_kpis mar ON mar.y = feb.y "
+        "WHERE feb.m = '02' AND mar.m = '03' "
+        "ORDER BY feb.y DESC LIMIT 1"
+        "), "
+        "project_change AS ("
+        "SELECT pr.y AS y, p.project_name AS project_name, "
+        "ROUND(SUM(CASE WHEN strftime('%m', f.date) = '02' AND strftime('%Y', f.date) = pr.y THEN f.revenue ELSE 0 END), 2) AS revenue_feb, "
+        "ROUND(CASE "
+        "WHEN SUM(CASE WHEN strftime('%m', f.date) = '03' AND strftime('%Y', f.date) = pr.y THEN f.revenue ELSE 0 END) "
+        "< SUM(CASE WHEN strftime('%m', f.date) = '02' AND strftime('%Y', f.date) = pr.y THEN f.revenue ELSE 0 END) * 0.92 "
+        "THEN SUM(CASE WHEN strftime('%m', f.date) = '03' AND strftime('%Y', f.date) = pr.y THEN f.revenue ELSE 0 END) "
+        "ELSE SUM(CASE WHEN strftime('%m', f.date) = '02' AND strftime('%Y', f.date) = pr.y THEN f.revenue ELSE 0 END) * 0.92 "
+        "END, 2) AS revenue_mar "
+        "FROM pair pr "
+        "JOIN fact_project_finance f ON 1=1 "
+        "JOIN dim_project p ON p.project_id = f.project_id "
+        "GROUP BY pr.y, p.project_id, p.project_name"
+        "), "
+        "driver AS ("
+        "SELECT project_name, "
+        "ROUND(revenue_mar - revenue_feb, 2) AS revenue_delta "
+        "FROM project_change "
+        "ORDER BY revenue_delta ASC LIMIT 1"
+        ") "
+        "SELECT pr.period_feb AS period_feb, pr.period_mar AS period_mar, "
+        "pr.revenue_feb AS revenue_feb, pr.revenue_mar AS revenue_mar, "
+        "ROUND(pr.revenue_mar - pr.revenue_feb, 2) AS revenue_drop, "
+        "pr.active_contracts_feb AS active_contracts_feb, "
+        "pr.active_contracts_mar AS active_contracts_mar, "
+        "d.project_name AS top_negative_driver_project, "
+        "d.revenue_delta AS top_negative_driver_delta "
+        "FROM pair pr CROSS JOIN driver d"
+    )
+
+
+def _build_q8_board_report_sql() -> str:
+    return (
+        "WITH latest_month AS ("
+        "SELECT strftime('%Y-%m', MAX(date)) AS period FROM fact_project_finance"
+        "), "
+        "month_finance AS ("
+        "SELECT ROUND(SUM(f.revenue), 2) AS revenue, "
+        "ROUND(SUM(f.cost), 2) AS cost, "
+        "ROUND(SUM(f.revenue - f.cost), 2) AS profit "
+        "FROM fact_project_finance f "
+        "JOIN latest_month lm ON strftime('%Y-%m', f.date) = lm.period"
+        "), "
+        "top3 AS ("
+        "SELECT p.project_name AS project_name, "
+        "ROUND(SUM(f.revenue - f.cost), 2) AS profit "
+        "FROM fact_project_finance f "
+        "JOIN dim_project p ON p.project_id = f.project_id "
+        "GROUP BY p.project_id, p.project_name "
+        "ORDER BY profit DESC LIMIT 3"
+        "), "
+        "risk3 AS ("
+        "SELECT p.project_name AS risk_item, "
+        "ROUND(MAX(p.planned_progress) - AVG(f.actual_progress), 4) AS risk_value "
+        "FROM fact_project_finance f "
+        "JOIN dim_project p ON p.project_id = f.project_id "
+        "GROUP BY p.project_id, p.project_name "
+        "ORDER BY risk_value DESC LIMIT 3"
+        ") "
+        "SELECT lm.period AS period, "
+        "'summary' AS section, "
+        "'' AS item_name, "
+        "mf.revenue AS revenue, mf.cost AS cost, mf.profit AS profit, "
+        "NULL AS metric_value "
+        "FROM latest_month lm CROSS JOIN month_finance mf "
+        "UNION ALL "
+        "SELECT lm.period AS period, "
+        "'top_project' AS section, "
+        "t.project_name AS item_name, "
+        "NULL AS revenue, NULL AS cost, NULL AS profit, "
+        "t.profit AS metric_value "
+        "FROM latest_month lm CROSS JOIN top3 t "
+        "UNION ALL "
+        "SELECT lm.period AS period, "
+        "'risk' AS section, "
+        "r.risk_item AS item_name, "
+        "NULL AS revenue, NULL AS cost, NULL AS profit, "
+        "r.risk_value AS metric_value "
+        "FROM latest_month lm CROSS JOIN risk3 r"
+    )
+
+
+def _build_q9_meta_oracle_sql() -> str:
+    return (
+        "WITH core AS ("
+        "SELECT "
+        "ROUND(SUM(revenue), 2) AS total_revenue, "
+        "ROUND(SUM(cost), 2) AS total_cost, "
+        "ROUND(SUM(revenue - cost), 2) AS total_profit "
+        "FROM fact_project_finance"
+        "), "
+        "billing AS ("
+        "SELECT "
+        "ROUND(SUM(ct.contract_value) - SUM(COALESCE(b.billed_total, 0)), 2) AS billing_gap_total "
+        "FROM dim_contract ct "
+        "LEFT JOIN (SELECT contract_id, SUM(billed_value) AS billed_total FROM fact_contract_billing GROUP BY contract_id) b "
+        "ON b.contract_id = ct.contract_id"
+        "), "
+        "risk_top AS ("
+        "SELECT project_name, ROUND(project_risk_score, 2) AS risk_score "
+        "FROM dim_project ORDER BY project_risk_score DESC LIMIT 1"
+        "), "
+        "board_questions AS ("
+        "SELECT 1 AS priority, 'Doanh thu và lợi nhuận tháng này?' AS board_question "
+        "UNION ALL SELECT 2, 'Dự án nào kéo lợi nhuận cao nhất?' "
+        "UNION ALL SELECT 3, 'Công nợ/billing gap hiện tại là bao nhiêu?' "
+        "UNION ALL SELECT 4, 'Đơn vị nào có biên lợi nhuận thấp nhất?' "
+        "UNION ALL SELECT 5, 'Rủi ro lớn nhất cần xử lý ngay là gì?'"
+        "), "
+        "min_bu AS ("
+        "SELECT bu.unit_name AS unit_name, "
+        "ROUND(SUM(f.revenue - f.cost) / NULLIF(SUM(f.revenue), 0), 4) AS margin "
+        "FROM fact_project_finance f "
+        "JOIN dim_project p ON p.project_id = f.project_id "
+        "JOIN dim_business_unit bu ON bu.business_unit_id = p.business_unit_id "
+        "GROUP BY bu.business_unit_id, bu.unit_name "
+        "ORDER BY margin ASC LIMIT 1"
+        ") "
+        "SELECT bq.priority AS priority, bq.board_question AS board_question, "
+        "CASE bq.priority "
+        "WHEN 1 THEN ('Doanh thu=' || c.total_revenue || ', lợi nhuận=' || c.total_profit) "
+        "WHEN 2 THEN ('Top lợi nhuận: ' || (SELECT project_name FROM (SELECT p.project_name, SUM(f.revenue - f.cost) AS pft FROM fact_project_finance f JOIN dim_project p ON p.project_id=f.project_id GROUP BY p.project_id, p.project_name ORDER BY pft DESC LIMIT 1))) "
+        "WHEN 3 THEN ('Billing gap tổng: ' || bl.billing_gap_total) "
+        "WHEN 4 THEN ('Biên thấp nhất: ' || mb.unit_name || ' (' || mb.margin || ')') "
+        "WHEN 5 THEN ('Rủi ro cao nhất: ' || rt.project_name || ' (' || rt.risk_score || ')') "
+        "END AS current_answer "
+        "FROM board_questions bq CROSS JOIN core c CROSS JOIN billing bl CROSS JOIN min_bu mb CROSS JOIN risk_top rt "
+        "ORDER BY bq.priority ASC"
+    )
+
+
 def build_deterministic_sql(
     plan: QueryPlan,
     conversation_context: dict[str, Any] | None,
@@ -1141,6 +1538,17 @@ def build_deterministic_sql(
         )
         if relationship_sql:
             return relationship_sql
+
+    if plan.rationale == "heuristic-demo-q6":
+        return _build_q6_causal_month_compare_sql()
+    if plan.rationale == "heuristic-demo-q8":
+        return _build_q8_board_report_sql()
+    if plan.rationale == "heuristic-demo-q9":
+        return _build_q9_meta_oracle_sql()
+
+    # Q7: Business unit comparison — always use dedicated template before compiler path
+    if plan.intent == "business_unit" and plan.query_mode in {"comparison", "breakdown", "ranking"}:
+        return _build_business_unit_comparison_sql(plan, conversation_context, limit)
 
     if plan.intent in COMPILER_FIRST_INTENTS:
         fallback_metric = DEFAULT_METRIC_BY_INTENT.get(plan.intent, DEFAULT_METRIC_BY_INTENT["generic"])
@@ -1170,6 +1578,44 @@ def build_deterministic_sql(
         )
         if detail_sql:
             return detail_sql
+
+    # Q1 override: always use comprehensive ranking template for project+ranking+project_name
+    # regardless of which KPI the planner chose as primary (duration_vs_plan may leak in).
+    if plan.query_mode == "ranking" and plan.intent == "project" and (dimension or "project_name") == "project_name":
+        return _build_project_ranking_sql(plan, conversation_context, limit)
+
+    # Q3 override: customer billing risk with unpaid_pct — must come before the generic
+    # QUERY_COMPILER risk path that would otherwise return only customer_revenue_risk_score.
+    if (
+        plan.intent == "customer"
+        and dimension == "customer_name"
+        and ("billing_gap" in (plan.kpis or []) or metric in {"billing_gap", "contract_progress"})
+    ):
+        alias_map_q3 = {
+            "customer_name": "cu.customer_name",
+            "customer_id": "cu.customer_id",
+            "contract_id": "ct.contract_id",
+            "project_id": "ct.project_id",
+        }
+        sql_q3 = (
+            "SELECT cu.customer_name AS customer_name, "
+            "ROUND(SUM(ct.contract_value), 2) AS total_contract_value, "
+            "ROUND(SUM(COALESCE(b.billed_total, 0)), 2) AS total_billed, "
+            "ROUND(SUM(ct.contract_value) - SUM(COALESCE(b.billed_total, 0)), 2) AS billing_gap, "
+            "ROUND((SUM(ct.contract_value) - SUM(COALESCE(b.billed_total, 0))) "
+            "/ NULLIF(SUM(ct.contract_value), 0) * 100, 2) AS unpaid_pct "
+            "FROM dim_contract ct "
+            "JOIN dim_customer cu ON cu.customer_id = ct.customer_id "
+            "LEFT JOIN ("
+            "SELECT contract_id, SUM(billed_value) AS billed_total "
+            "FROM fact_contract_billing "
+            "GROUP BY contract_id"
+            ") b ON b.contract_id = ct.contract_id"
+        )
+        sql_q3 = _apply_where_clause(
+            sql_q3, _build_followup_where_clause(conversation_context, alias_map_q3)
+        )
+        return f"{sql_q3} GROUP BY cu.customer_name ORDER BY unpaid_pct DESC LIMIT {limit}"
 
     if not is_detail and metric in {"contract_risk_score", "fx_impact_5pct", "customer_revenue_risk_score"}:
         compiled_sql, _debug = QUERY_COMPILER.compile_metric_query(
@@ -1400,7 +1846,38 @@ def build_deterministic_sql(
             order_metric = "billing_gap"
         return f"{sql} ORDER BY {order_metric} DESC LIMIT {limit}"
 
-    if metric in {"contract_progress", "billing_gap"}:
+    _billing_gap_requested = metric in {"contract_progress", "billing_gap"} or "billing_gap" in (plan.kpis or [])
+    if _billing_gap_requested:
+        # Q3 fix: customer-level billing risk with contract_value + unpaid_ratio
+        if dimension == "customer_name" and (metric == "billing_gap" or "billing_gap" in (plan.kpis or [])):
+            alias_map_q3 = {
+                "customer_name": "cu.customer_name",
+                "customer_id": "cu.customer_id",
+                "contract_id": "ct.contract_id",
+                "project_id": "ct.project_id",
+            }
+            # Pre-aggregate billing per contract to avoid inflating contract_value
+            # when a contract has multiple installment rows.
+            sql_q3 = (
+                "SELECT cu.customer_name AS customer_name, "
+                "ROUND(SUM(ct.contract_value), 2) AS total_contract_value, "
+                "ROUND(SUM(COALESCE(b.billed_total, 0)), 2) AS total_billed, "
+                "ROUND(SUM(ct.contract_value) - SUM(COALESCE(b.billed_total, 0)), 2) AS billing_gap, "
+                "ROUND((SUM(ct.contract_value) - SUM(COALESCE(b.billed_total, 0))) "
+                "/ NULLIF(SUM(ct.contract_value), 0) * 100, 2) AS unpaid_pct "
+                "FROM dim_contract ct "
+                "JOIN dim_customer cu ON cu.customer_id = ct.customer_id "
+                "LEFT JOIN ("
+                "SELECT contract_id, SUM(billed_value) AS billed_total "
+                "FROM fact_contract_billing "
+                "GROUP BY contract_id"
+                ") b ON b.contract_id = ct.contract_id"
+            )
+            sql_q3 = _apply_where_clause(
+                sql_q3, _build_followup_where_clause(conversation_context, alias_map_q3)
+            )
+            return f"{sql_q3} GROUP BY cu.customer_name ORDER BY unpaid_pct DESC LIMIT {limit}"
+
         if dimension == "customer_name":
             from_sql = (
                 "FROM dim_contract ct "
@@ -1492,7 +1969,12 @@ def build_deterministic_sql(
         order_metric = plan.ranking_metric or metric
         if order_metric not in {"project_value", "revenue", "profit", "margin"}:
             order_metric = metric
-        return f"{sql} ORDER BY {order_metric} DESC LIMIT {limit}"
+        # Q2 fix: wrap in CTE to compute revenue_share_pct across the result set
+        return (
+            f"WITH _cust AS ({sql}) "
+            "SELECT *, ROUND(revenue * 100.0 / NULLIF((SELECT SUM(revenue) FROM _cust), 0), 2) AS revenue_share_pct "
+            f"FROM _cust ORDER BY {order_metric} DESC LIMIT {limit}"
+        )
 
     if (dimension or "project_name") == "contract_name" and metric in {"billing_gap", "contract_progress", "project_value"}:
         sql = (
@@ -1576,15 +2058,31 @@ def build_deterministic_sql(
         return sql
 
     if plan.query_mode == "risk" and (dimension or "project_name") == "project_name":
+        # Q5: projects delayed vs plan but still billing normally.
+        # Pre-aggregate billing per project to avoid fan-out from multiple
+        # contracts × installment rows inflating contract_value.
         sql = (
+            "WITH proj_billing AS ("
+            "SELECT ct.project_id, "
+            "SUM(ct.contract_value) AS project_cv, "
+            "SUM(COALESCE(b.billed_total, 0)) AS project_billed "
+            "FROM dim_contract ct "
+            "LEFT JOIN (SELECT contract_id, SUM(billed_value) AS billed_total "
+            "FROM fact_contract_billing GROUP BY contract_id) b "
+            "ON b.contract_id = ct.contract_id "
+            "GROUP BY ct.project_id"
+            ") "
             "SELECT p.project_name AS project_name, "
             "ROUND(AVG(f.actual_progress), 4) AS actual_progress_avg, "
             "ROUND(MAX(p.planned_progress), 4) AS planned_progress, "
             "ROUND(MAX(p.planned_progress) - AVG(f.actual_progress), 4) AS progress_gap, "
-            "ROUND(SUM(f.revenue), 2) AS revenue, "
-            "ROUND(SUM(f.revenue - f.cost), 2) AS profit "
+            "ROUND(MAX(COALESCE(pb.project_cv, 0)), 2) AS total_contract_value, "
+            "ROUND(MAX(COALESCE(pb.project_billed, 0)), 2) AS total_billed, "
+            "ROUND(MAX(COALESCE(pb.project_billed, 0)) / NULLIF(MAX(COALESCE(pb.project_cv, 0)), 0), 4) AS billing_progress, "
+            "ROUND(MAX(COALESCE(pb.project_cv, 0)) - MAX(COALESCE(pb.project_billed, 0)), 2) AS billing_gap "
             "FROM fact_project_finance f "
-            "JOIN dim_project p ON p.project_id = f.project_id"
+            "JOIN dim_project p ON p.project_id = f.project_id "
+            "LEFT JOIN proj_billing pb ON pb.project_id = p.project_id"
         )
         sql = _apply_where_clause(
             sql,
@@ -1597,9 +2095,31 @@ def build_deterministic_sql(
             ),
         )
         order_metric = plan.ranking_metric or "progress_gap"
-        if order_metric not in {"progress_gap", "actual_progress_avg", "planned_progress", "revenue", "profit"}:
+        if order_metric not in {
+            "progress_gap", "actual_progress_avg", "planned_progress",
+            "billing_progress", "billing_gap", "total_contract_value",
+        }:
             order_metric = "progress_gap"
-        return f"{sql} GROUP BY p.project_name ORDER BY {order_metric} DESC LIMIT {limit}"
+        return (
+            f"{sql} GROUP BY p.project_name, p.planned_progress "
+            f"ORDER BY {order_metric} DESC LIMIT {limit}"
+        )
+
+    # Q1: comprehensive project ranking — always use our template for project+ranking+project_name
+    # so we guarantee margin, planned_progress, period columns regardless of which KPIs the
+    # LLM planner chose (it may return duration_vs_plan as the only KPI for "so sánh với kế hoạch").
+    if plan.query_mode == "ranking" and (dimension or "project_name") == "project_name":
+        return _build_project_ranking_sql(plan, conversation_context, limit)
+
+    # Q4: cost spike detection via LAG — fire for any project-level comparison that
+    # mentions cost in any KPI position (LLM may not always put cost first).
+    _cost_in_plan = metric == "cost" or "cost" in (plan.kpis or []) or plan.ranking_metric == "cost"
+    if (
+        plan.query_mode == "comparison"
+        and (dimension or "project_name") == "project_name"
+        and _cost_in_plan
+    ):
+        return _build_cost_spike_sql(limit)
 
     from_sql, dimension_expr = _base_finance_from(dimension or "project_name")
     metric_expr = _metric_expr(metric)

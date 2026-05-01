@@ -3,6 +3,7 @@ from llm import generate_structured_output
 from schemas import InsightResponse, ChartConfig, ChartSelection
 from semantic import field_label, field_labels
 from config import settings
+from cache import get_named_cache, set_named_cache
 import json
 import re
 from typing import Any
@@ -73,6 +74,28 @@ COMPLEX_ANALYSIS_PATTERN = re.compile(
   flags=re.IGNORECASE,
 )
 
+INSIGHT_PROMPT_VERSION = "insight-v2-evidence-fewshot"
+CHART_PROMPT_VERSION = "charts-v2-cache"
+
+INSIGHT_EVIDENCE_APPEND = """
+Bo sung quy tac evidence-first:
+- Moi nhan dinh trong causes/anomalies/actions phai dua tren so lieu co that trong payload.
+- Neu payload co evidence_facts, uu tien trich dan cac fact nay trong summary va causes.
+- Tranh cau chung chung; uu tien cau truc "Nhan dinh -> Bang chung so lieu".
+
+Few-shot mau Q6:
+Input signal: revenue_mar < revenue_feb va active_contracts_mar >= active_contracts_feb.
+Output style: "Doanh thu thang 3 giam ... du so hop dong active khong giam ... dong gop giam lon nhat den tu du an X ...".
+
+Few-shot mau Q8:
+Input signal: section summary + top_project + risk.
+Output style: tom tat dieu hanh gon, neu ro tong doanh thu/chi phi/loi nhuan, top 3 du an va 3 rui ro uu tien.
+
+Few-shot mau Q9:
+Input signal: board_question + current_answer.
+Output style: dieu hanh, ngan gon, tra loi truc dien tung cau hoi.
+"""
+
 
 def _replace_technical_field_names(text: str, labels_map: dict[str, str]) -> str:
   normalized = str(text or "")
@@ -116,6 +139,75 @@ def _sanitize_insight_text_payload(payload: dict[str, Any], labels_map: dict[str
 
 def _numeric_columns(rows: list[dict[str, Any]], columns: list[str]) -> list[str]:
   return [col for col in columns if any(isinstance(row.get(col), (int, float)) for row in rows)]
+
+
+def _build_generation_cache_key(
+  *,
+  namespace: str,
+  question: str,
+  sql: str,
+  rows: list[dict[str, Any]],
+  columns: list[str],
+  tables: list[str],
+  force_mode: str,
+  prompt_version: str,
+) -> dict[str, Any]:
+  compact_rows = rows[: min(30, len(rows))]
+  return {
+    "namespace": namespace,
+    "prompt_version": prompt_version,
+    "question": question.strip(),
+    "sql": sql.strip(),
+    "columns": columns,
+    "tables": sorted(set(str(t).strip().lower() for t in tables if str(t).strip())),
+    "rows": compact_rows,
+    "force_mode": force_mode,
+  }
+
+
+def _build_evidence_facts(question: str, rows: list[dict[str, Any]], columns: list[str]) -> list[str]:
+  if not rows or not columns:
+    return []
+  facts: list[str] = []
+  q = (question or "").lower()
+  numeric_cols = _numeric_columns(rows, columns)
+  if not numeric_cols:
+    return facts
+
+  if {"revenue_feb", "revenue_mar", "active_contracts_feb", "active_contracts_mar"}.issubset(set(columns)):
+    r = rows[0]
+    rev_feb = _coerce_number(r.get("revenue_feb")) or 0.0
+    rev_mar = _coerce_number(r.get("revenue_mar")) or 0.0
+    c_feb = _coerce_number(r.get("active_contracts_feb")) or 0.0
+    c_mar = _coerce_number(r.get("active_contracts_mar")) or 0.0
+    facts.append(f"Doanh thu thang 2={_format_metric(rev_feb)}, thang 3={_format_metric(rev_mar)}.")
+    facts.append(f"So hop dong active thang 2={int(c_feb)}, thang 3={int(c_mar)}.")
+    driver = str(r.get("top_negative_driver_project", "") or "").strip()
+    delta = _coerce_number(r.get("top_negative_driver_delta"))
+    if driver and delta is not None:
+      facts.append(f"Du an giam manh nhat: {driver} ({_format_metric(delta)}).")
+
+  if {"section", "item_name", "metric_value"}.issubset(set(columns)):
+    sections = [str(row.get("section", "")).strip().lower() for row in rows]
+    facts.append(f"Cau truc bao cao gom: {', '.join(sorted(set(sections)))}.")
+    top_projects = [str(row.get("item_name", "")).strip() for row in rows if str(row.get("section", "")).strip().lower() == "top_project"]
+    if top_projects:
+      facts.append(f"Top du an noi bat: {', '.join(top_projects[:3])}.")
+
+  first_num = numeric_cols[0]
+  values = [_coerce_number(r.get(first_num)) for r in rows]
+  values = [v for v in values if v is not None]
+  if values:
+    facts.append(f"{field_label(first_num)} min={_format_metric(min(values))}, max={_format_metric(max(values))}.")
+  if "risk" in q:
+    risk_cols = [c for c in columns if "risk" in c.lower()]
+    if risk_cols:
+      rc = risk_cols[0]
+      rv = [_coerce_number(r.get(rc)) for r in rows]
+      rv = [v for v in rv if v is not None]
+      if rv:
+        facts.append(f"Muc do rui ro ({field_label(rc)}) dao dong {_format_metric(min(rv))} den {_format_metric(max(rv))}.")
+  return facts[:8]
 
 
 def _select_generation_mode(
@@ -407,6 +499,22 @@ async def generate_chart_configs(
   labels_map = field_labels(columns)
 
   force_mode = _select_generation_mode(question, rows, columns, kind="charts")
+  cache_key = _build_generation_cache_key(
+    namespace="charts",
+    question=question,
+    sql=sql,
+    rows=rows,
+    columns=columns,
+    tables=tables,
+    force_mode=force_mode,
+    prompt_version=CHART_PROMPT_VERSION,
+  )
+  cached = get_named_cache("charts", cache_key)
+  if isinstance(cached, list):
+    try:
+      return [ChartConfig(**item) if isinstance(item, dict) else item for item in cached][:4]
+    except Exception:
+      pass
 
   prompt_payload = {
     "question": question,
@@ -463,14 +571,44 @@ async def generate_chart_configs(
       break
 
   if charts:
+    set_named_cache(
+      "charts",
+      cache_key,
+      [chart.model_dump() for chart in charts],
+      ttl=max(300, int(settings.CACHE_TTL_SECONDS // 2)),
+    )
     return charts
 
-  return _fallback_chart_configs(question, rows, columns, labels_map)
+  fallback = _fallback_chart_configs(question, rows, columns, labels_map)
+  if fallback:
+    set_named_cache(
+      "charts",
+      cache_key,
+      [chart.model_dump() for chart in fallback],
+      ttl=max(300, int(settings.CACHE_TTL_SECONDS // 2)),
+    )
+  return fallback
 
 async def generate_insight_payload(question: str, sql: str, rows: list[dict], tables: list[str]) -> InsightResponse:
     columns = list(rows[0].keys()) if rows else []
     labels_map = field_labels(columns)
     force_mode = _select_generation_mode(question, rows, columns, kind="insight")
+    cache_key = _build_generation_cache_key(
+      namespace="insight",
+      question=question,
+      sql=sql,
+      rows=rows,
+      columns=columns,
+      tables=tables,
+      force_mode=force_mode,
+      prompt_version=INSIGHT_PROMPT_VERSION,
+    )
+    cached = get_named_cache("insight", cache_key)
+    if isinstance(cached, dict):
+      try:
+        return InsightResponse(**cached)
+      except Exception:
+        pass
 
     computed_metrics: dict[str, Any] = {}
     if rows and columns:
@@ -506,6 +644,7 @@ async def generate_insight_payload(question: str, sql: str, rows: list[dict], ta
             "top_item_value": round(top_item[1], 2),
             "top_item_share_percent": round(share_percent, 2),
           }
+    evidence_facts = _build_evidence_facts(question, rows, columns)
 
     user_payload = {
       "question": question,
@@ -513,6 +652,7 @@ async def generate_insight_payload(question: str, sql: str, rows: list[dict], ta
       "field_labels": labels_map,
       "result_sample": rows[: min(25, len(rows))],
       "computed_metrics": computed_metrics,
+      "evidence_facts": evidence_facts,
       "tables": tables,
       "force_mode": force_mode,
     }
@@ -520,7 +660,7 @@ async def generate_insight_payload(question: str, sql: str, rows: list[dict], ta
     try:
       insight = await generate_structured_output(
         kind="insight",
-        system_prompt=INSIGHT_SYSTEM_PROMPT,
+        system_prompt=f"{INSIGHT_SYSTEM_PROMPT}\n{INSIGHT_EVIDENCE_APPEND}",
         user_prompt=json.dumps(user_payload, ensure_ascii=False),
         model_type=InsightResponse,
         temperature=0.2,
@@ -537,7 +677,11 @@ async def generate_insight_payload(question: str, sql: str, rows: list[dict], ta
         f"KẾT QUẢ: {json.dumps(rows[:10], ensure_ascii=False)}"
       )
       fallback_force_mode = force_mode if settings.production_upgrades_enabled or settings.ENABLE_INSIGHT_FALLBACK_FORCE_MODE else None
-      payload = await llm_generate_insight(INSIGHT_SYSTEM_PROMPT, fallback_prompt, force_mode=fallback_force_mode)
+      payload = await llm_generate_insight(
+        f"{INSIGHT_SYSTEM_PROMPT}\n{INSIGHT_EVIDENCE_APPEND}",
+        fallback_prompt,
+        force_mode=fallback_force_mode,
+      )
 
     payload = _sanitize_insight_text_payload(payload, labels_map)
 
@@ -548,7 +692,14 @@ async def generate_insight_payload(question: str, sql: str, rows: list[dict], ta
     payload["data_sources"] = tables
 
     try:
-      return InsightResponse(**payload)
+      result = InsightResponse(**payload)
+      set_named_cache(
+        "insight",
+        cache_key,
+        result.model_dump(),
+        ttl=max(300, int(settings.CACHE_TTL_SECONDS // 2)),
+      )
+      return result
     except Exception:
       return InsightResponse(
         summary="Không thể phân tích dữ liệu",

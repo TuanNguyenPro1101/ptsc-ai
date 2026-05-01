@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextvars
 import json
 import os
+import logging
 from collections import deque
 from datetime import datetime, timezone
 from typing import Any
@@ -12,6 +13,7 @@ from config import settings
 from schemas import ObservabilitySummary, StageMetric
 
 TRACE_ID = contextvars.ContextVar("ptsc_trace_id", default="")
+logger = logging.getLogger(__name__)
 
 MODEL_PRICING_PER_1M: dict[str, dict[str, float]] = {
     "gpt-5.4-mini-2026-03-17": {"input": 0.75, "cached_input": 0.075, "output": 4.5},
@@ -22,21 +24,21 @@ MODEL_PRICING_PER_1M: dict[str, dict[str, float]] = {
 DEFAULT_PRICING = {"input": 0.2, "cached_input": 0.02, "output": 0.8}
 
 
-def _resolve_pricing(model: str | None) -> dict[str, float]:
+def _resolve_pricing(model: str | None) -> tuple[dict[str, float], str]:
     normalized = str(model or "").strip().lower()
     if not normalized:
-        return DEFAULT_PRICING
+        return DEFAULT_PRICING, "default_empty_model"
 
     direct = MODEL_PRICING_PER_1M.get(normalized)
     if direct:
-        return direct
+        return direct, "exact"
 
     for known_model, pricing in MODEL_PRICING_PER_1M.items():
         known = str(known_model).strip().lower()
         if normalized.startswith(known) or known.startswith(normalized):
-            return pricing
+            return pricing, "prefix"
 
-    return DEFAULT_PRICING
+    return DEFAULT_PRICING, "default_unmapped_model"
 
 class TraceStore:
     def begin(self, trace_id: str, question: str, session_id: str) -> None:
@@ -163,20 +165,20 @@ def _stage_bucket(trace: dict[str, Any], stage: str) -> dict[str, Any]:
             "estimated_cost_usd": 0.0,
             "llm_calls": 0,
             "models": set(),
+            "pricing_source": "",
+            "unit_price_used": {},
         }
     return buckets[stage]
 
 
-def _estimate_cost_usd(model: str, input_tokens: int, cached_input_tokens: int, output_tokens: int) -> float:
-    if settings.production_upgrades_enabled or settings.ENABLE_FLEXIBLE_MODEL_PRICING:
-        pricing = _resolve_pricing(model)
-    else:
-        pricing = MODEL_PRICING_PER_1M.get(model, DEFAULT_PRICING)
-    return (
+def _estimate_cost_usd(model: str, input_tokens: int, cached_input_tokens: int, output_tokens: int) -> tuple[float, dict[str, float], str]:
+    pricing, source = _resolve_pricing(model)
+    cost = (
         ((input_tokens / 1_000_000) * pricing["input"])
         + ((cached_input_tokens / 1_000_000) * pricing["cached_input"])
         + ((output_tokens / 1_000_000) * pricing["output"])
     )
+    return cost, pricing, source
 
 
 def _extract_cached_input_tokens(usage: dict | None) -> int:
@@ -242,12 +244,17 @@ def record_llm_usage(kind: str, model: str, usage: dict | None, duration_ms: int
     bucket["cached_input_tokens"] += cached_input_tokens
     bucket["output_tokens"] += output_tokens
     bucket["total_tokens"] += total_tokens
-    bucket["estimated_cost_usd"] += _estimate_cost_usd(model, uncached_input_tokens, cached_input_tokens, output_tokens)
+    cost_usd, pricing, pricing_source = _estimate_cost_usd(model, uncached_input_tokens, cached_input_tokens, output_tokens)
+    bucket["estimated_cost_usd"] += cost_usd
     bucket["llm_calls"] += 1
     if duration_ms:
         bucket["latency_ms"] += max(int(duration_ms), 0)
     if model:
         bucket["models"].add(model)
+    bucket["pricing_source"] = pricing_source
+    bucket["unit_price_used"] = dict(pricing)
+    if pricing_source.startswith("default"):
+        logger.warning("Observability pricing fallback used for model '%s' (source=%s)", model, pricing_source)
 
 
 def _serialize_stage(bucket: dict[str, Any]) -> StageMetric:
@@ -261,6 +268,8 @@ def _serialize_stage(bucket: dict[str, Any]) -> StageMetric:
         estimated_cost_usd=round(float(bucket["estimated_cost_usd"]), 8),
         llm_calls=int(bucket["llm_calls"]),
         models=sorted(bucket["models"]),
+        pricing_source=str(bucket.get("pricing_source", "") or ""),
+        unit_price_used=dict(bucket.get("unit_price_used", {}) or {}),
     )
 
 
