@@ -225,12 +225,24 @@ def test_heuristic_plan_for_detailed_top_projects_uses_limit_and_project_value()
     assert plan.kpis[0] == "project_value"
 
 
-def test_demo_mode_off_does_not_lock_demo_script_question() -> None:
+def test_demo_script_question_autolocks_even_when_demo_mode_off() -> None:
     original_demo_mode = planner_module.settings.DEMO_SCRIPT_MODE
     planner_module.settings.DEMO_SCRIPT_MODE = False
     try:
-        plan = heuristic_plan("Top 5 dự án có lợi nhuận cao nhất quý 1 năm 2024, kèm biên lợi nhuận và so sánh với kế hoạch")
+        plan = heuristic_plan("Top 5 du an co loi nhuan cao nhat quy 1 nam 2024, kem bien loi nhuan va so sanh voi ke hoach")
+        assert plan.rationale == "heuristic-demo-q1"
+    finally:
+        planner_module.settings.DEMO_SCRIPT_MODE = original_demo_mode
+
+
+def test_demo_mode_off_keeps_similar_non_script_question_generic() -> None:
+    original_demo_mode = planner_module.settings.DEMO_SCRIPT_MODE
+    planner_module.settings.DEMO_SCRIPT_MODE = False
+    try:
+        plan = heuristic_plan("Khach hang nao co cong no billing chua thanh toan tren 30%?")
         assert plan.rationale == "heuristic-planner"
+        assert plan.intent == "customer"
+        assert plan.query_mode == "risk"
     finally:
         planner_module.settings.DEMO_SCRIPT_MODE = original_demo_mode
 

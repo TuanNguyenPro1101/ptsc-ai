@@ -91,6 +91,174 @@ def test_ngram_generation_prioritizes_multi_word_phrases() -> None:
     assert phrases.index("binh minh") < phrases.index("binh")
 
 
+def test_demo_screen1_project_customer_debt_sequence(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "ptsc_demo.db")
+    _run(init_db(db_path))
+
+    original_demo_mode = sql_engine.settings.DEMO_SCRIPT_MODE
+    sql_engine.settings.DEMO_SCRIPT_MODE = False
+    store = SessionContextStore(max_turns=8, max_rows=100, max_values=50)
+    session_id = "demo_screen1"
+
+    q1 = "Top 5 d\u1ef1 \u00e1n c\u00f3 l\u1ee3i nhu\u1eadn cao nh\u1ea5t qu\u00fd 1 n\u0103m 2024, k\u00e8m bi\u00ean l\u1ee3i nhu\u1eadn v\u00e0 so s\u00e1nh v\u1edbi k\u1ebf ho\u1ea1ch"
+    q2 = "C\u00e1c d\u1ef1 \u00e1n n\u00e0y \u0111ang ph\u1ee5c v\u1ee5 kh\u00e1ch h\u00e0ng n\u00e0o? Kh\u00e1ch h\u00e0ng n\u00e0o \u0111ang chi\u1ebfm t\u1ef7 tr\u1ecdng doanh thu l\u1edbn nh\u1ea5t?"
+    q3 = "Trong s\u1ed1 c\u00e1c kh\u00e1ch h\u00e0ng v\u1eeba n\u00eau, ai \u0111ang c\u00f3 c\u00f4ng n\u1ee3 billing ch\u1eadm ho\u1eb7c ch\u01b0a thanh to\u00e1n tr\u00ean 30%?"
+
+    try:
+        q1_result = _run(sql_engine.run_pipeline(q1, db_path))
+        assert q1_result["planner"]["rationale"] == "heuristic-demo-q1"
+        assert q1_result["planner"]["ranking_metric"] == "profit"
+        assert "ORDER BY profit DESC" in q1_result["sql"]
+        assert {"project_name", "profit", "margin", "progress_gap"}.issubset(set(q1_result["columns"]))
+
+        store.record_turn(
+            session_id=session_id,
+            question=q1_result["question"],
+            sql=q1_result["sql"],
+            columns=q1_result["columns"],
+            rows=q1_result["rows"],
+            planner=q1_result["planner"],
+        )
+
+        q2_context = store.get_followup_context(session_id, q2)
+        q2_resolved = (q2_context or {}).get("resolved_reference") or {}
+        assert q2_resolved.get("source_entity_type") == "project"
+        assert q2_resolved.get("target_entity_type") == "customer"
+
+        q2_result = _run(sql_engine.run_pipeline(q2, db_path, conversation_context=q2_context))
+        assert q2_result["planner"]["rationale"] == "heuristic-demo-q2"
+        assert {"project_name", "customer_id", "customer_name", "revenue_share_pct"}.issubset(set(q2_result["columns"]))
+        assert "project_id IN" in q2_result["sql"]
+
+        store.record_turn(
+            session_id=session_id,
+            question=q2_result["question"],
+            sql=q2_result["sql"],
+            columns=q2_result["columns"],
+            rows=q2_result["rows"],
+            resolved_reference=q2_resolved,
+            planner=q2_result["planner"],
+        )
+
+        q3_context = store.get_followup_context(session_id, q3)
+        q3_resolved = (q3_context or {}).get("resolved_reference") or {}
+        assert q3_resolved.get("source_entity_type") == "customer"
+
+        q3_result = _run(sql_engine.run_pipeline(q3, db_path, conversation_context=q3_context))
+        assert q3_result["planner"]["rationale"] == "heuristic-demo-q3"
+        assert {"customer_name", "total_contract_value", "total_billed", "billing_gap", "unpaid_pct"}.issubset(set(q3_result["columns"]))
+        assert "HAVING unpaid_pct > 30" in q3_result["sql"]
+        assert " OR " not in q3_result["sql"]
+        assert all(float(row["unpaid_pct"]) > 30 for row in q3_result["rows"])
+    finally:
+        sql_engine.settings.DEMO_SCRIPT_MODE = original_demo_mode
+
+
+def test_demo_screens_2_and_3_sql_shapes(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "ptsc_demo.db")
+    _run(init_db(db_path))
+    cache.clear()
+
+    original_demo_mode = sql_engine.settings.DEMO_SCRIPT_MODE
+    sql_engine.settings.DEMO_SCRIPT_MODE = True
+
+    q4 = "D\u1ef1 \u00e1n n\u00e0o c\u00f3 chi ph\u00ed t\u0103ng \u0111\u1ed9t bi\u1ebfn tr\u00ean 20% so v\u1edbi th\u00e1ng tr\u01b0\u1edbc trong 6 th\u00e1ng qua?"
+    q5 = "D\u1ef1 \u00e1n n\u00e0o \u0111ang tr\u1ec5 ti\u1ebfn \u0111\u1ed9 tr\u00ean 15% nh\u01b0ng v\u1eabn \u0111\u01b0\u1ee3c billing b\u00ecnh th\u01b0\u1eddng \u2014 t\u1ee9c l\u00e0 \u0111ang billing kh\u00f4ng t\u01b0\u01a1ng x\u1ee9ng v\u1edbi th\u1ef1c t\u1ebf thi c\u00f4ng?"
+    q6 = "T\u1ea1i sao doanh thu th\u00e1ng 3 th\u1ea5p h\u01a1n th\u00e1ng 2 trong khi s\u1ed1 l\u01b0\u1ee3ng h\u1ee3p \u0111\u1ed3ng active kh\u00f4ng gi\u1ea3m?"
+    q7 = "So s\u00e1nh hi\u1ec7u qu\u1ea3 t\u00e0i ch\u00ednh c\u1ee7a 3 \u0111\u01a1n v\u1ecb Offshore, Onshore v\u00e0 Marine theo bi\u00ean l\u1ee3i nhu\u1eadn v\u00e0 t\u1ed1c \u0111\u1ed9 thu h\u1ed3i c\u00f4ng n\u1ee3 trong 2024"
+    q8 = "T\u1ea1o b\u00e1o c\u00e1o t\u00f3m t\u1eaft t\u00ecnh h\u00ecnh t\u00e0i ch\u00ednh th\u00e1ng n\u00e0y \u0111\u1ec3 t\u00f4i g\u1eedi l\u00ean ban gi\u00e1m \u0111\u1ed1c \u2014 bao g\u1ed3m doanh thu, chi ph\u00ed, l\u1ee3i nhu\u1eadn, top 3 d\u1ef1 \u00e1n n\u1ed5i b\u1eadt v\u00e0 3 r\u1ee7i ro c\u1ea7n ch\u00fa \u00fd"
+    q9 = "N\u1ebfu h\u00f4m nay l\u00e0 ng\u00e0y h\u1ecdp giao ban cu\u1ed1i th\u00e1ng, c\u00e2u h\u1ecfi n\u00e0o ban gi\u00e1m \u0111\u1ed1c th\u01b0\u1eddng h\u1ecfi ban t\u00e0i ch\u00ednh nh\u1ea5t \u2014 v\u00e0 c\u00e2u tr\u1ea3 l\u1eddi hi\u1ec7n t\u1ea1i l\u00e0 g\u00ec?"
+
+    try:
+        q4_result = _run(sql_engine.run_pipeline(q4, db_path))
+        assert q4_result["planner"]["rationale"] == "heuristic-demo-q4"
+        assert {"project_name", "period", "cost", "cost_prev_month", "cost_change_pct"}.issubset(set(q4_result["columns"]))
+        assert q4_result["rows"]
+        assert all(float(row["cost_change_pct"]) > 20 for row in q4_result["rows"])
+
+        q5_result = _run(sql_engine.run_pipeline(q5, db_path))
+        assert q5_result["planner"]["rationale"] == "heuristic-demo-q5"
+        assert {"project_name", "progress_gap", "billing_progress", "billing_gap"}.issubset(set(q5_result["columns"]))
+        assert q5_result["rows"]
+        assert all(float(row["progress_gap"]) >= 0.15 for row in q5_result["rows"])
+        assert all(float(row["billing_progress"]) >= 0.70 for row in q5_result["rows"])
+
+        q6_result = _run(sql_engine.run_pipeline(q6, db_path))
+        assert q6_result["planner"]["rationale"] == "heuristic-demo-q6"
+        assert {"period_feb", "period_mar", "revenue_feb", "revenue_mar", "revenue_drop", "active_contracts_feb", "active_contracts_mar", "top_negative_driver_project"}.issubset(set(q6_result["columns"]))
+        assert len(q6_result["rows"]) == 1
+        assert q6_result["rows"][0]["revenue_drop"] < 0
+        assert q6_result["rows"][0]["active_contracts_mar"] >= q6_result["rows"][0]["active_contracts_feb"]
+
+        q7_result = _run(sql_engine.run_pipeline(q7, db_path))
+        assert q7_result["planner"]["rationale"] == "heuristic-demo-q7"
+        assert {"operation_zone", "unit_name", "period", "margin", "collection_rate", "billing_gap"}.issubset(set(q7_result["columns"]))
+        assert len(q7_result["rows"]) == 3
+        assert {row["operation_zone"] for row in q7_result["rows"]} == {"Offshore", "Onshore", "Marine"}
+
+        q8_result = _run(sql_engine.run_pipeline(q8, db_path))
+        assert q8_result["planner"]["rationale"] == "heuristic-demo-q8"
+        assert {"period", "section", "item_name", "revenue", "cost", "profit", "metric_value"}.issubset(set(q8_result["columns"]))
+        assert len(q8_result["rows"]) == 7
+        assert [row["section"] for row in q8_result["rows"]].count("top_project") == 3
+        assert [row["section"] for row in q8_result["rows"]].count("risk") == 3
+
+        q9_result = _run(sql_engine.run_pipeline(q9, db_path))
+        assert q9_result["planner"]["rationale"] == "heuristic-demo-q9"
+        assert {"period", "priority", "board_question", "current_answer"}.issubset(set(q9_result["columns"]))
+        assert len(q9_result["rows"]) == 5
+    finally:
+        sql_engine.settings.DEMO_SCRIPT_MODE = original_demo_mode
+
+
+def test_non_demo_contract_detail_flow_stays_generic(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "ptsc_demo.db")
+    _run(init_db(db_path))
+
+    original_demo_mode = sql_engine.settings.DEMO_SCRIPT_MODE
+    sql_engine.settings.DEMO_SCRIPT_MODE = False
+    try:
+        result = _run(
+            sql_engine.run_pipeline(
+                "H\u1ecfi chi ti\u1ebft t\u1ea5t c\u1ea3 h\u1ee3p \u0111\u1ed3ng",
+                db_path,
+            )
+        )
+    finally:
+        sql_engine.settings.DEMO_SCRIPT_MODE = original_demo_mode
+
+    assert result["planner"]["rationale"] == "heuristic-planner"
+    assert result["planner"]["intent"] == "contract"
+    assert result["planner"]["detail_level"] == "detail"
+    assert {"contract_name", "project_name", "customer_name", "billing_gap"}.issubset(set(result["columns"]))
+    assert "heuristic-demo" not in result["planner"]["rationale"]
+
+
+def test_non_demo_customer_billing_risk_stays_deterministic(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "ptsc_demo.db")
+    _run(init_db(db_path))
+    cache.clear()
+
+    original_demo_mode = sql_engine.settings.DEMO_SCRIPT_MODE
+    sql_engine.settings.DEMO_SCRIPT_MODE = False
+    try:
+        result = _run(
+            sql_engine.run_pipeline(
+                "Khach hang nao co cong no billing chua thanh toan tren 30%?",
+                db_path,
+            )
+        )
+    finally:
+        sql_engine.settings.DEMO_SCRIPT_MODE = original_demo_mode
+
+    assert result["planner"]["rationale"] == "heuristic-planner"
+    assert result["planner"]["intent"] == "customer"
+    assert result["planner"]["ranking_metric"] == "billing_gap"
+    assert {"customer_name", "total_contract_value", "total_billed", "billing_gap", "unpaid_pct"}.issubset(set(result["columns"]))
+    assert result.get("sql_generation_attempts", 0) == 0
+    assert "SQL comments" not in result["sql"]
+
+
 def test_billing_query_returns_multiple_month_rows(tmp_path: Path) -> None:
     db_path = str(tmp_path / "ptsc_demo.db")
     _run(init_db(db_path))

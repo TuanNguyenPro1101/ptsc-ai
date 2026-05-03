@@ -622,10 +622,10 @@ def _sql_matches_followup_context(sql: str, conversation_context: dict[str, Any]
 
 
 def _extract_limit_value(sql: str) -> int | None:
-    match = re.search(r"\blimit\s+(\d+)\b", sql, flags=re.IGNORECASE)
-    if not match:
+    matches = re.findall(r"\blimit\s+(\d+)\b", sql, flags=re.IGNORECASE)
+    if not matches:
         return None
-    return int(match.group(1))
+    return int(matches[-1])
 
 
 def _is_schema_mismatch_error(err: Exception) -> bool:
@@ -969,8 +969,10 @@ async def run_pipeline(
     heuristic = heuristic_plan(question, primary_intent=primary_intent)
     heuristic_profile = _planner_profile_name(heuristic)
     cache_meta = {
+        "pipeline_cache_version": "demo_sql_v5",
         "primary_intent": primary_intent or "",
         "heuristic_profile": heuristic_profile,
+        "planner_rationale": heuristic.rationale or "",
         "followup": bool(conversation_context),
     }
 
