@@ -212,3 +212,16 @@ export interface Message {
   requestText?: string;
   createdAt: string;
 }
+
+export interface ChatSessionSummary {
+  id: string;
+  title: string;
+  first_question?: string | null;
+  created_at: string;
+  updated_at: string;
+  message_count: number;
+}
+
+export interface ChatSessionDetail extends ChatSessionSummary {
+  messages: Message[];
+}

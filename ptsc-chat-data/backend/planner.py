@@ -1008,211 +1008,212 @@ def _apply_refinement_followup_to_fallback(
 
 
 def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPlan:
-    if _is_demo_q1_top_profit(question):
-        return _sanitize_plan(
-            QueryPlan(
-                intent="project",
-                query_mode="ranking",
-                strategy="deterministic",
-                complexity="medium",
-                detail_level="summary",
-                dimensions=["project_name"],
-                kpis=["profit", "margin", "project_progress"],
-                ranking_metric="profit",
-                requested_fields=["project_name", "profit", "revenue", "margin", "planned_progress", "actual_progress_avg", "progress_gap", "period"],
-                coverage_profile=["project_name", "profit", "revenue", "margin", "planned_progress", "actual_progress_avg", "progress_gap", "period"],
-                time_grain="quarter",
-                limit=5,
-                hard_reasoning=False,
-                rationale="heuristic-demo-q1",
+    if settings.DEMO_SCRIPT_MODE:
+        if _is_demo_q1_top_profit(question):
+            return _sanitize_plan(
+                QueryPlan(
+                    intent="project",
+                    query_mode="ranking",
+                    strategy="deterministic",
+                    complexity="medium",
+                    detail_level="summary",
+                    dimensions=["project_name"],
+                    kpis=["profit", "margin", "project_progress"],
+                    ranking_metric="profit",
+                    requested_fields=["project_name", "profit", "revenue", "margin", "planned_progress", "actual_progress_avg", "progress_gap", "period"],
+                    coverage_profile=["project_name", "profit", "revenue", "margin", "planned_progress", "actual_progress_avg", "progress_gap", "period"],
+                    time_grain="quarter",
+                    limit=5,
+                    hard_reasoning=False,
+                    rationale="heuristic-demo-q1",
+                )
             )
-        )
 
-    if _is_demo_q2_customer_share(question):
-        return _sanitize_plan(
-            QueryPlan(
-                intent="customer",
-                query_mode="comparison",
-                strategy="deterministic",
-                complexity="medium",
-                detail_level="summary",
-                dimensions=["customer_name"],
-                kpis=["revenue", "profit", "margin", "project_value"],
-                ranking_metric="revenue",
-                requested_fields=["customer_name", "project_value", "revenue", "profit", "margin", "revenue_share_pct"],
-                coverage_profile=["customer_name", "project_value", "revenue", "profit", "margin", "revenue_share_pct"],
-                time_grain="none",
-                limit=20,
-                hard_reasoning=False,
-                rationale="heuristic-demo-q2",
+        if _is_demo_q2_customer_share(question):
+            return _sanitize_plan(
+                QueryPlan(
+                    intent="customer",
+                    query_mode="comparison",
+                    strategy="deterministic",
+                    complexity="medium",
+                    detail_level="summary",
+                    dimensions=["customer_name"],
+                    kpis=["revenue", "profit", "margin", "project_value"],
+                    ranking_metric="revenue",
+                    requested_fields=["customer_name", "project_value", "revenue", "profit", "margin", "revenue_share_pct"],
+                    coverage_profile=["customer_name", "project_value", "revenue", "profit", "margin", "revenue_share_pct"],
+                    time_grain="none",
+                    limit=20,
+                    hard_reasoning=False,
+                    rationale="heuristic-demo-q2",
+                )
             )
-        )
 
-    if _is_demo_q3_customer_unpaid(question):
-        return _sanitize_plan(
-            QueryPlan(
-                intent="customer",
-                query_mode="risk",
-                strategy="deterministic",
-                complexity="medium",
-                detail_level="summary",
-                dimensions=["customer_name"],
-                kpis=["billing_gap", "contract_progress"],
-                ranking_metric="billing_gap",
-                requested_fields=["customer_name", "total_contract_value", "total_billed", "billing_gap", "unpaid_pct"],
-                coverage_profile=["customer_name", "total_contract_value", "total_billed", "billing_gap", "unpaid_pct"],
-                time_grain="none",
-                limit=20,
-                hard_reasoning=False,
-                rationale="heuristic-demo-q3",
+        if _is_demo_q3_customer_unpaid(question):
+            return _sanitize_plan(
+                QueryPlan(
+                    intent="customer",
+                    query_mode="risk",
+                    strategy="deterministic",
+                    complexity="medium",
+                    detail_level="summary",
+                    dimensions=["customer_name"],
+                    kpis=["billing_gap", "contract_progress"],
+                    ranking_metric="billing_gap",
+                    requested_fields=["customer_name", "total_contract_value", "total_billed", "billing_gap", "unpaid_pct"],
+                    coverage_profile=["customer_name", "total_contract_value", "total_billed", "billing_gap", "unpaid_pct"],
+                    time_grain="none",
+                    limit=20,
+                    hard_reasoning=False,
+                    rationale="heuristic-demo-q3",
+                )
             )
-        )
 
-    if _is_demo_q4_cost_spike(question):
-        return _sanitize_plan(
-            QueryPlan(
-                intent="project",
-                query_mode="comparison",
-                strategy="deterministic",
-                complexity="medium",
-                detail_level="summary",
-                dimensions=["project_name"],
-                kpis=["cost"],
-                ranking_metric="cost",
-                requested_fields=["project_name", "period", "cost", "cost_prev_month", "cost_change_pct"],
-                coverage_profile=["project_name", "period", "cost", "cost_prev_month", "cost_change_pct"],
-                time_grain="month",
-                limit=20,
-                hard_reasoning=False,
-                rationale="heuristic-demo-q4",
+        if _is_demo_q4_cost_spike(question):
+            return _sanitize_plan(
+                QueryPlan(
+                    intent="project",
+                    query_mode="comparison",
+                    strategy="deterministic",
+                    complexity="medium",
+                    detail_level="summary",
+                    dimensions=["project_name"],
+                    kpis=["cost"],
+                    ranking_metric="cost",
+                    requested_fields=["project_name", "period", "cost", "cost_prev_month", "cost_change_pct"],
+                    coverage_profile=["project_name", "period", "cost", "cost_prev_month", "cost_change_pct"],
+                    time_grain="month",
+                    limit=20,
+                    hard_reasoning=False,
+                    rationale="heuristic-demo-q4",
+                )
             )
-        )
 
-    if _is_demo_q5_progress_billing_mismatch(question):
-        return _sanitize_plan(
-            QueryPlan(
-                intent="project",
-                query_mode="risk",
-                strategy="deterministic",
-                complexity="medium",
-                detail_level="summary",
-                dimensions=["project_name"],
-                kpis=["project_progress", "contract_progress", "billing_gap"],
-                ranking_metric="progress_gap",
-                requested_fields=["project_name", "actual_progress_avg", "planned_progress", "progress_gap", "total_contract_value", "total_billed", "billing_progress", "billing_gap"],
-                coverage_profile=["project_name", "actual_progress_avg", "planned_progress", "progress_gap", "total_contract_value", "total_billed", "billing_progress", "billing_gap"],
-                time_grain="none",
-                limit=20,
-                hard_reasoning=False,
-                rationale="heuristic-demo-q5",
+        if _is_demo_q5_progress_billing_mismatch(question):
+            return _sanitize_plan(
+                QueryPlan(
+                    intent="project",
+                    query_mode="risk",
+                    strategy="deterministic",
+                    complexity="medium",
+                    detail_level="summary",
+                    dimensions=["project_name"],
+                    kpis=["project_progress", "contract_progress", "billing_gap"],
+                    ranking_metric="progress_gap",
+                    requested_fields=["project_name", "actual_progress_avg", "planned_progress", "progress_gap", "total_contract_value", "total_billed", "billing_progress", "billing_gap"],
+                    coverage_profile=["project_name", "actual_progress_avg", "planned_progress", "progress_gap", "total_contract_value", "total_billed", "billing_progress", "billing_gap"],
+                    time_grain="none",
+                    limit=20,
+                    hard_reasoning=False,
+                    rationale="heuristic-demo-q5",
+                )
             )
-        )
 
-    if _is_demo_q6_causal(question):
-        return _sanitize_plan(
-            QueryPlan(
-                intent="project",
-                query_mode="comparison",
-                strategy="deterministic",
-                complexity="medium",
-                detail_level="summary",
-                dimensions=["project_name"],
-                kpis=["revenue"],
-                ranking_metric="revenue",
-                requested_fields=[
-                    "period_feb",
-                    "period_mar",
-                    "revenue_feb",
-                    "revenue_mar",
-                    "revenue_drop",
-                    "active_contracts_feb",
-                    "active_contracts_mar",
-                    "top_negative_driver_project",
-                    "top_negative_driver_delta",
-                ],
-                coverage_profile=[
-                    "period_feb",
-                    "period_mar",
-                    "revenue_feb",
-                    "revenue_mar",
-                    "revenue_drop",
-                    "active_contracts_feb",
-                    "active_contracts_mar",
-                    "top_negative_driver_project",
-                    "top_negative_driver_delta",
-                ],
-                time_grain="month",
-                limit=1,
-                hard_reasoning=False,
-                rationale="heuristic-demo-q6",
+        if _is_demo_q6_causal(question):
+            return _sanitize_plan(
+                QueryPlan(
+                    intent="project",
+                    query_mode="comparison",
+                    strategy="deterministic",
+                    complexity="medium",
+                    detail_level="summary",
+                    dimensions=["project_name"],
+                    kpis=["revenue"],
+                    ranking_metric="revenue",
+                    requested_fields=[
+                        "period_feb",
+                        "period_mar",
+                        "revenue_feb",
+                        "revenue_mar",
+                        "revenue_drop",
+                        "active_contracts_feb",
+                        "active_contracts_mar",
+                        "top_negative_driver_project",
+                        "top_negative_driver_delta",
+                    ],
+                    coverage_profile=[
+                        "period_feb",
+                        "period_mar",
+                        "revenue_feb",
+                        "revenue_mar",
+                        "revenue_drop",
+                        "active_contracts_feb",
+                        "active_contracts_mar",
+                        "top_negative_driver_project",
+                        "top_negative_driver_delta",
+                    ],
+                    time_grain="month",
+                    limit=1,
+                    hard_reasoning=False,
+                    rationale="heuristic-demo-q6",
+                )
             )
-        )
 
-    if _is_demo_q8_board_report(question):
-        return _sanitize_plan(
-            QueryPlan(
-                intent="project",
-                query_mode="breakdown",
-                strategy="deterministic",
-                complexity="medium",
-                detail_level="detail",
-                dimensions=["project_name"],
-                kpis=["profit", "revenue", "cost"],
-                ranking_metric="profit",
-                requested_fields=["period", "section", "item_name", "revenue", "cost", "profit", "metric_value"],
-                coverage_profile=["period", "section", "item_name", "revenue", "cost", "profit", "metric_value"],
-                time_grain="month",
-                limit=7,
-                hard_reasoning=False,
-                rationale="heuristic-demo-q8",
+        if _is_demo_q8_board_report(question):
+            return _sanitize_plan(
+                QueryPlan(
+                    intent="project",
+                    query_mode="breakdown",
+                    strategy="deterministic",
+                    complexity="medium",
+                    detail_level="detail",
+                    dimensions=["project_name"],
+                    kpis=["profit", "revenue", "cost"],
+                    ranking_metric="profit",
+                    requested_fields=["period", "section", "item_name", "revenue", "cost", "profit", "metric_value"],
+                    coverage_profile=["period", "section", "item_name", "revenue", "cost", "profit", "metric_value"],
+                    time_grain="month",
+                    limit=7,
+                    hard_reasoning=False,
+                    rationale="heuristic-demo-q8",
+                )
             )
-        )
 
-    if _is_demo_q9_meta_oracle(question):
-        return _sanitize_plan(
-            QueryPlan(
-                intent="generic",
-                query_mode="ranking",
-                strategy="deterministic",
-                complexity="medium",
-                detail_level="summary",
-                dimensions=[],
-                kpis=["revenue"],
-                ranking_metric="revenue",
-                requested_fields=["priority", "board_question", "current_answer"],
-                coverage_profile=["priority", "board_question", "current_answer"],
-                time_grain="month",
-                limit=5,
-                hard_reasoning=False,
-                rationale="heuristic-demo-q9",
+        if _is_demo_q9_meta_oracle(question):
+            return _sanitize_plan(
+                QueryPlan(
+                    intent="generic",
+                    query_mode="ranking",
+                    strategy="deterministic",
+                    complexity="medium",
+                    detail_level="summary",
+                    dimensions=[],
+                    kpis=["revenue"],
+                    ranking_metric="revenue",
+                    requested_fields=["priority", "board_question", "current_answer"],
+                    coverage_profile=["priority", "board_question", "current_answer"],
+                    time_grain="month",
+                    limit=5,
+                    hard_reasoning=False,
+                    rationale="heuristic-demo-q9",
+                )
             )
-        )
 
-    if _is_demo_q7_bu_compare(question):
-        return _sanitize_plan(
-            QueryPlan(
-                intent="business_unit",
-                query_mode="comparison",
-                strategy="deterministic",
-                complexity="medium",
-                detail_level="summary",
-                dimensions=["unit_name"],
-                kpis=["profit", "margin", "billing_gap"],
-                ranking_metric="margin",
-                requested_fields=["operation_zone", "unit_name", "revenue", "cost", "profit", "margin", "total_contract_value", "total_billed", "collection_rate", "billing_gap"],
-                coverage_profile=["operation_zone", "unit_name", "revenue", "cost", "profit", "margin", "total_contract_value", "total_billed", "collection_rate", "billing_gap"],
-                time_grain="year",
-                limit=3,
-                hard_reasoning=False,
-                rationale="heuristic-demo-q7",
+        if _is_demo_q7_bu_compare(question):
+            return _sanitize_plan(
+                QueryPlan(
+                    intent="business_unit",
+                    query_mode="comparison",
+                    strategy="deterministic",
+                    complexity="medium",
+                    detail_level="summary",
+                    dimensions=["unit_name"],
+                    kpis=["profit", "margin", "billing_gap"],
+                    ranking_metric="margin",
+                    requested_fields=["operation_zone", "unit_name", "revenue", "cost", "profit", "margin", "total_contract_value", "total_billed", "collection_rate", "billing_gap"],
+                    coverage_profile=["operation_zone", "unit_name", "revenue", "cost", "profit", "margin", "total_contract_value", "total_billed", "collection_rate", "billing_gap"],
+                    time_grain="year",
+                    limit=3,
+                    hard_reasoning=False,
+                    rationale="heuristic-demo-q7",
+                )
             )
-        )
 
     intent = _detect_intent(question, primary_intent)
     query_mode = _detect_mode(question)
     detail_level = _detect_detail_level(question, query_mode)
     hard_reasoning = bool(HARD_PATTERN.search(_match_text(question)))
-    if _is_demo_q6_causal(question) or _is_demo_q8_board_report(question) or _is_demo_q9_meta_oracle(question):
+    if settings.DEMO_SCRIPT_MODE and (_is_demo_q6_causal(question) or _is_demo_q8_board_report(question) or _is_demo_q9_meta_oracle(question)):
         hard_reasoning = False
     kpis = _detect_kpis(question, intent=intent)
     if query_mode == "risk":
@@ -1254,6 +1255,8 @@ async def build_query_plan(
     normalized_question = _normalized_text(question)
     compact_question = _normalized_compact(question)
     if (
+        settings.DEMO_SCRIPT_MODE
+        and
         fallback.rationale == "heuristic-planner"
         and isinstance(conversation_context, dict)
         and isinstance(conversation_context.get("previous_planner"), dict)
@@ -1285,7 +1288,7 @@ async def build_query_plan(
                 "Trong so cac khach hang vua neu, ai dang co cong no billing cham hoac chua thanh toan tren 30%?",
                 primary_intent="customer",
             )
-    if fallback.rationale == "heuristic-planner":
+    if settings.DEMO_SCRIPT_MODE and fallback.rationale == "heuristic-planner":
         if ("20" in normalized_question and "6" in normalized_question and ("chi phi" in normalized_question or "chi ph" in compact_question or "cost" in normalized_question)):
             fallback = heuristic_plan("Du an nao co chi phi tang dot bien tren 20% so voi thang truoc trong 6 thang qua?")
         elif ("15" in normalized_question and "billing" in normalized_question and ("tien do" in normalized_question or "progress" in normalized_question)):

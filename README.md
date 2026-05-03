@@ -1,71 +1,40 @@
 <div align="center">
 <img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
 </div>
-<!--  -->
+
 # PTSC AI
 
-PTSC AI is a chat-to-data analytics application for PTSC, with a FastAPI backend and React/Vite frontend.
+Chat-to-data analytics for PTSC. Users ask questions in Vietnamese; the system plans an intent, generates guarded SQL against a SQLite demo database, and returns rows + chart configs + a narrative insight. Runtime source of truth is the [ptsc-chat-data/](ptsc-chat-data/) folder.
 
-The runtime source of truth is the `ptsc-chat-data` folder.
+## Tech Stack
 
-## Current Project Status
+- **Backend:** FastAPI, Python 3.10+, aiosqlite, OpenAI Python SDK, Redis (optional, for production session store)
+- **Frontend:** React 18, Vite, TypeScript, Tailwind, Recharts, react-markdown
+- **Database:** SQLite (`ptsc_demo.db`) — demo/local only
+- **Tests:** pytest (backend), vitest + @testing-library/react (frontend)
 
-- Branch: `main`
-- Product state: active and deployable in local environment
-- Backend test suite: passing (`72 passed`, last run on 2026-04-27)
-- Primary runtime endpoints:
-	- Frontend: `http://localhost:5173`
-	- Backend health: `http://localhost:8000/api/health`
+## Prerequisites
 
-## Recent Updates (V2 Memory Upgrade)
+- Python 3.10+
+- Node.js 18+
+- An OpenAI-compatible API key (set as `OPENAI_API_KEY`)
 
-- Conversation memory upgraded to dual-scope model:
-	- `root_anchor` for original cohort context
-	- `current_focus` for latest explicitly referenced entity scope
-- Follow-up resolved reference now includes both `source_scope` and `anchor_scope`.
-- Follow-up SQL guardrails now validate scope filters with stronger value coverage checks.
-- Ambiguity clarification policy now uses both confidence threshold and confidence-gap threshold.
-- Frontend Logs tab now displays follow-up scope debug (`source_scope`, `anchor_scope`, `filters_applied`) in real time.
+## Installation & Quick Start
 
-## What Is Implemented
+### Linux / macOS
 
-### Backend Capabilities
-
-- Chat query API with both standard and streaming flows:
-	- `POST /api/query`
-	- `POST /api/query/stream`
-- Follow-up context memory and scoped reference resolution for multi-turn questions.
-- Query planner/router with deterministic and LLM-assisted planning paths.
-- SQL generation pipeline with guardrails and correction attempts.
-- Insight generation and chart configuration output for dashboard rendering.
-- Observability tracking:
-	- per-stage latency
-	- token usage
-	- estimated LLM cost
-- Logs and evaluation APIs:
-	- `GET /api/logs`
-	- `POST /api/evals/run`
-
-### Frontend Capabilities
-
-- Chat experience with streaming response support.
-- Result rendering for table, chart, and insight payloads.
-- Logs and observability view for stage metrics, cost/tokens, and evaluation results.
-- Follow-up scope debug visualization for source/anchor scopes and applied filters.
-
-## Repository Layout
-
-- Product documentation: `ptsc-chat-data/README.md`
-- Backend app: `ptsc-chat-data/backend`
-- Frontend app: `ptsc-chat-data/frontend`
-- Backend tests: `ptsc-chat-data/tests/backend`
-
-## Local Run Guide
+```bash
+cd ptsc-chat-data
+cp .env.example .env       # then set OPENAI_API_KEY
+bash start.sh
+```
 
 ### Windows (PowerShell)
 
 ```powershell
 Set-Location ptsc-chat-data
+Copy-Item .env.example .env
+# Edit .env and set OPENAI_API_KEY
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
@@ -80,42 +49,145 @@ npm install
 npm run dev -- --host 0.0.0.0 --port 5173
 ```
 
-### Linux/macOS
+Then open:
+- Frontend: http://localhost:5173
+- Backend health: http://localhost:8000/api/health
 
-```bash
-cd ptsc-chat-data
-bash start.sh
+## Available Commands
+
+Frontend ([ptsc-chat-data/frontend/package.json](ptsc-chat-data/frontend/package.json)):
+
+| Command | Action |
+|---|---|
+| `npm run dev` | Start Vite dev server |
+| `npm run build` | Type-check (`tsc -b`) and build production bundle |
+| `npm run preview` | Preview the built bundle |
+| `npm run test` | Run vitest in watch mode |
+| `npm run test:run` | Run vitest once (CI-friendly) |
+
+Backend (from `ptsc-chat-data/`):
+
+| Command | Action |
+|---|---|
+| `python -m uvicorn main:app --host 0.0.0.0 --port 8000` (in `backend/`) | Run API server |
+| `pytest tests/backend -q` | Run backend test suite |
+| `python scripts/run_demo_15q.py` | 15-question demo smoke test |
+| `python scripts/verify_demo_9q_local.py` | 9-question V4 demo verification |
+| `python scripts/production_smoke.py --base-url http://localhost:8000` | Production smoke checks |
+
+## Project Structure
+
+```
+ptsc-ai/
+├── ptsc-chat-data/         # Runtime app (backend + frontend + tests + scripts)
+│   ├── backend/            # FastAPI app, planner, sql_engine, insight, mock data
+│   ├── frontend/           # React + Vite UI
+│   ├── tests/              # pytest suite
+│   ├── scripts/            # Demo + smoke runners
+│   ├── docs/               # Architecture, API, demo results, rollout roadmap
+│   ├── requirements.txt    # Backend runtime deps
+│   ├── requirements-dev.txt
+│   └── start.sh            # One-shot dev launcher (Linux/macOS)
+├── README.md               # This file
+├── CLAUDE.md               # Project context for Claude Code sessions
+└── .github/                # CI workflows
 ```
 
-## Environment Setup
+## API Endpoints
 
-1. Copy `ptsc-chat-data/.env.example` to `ptsc-chat-data/.env`.
-2. Set `OPENAI_API_KEY` in `.env`.
-3. Optionally set frontend API base URL in `ptsc-chat-data/frontend/.env`:
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/health` | Health probe |
+| GET | `/api/suggestions` | Suggested follow-up questions |
+| GET | `/api/logs` | Query log + observability summary |
+| POST | `/api/query` | Ask a question (single response) |
+| POST | `/api/query/stream` | Ask a question (streaming `table → insight → charts → done`) |
+| POST | `/api/evals/run` | Run the eval suite |
+| POST | `/api/tasks` | Create a follow-up task from an insight action |
+| GET / POST / DELETE | `/api/sessions[/{session_id}]` | Chat session CRUD |
 
-```env
-VITE_API_BASE_URL=http://localhost:8000/api
-```
+## Environment Variables
 
-Production deployment checklist and smoke validation:
+Set these in `ptsc-chat-data/.env` (see [ptsc-chat-data/.env.example](ptsc-chat-data/.env.example)). Keys only — refer to that file for defaults.
 
-- Checklist: `ptsc-chat-data/docs/production-checklist.md`
-- Smoke script: `ptsc-chat-data/scripts/production_smoke.py`
+**LLM**
 
-## Verification Commands
+- `OPENAI_API_KEY`
+- `MODEL`
+- `SAVING_MODEL`
+- `LLM_LOG_FILE`
+- `LLM_LOG_MAX_CHARS`
+
+**Storage & cache**
+
+- `CACHE_DIR`
+- `CACHE_TTL_SECONDS`
+- `DB_PATH`
+- `LOG_FILE`
+- `TRACE_LOG_FILE`
+
+**Server**
+
+- `BACKEND_PORT`
+- `FRONTEND_PORT`
+- `CORS_ORIGINS`
+- `MAX_RESULT_ROWS`
+- `SQL_TIMEOUT_SECONDS`
+- `SQL_PIPELINE_TIMEOUT_SECONDS`
+- `STREAM_POSTPROCESS_TIMEOUT_SECONDS`
+- `SQL_PROGRESS_HANDLER_STEPS`
+
+**Sessions & traces**
+
+- `CONVERSATION_STORE` (`in_memory` | `redis`)
+- `REDIS_URL`
+- `TRACE_STORE` (`in_memory` | `jsonl`)
+- `SESSION_TTL_SECONDS`
+
+**Production & rate limiting**
+
+- `PRODUCTION_MODE`
+- `ENABLE_PRODUCTION_UPGRADES`
+- `ENABLE_INSIGHT_FALLBACK_FORCE_MODE`
+- `ENABLE_FLEXIBLE_MODEL_PRICING`
+- `ENABLE_ATOMIC_SEED_ENRICHMENT`
+- `DEMO_SCRIPT_MODE`
+- `RATE_LIMIT_ENABLED`
+- `RATE_LIMIT_WINDOW_SECONDS`
+- `RATE_LIMIT_MAX_REQUESTS`
+
+**Ambiguity**
+
+- `AMBIGUITY_CLARIFY_CONFIDENCE_THRESHOLD`
+- `AMBIGUITY_CONFIDENCE_GAP_THRESHOLD`
+
+**Frontend** (in `ptsc-chat-data/frontend/.env`)
+
+- `VITE_API_BASE_URL`
+
+## Verification
 
 Backend tests:
 
 ```bash
 cd ptsc-chat-data
 pip install -r requirements-dev.txt
-mkdir -p .tmp
-TMPDIR=$(pwd)/.tmp pytest tests/backend -q
+pytest tests/backend -q
 ```
 
-Frontend build:
+Frontend build + tests:
 
 ```bash
 cd ptsc-chat-data/frontend
+npm install
 npm run build
+npm run test:run
 ```
+
+Production deployment checklist: [ptsc-chat-data/docs/DEPLOYMENT.md](ptsc-chat-data/docs/DEPLOYMENT.md).
+
+## More Documentation
+
+- [ptsc-chat-data/README.md](ptsc-chat-data/README.md) — runtime-specific README
+- [ptsc-chat-data/docs/INDEX.md](ptsc-chat-data/docs/INDEX.md) — documentation hub
+- [CLAUDE.md](CLAUDE.md) — context for Claude Code sessions

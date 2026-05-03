@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     ENABLE_INSIGHT_FALLBACK_FORCE_MODE: bool = False
     ENABLE_FLEXIBLE_MODEL_PRICING: bool = False
     ENABLE_ATOMIC_SEED_ENRICHMENT: bool = False
+    DEMO_SCRIPT_MODE: bool = False
     RATE_LIMIT_ENABLED: bool = False
     RATE_LIMIT_WINDOW_SECONDS: int = 60
     RATE_LIMIT_MAX_REQUESTS: int = 30

@@ -1,4 +1,4 @@
-import { QueryResponse, ActionItem, QueryStreamEvent, LogsResponse, EvalRunResult } from './types';
+import { QueryResponse, ActionItem, QueryStreamEvent, LogsResponse, EvalRunResult, ChatSessionSummary, ChatSessionDetail, Message } from './types';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api').replace(/\/$/, '');
 const DEFAULT_STREAM_TIMEOUT_MS = 90_000;
@@ -40,7 +40,14 @@ export async function askQuestionStream(
 ): Promise<QueryResponse> {
   const controller = new AbortController();
   const timeoutMs = getStreamTimeoutMs();
-  const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
+  let timeoutId = 0;
+
+  const resetTimeout = () => {
+    window.clearTimeout(timeoutId);
+    timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
+  };
+
+  resetTimeout();
 
   let res: Response;
   try {
@@ -78,6 +85,7 @@ export async function askQuestionStream(
       const { value, done } = await reader.read();
       if (done) break;
 
+      resetTimeout();
       buffer += decoder.decode(value, { stream: true });
       const chunks = buffer.split('\n\n');
       buffer = chunks.pop() || '';
@@ -159,4 +167,53 @@ export async function runEvals(): Promise<EvalRunResult> {
     throw new Error(await parseErrorMessage(res));
   }
   return res.json();
+}
+
+export async function listSessions(): Promise<ChatSessionSummary[]> {
+  try {
+    const res = await fetch(`${API_BASE}/sessions`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return data.sessions || [];
+  } catch {
+    return [];
+  }
+}
+
+export async function getSession(id: string): Promise<ChatSessionDetail> {
+  const res = await fetch(`${API_BASE}/sessions/${encodeURIComponent(id)}`);
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return res.json();
+}
+
+export async function saveSession(payload: {
+  id: string;
+  title: string;
+  first_question?: string;
+  messages: Message[];
+}): Promise<ChatSessionDetail> {
+  const res = await fetch(`${API_BASE}/sessions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return res.json();
+}
+
+export async function renameSessionApi(id: string, title: string): Promise<ChatSessionSummary> {
+  const res = await fetch(`${API_BASE}/sessions/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return res.json();
+}
+
+export async function deleteSessionApi(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/sessions/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok && res.status !== 204) throw new Error(await parseErrorMessage(res));
 }

@@ -1,6 +1,6 @@
 from llm import generate_insight as llm_generate_insight
 from llm import generate_structured_output
-from schemas import InsightResponse, ChartConfig, ChartSelection
+from schemas import InsightResponse, ChartConfig, ChartSelection, ActionItem
 from semantic import field_label, field_labels
 from config import settings
 from cache import get_named_cache, set_named_cache
@@ -251,6 +251,77 @@ def _format_metric(value: float) -> str:
   if value.is_integer():
     return str(int(value))
   return f"{value:.2f}"
+
+
+def _is_ratio_column(column: str) -> bool:
+  lowered = str(column or "").strip().lower()
+  return any(
+    token in lowered
+    for token in ("margin", "progress", "rate", "ratio", "share", "pct", "percent", "spi")
+  )
+
+
+def _format_value_for_column(column: str, value: Any) -> str:
+  numeric = _coerce_number(value)
+  if numeric is None:
+    text = str(value).strip()
+    return text or "N/A"
+
+  if _is_ratio_column(column) and abs(numeric) <= 10:
+    return f"{numeric * 100:.1f}%"
+  return _format_metric(numeric)
+
+
+def _pick_dimension_column(columns: list[str], rows: list[dict[str, Any]], numeric_cols: list[str]) -> str:
+  for column in columns:
+    if column in numeric_cols or column.endswith("_id"):
+      continue
+    if any(isinstance(row.get(column), str) and str(row.get(column)).strip() for row in rows):
+      return column
+  return columns[0] if columns else ""
+
+
+def _pick_target_id(row: dict[str, Any], dimension_column: str) -> str | None:
+  preferred = ""
+  if dimension_column.endswith("_name"):
+    preferred = f"{dimension_column[:-5]}_id"
+  elif dimension_column.endswith("_code"):
+    preferred = f"{dimension_column[:-5]}_id"
+
+  candidates = [preferred] if preferred else []
+  candidates.extend(key for key in row.keys() if str(key).endswith("_id"))
+  for key in candidates:
+    if not key:
+      continue
+    value = row.get(key)
+    if value is None:
+      continue
+    normalized = str(value).strip()
+    if normalized:
+      return normalized
+  return None
+
+
+def _pick_primary_metric(numeric_cols: list[str]) -> str:
+  preferred_order = [
+    "profit",
+    "revenue",
+    "margin",
+    "billing_gap",
+    "project_progress",
+    "actual_progress_avg",
+    "planned_progress",
+    "progress_gap",
+    "duration_gap_months",
+    "contract_progress",
+    "cost",
+    "project_value",
+    "metric_value",
+  ]
+  for key in preferred_order:
+    if key in numeric_cols:
+      return key
+  return numeric_cols[0] if numeric_cols else ""
 
 
 def _series_points(rows: list[dict[str, Any]], x_key: str, y_key: str) -> list[tuple[str, float]]:
@@ -588,6 +659,192 @@ async def generate_chart_configs(
       ttl=max(300, int(settings.CACHE_TTL_SECONDS // 2)),
     )
   return fallback
+
+
+def build_deterministic_insight_payload(
+  question: str,
+  rows: list[dict[str, Any]],
+  columns: list[str],
+  tables: list[str],
+) -> InsightResponse:
+  labels_map = field_labels(columns)
+  if not rows or not columns:
+    return InsightResponse(
+      summary="Truy váº¥n Ä‘Ã£ cháº¡y thÃ nh cÃ´ng nhÆ°ng khÃ´ng cÃ³ dá»¯ liá»‡u Ä‘á»ƒ phÃ¢n tÃ­ch.",
+      trends=[],
+      anomalies=[],
+      causes=[],
+      actions=[
+        ActionItem(
+          title="RÃ  soÃ¡t láº¡i bá»™ lá»c thá»i gian hoáº·c Ä‘iá»u kiá»‡n truy váº¥n Ä‘á»ƒ bá»• sung dá»¯ liá»‡u.",
+          type="report",
+          priority="low",
+        )
+      ],
+      confidence=0.55,
+      data_sources=tables,
+    )
+
+  numeric_cols = _numeric_columns(rows, columns)
+  if not numeric_cols:
+    return InsightResponse(
+      summary=f"ÄÃ£ tráº£ vá» {len(rows)} dÃ²ng káº¿t quáº£, nhÆ°ng chÆ°a cÃ³ chá»‰ sá»‘ sá»‘ Ä‘á»ƒ phÃ¢n tÃ­ch sÃ¢u.",
+      trends=[],
+      anomalies=[],
+      causes=["Káº¿t quáº£ hiá»‡n táº¡i nghiÃªng vá» danh sÃ¡ch thá»±c thá»ƒ hÆ¡n lÃ  chá»‰ sá»‘ Ä‘o lÆ°á»ng."],
+      actions=[
+        ActionItem(
+          title="Bá»• sung KPI sá»‘ liá»‡u trong truy váº¥n náº¿u cáº§n Ä‘Ã¡nh giÃ¡ hiá»‡u quáº£ hoáº·c rá»§i ro.",
+          type="report",
+          priority="low",
+        )
+      ],
+      confidence=0.6,
+      data_sources=tables,
+    )
+
+  dimension_column = _pick_dimension_column(columns, rows, numeric_cols)
+  metric_column = _pick_primary_metric(numeric_cols)
+  metric_values = [(_coerce_number(row.get(metric_column)), row) for row in rows]
+  metric_values = [(value, row) for value, row in metric_values if value is not None]
+  metric_label = labels_map.get(metric_column, field_label(metric_column))
+  dimension_label = labels_map.get(dimension_column, field_label(dimension_column))
+
+  if metric_values:
+    top_value, top_row = max(metric_values, key=lambda item: item[0])
+    low_value, low_row = min(metric_values, key=lambda item: item[0])
+    avg_value = sum(value for value, _ in metric_values) / len(metric_values)
+  else:
+    top_value, top_row, low_value, low_row, avg_value = 0.0, rows[0], 0.0, rows[-1], 0.0
+
+  top_name = str(top_row.get(dimension_column, "NhÃ³m dáº«n Ä‘áº§u")).strip() or "NhÃ³m dáº«n Ä‘áº§u"
+  low_name = str(low_row.get(dimension_column, "NhÃ³m cuá»‘i")).strip() or "NhÃ³m cuá»‘i"
+
+  summary_parts = [
+    f"Káº¿t quáº£ hiá»‡n cho tháº¥y {top_name} Ä‘ang dáº«n Ä‘áº§u vá» {metric_label.lower()} vá»›i {_format_value_for_column(metric_column, top_value)}."
+  ]
+  if len(metric_values) >= 2:
+    summary_parts.append(
+      f"Khoáº£ng cÃ¡ch giá»¯a vá»‹ trÃ­ Ä‘áº§u vÃ  cuá»‘i trong nhÃ³m top {len(rows)} lÃ  {_format_value_for_column(metric_column, top_value - low_value)}."
+    )
+
+  trends: list[str] = []
+  anomalies: list[str] = []
+  causes: list[str] = []
+  actions: list[ActionItem] = []
+
+  if "margin" in numeric_cols:
+    margin_values = [_coerce_number(row.get("margin")) for row in rows]
+    margin_values = [value for value in margin_values if value is not None]
+    if margin_values:
+      avg_margin = sum(margin_values) / len(margin_values)
+      top_margin_row = max(rows, key=lambda row: _coerce_number(row.get("margin")) or float("-inf"))
+      low_margin_row = min(rows, key=lambda row: _coerce_number(row.get("margin")) or float("inf"))
+      summary_parts.append(f"BiÃªn lá»£i nhuáº­n trung bÃ¬nh cá»§a nhÃ³m top Ä‘áº¡t {avg_margin * 100:.1f}%.")
+      trends.append(
+        f"BiÃªn lá»£i nhuáº­n dao Ä‘á»™ng tá»« {_format_value_for_column('margin', low_margin_row.get('margin'))} Ä‘áº¿n {_format_value_for_column('margin', top_margin_row.get('margin'))}."
+      )
+      causes.append(
+        f"ChÃªnh lá»‡ch biÃªn lá»£i nhuáº­n giá»¯a {str(top_margin_row.get(dimension_column, '')).strip() or 'nhÃ³m dáº«n Ä‘áº§u'} vÃ  {low_name} cho tháº¥y cáº¥u trÃºc doanh thu/chi phÃ­ khÃ´ng Ä‘á»“ng Ä‘á»u."
+      )
+      low_margin_value = _coerce_number(low_margin_row.get("margin"))
+      if low_margin_value is not None and low_margin_value < avg_margin - 0.03:
+        anomalies.append(
+          f"{low_name} cÃ³ biÃªn lá»£i nhuáº­n tháº¥p nháº¥t, chá»‰ Ä‘áº¡t {_format_value_for_column('margin', low_margin_value)}."
+        )
+        actions.append(
+          ActionItem(
+            title=f"RÃ  soÃ¡t chi phÃ­ vÃ  cÆ¡ cáº¥u lá»£i nhuáº­n cá»§a {low_name}.",
+            type="task",
+            priority="medium",
+            target_id=_pick_target_id(low_margin_row, dimension_column),
+          )
+        )
+
+  if "progress_gap" in numeric_cols:
+    delayed_rows: list[tuple[float, dict[str, Any]]] = []
+    ahead_rows: list[tuple[float, dict[str, Any]]] = []
+    for row in rows:
+      gap = _coerce_number(row.get("progress_gap"))
+      if gap is None:
+        continue
+      if gap > 0.03:
+        delayed_rows.append((gap, row))
+      elif gap < -0.03:
+        ahead_rows.append((gap, row))
+
+    if delayed_rows:
+      worst_gap, worst_row = max(delayed_rows, key=lambda item: item[0])
+      worst_name = str(worst_row.get(dimension_column, "")).strip() or "má»™t dá»± Ã¡n"
+      trends.append(
+        f"CÃ³ {len(delayed_rows)}/{len(rows)} {dimension_label.lower()} Ä‘ang chÆ°a theo ká»‹p káº¿ hoáº¡ch; {worst_name} lá»‡ch {_format_value_for_column('progress_gap', worst_gap)}."
+      )
+      anomalies.append(
+        f"{worst_name} cÃ³ Ä‘á»™ lá»‡ch káº¿ hoáº¡ch lá»›n nháº¥t: {_format_value_for_column('progress_gap', worst_gap)}."
+      )
+      causes.append(
+        "Lá»£i nhuáº­n cao chÆ°a Ä‘á»“ng nghÄ©a vá»›i bÃ¡m sÃ¡t káº¿ hoáº¡ch; má»™t sá»‘ hÆ¡p pháº§n Ä‘ang ghi nháº­n táº¡i chÃ­nh tá»‘t hÆ¡n tiáº¿n Ä‘á»™ triá»ƒn khai."
+      )
+      actions.append(
+        ActionItem(
+          title=f"Æ¯u tiÃªn kiá»ƒm tra tiáº¿n Ä‘á»™ vÃ  má»‘c káº¿ hoáº¡ch cá»§a {worst_name}.",
+          type="alert",
+          priority="high",
+          target_id=_pick_target_id(worst_row, dimension_column),
+        )
+      )
+    elif ahead_rows:
+      best_gap, best_row = min(ahead_rows, key=lambda item: item[0])
+      best_name = str(best_row.get(dimension_column, "")).strip() or "má»™t dá»± Ã¡n"
+      trends.append(
+        f"{best_name} Ä‘ang vá» trÆ°á»›c káº¿ hoáº¡ch {_format_value_for_column('progress_gap', abs(best_gap))}."
+      )
+
+  if metric_values:
+    total_metric = sum(value for value, _ in metric_values)
+    concentration = (top_value / total_metric * 100.0) if total_metric else 0.0
+    trends.append(f"{top_name} chiáº¿m {concentration:.1f}% tá»•ng {metric_label.lower()} cá»§a nhÃ³m top.")
+    if concentration >= 30:
+      causes.append(f"Káº¿t quáº£ Ä‘ang táº­p trung nhiá»u vÃ o {top_name}, cho tháº¥y cÆ¡ cáº¥u hiá»‡u quáº£ chÆ°a phÃ¢n táº¡n Ä‘á»u.")
+      actions.append(
+        ActionItem(
+          title=f"Láº­p bÃ¡o cÃ¡o so sÃ¡nh sÃ¢u giá»¯a {top_name} vÃ  cÃ¡c {dimension_label.lower()} cÃ²n láº¡i.",
+          type="report",
+          priority="medium" if concentration >= 40 else "low",
+          target_id=_pick_target_id(top_row, dimension_column),
+        )
+      )
+
+  if not trends:
+    trends.append(
+      f"NhÃ³m káº¿t quáº£ Ä‘ang Ä‘Æ°á»£c sáº¯p xáº¿p theo {metric_label.lower()} vÃ  duy trÃ¬ má»©c trung bÃ¬nh {_format_value_for_column(metric_column, avg_value)}."
+    )
+  if not causes:
+    causes.append(
+      f"KhÃ¡c biá»‡t hiá»‡u quáº£ giá»¯a cÃ¡c {dimension_label.lower()} Ä‘áº¿n tá»« quy mÃ´ doanh thu vÃ  biÃªn lá»£i nhuáº­n khÃ´ng Ä‘á»“ng Ä‘á»u."
+    )
+  if not actions:
+    actions.append(
+      ActionItem(
+        title=f"Theo dÃµi Ä‘á»‹nh ká»³ nhÃ³m top {len(rows)} {dimension_label.lower()} theo {metric_label.lower()} Ä‘á»ƒ pháº£n á»©ng sá»›m khi xu hÆ°á»›ng Ä‘áº£o chiá»u.",
+        type="report",
+        priority="low",
+        target_id=_pick_target_id(top_row, dimension_column),
+      )
+    )
+
+  summary = re.sub(r"\s+", " ", " ".join(part.strip() for part in summary_parts if part and part.strip())).strip()
+
+  return InsightResponse(
+    summary=_replace_technical_field_names(summary, labels_map),
+    trends=[_replace_technical_field_names(item, labels_map) for item in trends[:3] if str(item).strip()],
+    anomalies=[_replace_technical_field_names(item, labels_map) for item in anomalies[:3] if str(item).strip()],
+    causes=[_replace_technical_field_names(item, labels_map) for item in causes[:3] if str(item).strip()],
+    actions=actions[:3],
+    confidence=0.78,
+    data_sources=tables,
+  )
+
 
 async def generate_insight_payload(question: str, sql: str, rows: list[dict], tables: list[str]) -> InsightResponse:
     columns = list(rows[0].keys()) if rows else []

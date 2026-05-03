@@ -1,6 +1,22 @@
-import { useState, useEffect, useRef } from 'react';
-import { InsightResponse, Message, QueryResponse, QueryStreamEvent } from '../types';
-import { askQuestion, askQuestionStream, getSuggestions } from '../api';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { ChatSessionSummary, InsightResponse, Message, QueryResponse, QueryStreamEvent } from '../types';
+import {
+  askQuestion,
+  askQuestionStream,
+  deleteSessionApi,
+  getSession,
+  getSuggestions,
+  listSessions,
+  renameSessionApi,
+  saveSession,
+} from '../api';
+
+export function truncateTitle(question: string, maxLen = 50): string {
+  const trimmed = (question || '').trim().replace(/\s+/g, ' ');
+  if (!trimmed) return 'Đoạn chat mới';
+  if (trimmed.length <= maxLen) return trimmed;
+  return trimmed.slice(0, maxLen - 1) + '…';
+}
 
 const DEFAULT_SUGGESTIONS = [
   'Top 5 khách hàng theo doanh thu hiện tại',
@@ -235,7 +251,52 @@ export function useChat() {
     }
     return id;
   });
+  const [sessionTitle, setSessionTitle] = useState<string>('');
+  const [sessions, setSessions] = useState<ChatSessionSummary[]>([]);
+  const firstQuestionRef = useRef<string>('');
+  const sessionTitleRef = useRef<string>('');
+  const messagesRef = useRef<Message[]>([]);
   const isRequestInFlightRef = useRef(false);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  useEffect(() => {
+    sessionTitleRef.current = sessionTitle;
+  }, [sessionTitle]);
+
+  const refreshSessions = useCallback(async () => {
+    const list = await listSessions();
+    setSessions(list);
+    return list;
+  }, []);
+
+  const persistSession = useCallback(
+    async (
+      idOverride?: string,
+      messagesOverride?: Message[],
+      titleOverride?: string,
+      firstQuestionOverride?: string,
+    ) => {
+      const id = idOverride ?? sessionId;
+      const msgs = messagesOverride ?? messagesRef.current;
+      if (!msgs.length) return;
+      const title = (titleOverride ?? sessionTitleRef.current) || truncateTitle(firstQuestionOverride ?? firstQuestionRef.current);
+      const firstQuestion = firstQuestionOverride ?? firstQuestionRef.current ?? '';
+      try {
+        await saveSession({ id, title, first_question: firstQuestion || undefined, messages: msgs });
+        await refreshSessions();
+      } catch (error) {
+        console.error('Failed to persist session', error);
+      }
+    },
+    [sessionId, refreshSessions],
+  );
+
+  useEffect(() => {
+    refreshSessions().catch(console.error);
+  }, [refreshSessions]);
 
   useEffect(() => {
     getSuggestions()
@@ -283,6 +344,26 @@ export function useChat() {
     latency_ms: 0,
     query_mode: 'generic',
   });
+
+  const hasPartialResponse = (data: QueryResponse): boolean =>
+    Boolean(data.sql || data.columns.length || data.rows.length || data.entity_resolutions.length);
+
+  const finalizePartialResponse = (data: QueryResponse, error: unknown): QueryResponse => {
+    const message = getErrorMessage(error).toLowerCase();
+    const timedOut = message.includes('thời gian chờ') || message.includes('thá»i gian chá»');
+    const summary = timedOut
+      ? 'Da co bang du lieu, nhung insight va bieu do chua hoan tat truoc thoi gian cho.'
+      : 'Da co bang du lieu, nhung phan insight hoac bieu do chua hoan tat.';
+
+    return {
+      ...data,
+      charts: data.charts || [],
+      insight:
+        !data.insight.summary || data.insight.summary === emptyInsight.summary
+          ? { ...data.insight, summary }
+          : data.insight,
+    };
+  };
 
   const mergeStreamEvent = (base: QueryResponse, event: QueryStreamEvent): QueryResponse => {
     if (event.event === 'table') {
@@ -334,10 +415,19 @@ export function useChat() {
     const assistMsgId = (Date.now() + 1).toString();
     const assistMsg: Message = { id: assistMsgId, role: 'assistant', content: '', isLoading: true, requestText: text, createdAt: now };
 
+    const isFirstMessage = messagesRef.current.length === 0;
+    if (isFirstMessage) {
+      firstQuestionRef.current = text.trim();
+      const generatedTitle = truncateTitle(text.trim());
+      setSessionTitle(generatedTitle);
+      sessionTitleRef.current = generatedTitle;
+    }
+
     setMessages(prev => [...prev, userMsg, assistMsg]);
 
+    let currentData = buildSeedResponse(text.trim());
+
     try {
-      let currentData = buildSeedResponse(text.trim());
       let streamed = false;
 
       const streamedFinal = await askQuestionStream(text, sessionId, (event) => {
@@ -375,8 +465,26 @@ export function useChat() {
           m.id === assistMsgId ? { ...m, isLoading: false, data: fallback, content: 'Đã phân tích xong dữ liệu.' } : m
         ));
       }
+
+      await persistSession();
     } catch (error: unknown) {
-      setMessages(prev => prev.map(m => 
+      if (hasPartialResponse(currentData)) {
+        const partialData = finalizePartialResponse(currentData, error);
+        setMessages(prev => prev.map(m =>
+          m.id === assistMsgId
+            ? {
+                ...m,
+                isLoading: false,
+                error: undefined,
+                data: partialData,
+                content: 'Da co bang du lieu; phan phan tich nang cao chua hoan tat.',
+              }
+            : m
+        ));
+        await persistSession();
+        return;
+      }
+      setMessages(prev => prev.map(m =>
         m.id === assistMsgId ? { ...m, isLoading: false, error: getErrorMessage(error), content: "Có lỗi xảy ra khi xử lý yêu cầu." } : m
       ));
     } finally {
@@ -402,8 +510,9 @@ export function useChat() {
         : m
     ));
 
+    let currentData = buildSeedResponse(target.requestText);
+
     try {
-      let currentData = buildSeedResponse(target.requestText);
       const streamedFinal = await askQuestionStream(target.requestText, sessionId, (event) => {
         if (event.event === 'error') {
           return;
@@ -419,12 +528,30 @@ export function useChat() {
       setMessages(prev => prev.map(m =>
         m.id === messageId ? { ...m, isLoading: false, data: streamedFinal, content: 'Đã phân tích xong dữ liệu.' } : m
       ));
+      await persistSession();
     } catch (error: unknown) {
+      if (hasPartialResponse(currentData)) {
+        const partialData = finalizePartialResponse(currentData, error);
+        setMessages(prev => prev.map(m =>
+          m.id === messageId
+            ? {
+                ...m,
+                isLoading: false,
+                error: undefined,
+                data: partialData,
+                content: 'Da co bang du lieu; phan phan tich nang cao chua hoan tat.',
+              }
+            : m
+        ));
+        await persistSession();
+        return;
+      }
       try {
         const data = await askQuestion(target.requestText, sessionId);
         setMessages(prev => prev.map(m =>
           m.id === messageId ? { ...m, isLoading: false, data, content: 'Đã phân tích xong dữ liệu.' } : m
         ));
+        await persistSession();
       } catch (innerError: unknown) {
         setMessages(prev => prev.map(m =>
           m.id === messageId
@@ -439,13 +566,124 @@ export function useChat() {
     }
   };
 
-  const clearHistory = () => {
+  const resetToNewSession = useCallback(() => {
+    const newId = createSessionId();
+    setSessionId(newId);
+    localStorage.setItem('ptsc_session_id', newId);
     setMessages([]);
+    messagesRef.current = [];
     setLastUserQuestion('');
-    const newSessionId = createSessionId();
-    setSessionId(newSessionId);
-    localStorage.setItem('ptsc_session_id', newSessionId);
-  };
+    firstQuestionRef.current = '';
+    setSessionTitle('');
+    sessionTitleRef.current = '';
+    return newId;
+  }, []);
 
-  return { messages, suggestions, sendMessage, retryMessage, clearHistory };
+  const newChat = useCallback(async () => {
+    const currentMessages = messagesRef.current;
+    if (currentMessages.length > 0) {
+      try {
+        await persistSession(sessionId, currentMessages);
+      } catch (error) {
+        console.error('Failed to persist current session before creating new chat', error);
+      }
+    }
+    resetToNewSession();
+  }, [persistSession, resetToNewSession, sessionId]);
+
+  const loadSession = useCallback(
+    async (id: string) => {
+      const currentMessages = messagesRef.current;
+      if (currentMessages.length > 0 && sessionId !== id) {
+        try {
+          await persistSession(sessionId, currentMessages);
+        } catch (error) {
+          console.error('Failed to persist current session before loading another', error);
+        }
+      }
+      try {
+        const detail = await getSession(id);
+        setSessionId(detail.id);
+        localStorage.setItem('ptsc_session_id', detail.id);
+        const restoredMessages = (detail.messages || []).map((msg) => ({
+          ...msg,
+          isLoading: false,
+        })) as Message[];
+        setMessages(restoredMessages);
+        messagesRef.current = restoredMessages;
+        setSessionTitle(detail.title);
+        sessionTitleRef.current = detail.title;
+        firstQuestionRef.current = detail.first_question || '';
+        setLastUserQuestion(detail.first_question || '');
+      } catch (error) {
+        console.error('Failed to load session', error);
+      }
+    },
+    [persistSession, sessionId],
+  );
+
+  const renameCurrentSession = useCallback(
+    async (newTitle: string) => {
+      const trimmed = newTitle.trim();
+      if (!trimmed) return;
+      setSessionTitle(trimmed);
+      sessionTitleRef.current = trimmed;
+      if (messagesRef.current.length === 0) return;
+      try {
+        await renameSessionApi(sessionId, trimmed);
+        await refreshSessions();
+      } catch (error) {
+        console.error('Failed to rename current session', error);
+      }
+    },
+    [sessionId, refreshSessions],
+  );
+
+  const renameSession = useCallback(
+    async (id: string, newTitle: string) => {
+      const trimmed = newTitle.trim();
+      if (!trimmed) return;
+      try {
+        await renameSessionApi(id, trimmed);
+        if (id === sessionId) {
+          setSessionTitle(trimmed);
+          sessionTitleRef.current = trimmed;
+        }
+        await refreshSessions();
+      } catch (error) {
+        console.error('Failed to rename session', error);
+      }
+    },
+    [sessionId, refreshSessions],
+  );
+
+  const deleteSession = useCallback(
+    async (id: string) => {
+      try {
+        await deleteSessionApi(id);
+        if (id === sessionId) {
+          resetToNewSession();
+        }
+        await refreshSessions();
+      } catch (error) {
+        console.error('Failed to delete session', error);
+      }
+    },
+    [sessionId, refreshSessions, resetToNewSession],
+  );
+
+  return {
+    messages,
+    suggestions,
+    sendMessage,
+    retryMessage,
+    sessionTitle,
+    sessions,
+    currentSessionId: sessionId,
+    newChat,
+    loadSession,
+    renameCurrentSession,
+    renameSession,
+    deleteSession,
+  };
 }

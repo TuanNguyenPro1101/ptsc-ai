@@ -63,7 +63,7 @@ Xac nhan chuoi 15 cau hoi demo da chay on dinh theo dung thu tu, bao gom chuoi b
 
 ## 6. Tep du lieu ket qua may
 
-- Raw ket qua JSON: docs/demo-15q-results.json
+- Raw ket qua JSON: docs/demo-results/demo-15q-results.json
 - Script chay demo: scripts/run_demo_15q.py
 
 ## 7. Ghi chu ky thuat (ban fix trong phien nay)

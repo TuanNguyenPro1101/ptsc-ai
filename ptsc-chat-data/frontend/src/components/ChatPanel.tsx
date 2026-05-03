@@ -1,55 +1,42 @@
 import { useEffect, useRef, useState } from 'react';
-import { Message } from '../types';
+import { Message, ChatSessionSummary } from '../types';
 import { MessageBubble } from './MessageBubble';
 import { InputBar } from './InputBar';
 import { SuggestionChips } from './SuggestionChips';
-import { Trash2, X } from 'lucide-react';
+import { SessionBar } from './SessionBar';
+import { HistoryDropdown } from './HistoryDropdown';
 
 interface Props {
   messages: Message[];
   suggestions: string[];
   onSendMessage: (text: string) => void;
   onRetryMessage: (messageId: string) => void;
-  onClearHistory: () => void;
+  sessionTitle: string;
+  sessions: ChatSessionSummary[];
+  currentSessionId: string;
+  onRenameCurrentSession: (newTitle: string) => void;
+  onLoadSession: (id: string) => void;
+  onRenameSession: (id: string, title: string) => void;
+  onDeleteSession: (id: string) => void;
+  onNewChat: () => void;
 }
 
-function ConfirmClearModal({ onConfirm, onCancel }: { onConfirm: () => void; onCancel: () => void }) {
-  return (
-    <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/40 rounded-none" role="dialog" aria-modal="true" aria-labelledby="confirm-clear-title">
-      <div className="bg-white rounded-xl shadow-xl border border-slate-200 p-5 mx-4 w-full max-w-xs">
-        <div className="flex items-start justify-between mb-3">
-          <h3 id="confirm-clear-title" className="text-sm font-bold text-slate-900">Xóa lịch sử trò chuyện?</h3>
-          <button type="button" onClick={onCancel} className="text-slate-400 hover:text-slate-600 -mt-0.5 -mr-1" aria-label="Đóng">
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-        <p className="text-xs text-slate-500 leading-relaxed mb-4">
-          Toàn bộ lịch sử và phiên phân tích hiện tại sẽ bị xóa. Hành động này không thể hoàn tác.
-        </p>
-        <div className="flex gap-2 justify-end">
-          <button
-            type="button"
-            onClick={onCancel}
-            className="px-3 py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors"
-          >
-            Hủy
-          </button>
-          <button
-            type="button"
-            onClick={onConfirm}
-            className="px-3 py-1.5 text-xs font-semibold text-white bg-red-500 hover:bg-red-600 rounded-md transition-colors"
-          >
-            Xóa
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-export function ChatPanel({ messages, suggestions, onSendMessage, onRetryMessage, onClearHistory }: Props) {
+export function ChatPanel({
+  messages,
+  suggestions,
+  onSendMessage,
+  onRetryMessage,
+  sessionTitle,
+  sessions,
+  currentSessionId,
+  onRenameCurrentSession,
+  onLoadSession,
+  onRenameSession,
+  onDeleteSession,
+  onNewChat,
+}: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -57,20 +44,8 @@ export function ChatPanel({ messages, suggestions, onSendMessage, onRetryMessage
     }
   }, [messages]);
 
-  const handleConfirmClear = () => {
-    setShowClearConfirm(false);
-    onClearHistory();
-  };
-
   return (
     <div className="flex flex-col h-full bg-white relative">
-      {showClearConfirm && (
-        <ConfirmClearModal
-          onConfirm={handleConfirmClear}
-          onCancel={() => setShowClearConfirm(false)}
-        />
-      )}
-
       <div className="flex-none p-4 border-b border-slate-100 flex items-center justify-between bg-[var(--accent-navy)] text-white">
         <div className="flex items-center gap-3 min-w-0">
           <img
@@ -92,16 +67,30 @@ export function ChatPanel({ messages, suggestions, onSendMessage, onRetryMessage
             <span className="h-2 w-2 rounded-full bg-emerald-300" />
             Online
           </div>
-          <button
-            type="button"
-            onClick={() => setShowClearConfirm(true)}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-white/20 bg-white/10 text-white shadow-sm transition-colors hover:bg-red-500/80 focus:outline-none focus:ring-2 focus:ring-white/30"
-            aria-label="Xóa lịch sử trò chuyện"
-            title="Xóa lịch sử trò chuyện"
-          >
-            <Trash2 className="h-4 w-4" />
-          </button>
         </div>
+      </div>
+
+      <div className="flex-none relative">
+        <SessionBar
+          title={sessionTitle}
+          hasMessages={messages.length > 0}
+          onRename={onRenameCurrentSession}
+          onShowHistory={() => setShowHistory((v) => !v)}
+          onNewChat={onNewChat}
+        />
+        {showHistory && (
+          <HistoryDropdown
+            sessions={sessions}
+            currentSessionId={currentSessionId}
+            onSelect={(id) => {
+              onLoadSession(id);
+              setShowHistory(false);
+            }}
+            onRename={onRenameSession}
+            onDelete={onDeleteSession}
+            onClose={() => setShowHistory(false)}
+          />
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-6 bg-[var(--bg-soft)]" ref={scrollRef}>

@@ -244,3 +244,31 @@ class QueryRequest(BaseModel):
 
 class TaskRequest(BaseModel):
     action: ActionItem
+
+
+class ChatSessionSummary(BaseModel):
+    id: str
+    title: str
+    first_question: Optional[str] = None
+    created_at: str
+    updated_at: str
+    message_count: int = 0
+
+
+class ChatSessionDetail(ChatSessionSummary):
+    messages: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class ChatSessionUpsertRequest(BaseModel):
+    id: str = Field(..., min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")
+    title: str = Field(..., min_length=1, max_length=200)
+    first_question: Optional[str] = Field(default=None, max_length=2000)
+    messages: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class ChatSessionRenameRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+
+
+class ChatSessionListResponse(BaseModel):
+    sessions: list[ChatSessionSummary] = Field(default_factory=list)

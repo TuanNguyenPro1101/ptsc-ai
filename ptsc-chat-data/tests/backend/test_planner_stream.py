@@ -15,6 +15,7 @@ import planner as planner_module
 from observability import activate_trace, begin_trace, finalize_trace, reset_trace
 from planner import build_deterministic_sql, heuristic_plan
 from schemas import ChartConfig, InsightResponse, QueryPlan
+from insight import build_deterministic_insight_payload
 
 
 def test_heuristic_plan_prefers_deterministic_for_top_customer() -> None:
@@ -222,6 +223,85 @@ def test_heuristic_plan_for_detailed_top_projects_uses_limit_and_project_value()
     assert plan.strategy == "deterministic"
     assert plan.limit == 5
     assert plan.kpis[0] == "project_value"
+
+
+def test_demo_mode_off_does_not_lock_demo_script_question() -> None:
+    original_demo_mode = planner_module.settings.DEMO_SCRIPT_MODE
+    planner_module.settings.DEMO_SCRIPT_MODE = False
+    try:
+        plan = heuristic_plan("Top 5 dự án có lợi nhuận cao nhất quý 1 năm 2024, kèm biên lợi nhuận và so sánh với kế hoạch")
+        assert plan.rationale == "heuristic-planner"
+    finally:
+        planner_module.settings.DEMO_SCRIPT_MODE = original_demo_mode
+
+
+def test_demo_mode_on_locks_demo_script_question() -> None:
+    original_demo_mode = planner_module.settings.DEMO_SCRIPT_MODE
+    planner_module.settings.DEMO_SCRIPT_MODE = True
+    try:
+        plan = heuristic_plan("Top 5 dự án có lợi nhuận cao nhất quý 1 năm 2024, kèm biên lợi nhuận và so sánh với kế hoạch")
+        assert plan.rationale == "heuristic-demo-q1"
+    finally:
+        planner_module.settings.DEMO_SCRIPT_MODE = original_demo_mode
+
+
+def test_demo_mode_on_keeps_non_demo_question_in_general_flow() -> None:
+    original_demo_mode = planner_module.settings.DEMO_SCRIPT_MODE
+    planner_module.settings.DEMO_SCRIPT_MODE = True
+    try:
+        plan = heuristic_plan("chi tiết toàn bộ dự án hiện tại", primary_intent="project")
+        assert plan.rationale == "heuristic-planner"
+        assert plan.intent == "project"
+    finally:
+        planner_module.settings.DEMO_SCRIPT_MODE = original_demo_mode
+
+
+def test_build_deterministic_insight_payload_populates_sections_for_ranking_rows() -> None:
+    rows = [
+        {
+            "project_name": "Du an A",
+            "profit": 1200.0,
+            "revenue": 5000.0,
+            "margin": 0.24,
+            "planned_progress": 0.82,
+            "actual_progress_avg": 0.71,
+            "progress_gap": 0.11,
+            "project_id": "PRJ-A",
+        },
+        {
+            "project_name": "Du an B",
+            "profit": 900.0,
+            "revenue": 4700.0,
+            "margin": 0.19,
+            "planned_progress": 0.76,
+            "actual_progress_avg": 0.75,
+            "progress_gap": 0.01,
+            "project_id": "PRJ-B",
+        },
+        {
+            "project_name": "Du an C",
+            "profit": 700.0,
+            "revenue": 4500.0,
+            "margin": 0.14,
+            "planned_progress": 0.79,
+            "actual_progress_avg": 0.78,
+            "progress_gap": 0.01,
+            "project_id": "PRJ-C",
+        },
+    ]
+
+    insight = build_deterministic_insight_payload(
+        "Top 3 du an co loi nhuan cao nhat, kem bien loi nhuan va so sanh voi ke hoach",
+        rows,
+        ["project_name", "profit", "revenue", "margin", "planned_progress", "actual_progress_avg", "progress_gap"],
+        ["dim_project", "fact_project_finance"],
+    )
+
+    assert insight.summary
+    assert insight.trends
+    assert insight.causes
+    assert insight.actions
+    assert any(action.priority == "high" for action in insight.actions)
 
 
 def test_build_deterministic_sql_for_project_breakdown_contains_detail_columns() -> None:

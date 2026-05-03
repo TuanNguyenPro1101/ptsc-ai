@@ -13,13 +13,33 @@ from typing import Any
 from collections import deque, defaultdict
 
 from config import settings
-from schemas import LogsResponse, LogsSummary, QueryLogEntry, QueryRequest, QueryResponse, TaskRequest
+from schemas import (
+    ChatSessionDetail,
+    ChatSessionListResponse,
+    ChatSessionRenameRequest,
+    ChatSessionSummary,
+    ChatSessionUpsertRequest,
+    LogsResponse,
+    LogsSummary,
+    QueryLogEntry,
+    QueryRequest,
+    QueryResponse,
+    TaskRequest,
+    InsightResponse,
+    ChartConfig,
+)
+import sqlite3
 from mock_data import init_db
 from mdm import mdm_resolver
 from sql_engine import run_pipeline
 from semantic import field_labels
 from conversation_store import build_conversation_state_store
-from insight import generate_insight_payload, generate_chart_configs
+from insight import (
+    _fallback_chart_configs,
+    build_deterministic_insight_payload,
+    generate_chart_configs,
+    generate_insight_payload,
+)
 from evals import get_latest_eval_result, run_all_evals
 from observability import (
     abort_trace,
@@ -278,6 +298,61 @@ def _append_query_log(
         f.write(json.dumps(log_entry, ensure_ascii=False) + "\n")
 
 
+async def _resolve_postprocess_results(
+    *,
+    question: str,
+    sql: str,
+    rows: list[dict[str, Any]],
+    columns: list[str],
+    tables_used: list[str],
+) -> tuple[InsightResponse, list[ChartConfig]]:
+    labels_map = field_labels(columns)
+    fallback_charts = _fallback_chart_configs(question, rows, columns, labels_map)
+    fallback_insight = build_deterministic_insight_payload(question, rows, columns, tables_used)
+    timeout = max(float(settings.STREAM_POSTPROCESS_TIMEOUT_SECONDS), 1.0)
+
+    async def _resolve_insight() -> InsightResponse:
+        started = time.perf_counter()
+        try:
+            generated = await asyncio.wait_for(
+                generate_insight_payload(question, sql, rows, tables_used),
+                timeout=timeout,
+            )
+            if isinstance(generated, InsightResponse):
+                return generated
+            if isinstance(generated, dict):
+                return InsightResponse(**generated)
+            return fallback_insight
+        except Exception:
+            logger.exception("Insight postprocess failed; falling back to deterministic insight")
+            return fallback_insight
+        finally:
+            record_stage_latency("insight", int((time.perf_counter() - started) * 1000))
+
+    async def _resolve_charts() -> list[ChartConfig]:
+        started = time.perf_counter()
+        try:
+            generated = await asyncio.wait_for(
+                generate_chart_configs(question, sql, rows, columns, tables_used),
+                timeout=timeout,
+            )
+            charts: list[ChartConfig] = []
+            for item in generated or []:
+                if isinstance(item, ChartConfig):
+                    charts.append(item)
+                elif isinstance(item, dict):
+                    charts.append(ChartConfig(**item))
+            return charts or fallback_charts
+        except Exception:
+            logger.exception("Chart postprocess failed; falling back to deterministic charts")
+            return fallback_charts
+        finally:
+            record_stage_latency("charts", int((time.perf_counter() - started) * 1000))
+
+    insight, charts = await asyncio.gather(_resolve_insight(), _resolve_charts())
+    return insight, charts
+
+
 def _sse_envelope(event: str, data: dict) -> str:
     payload = {"event": event, "data": data}
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
@@ -425,31 +500,13 @@ async def query(req: QueryRequest, request: Request):
             raise RuntimeError("sql_pipeline_timeout") from exc
         record_stage_latency("sql_pipeline", int((time.perf_counter() - sql_started) * 1000))
 
-        async def timed_stage(stage_name: str, coro):
-            stage_started = time.perf_counter()
-            value = await coro
-            record_stage_latency(stage_name, int((time.perf_counter() - stage_started) * 1000))
-            return value
-
-        insight_task = asyncio.create_task(
-            timed_stage(
-                "insight_pipeline",
-                generate_insight_payload(req.question, res["sql"], res["rows"], res["tables_used"]),
-            )
+        insight, charts = await _resolve_postprocess_results(
+            question=req.question,
+            sql=res["sql"],
+            rows=res["rows"],
+            columns=res["columns"],
+            tables_used=res.get("tables_used", []),
         )
-        chart_task = asyncio.create_task(
-            timed_stage(
-                "charts_pipeline",
-                generate_chart_configs(
-                    req.question,
-                    res["sql"],
-                    res["rows"],
-                    res["columns"],
-                    res.get("tables_used", []),
-                ),
-            )
-        )
-        insight, charts = await asyncio.gather(insight_task, chart_task)
 
         latency = int((time.time() - start) * 1000)
         observability = finalize_trace(trace_id, total_latency_ms=latency)
@@ -578,55 +635,13 @@ async def query_stream(req: QueryRequest, request: Request):
             }
             yield _sse_envelope("table", table_payload)
 
-            async def timed_stage(stage_name: str, coro):
-                stage_started = time.perf_counter()
-                value = await coro
-                record_stage_latency(stage_name, int((time.perf_counter() - stage_started) * 1000))
-                return value
-
-            insight_task = asyncio.create_task(
-                timed_stage(
-                    "insight_pipeline",
-                    generate_insight_payload(req.question, res["sql"], res["rows"], res["tables_used"]),
-                )
+            insight, charts = await _resolve_postprocess_results(
+                question=req.question,
+                sql=res["sql"],
+                rows=res["rows"],
+                columns=res["columns"],
+                tables_used=res.get("tables_used", []),
             )
-            chart_task = asyncio.create_task(
-                timed_stage(
-                    "charts_pipeline",
-                    generate_chart_configs(
-                        req.question,
-                        res["sql"],
-                        res["rows"],
-                        res["columns"],
-                        res.get("tables_used", []),
-                    ),
-                )
-            )
-
-            postprocess_timeout = max(float(settings.STREAM_POSTPROCESS_TIMEOUT_SECONDS), 1.0)
-            deadline = time.monotonic() + postprocess_timeout
-
-            def remaining_timeout() -> float:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise asyncio.TimeoutError()
-                return remaining
-
-            try:
-                insight = await asyncio.wait_for(insight_task, timeout=remaining_timeout())
-                charts = await asyncio.wait_for(chart_task, timeout=remaining_timeout())
-            except asyncio.TimeoutError as exc:
-                for task in (insight_task, chart_task):
-                    if not task.done():
-                        task.cancel()
-                await asyncio.gather(insight_task, chart_task, return_exceptions=True)
-                raise RuntimeError("stream_postprocess_timeout") from exc
-            except Exception:
-                for task in (insight_task, chart_task):
-                    if not task.done():
-                        task.cancel()
-                await asyncio.gather(insight_task, chart_task, return_exceptions=True)
-                raise
 
             yield _sse_envelope("insight", {"insight": insight.model_dump()})
             chart_payload = {
@@ -694,6 +709,168 @@ async def query_stream(req: QueryRequest, request: Request):
 async def create_task(req: TaskRequest):
     import uuid
     return {"task_id": str(uuid.uuid4())[:8], "status": "created", "message": f"Tạo task thành công: {req.action.title}"}
+
+
+def _connect_sessions_db() -> sqlite3.Connection:
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _row_to_summary(row: sqlite3.Row) -> ChatSessionSummary:
+    return ChatSessionSummary(
+        id=row["id"],
+        title=row["title"],
+        first_question=row["first_question"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+        message_count=row["message_count"] or 0,
+    )
+
+
+def _list_sessions_sync() -> list[ChatSessionSummary]:
+    conn = _connect_sessions_db()
+    try:
+        cur = conn.execute(
+            "SELECT id, title, first_question, created_at, updated_at, message_count "
+            "FROM chat_sessions ORDER BY updated_at DESC"
+        )
+        return [_row_to_summary(r) for r in cur.fetchall()]
+    finally:
+        conn.close()
+
+
+def _get_session_sync(session_id: str) -> ChatSessionDetail | None:
+    conn = _connect_sessions_db()
+    try:
+        cur = conn.execute(
+            "SELECT id, title, first_question, messages, created_at, updated_at, message_count "
+            "FROM chat_sessions WHERE id = ?",
+            (session_id,),
+        )
+        row = cur.fetchone()
+        if not row:
+            return None
+        try:
+            messages = json.loads(row["messages"]) if row["messages"] else []
+        except json.JSONDecodeError:
+            messages = []
+        return ChatSessionDetail(
+            id=row["id"],
+            title=row["title"],
+            first_question=row["first_question"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+            message_count=row["message_count"] or 0,
+            messages=messages,
+        )
+    finally:
+        conn.close()
+
+
+def _upsert_session_sync(req: ChatSessionUpsertRequest) -> ChatSessionDetail:
+    conn = _connect_sessions_db()
+    try:
+        now = datetime.utcnow().isoformat() + "Z"
+        messages_json = json.dumps(req.messages, ensure_ascii=False)
+        message_count = len(req.messages)
+
+        cur = conn.execute("SELECT created_at FROM chat_sessions WHERE id = ?", (req.id,))
+        existing = cur.fetchone()
+        if existing:
+            conn.execute(
+                "UPDATE chat_sessions SET title = ?, first_question = COALESCE(?, first_question), "
+                "messages = ?, updated_at = ?, message_count = ? WHERE id = ?",
+                (req.title, req.first_question, messages_json, now, message_count, req.id),
+            )
+            created_at = existing["created_at"]
+        else:
+            conn.execute(
+                "INSERT INTO chat_sessions (id, title, first_question, messages, created_at, updated_at, message_count) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (req.id, req.title, req.first_question, messages_json, now, now, message_count),
+            )
+            created_at = now
+        conn.commit()
+        return ChatSessionDetail(
+            id=req.id,
+            title=req.title,
+            first_question=req.first_question,
+            created_at=created_at,
+            updated_at=now,
+            message_count=message_count,
+            messages=req.messages,
+        )
+    finally:
+        conn.close()
+
+
+def _rename_session_sync(session_id: str, title: str) -> ChatSessionSummary | None:
+    conn = _connect_sessions_db()
+    try:
+        now = datetime.utcnow().isoformat() + "Z"
+        cur = conn.execute(
+            "UPDATE chat_sessions SET title = ?, updated_at = ? WHERE id = ?",
+            (title, now, session_id),
+        )
+        if cur.rowcount == 0:
+            return None
+        conn.commit()
+        cur = conn.execute(
+            "SELECT id, title, first_question, created_at, updated_at, message_count "
+            "FROM chat_sessions WHERE id = ?",
+            (session_id,),
+        )
+        row = cur.fetchone()
+        return _row_to_summary(row) if row else None
+    finally:
+        conn.close()
+
+
+def _delete_session_sync(session_id: str) -> bool:
+    conn = _connect_sessions_db()
+    try:
+        cur = conn.execute("DELETE FROM chat_sessions WHERE id = ?", (session_id,))
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+@app.get("/api/sessions", response_model=ChatSessionListResponse)
+async def list_chat_sessions():
+    sessions = await asyncio.to_thread(_list_sessions_sync)
+    return ChatSessionListResponse(sessions=sessions)
+
+
+@app.get("/api/sessions/{session_id}", response_model=ChatSessionDetail)
+async def get_chat_session(session_id: str):
+    detail = await asyncio.to_thread(_get_session_sync, session_id)
+    if not detail:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return detail
+
+
+@app.post("/api/sessions", response_model=ChatSessionDetail)
+async def upsert_chat_session(req: ChatSessionUpsertRequest):
+    return await asyncio.to_thread(_upsert_session_sync, req)
+
+
+@app.patch("/api/sessions/{session_id}", response_model=ChatSessionSummary)
+async def rename_chat_session(session_id: str, req: ChatSessionRenameRequest):
+    summary = await asyncio.to_thread(_rename_session_sync, session_id, req.title)
+    if not summary:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return summary
+
+
+@app.delete("/api/sessions/{session_id}", status_code=204)
+async def delete_chat_session(session_id: str):
+    deleted = await asyncio.to_thread(_delete_session_sync, session_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return None
+
 
 if __name__ == "__main__":
     import uvicorn

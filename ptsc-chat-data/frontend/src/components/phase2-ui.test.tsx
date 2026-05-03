@@ -96,13 +96,19 @@ describe('Phase 2 UI fixes', () => {
         suggestions={['Gợi ý 1', 'Gợi ý 2']}
         onSendMessage={() => {}}
         onRetryMessage={() => {}}
-        onClearHistory={() => {}}
+        sessionTitle="Test session"
+        sessions={[]}
+        currentSessionId="test-id"
+        onRenameCurrentSession={() => {}}
+        onLoadSession={() => {}}
+        onRenameSession={() => {}}
+        onDeleteSession={() => {}}
+        onNewChat={() => {}}
       />
     );
 
     expect(screen.getByText('Gợi ý truy vấn')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Gửi gợi ý: Gợi ý 1' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Xóa lịch sử trò chuyện' })).toBeInTheDocument();
     expect(screen.queryByText('Live')).not.toBeInTheDocument();
   });
 

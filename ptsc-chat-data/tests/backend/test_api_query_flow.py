@@ -29,13 +29,18 @@ def test_api_query_returns_non_empty_rows_with_db_seed(tmp_path: Path) -> None:
             "data_sources": tables,
         }
 
+    async def fake_charts(_question: str, _sql: str, _rows: list[dict], _columns: list[str], _tables: list[str]):
+        return []
+
     original_sql_generator = sql_engine.generate_sql
     original_insight = main.generate_insight_payload
+    original_charts = main.generate_chart_configs
     original_db_path = main.DB_PATH
     original_openai_key = main.settings.OPENAI_API_KEY
 
     sql_engine.generate_sql = fake_generate_sql
     main.generate_insight_payload = fake_insight
+    main.generate_chart_configs = fake_charts
     main.DB_PATH = db_path
     main.settings.OPENAI_API_KEY = "sk-test-key"
 
@@ -49,6 +54,7 @@ def test_api_query_returns_non_empty_rows_with_db_seed(tmp_path: Path) -> None:
             payload = response.json()
             assert payload["rows"]
             assert payload["columns"]
+            assert payload["insight"]["summary"] == "ok"
             assert payload["column_labels"]
             assert payload["column_labels"].get("revenue") == "doanh thu"
             assert payload["debug_metadata"]
@@ -61,6 +67,7 @@ def test_api_query_returns_non_empty_rows_with_db_seed(tmp_path: Path) -> None:
     finally:
         sql_engine.generate_sql = original_sql_generator
         main.generate_insight_payload = original_insight
+        main.generate_chart_configs = original_charts
         main.DB_PATH = original_db_path
         main.settings.OPENAI_API_KEY = original_openai_key
 

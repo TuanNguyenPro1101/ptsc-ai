@@ -9,19 +9,39 @@ const ResultPanel = lazy(async () => {
 });
 
 export default function App() {
-  const { messages, suggestions, sendMessage, retryMessage, clearHistory } = useChat();
-  
+  const {
+    messages,
+    suggestions,
+    sendMessage,
+    retryMessage,
+    sessionTitle,
+    sessions,
+    currentSessionId,
+    newChat,
+    loadSession,
+    renameCurrentSession,
+    renameSession,
+    deleteSession,
+  } = useChat();
+
   const latestData = [...messages].reverse().find(m => m.role === 'assistant' && m.data)?.data;
 
   return (
     <div className="app-shell flex w-full h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] font-sans overflow-hidden print:h-auto print:overflow-visible print:bg-white lg:flex-row flex-col">
       <aside className="lg:w-[400px] lg:min-w-[380px] lg:max-w-[420px] w-full lg:h-full h-[48vh] bg-white border-r border-slate-200 border-b lg:border-b-0 flex flex-col shadow-sm z-10 print:hidden">
-        <ChatPanel 
-          messages={messages} 
-          suggestions={suggestions} 
+        <ChatPanel
+          messages={messages}
+          suggestions={suggestions}
           onSendMessage={sendMessage}
           onRetryMessage={retryMessage}
-          onClearHistory={clearHistory}
+          sessionTitle={sessionTitle}
+          sessions={sessions}
+          currentSessionId={currentSessionId}
+          onRenameCurrentSession={renameCurrentSession}
+          onLoadSession={loadSession}
+          onRenameSession={renameSession}
+          onDeleteSession={deleteSession}
+          onNewChat={newChat}
         />
       </aside>
 

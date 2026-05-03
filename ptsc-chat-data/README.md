@@ -102,7 +102,7 @@ npm run test:run
 
 ## Production Readiness
 
-- Full production checklist: `docs/production-checklist.md`
+- Full production checklist: `docs/DEPLOYMENT.md`
 - Automated smoke suite:
 
 ```bash

@@ -202,6 +202,18 @@ CREATE TABLE IF NOT EXISTS fact_asset_utilization (
   downtime_hours     REAL NOT NULL,
   operating_cost     REAL NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS chat_sessions (
+  id                 TEXT PRIMARY KEY,
+  title              TEXT NOT NULL,
+  first_question     TEXT,
+  messages           TEXT NOT NULL,
+  created_at         TEXT NOT NULL,
+  updated_at         TEXT NOT NULL,
+  message_count      INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_sessions_updated ON chat_sessions(updated_at DESC);
 """
 
 
