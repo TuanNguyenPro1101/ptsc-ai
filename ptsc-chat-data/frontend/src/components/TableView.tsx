@@ -1,14 +1,17 @@
 import { useState } from 'react';
 import { Download, ChevronLeft, ChevronRight } from 'lucide-react';
+import { MetricUnit } from '../types';
 
 export function TableView({
   columns,
   rows,
   columnLabels,
+  unitMetadata,
 }: {
   columns: string[];
   rows: any[];
   columnLabels?: Record<string, string>;
+  unitMetadata?: Record<string, MetricUnit>;
 }) {
   const [page, setPage] = useState(0);
   const rowsPerPage = 20;
@@ -19,9 +22,22 @@ export function TableView({
 
   const isNumericColumn = (col: string) => rows.some((row) => typeof row[col] === 'number');
 
-  const formatValue = (val: any) => {
+  const formatNumber = (value: number, maximumFractionDigits: number) =>
+    value.toLocaleString('vi-VN', { maximumFractionDigits, minimumFractionDigits: value % 1 === 0 ? 0 : Math.min(2, maximumFractionDigits) });
+
+  const formatValue = (col: string, val: any) => {
     if (val === null || val === undefined) return '-';
+    const unit = unitMetadata?.[col];
     if (typeof val === 'number') {
+      if (unit?.family === 'currency_vnd') {
+        const scale = unit.scale || 1;
+        const suffix = unit.unit || 'đồng';
+        return `${formatNumber(val / scale, unit.precision ?? 2)} ${suffix}`;
+      }
+      if (unit?.family === 'ratio') {
+        const percentValue = Math.abs(val) <= 1.5 ? val * 100 : val;
+        return `${formatNumber(percentValue, unit.precision ?? 2)}%`;
+      }
       if (val % 1 !== 0) return val.toLocaleString('vi-VN', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
       return val.toLocaleString('vi-VN');
     }
@@ -81,7 +97,7 @@ export function TableView({
                       key={col}
                       className={`px-4 py-2.5 whitespace-nowrap ${col === firstColumn ? 'sticky left-0 bg-white border-r border-gray-100 z-10' : ''} ${numeric ? 'text-right orca-tabular' : 'text-left'} ${semantic}`}
                     >
-                      {formatValue(val)}
+                      {formatValue(col, val)}
                     </td>
                   );
                 })}

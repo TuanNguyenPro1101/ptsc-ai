@@ -2,7 +2,7 @@
 
 FastAPI backend mounted at `/api`. All request/response shapes are defined in [backend/schemas.py](../backend/schemas.py); endpoint handlers live in [backend/main.py](../backend/main.py).
 
-Base URL (local dev): `http://localhost:8000`
+Base URL (local dev): `http://127.0.0.1:8010`
 
 ## Endpoints
 

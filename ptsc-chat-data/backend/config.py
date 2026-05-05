@@ -10,7 +10,7 @@ class Settings(BaseSettings):
     CACHE_TTL_SECONDS: int = 3600
     LOG_FILE: str = "query_log.jsonl"
     DB_PATH: str = "./ptsc_demo.db"
-    BACKEND_PORT: int = 8000
+    BACKEND_PORT: int = 8010
     FRONTEND_PORT: int = 5173
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000"
     MAX_RESULT_ROWS: int = 100

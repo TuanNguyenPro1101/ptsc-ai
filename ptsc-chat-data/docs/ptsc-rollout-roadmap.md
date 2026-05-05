@@ -1,265 +1,305 @@
-# PTSC AI - Assessment, Roadmap va ghi chu trien khai
+# PTSC AI - Roadmap trien khai 3 phase
 
-Ngay danh gia: 2026-04-30
+Ngay cap nhat: 2026-05-04
+Pham vi: repo `ptsc-ai`, source of truth la `ptsc-chat-data/`.
+Owner: Brian Nguyen (PM). Hai team thuc thi: **Business** va **Tech**.
 
-Pham vi danh gia: repo `ptsc-ai`, trong do source of truth la `ptsc-chat-data`.
+> Ghi chu doc: moi nhiem vu trong roadmap deu duoc gan team-in-charge va huong dan ngan gon "lam gi/lam nhu the nao". Khi mot nhiem vu can ca hai team thi gan `[Business + Tech]` va tach ro phan moi ben.
 
-## 1. Ket luan dieu hanh
+---
 
-Du an hien dang o trang thai prototype/technical preview kha tot cho demo dieu hanh va pilot co kiem soat trong khoi Tai chinh ke toan. Nen xem day la nen tang chat-to-data/analytics co san kha nang truy van tu nhien, sinh SQL co guardrail, hien thi bang/bieu do/insight, theo doi logs va ho tro hoi dap nhieu luot.
+## 0. Tom tat dieu hanh (cho PM)
 
-Chua nen rollout production toan Tong cong ty ngay. Cac thieu hut chinh nam o 5 nhom: xac thuc/phan quyen, ket noi du lieu that va data governance, do tin cay nghiep vu theo tung KPI, van hanh production/observability, va quy trinh pilot co owner ro rang. SQLite/mock data phu hop demo, nhung can thay bang data mart/warehouse co kiem soat truoc khi pilot chinh thuc.
+San pham hien o muc prototype tot, du de demo dieu hanh nhung **chua du de pilot voi du lieu that**. Lo trinh chia thanh 3 phase:
 
-Muc san sang de demo: cao, neu dung dataset demo va kich ban da chuan bi.
+1. **Phase 1 - Now (truoc demo, 1-2 tuan):** dong goi demo on dinh, vai sua loi ky thuat nhanh, va chot 8 quyet dinh nghiep vu de mo khoa Phase 2.
+2. **Phase 2 - Limited pilot F&A (4-8 tuan sau khi 8 quyet dinh duoc chot):** pilot 10-20 nguoi dung Tai chinh ke toan tren du lieu that gioi han, thiet lap feedback loop tu ngay 1, nang loi ky thuat (DuckDB, Redis, semantic cache, few-shot retrieval).
+3. **Phase 3 - Full PTSC deployment (3-6 thang sau pilot dat tieu chi):** mo rong sang PMO/Procurement/Asset/Manpower, sau do enterprise rollout co SSO, RBAC, row-level security, governance, CI/CD.
 
-Muc san sang de pilot Tai chinh ke toan: trung binh-kha, can 3-6 tuan hardening va mapping du lieu that.
+**Cac nut cham co the chan tien do** (theo thu tu uu tien): chot he thong nguon F&A, chot policy LLM-tren-prod-data, chot owner KPI F&A. Khong co 3 cai nay thi tech team chi co the chuan bi nen tang chu khong xay duoc Phase 2 thuc su.
 
-Muc san sang de mo rong cac ban du an/toan PTSC: chua du, can kien truc enterprise ve identity, RBAC, data contracts, audit, deployment, va operating model.
+**Khuyen nghi quan trong nhat tu CTO assessment:** trien khai **feedback thumbs-up/thumbs-down tu ngay dau Phase 2**. Sau 4 tuan se co 200-300 cap (cau hoi, SQL, rating) - day chinh la training data bien san pham tu "demo tot" thanh "he thong nguoi dung tin de ra quyet dinh".
 
-## 2. Hien trang ky thuat
+---
+
+## 1. Hien trang ky thuat (snapshot 2026-05-04)
 
 ### Da co
 
-- Backend FastAPI voi cac endpoint chinh:
-  - `POST /api/query`
-  - `POST /api/query/stream`
-  - `GET /api/logs`
-  - `POST /api/evals/run`
-  - `GET /api/health`
-- Frontend React/Vite gom chat panel, result panel, table, chart, insight, logs, retry va export print/PDF.
-- Query pipeline gom planner/router, deterministic SQL templates, fallback LLM SQL, SQL guardrails, schema validation, correction retry, timeout va cache.
-- Metadata registry co entity graph va metric specs cho customer, project, contract, vendor, asset, work package, employee, business unit, service type.
-- Conversation memory da co root/current scope, follow-up context, ambiguity clarification, Redis-backed store option.
-- Observability co stage latency, token/cost estimate, query logs, trace store in-memory/jsonl.
-- Test coverage kha rong: backend 13 test files, frontend 6 test files.
-- Production checklist da co nhung con o muc toi thieu.
+- Backend FastAPI: `/api/query`, `/api/query/stream`, `/api/logs`, `/api/evals/run`, `/api/health`.
+- Frontend React/Vite: chat panel, result panel, table/chart/insight, logs, retry, export.
+- Pipeline: planner/router, deterministic SQL templates, fallback LLM SQL, guardrails (chi SELECT/WITH, allowlist tables, validate cols, timeout, row limit), correction retry, cache.
+- Metadata registry: entity graph + metric specs cho customer/project/contract/vendor/asset/work package/employee/business unit/service type.
+- Conversation memory: root/current scope, follow-up, ambiguity clarification, Redis-backed store (optional).
+- Observability: stage latency, token/cost, query logs, trace JSONL.
+- Test: backend 322 passed / 16 skipped, frontend 19 passed.
+- Demo V4 9-question script: 9/9 PASS ([demo-results/demo-9q-local-verify.json](demo-results/demo-9q-local-verify.json)).
 
-### Da kiem chung trong lan danh gia nay
+### Khoang trong (theo nhom)
 
-- Frontend build: pass.
-- Frontend tests: 19 passed.
-- Backend tests: 322 passed, 16 skipped; 35 setup errors do moi truong Windows khong tao duoc `pytest` temp directory, khong phai loi assertion logic trong test.
-- Vite build canh bao chunk `vendor-recharts` lon khoang 576 kB sau minify.
+| Nhom | Khoang trong chinh |
+|---|---|
+| LLM strategy | Single-tier model, khong route theo do kho; chua dung tool_use/structured outputs (van parse JSON tu free-form text); khong co semantic cache. |
+| Text-to-SQL | Khong co few-shot retrieval tu lich su query thanh cong; khong co schema-constrained validator chan hallucination truoc khi cham DB. |
+| Memory | State machine implicit, nam rai trong nhieu method; chua co lineage graph cho scope. |
+| Data layer | SQLite local file - khong scale cho multi-user/du lieu that; chua co connector abstraction sang DWH/ERP. |
+| Semantic layer | KPI hardcode trong Python; them KPI = code deploy. |
+| Observability | Co latency/token nhung **chua co user feedback signal** va **chua co auto few-shot extraction**. |
+| Security | Chua co auth, chua co RBAC, chua co row-level security, CORS chi mo localhost. |
 
-## 3. Rui ro va khoang trong lon
+---
+
+## 2. Phase 1 - Truoc demo (NOW)
 
-### 3.1 Bao mat va phan quyen
+**Thoi gian:** 1-2 tuan tu 2026-05-04.
+**Muc tieu:** demo dieu hanh on dinh tren dataset frozen, dong thoi mo khoa 8 quyet dinh nghiep vu de Phase 2 co the bat dau ngay khi demo xong.
 
-Hien chua thay co login, SSO/OIDC, JWT session, RBAC/ABAC, row-level security, tenant/business-unit scoping hay audit trail cap user. Rate limit hien co nhung mac dinh tat va chi theo session/IP.
+**Ngay buoc ra khoi Phase 1:** demo chay 2 lan lien tiep khong loi tren script 9 cau (V4) + 8 quyet dinh nghiep vu da co cau tra loi tu PTSC.
+
+### 2.1 Cong viec Business team
+
+| # | Nhiem vu | Huong dan ngan gon |
+|---|---|---|
+| B1.1 | Chot kich ban demo va persona nguoi xem | Lam viec voi ban dieu hanh PTSC: xac dinh ai trong phong, ho quan tam metric gi, demo bao nhieu phut. Output: 1 trang demo brief gom audience, key message, 9 cau hoi V4 + ly do moi cau. |
+| B1.2 | Lay cau tra loi cho **8 quyet dinh nghiep vu** (xem §5) | Gap tung stakeholder (CFO/IT/Data owner). 3 quyet dinh uu tien: (1) he thong nguon F&A, (2) policy LLM tren prod data, (3) owner KPI F&A. Ghi vao file `docs/ptsc-rollout-roadmap.md` §5 voi ten nguoi va ngay chot. |
+| B1.3 | Chuan bi 1 trang Q&A du phong cho lanh dao | Liet ke 10-15 cau hoi co the bi hoi (gia ca, tien do, ban quyen du lieu, AI sai thi sao, bao mat). Moi cau co cau tra loi 1-2 dong. |
+| B1.4 | Validate tieng Viet UI voi 1 nguoi PTSC | Cho 1 user F&A noi bo PTSC mo browser, doc qua het cac man hinh, ghi nhan tu nao chua chuan, chua quen tai. Tech sua theo. |
+| B1.5 | Chuan bi noi dung kich ban backup | Neu OpenAI cham/down: 3 anh chup man hinh ket qua moi cau hoi de present static. Neu mat mang: video record demo 5 phut. |
 
-Tac dong: khong du dieu kien dua vao du lieu tai chinh/ke toan that, du lieu du an nhay cam, hoac trien khai rong.
+### 2.2 Cong viec Tech team
 
-Bat buoc truoc pilot: SSO hoac login noi bo, role matrix, query permission policy, audit log theo user, va masking/denylist voi truong nhay cam.
+| # | Nhiem vu | Huong dan ngan gon |
+|---|---|---|
+| T1.1 | Freeze dataset demo va cache | Khong reseed `ptsc_demo.db`. Bump `CACHE_KEY_VERSION` neu can. Run `python scripts/verify_demo_9q_local.py`, luu output vao `docs/demo-results/`. |
+| T1.2 | Sua loi `pytest` temp directory tren Windows/CI | 35 setup error hien co la do moi truong, khong phai logic. Tao `pytest.ini` set `tmp_path_retention_policy=failed` va `tmp_path_retention_count=1`, hoac override `basetemp` vao `%TEMP%\ptsc-pytest`. Backend suite phai pass sach trong CI. |
+| T1.3 | Quick win 1 - structured outputs cho LLM JSON | Thay tat ca path parse JSON tu free-form text bang `tool_use` (Anthropic) hoac function calling (OpenAI). Xoa `_extract_json_payload` va correction retry tuong ung. Anh huong: `backend/planner.py`, `backend/llm.py`. Tiet kiem 1 retry/query trung binh. |
+| T1.4 | Quick win 2 - early return trong `build_query_plan` | Neu `heuristic_plan` tra confidence > 0.9 thi return ngay khong goi LLM. Anh huong: `backend/planner.py`. Tiet kiem 1 LLM call/query cho ~80% cau hoi deterministic. |
+| T1.5 | Quick win 3 - dedup `semantic.py` + sua `field_labels` | Loai bo ban sao trong `KPI_DEFINITIONS` va `FIELD_METADATA`. Sua label tieng Viet bi sai/trung. Re-run backend tests. |
+| T1.6 | Quick win 4 - them `tai sao` vao HARD_PATTERN | Trong planner work-mode classifier, neu cau hoi co tu khoa "tai sao", "vi sao", "ly do", route sang HARD_PATTERN/reasoning model. Cau hoi V4 #2 yeu cau giai thich nguyen nhan can dung route nay. |
+| T1.7 | Auth toi thieu cho demo URL | Them API key header check trong middleware FastAPI (`X-PTSC-Key`). Frontend doc tu `VITE_PTSC_KEY`. Du de chong cao bi roi link trong luc demo. Khong tinh la Phase 2 auth. |
+| T1.8 | Smoke run truoc demo | 1 ngay truoc demo: chay full pytest + frontend test + `verify_demo_9q_local.py` + `production_smoke.py`. Luu log. Neu co bat ky failure nao, dung roll. |
+| T1.9 | UI polish: loading state + Vietnamese copy | Theo feedback tu B1.4. Loading bubble co text "dang phan tich..." thay vi spinner trang; export PDF co header PTSC. |
 
-### 3.2 Du lieu va KPI
+### 2.3 Tieu chi hoan thanh Phase 1
 
-Hien schema va seed data dang la demo. KPI da co cong thuc mau: revenue, cost, profit, margin, billing_gap, contract_progress, earned_value, SPI, procurement_value, manpower, asset utilization.
+- Demo 9-question chay 2 lan lien tiep khong loi.
+- Backend pytest pass sach trong CI (khong con 35 setup error).
+- 8 quyet dinh nghiep vu da co cau tra loi va owner duoc ghi vao §5.
+- Demo brief 1 trang da duoc duyet boi PM va 1 stakeholder PTSC.
 
-Rui ro: cong thuc KPI chua duoc owner nghiep vu ky duyet; mapping sang ERP/accounting/project systems that chua co data contract; SQLite khong phu hop production multi-user/large data.
+---
 
-Bat buoc truoc pilot: financial data mart toi thieu cho AR/AP/revenue/cost/project/contract/customer; data dictionary; reconciliation voi bao cao chuan; golden query suite duoc Tai chinh ke toan chap nhan.
+## 3. Phase 2 - Limited pilot F&A
 
-### 3.3 Do tin cay cua SQL/LLM
+**Thoi gian:** 4-8 tuan, **chi bat dau khi 8 quyet dinh nghiep vu da chot xong**.
+**Muc tieu:** 10-20 user F&A su dung tren du lieu that gioi han, ket qua duoc Tai chinh ky chap nhan, va co data feedback de cai tien tu dong.
 
-Nen tang da co guardrails tot: chi SELECT/WITH, block DDL/DML, allowlist tables, validate columns, timeout, limit row, retry khi schema mismatch. Tuy nhien van can danh gia hallucination trong dieu kien du lieu that va cau hoi mo.
+**Ngay buoc ra khoi Phase 2:** >= 80% cau hoi trong scope F&A duoc tra loi dung/duoc chap nhan, khong leak du lieu ngoai phan quyen, va co reconciliation report sai lech trong nguong da ky.
 
-Bat buoc truoc pilot: eval suite theo golden questions, threshold pass rate, log false positive/false negative, approval policy cho insight/action recommendation.
+### 3.1 Quyet dinh nghiep vu phai chot truoc khi khoi dong (xem §5)
 
-### 3.4 Van hanh production
+Khong dong y bat dau Phase 2 cho den khi #1, #2, #5 da chot. #3, #4, #6, #7, #8 nen co truoc tuan thu 2 cua phase.
 
-Production checklist hien yeu cau Redis, JSONL trace, persistent DB, CORS production va reverse proxy HTTPS. Chua thay health/readiness depth, metrics endpoint chuan, centralized log shipping, alerting, backup/restore, container/IaC, secret management, CI/CD gate hoan chinh.
+### 3.2 Pham vi nghiep vu pilot
 
-Bat buoc truoc pilot: docker/container deployment, env separation, secret vault, logging/metrics, backup, CI pipeline build/test, release rollback.
+- Revenue/cost/profit/margin theo project/customer/business unit.
+- Billing progress, billing gap, AR aging neu co du lieu.
+- Drill-down customer -> contract -> project (3 cap).
+- Export/print bao cao ket qua truy van.
+
+**Khong nam trong Phase 2:** forecast tu do, action recommendation co tinh quyet dinh, du lieu luong/nhan su.
+
+### 3.3 Cong viec Business team
+
+| # | Nhiem vu | Huong dan ngan gon |
+|---|---|---|
+| B2.1 | Chi dinh F&A Business Owner cho pilot | 1 nguoi tu phong Tai chinh: ky cong thuc KPI, nghiem thu cau tra loi, la nguoi ket noi voi nguoi dung pilot. Output: ten + ngay nhan vai tro vao §5. |
+| B2.2 | Xay dictionary KPI co chu ky | Voi F&A Business Owner: lap bang Excel cho 10-15 KPI uu tien (ten, dinh nghia, cong thuc, grain, source table, owner, nguong sai lech chap nhan). Tech dung lam input cho semantic layer. |
+| B2.3 | Chuan bi golden question suite F&A | Cung F&A: viet 50 cau hoi pilot dien hinh + cau tra loi mong doi + bang/so tham chieu. Phan loai 3 muc: must-pass (>=90%), nice-to-have, edge-case. |
+| B2.4 | Reconciliation voi bao cao chuan | Lap mapping: moi KPI trong dictionary -> bao cao tai chinh dang co. Moi tuan trong pilot, F&A so so chat trong san pham vs bao cao chuan, ghi sai lech. |
+| B2.5 | Tuyen 10-20 user pilot va onboarding | Mix giua Finance Viewer (xem) va Finance Analyst (drill-down). Buoi onboarding 30 phut, gui demo brief Phase 1 + huong dan dung feedback button. |
+| B2.6 | Quy trinh xu ly feedback thumbs-down | Voi Tech: dinh ngay thu 6 hang tuan review batch feedback negative, phan loai (sai SQL / sai dinh nghia KPI / data sai / cau hoi ngoai scope). Output: backlog cho Tech tuan sau. |
+| B2.7 | Pilot success review buoi cuoi | Chuan bi bao cao 1 trang: % pass rate, top 5 use case lap lai, top 5 failure pattern, recommendation Phase 3 yes/no. |
+
+### 3.4 Cong viec Tech team
+
+#### Plumbing & data (tuan 1-3)
+
+| # | Nhiem vu | Huong dan ngan gon |
+|---|---|---|
+| T2.1 | Doi SQLite -> DuckDB | Thay `aiosqlite.connect(db_path)` bang `duckdb.connect(db_path)`. Cung SQL dialect cho query analytical, doc Parquet truc tiep neu can. Chay lai full test va eval. **Effort: 3h - ROI cao nhat trong nhom plumbing.** |
+| T2.2 | Dinh nghia data contract va dung F&A data mart toi thieu | Voi data owner PTSC (xac dinh tu B2.1): tao read-only mart cho AR, AP, revenue, cost, project, contract, customer. Refresh theo cadence chot tai quyet dinh #4. Mart la PostgreSQL hoac DuckDB doc Parquet tu nightly export ERP. |
+| T2.3 | Redis session store | Bat `CONVERSATION_STORE=redis`. Chi serialize scope IDs + entity types + turn metadata, **khong serialize raw rows** (CTO assessment). Rows giu trong cache thoi gian gioi han rieng. |
+| T2.4 | Auth that + audit log | Login noi bo (username/password trong Postgres) hoac SSO so dang neu IT PTSC ho tro. Moi query log: user_id, session_id, timestamp, SQL, row_count, duration. Bang `audit_log` tach rieng, retention >= 90 ngay. |
+| T2.5 | RBAC theo role + row-level scope | 3 role: Finance Viewer, Finance Analyst, Admin. Row-level: filter business_unit/customer/project theo role mapping (chot tai quyet dinh #3). Implement bang query rewriter inject `WHERE business_unit IN (...)` truoc khi execute. |
+
+#### LLM & SQL accuracy (tuan 2-5)
+
+| # | Nhiem vu | Huong dan ngan gon |
+|---|---|---|
+| T2.6 | Multi-tier model routing | 3 tier: `INTENT_MODEL` (Haiku/4o-mini cho classify), `SQL_MODEL` (Sonnet/4o cho gen SQL), `REASONING_MODEL` (Opus/o1 cho HARD_PATTERN). Lo gic route trong `_infer_work_mode`. Tat tier rieng theo feature flag de A/B. |
+| T2.7 | Embedding-based semantic SQL cache | Thay exact SHA-256 cache key bang cosine similarity tren question embedding. Tang cache hit rate tu ~15% len ~60%. Storage: pgvector trong cung Postgres voi data mart, hoac Qdrant standalone. **Bump `CACHE_KEY_VERSION` khi merge.** |
+| T2.8 | Few-shot retrieval tu vector store | Moi query thanh cong (rated positive boi feedback hoac do user khong sua) -> luu (question_embedding, sql, schema_tables). Khi query moi den, retrieve top-3 similar pair voi filter theo required_tables, inject vao SQL prompt. **Anh huong cao nhat den SQL accuracy.** |
+| T2.9 | Schema-constrained SQL validator | Xay `SchemaParser` doc DDL, extract tat ca `table.column` hop le. Validate output LLM truoc execute. Chan ~80% hallucination truoc khi cham DB. |
+
+#### Observability & feedback loop (tuan 1-2, **uu tien cao nhat**)
+
+| # | Nhiem vu | Huong dan ngan gon |
+|---|---|---|
+| T2.10 | **Feedback thumbs-up/down (frontend + backend)** | Frontend: them 2 nut sau moi response, gui `POST /api/feedback {query_id, rating, reason?}`. Backend: bang `feedback (query_id, question, sql, rating, reason, user_id, ts)`. **Day la khuyen nghi quan trong nhat tu CTO assessment - phai co tu ngay 1 cua pilot.** |
+| T2.11 | Auto-promote positive examples vao few-shot store | Cron hang ngay: filter rating=positive trong 24h, embed question, push vao vector store cho T2.8. |
+| T2.12 | Dashboard van hanh cho PM | Single page: cache hit rate, % cau hoi co LLM, p50/p95 latency, LLM cost/ngay, top failure pattern. Brian xem hang ngay trong pilot. |
+
+### 3.5 Tieu chi pilot dat
+
+- 10-20 user F&A active >= 4 tuan, >= 50 query/tuan/group.
+- >= 80% cau hoi trong scope co rating positive hoac duoc F&A xac nhan dung.
+- 0 incident leak du lieu ngoai phan quyen.
+- Reconciliation hang tuan: sai lech trong nguong da ky voi F&A Business Owner.
+- LLM cost/thang trong budget (chot voi IT trong tuan 1).
+
+---
+
+## 4. Phase 3 - Full PTSC deployment
 
-### 3.5 UX demo va adoption
+**Thoi gian:** 3-6 thang, sau khi Phase 2 dat tieu chi.
+**Muc tieu:** mo rong domain (PMO/Procurement/Asset/Manpower) va dat enterprise readiness (SSO, RBAC, governance, CI/CD, DR).
 
-UI da du dung cho demo chat-to-data, nhung can polish cho lan trinh dien voi lanh dao: bo cau hoi mau theo persona, trang thai loading ro hon, ngon ngu Viet chuan tren moi man hinh, export bao cao dep, va dashboard KPI tai chinh mac dinh.
+Phase 3 chia thanh 2 lop song song:
 
-Bat buoc truoc demo: demo script 15-20 phut, dataset on dinh, 10-15 cau hoi mau da test, fallback plan khi LLM/API cham.
+- **Lop 3A - Domain expansion:** them PMO/Procurement/Asset/Manpower len cung nen tang.
+- **Lop 3B - Enterprise hardening:** kien truc, bao mat, governance, van hanh.
 
-## 4. Roadmap theo phase
+### 4.1 Cong viec Business team
 
-### Phase 0 - Dong goi demo dieu hanh (1-2 tuan)
+| # | Nhiem vu | Huong dan ngan gon |
+|---|---|---|
+| B3.1 | Chot data owner cho moi domain moi | PMO, Procurement, Asset, Manpower - moi domain 1 owner. Theo mau B2.1. |
+| B3.2 | Mo rong dictionary KPI sang 4 domain | Phoi hop voi tung owner: 30-50 KPI/domain. Theo mau B2.2. |
+| B3.3 | Golden question suite tung domain | 30-50 cau/domain, phan loai must-pass/nice-to-have/edge. Theo mau B2.3. |
+| B3.4 | Champion network | Moi domain chon 1-2 user senior lam champion: train va dung, phan hoi truc tiep cho tech. |
+| B3.5 | Operating model | Chot vai tro: Product Owner, Technical Owner, Data Owners (tung domain), Support L1/L2. SLA chinh thuc voi end user. |
+| B3.6 | Change management va adoption tracking | KPI adoption thang: # active user, # query/user, % positive feedback. Survey hang quy. |
+| B3.7 | Process tiep nhan KPI moi/cau hoi moi | Form: ai yeu cau, KPI gi, source data, owner. Tech estimate effort, PM uu tien hang tuan. |
+| B3.8 | Security/data sign-off | Voi IT va Phap che PTSC: ky review SSO, RBAC, row-level, masking, retention truoc khi go-live moi domain. |
 
-Muc tieu: co ban demo on dinh, thuyet phuc, khong can du lieu that.
+### 4.2 Cong viec Tech team
 
-Cong viec:
+#### Lop 3A - Domain expansion
 
-- Chot narrative: "Hoi dap du lieu Tai chinh - Du an - Hop dong bang ngon ngu tu nhien".
-- Chuan hoa 10-15 demo questions:
-  - Top khach hang theo doanh thu.
-  - Top du an theo loi nhuan.
-  - Hop dong co billing gap cao.
-  - Xu huong doanh thu theo thang/quy.
-  - So sanh doanh thu, chi phi, loi nhuan theo business unit.
-  - Follow-up: "cac du an nay thuoc khach hang nao", "nhom nay co rui ro cong no nao".
-- Sua/kiem tra copy UI tieng Viet tren browser thuc te.
-- Tao dashboard first-screen cho Tai chinh ke toan: revenue, cost, profit, margin, AR/billing gap.
-- Chay smoke script truoc demo va luu ket qua.
-- Chuan bi fallback data/static answers neu OpenAI/API bi cham.
+| # | Nhiem vu | Huong dan ngan gon |
+|---|---|---|
+| T3.1 | DataConnector abstraction | Tao `DataConnector` Protocol voi `execute / get_schema / test_connection`. Implement: `DuckDBConnector`, `PostgreSQLConnector`, `BigQueryConnector` neu PTSC dung GCP, `CSVConnector` cho ERP exports. Registry cho phep mot session truy van nhieu source. |
+| T3.2 | dbt-style YAML semantic layer | Chuyen `KPI_DEFINITIONS` va `FIELD_METADATA` tu Python sang `metrics.yml` co schema (name, label, model, expression, dimensions, time_grains). LLM doc YAML tai query time. **Them KPI = sua YAML, khong can deploy code.** |
+| T3.3 | Domain data mart cho 4 domain moi | Theo mau T2.2 nhung apply cho PMO/Procurement/Asset/Manpower. Owner moi mart la data owner Business da chot. |
+| T3.4 | Mo rong metadata registry voi domain ontology | Them entity moi (work_package, vendor, asset, headcount), relationship cross-domain (project -> vendor, project -> asset). |
+| T3.5 | Dashboard templates per persona | CFO, PMO, Procurement Manager, Asset Manager: moi persona 1 first-screen dashboard. Dung lam fallback khi user khong hoi cau hoi cu the. |
 
-Tieu chi hoan thanh:
+#### Lop 3B - Enterprise hardening
 
-- Frontend build va tests pass.
-- Backend tests khong bi loi moi truong trong CI.
-- Demo script chay 2 lan lien tiep khong loi.
-- Moi cau hoi demo co expected SQL/expected insight.
+| # | Nhiem vu | Huong dan ngan gon |
+|---|---|---|
+| T3.6 | SSO/OIDC tich hop AD PTSC | Lam viec voi IT PTSC: SAML hoac OIDC, group-to-role mapping (AD group -> Finance Analyst etc.). Thay auth toi thieu cua Phase 2. |
+| T3.7 | RBAC + Row-level security day du | Mo rong tu Phase 2 sang tat ca domain. Policy table `(user_id, scope_type, scope_value)`. Query rewriter trung tam. Test bang attacker scenarios. |
+| T3.8 | Explicit conversation state machine | Refactor `SessionContextStore`: Enum `ConversationState` (FRESH, ENTITY_ANCHORED, RELATIONSHIP_DRILLDOWN, METRIC_FOCUS, COMPARISON, RESET). State transitions tap trung mot cho. Scope lineage thanh DAG thay vi flat stack - "quay lai du an ban dau" la graph traversal khong phai pattern matching tieng Viet. |
+| T3.9 | Container deployment + CI/CD | Dockerfile + docker-compose cho dev. Production: K8s hoac VM voi blue-green. CI: build/test/eval gate (>=85% pass moi domain) truoc khi merge. |
+| T3.10 | Centralized observability | Logs -> ELK hoac Grafana Loki. Metrics -> Prometheus + Grafana dashboards. Alert: latency p95 > 5s, error rate > 5%, LLM cost spike > 50% baseline. |
+| T3.11 | Model/prompt governance | Prompt va eval suite version trong git. Release gate: phai pass eval >=85% truoc khi promote prompt moi vao prod. |
+| T3.12 | DR + backup | RPO/RTO da ky voi IT. Backup data mart hang ngay, audit log hang ngay. Restore drill 1 lan/quy. |
+| T3.13 | DLP/masking PII | Phoi hop voi Phap che: liet ke truong PII (luong, ho ten ca nhan neu co). Masking trong cac response/log. Khong log raw prompt co PII. |
+| T3.14 | Frontend perf cho conversation dai | Virtualize message list (`react-virtual`) khi >50 message. Code splitting cho `vendor-recharts` (giam 576kB). URL-based state: session_id trong URL params de share/bookmark. |
+| T3.15 | Optimistic UI cho SuggestionChip | Khi user click suggestion, append message vao chat ngay khong cho API (200ms saving). |
+| T3.16 | Rate limiting per-user | Mo rong rate limit hien tai (per session/IP) sang per-user va per-org. |
 
-### Phase 1 - Pilot Tai chinh ke toan (3-6 tuan)
+### 4.3 Tieu chi enterprise readiness
 
-Muc tieu: pilot voi nguoi dung F&A, du lieu that co gioi han, pham vi nghiep vu ro.
+- Security sign-off (IT + Phap che PTSC).
+- Data owner sign-off cho moi domain.
+- Uptime/SLA da thong nhat va dat trong 1 quy.
+- Audit log day du theo user/session/query/result, retention >= 1 nam.
+- Chi phi LLM + ha tang trong budget.
+- Eval pass rate >= 85% moi domain, on dinh 4 tuan lien tiep.
 
-Pham vi nghiep vu de xuat:
+---
 
-- Revenue, cost, profit, margin theo project/customer/business unit.
-- Billing progress, billing gap, invoice aging/cong no phai thu neu co du lieu.
-- Drill-down customer -> contract -> project.
-- Export/print bao cao cho ket qua truy van.
+## 5. Quyet dinh nghiep vu phai chot (gating)
 
-Cong viec ky thuat:
+8 quyet dinh nay khoa kha nang Phase 2 khoi dong. Business team (B1.2) chiu trach nhiem lay cau tra loi tu PTSC stakeholders.
 
-- Thay SQLite demo bang read-only finance data mart hoac replica.
-- Dinh nghia data contract: bang, cot, KPI, grain, refresh SLA, owner.
-- Them authentication/SSO toi thieu va user audit.
-- Them RBAC theo role: Finance Viewer, Finance Analyst, Admin.
-- Them policy kiem soat truy van: user nao duoc xem business unit/project/customer nao.
-- Tang eval: toi thieu 50 golden questions F&A, pass rate muc tieu >= 90% voi deterministic/approved SQL.
-- Tao feedback loop trong UI: dung/sai, ly do sai, yeu cau them KPI.
-- Cai dat monitoring: latency, error rate, LLM cost, query failure, correction attempts.
+| # | Quyet dinh | Cau hoi can chot | Owner PTSC | Trang thai | Ngay chot |
+|---|---|---|---|---|---|
+| 1 | He thong nguon F&A | ERP / accounting DB / DWH / Excel controlled / read replica? | _CFO + IT_ | _OPEN_ | _-_ |
+| 2 | Owner KPI source-of-truth | Ai ky cong thuc KPI tai chinh? | _F&A_ | _OPEN_ | _-_ |
+| 3 | Permission model | Ai duoc xem du lieu nao theo customer/project/BU? | _CFO + IT_ | _OPEN_ | _-_ |
+| 4 | Refresh cadence | Near real-time / hang ngay / hang tuan? | _Data team_ | _OPEN_ | _-_ |
+| 5 | LLM-tren-prod-data policy | Cho phep LLM sinh SQL truc tiep tren prod, hay chi template/approved SQL? | _IT + Compliance_ | _OPEN_ | _-_ |
+| 6 | Approval workflow cho insight/recommendation | Insight tu dong duoc display luon, hay can review truoc? | _F&A_ | _OPEN_ | _-_ |
+| 7 | Pilot SLA + support model | Ho tro gio nao, response time bao lau? | _PM + IT_ | _OPEN_ | _-_ |
+| 8 | Pilot success threshold | Tieu chi gi de sang Phase 3? | _CFO + PM_ | _OPEN_ | _-_ |
 
-Tieu chi pilot:
+**Uu tien:** #1 + #5 + #2 phai chot truoc khi Tech team commit capacity Phase 2. #3, #4, #6, #7, #8 chot trong tuan 1-2 cua Phase 2.
 
-- 10-20 nguoi dung F&A.
-- 4-6 tuan su dung.
-- >= 80% cau hoi trong pham vi pilot duoc tra loi dung/chap nhan.
-- Khong co leakage du lieu ngoai phan quyen.
-- Bao cao reconciliation sai lech trong nguong da ky voi F&A.
+---
 
-### Phase 2 - Mo rong sang cac ban du an (6-10 tuan sau pilot)
+## 6. Rui ro xuyen suot
 
-Muc tieu: bo sung domain du an/PMO/Procurement/Assets tren cung nen tang.
+- **Drift KPI:** cong thuc trong demo khac cong thuc thuc te cua F&A. Mitigation: B2.2 dictionary co chu ky tu Phase 2.
+- **Hallucination tren du lieu that:** SQL pass guardrail nhung tra so sai vi LLM hieu sai cot. Mitigation: T2.9 schema-constrained validator + T2.8 few-shot tu lich su thanh cong.
+- **Stakeholder churn:** owner thay doi giua phase. Mitigation: §5 ghi ten + ngay; B3.5 operating model formalize sau pilot.
+- **LLM cost vuot kiem soat:** Mitigation: T2.6 multi-tier routing, T2.7 semantic cache (60% hit rate), T2.12 dashboard cost.
+- **Khong co feedback signal:** demo tot nhung pilot khong cai tien. Mitigation: T2.10 thumbs-up/down tu ngay 1 Phase 2 - **non-negotiable.**
 
-Pham vi mo rong:
+---
 
-- PMO/Project Controls: progress, delay, EV, SPI, planned vs actual.
-- Procurement: PO value, vendor, contract, delivery/status.
-- Asset/Marine/Ops: utilization, downtime, operating cost.
-- Manpower: man-days, role, allocation theo project.
+## 7. Backlog uu tien (cho PM)
 
-Cong viec:
+### Tuan nay (Phase 1)
 
-- Bo sung data mart theo domain va owner tung dataset.
-- Mo rong metadata registry bang domain ontology chinh thuc.
-- Golden questions rieng cho tung phong ban, toi thieu 30-50 cau/domain.
-- Them role va row-level scopes theo don vi/du an.
-- Them dashboard templates theo persona: CFO, PMO, Procurement, Asset Manager.
-- Training champions tai tung ban.
+- [Tech] T1.1 freeze demo, T1.6 `tai sao` HARD_PATTERN, T1.4 early return planner, T1.5 dedup semantic, T1.3 structured outputs.
+- [Business] B1.2 dat lich gap CFO/IT cho 8 quyet dinh, B1.4 walkthrough UI tieng Viet voi 1 user F&A.
 
-Tieu chi:
+### Tuan ke tiep (Phase 1 -> Phase 2 transition)
 
-- Moi domain co data owner, KPI owner, va UAT sign-off.
-- Pass rate eval tung domain >= 85-90%.
-- Dashboard va chat flow dap ung 5-7 workflow lap lai hang tuan.
+- [Tech] T1.2 fix CI pytest temp, T1.7 API key auth, T1.8 smoke run, T1.9 UI polish.
+- [Business] B1.1 demo brief, B1.3 Q&A du phong, B1.5 backup plan.
+- [Business + Tech] Review buoi demo thu noi bo truoc demo chinh thuc.
 
-### Phase 3 - Trien khai toan Tong cong ty PTSC (3-6 thang)
+### Khoi dong Phase 2 (sau khi 8 quyet dinh chot)
 
-Muc tieu: enterprise rollout co quan tri, bao mat, van hanh va support.
+Uu tien tuan 1-2 Phase 2:
 
-Cong viec kien truc:
+1. **T2.10 thumbs-up/down (CRITICAL)** - day 1.
+2. T2.1 DuckDB swap (3h, ROI cao).
+3. T2.4 auth + audit, T2.5 RBAC + row-level (chan rui ro security truoc khi co user that).
+4. T2.2 F&A data mart va data contract (cho phep tat data mock).
+5. B2.1 chot F&A Business Owner, B2.2 dictionary KPI.
 
-- Chuyen sang deployment enterprise: container, CI/CD, blue-green/rollback.
-- Ket noi identity PTSC: SSO/OIDC/AD, group-to-role mapping.
-- Data governance: catalog, lineage, data quality checks, retention, masking.
-- Multi-environment: dev, test, staging, production.
-- Centralized observability: logs, traces, metrics, alerts, cost dashboards.
-- Model governance: prompt/version registry, eval gate, approval workflow cho thay doi KPI.
-- DR/backup: RPO/RTO, restore drill.
+### Khong lam trong Phase 1/2
 
-Cong viec adoption:
+- SSO enterprise, dbt YAML semantic, DataConnector abstraction, explicit state machine, virtualized message list, DR drill - tat ca la Phase 3.
+- Forecast tai chinh tu do, action recommendation tu dong - khong nam trong roadmap nay neu chua co model validation va approval workflow.
 
-- Operating model: product owner, technical owner, data owners, support L1/L2.
-- Training theo persona va video huong dan.
-- Change management: danh sach use cases uu tien, KPI adoption, survey.
-- Quy trinh tiep nhan yeu cau KPI/bang moi/cau hoi moi.
+---
 
-Tieu chi production enterprise:
-
-- Security sign-off.
-- Data owner sign-off cho tung domain.
-- Uptime/SLA duoc thong nhat.
-- Audit log day du theo user/session/query/result.
-- Chi phi LLM va ha tang nam trong budget.
-
-## 5. Backlog uu tien
-
-### P0 - Truoc demo
-
-- Sua moi truong pytest temp/cache tren Windows/CI de backend suite chay sach.
-- Chuan bi demo questions, expected outputs, va smoke checklist.
-- Polish UI text/loading/error/export cho demo.
-- Chot dataset demo khong thay doi trong ngay demo.
-
-### P1 - Truoc pilot F&A
-
-- Authentication va audit trail.
-- RBAC/row-level policy.
-- Read-only connector toi data mart F&A.
-- KPI dictionary va reconciliation.
-- Golden eval F&A va dashboard pilot.
-- Log shipping/monitoring/cost tracking.
-
-### P2 - Sau pilot, truoc mo rong domain
-
-- Domain data contracts cho PMO, Procurement, Asset, Manpower.
-- Ontology/metadata governance.
-- Feedback workflow va admin screen quan ly KPI/questions.
-- ManualChunks/code splitting cho frontend Recharts.
-- Hardening Redis/trace/log retention.
-
-### P3 - Toan PTSC
-
-- SSO enterprise, DLP/masking nang cao.
-- CI/CD va IaC day du.
-- DR/backup/restore drill.
-- Model/prompt governance va release approval.
-- Support process va adoption reporting.
-
-## 6. Ghi chu nghiep vu cho pilot Tai chinh ke toan
-
-Nen bat dau voi pham vi hep nhung co gia tri cao:
-
-- Cong no/billing gap theo khach hang, hop dong, du an.
-- Doanh thu/chi phi/loi nhuan/margin theo thang/quy.
-- Drill-down tu tong quan den du an/hop dong.
-- Giai thich SQL va nguon du lieu de F&A tin tuong.
-
-Khong nen bat dau bang:
-
-- Forecast tai chinh tu do neu chua co model validation.
-- Action recommendation co tinh quyet dinh neu chua co approval workflow.
-- Truy van tren du lieu nhay cam ca nhan/luong/nhan su neu chua co masking va RBAC.
-
-Can co 3 vai tro tham gia pilot:
-
-- Business owner F&A: ky KPI va nghiem thu cau tra loi.
-- Data owner: dam bao mapping nguon, refresh, chat luong du lieu.
-- Product/technical owner: xu ly loi, eval, release va support.
-
-## 7. Ghi chu ky thuat
+## 8. Ghi chu ky thuat (giu nguyen tu ban truoc)
 
 - Giu deterministic SQL la duong mac dinh cho KPI chuan; chi dung LLM cho cau hoi hard reasoning hoac ngoai template.
 - Moi KPI production phai co owner, cong thuc, grain, source table, reconciliation report va golden tests.
-- Tat ca truy van production nen chay read-only, co timeout, row limit, audit, va explain/debug trace.
+- Tat ca truy van production read-only, co timeout, row limit, audit, va explain/debug trace.
 - Khong log prompt/result co PII hoac du lieu nhay cam neu chua co masking/retention policy.
-- Redis nen la bat buoc cho pilot neu can memory nhieu instance.
-- SQLite chi nen dung demo/local; pilot/production can database/data warehouse/read replica.
+- Redis bat buoc cho Phase 2 tro di neu can memory nhieu instance.
+- SQLite chi nen dung demo/local; pilot/production can DuckDB hoac DB managed.
 
-## 8. Quyet dinh can chot voi PTSC
+---
 
-- He thong nguon F&A pilot la gi: ERP, accounting DB, DWH, Excel controlled export, hay read replica.
-- KPI nao la source of truth cho F&A pilot.
-- Ai duoc xem du lieu theo customer/project/business unit.
-- Lich refresh du lieu: near real-time, hang ngay, hay hang tuan.
-- Co cho phep LLM sinh SQL truc tiep tren du lieu production khong, hay chi cho template/approved SQL.
-- Quy trinh phe duyet insight/action recommendation.
-- SLA ho tro pilot va nguong thanh cong de mo rong.
+## 9. Anchor file lien quan
+
+- [QUICK_REF.md](QUICK_REF.md) - cheat sheet
+- [API.md](API.md) - endpoint surface, streaming envelope
+- [DATABASE.md](DATABASE.md) - schema, KPI catalog
+- [TESTING.md](TESTING.md) - pytest/vitest/demo scripts
+- [DEPLOYMENT.md](DEPLOYMENT.md) - production env, gating, smoke
+- [demo-results/demo-9q-local-verify.json](demo-results/demo-9q-local-verify.json) - demo V4 latest verified run
+- [../backend/cache.py](../backend/cache.py) - `CACHE_KEY_VERSION`
+- [../backend/semantic.py](../backend/semantic.py) - `KPI_DEFINITIONS`, `FIELD_METADATA`, `ALLOWED_TABLES`
+- [../backend/planner.py](../backend/planner.py) - `_infer_work_mode`, `build_query_plan`, `_build_business_unit_comparison_sql`

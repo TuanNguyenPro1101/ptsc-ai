@@ -394,6 +394,26 @@ export function useChat() {
       };
     }
 
+    if (event.event === 'request_intent') {
+      return {
+        ...base,
+        request_intent: event.data.request_intent,
+        query_mode: event.data.request_intent.request_intent,
+      };
+    }
+
+    if (event.event === 'message') {
+      return {
+        ...base,
+        direct_response: event.data.message,
+        insight: {
+          ...base.insight,
+          summary: event.data.message,
+          confidence: base.request_intent?.confidence ?? base.insight.confidence,
+        },
+      };
+    }
+
     if (event.event === 'done') {
       return event.data.response;
     }
@@ -444,6 +464,8 @@ export function useChat() {
               ? 'Đã có insight, đang hoàn thiện biểu đồ...'
               : event.event === 'charts'
                 ? 'Đang hoàn thiện kết quả...'
+                : event.event === 'message'
+                  ? event.data.message
                 : 'Đã phân tích xong dữ liệu.';
 
         setMessages(prev => prev.map(m =>
@@ -455,7 +477,7 @@ export function useChat() {
 
       setMessages(prev => prev.map(m =>
         m.id === assistMsgId
-          ? { ...m, isLoading: false, data: streamedFinal, content: 'Đã phân tích xong dữ liệu.' }
+          ? { ...m, isLoading: false, data: streamedFinal, content: streamedFinal.direct_response || 'Đã phân tích xong dữ liệu.' }
           : m
       ));
 
@@ -526,7 +548,7 @@ export function useChat() {
       });
 
       setMessages(prev => prev.map(m =>
-        m.id === messageId ? { ...m, isLoading: false, data: streamedFinal, content: 'Đã phân tích xong dữ liệu.' } : m
+        m.id === messageId ? { ...m, isLoading: false, data: streamedFinal, content: streamedFinal.direct_response || 'Đã phân tích xong dữ liệu.' } : m
       ));
       await persistSession();
     } catch (error: unknown) {

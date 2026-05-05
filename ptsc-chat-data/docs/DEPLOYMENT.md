@@ -43,7 +43,7 @@ Per-session/IP throttling for `/api/query` and `/api/query/stream`:
 
 ```bash
 cd ptsc-chat-data
-python scripts/production_smoke.py --base-url http://localhost:8000
+python scripts/production_smoke.py --base-url http://127.0.0.1:8010
 ```
 
 Validates:

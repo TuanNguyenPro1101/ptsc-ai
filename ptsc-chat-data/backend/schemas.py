@@ -46,6 +46,23 @@ class ChartSelection(BaseModel):
     charts: list[ChartConfig]
 
 
+class RequestIntentDecision(BaseModel):
+    request_intent: Literal["analytics_query", "greeting_or_help", "out_of_scope"]
+    confidence: float = 1.0
+    reason: str = ""
+    blocked: bool = False
+    suggested_questions: list[str] = Field(default_factory=list)
+
+
+class MetricUnit(BaseModel):
+    family: Literal["currency_vnd", "ratio", "count"]
+    raw_value: Optional[float] = None
+    display_value: str = ""
+    unit: str = ""
+    scale: float = 1.0
+    precision: int = 2
+
+
 class QueryPlan(BaseModel):
     intent: Literal[
         "business_unit",
@@ -141,6 +158,7 @@ class QueryLogEntry(BaseModel):
     sql_retry_count: int = 0
     schema_validation_failures: int = 0
     sql_timeout: int = 0
+    request_intent: Optional[RequestIntentDecision] = None
     observability: Optional[ObservabilitySummary] = None
 
 
@@ -232,10 +250,13 @@ class QueryResponse(BaseModel):
     planner: Optional[QueryPlan] = None
     observability: Optional[ObservabilitySummary] = None
     debug_metadata: Optional[QueryDebugMetadata] = None
+    request_intent: Optional[RequestIntentDecision] = None
+    direct_response: Optional[str] = None
+    unit_metadata: dict[str, MetricUnit] = Field(default_factory=dict)
 
 
 class StreamEnvelope(BaseModel):
-    event: Literal["table", "insight", "charts", "done", "error"]
+    event: Literal["request_intent", "message", "table", "insight", "charts", "done", "error"]
     data: dict[str, Any]
 
 class QueryRequest(BaseModel):

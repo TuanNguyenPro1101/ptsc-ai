@@ -115,6 +115,70 @@ def test_api_query_returns_409_for_ambiguous_generic_followup() -> None:
         main.settings.OPENAI_API_KEY = original_api_key
 
 
+def test_api_query_greeting_or_help_bypasses_pipeline_and_logs_request_intent(tmp_path: Path) -> None:
+    original_run_pipeline = main.run_pipeline
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_log_file = main.settings.LOG_FILE
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.LOG_FILE = str(tmp_path / "query_log.jsonl")
+
+    async def should_not_run_pipeline(_question: str, _db_path: str, conversation_context=None):
+        raise AssertionError("run_pipeline should not be called for greeting/help")
+
+    main.run_pipeline = should_not_run_pipeline
+
+    try:
+        with TestClient(main.app) as client:
+            response = client.post(
+                "/api/query",
+                json={"question": "Chào bạn, bạn có thể giúp gì cho tôi?", "session_id": "session_help"},
+            )
+            assert response.status_code == 200
+            payload = response.json()
+            assert payload["request_intent"]["request_intent"] == "greeting_or_help"
+            assert payload["sql"] == ""
+            assert payload["rows"] == []
+            assert payload["charts"] == []
+            assert "dim_project" not in payload["insight"]["summary"]
+            assert "Top 5" in payload["insight"]["summary"]
+
+        log_text = Path(main.settings.LOG_FILE).read_text(encoding="utf-8")
+        assert '"request_intent": "greeting_or_help"' in log_text
+    finally:
+        main.run_pipeline = original_run_pipeline
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.LOG_FILE = original_log_file
+
+
+def test_api_query_out_of_scope_bypasses_pipeline() -> None:
+    original_run_pipeline = main.run_pipeline
+    original_api_key = main.settings.OPENAI_API_KEY
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+
+    async def should_not_run_pipeline(_question: str, _db_path: str, conversation_context=None):
+        raise AssertionError("run_pipeline should not be called for out-of-scope requests")
+
+    main.run_pipeline = should_not_run_pipeline
+
+    try:
+        with TestClient(main.app) as client:
+            response = client.post(
+                "/api/query",
+                json={"question": "Thời tiết hôm nay ở Vũng Tàu thế nào và nên mua cổ phiếu nào?", "session_id": "session_oos"},
+            )
+            assert response.status_code == 200
+            payload = response.json()
+            assert payload["request_intent"]["request_intent"] == "out_of_scope"
+            assert payload["sql"] == ""
+            assert payload["rows"] == []
+            assert payload["charts"] == []
+            assert "mua/bán" in payload["insight"]["summary"]
+            assert "top 20" not in payload["insight"]["summary"].lower()
+    finally:
+        main.run_pipeline = original_run_pipeline
+        main.settings.OPENAI_API_KEY = original_api_key
+
+
 def test_api_query_rate_limit_blocks_second_request() -> None:
     async def fake_run_pipeline(_question: str, _db_path: str, conversation_context=None):
         return {

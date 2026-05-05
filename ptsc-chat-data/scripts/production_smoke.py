@@ -62,7 +62,7 @@ def expected_stream_order(events: list[str]) -> bool:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run PTSC production smoke checks")
-    parser.add_argument("--base-url", default="http://localhost:8000", help="Backend base URL")
+    parser.add_argument("--base-url", default="http://127.0.0.1:8010", help="Backend base URL")
     parser.add_argument("--session-id", default="prod_smoke_session", help="Session ID used in requests")
     args = parser.parse_args()
 

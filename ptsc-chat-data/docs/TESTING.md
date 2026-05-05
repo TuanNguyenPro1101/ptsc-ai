@@ -53,7 +53,7 @@ Example:
 ```bash
 cd ptsc-chat-data
 python scripts/verify_demo_9q_local.py
-python scripts/production_smoke.py --base-url http://localhost:8000
+python scripts/production_smoke.py --base-url http://127.0.0.1:8010
 ```
 
 Latest results live in [demo-results/](demo-results/).

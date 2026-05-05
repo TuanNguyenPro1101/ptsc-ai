@@ -54,7 +54,7 @@ Already mitigated: [pytest.ini](../../pytest.ini) sets `--basetemp=./.tmp/pytest
 
 Check, in order:
 
-1. Backend is up: `curl http://localhost:8000/api/health`
+1. Backend is up: `curl http://127.0.0.1:8010/api/health`
 2. `VITE_API_BASE_URL` in `frontend/.env` matches the backend URL
 3. `CORS_ORIGINS` in `.env` contains the frontend origin (e.g. `http://localhost:5173`)
 4. If `PRODUCTION_MODE=true`, `CORS_ORIGINS` must not be `localhost`

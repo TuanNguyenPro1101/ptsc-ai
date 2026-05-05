@@ -49,7 +49,7 @@ From `ptsc-chat-data`:
 bash start.sh
 ```
 
-The app starts at `http://localhost:5173` and backend at `http://localhost:8000`.
+The app starts at `http://localhost:5173` and backend at `http://127.0.0.1:8010`.
 
 ## Run (Windows PowerShell)
 
@@ -61,7 +61,7 @@ python -m venv .venv
 pip install -r requirements.txt
 Set-Location frontend
 npm install
-Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd ..\\backend; ..\\.venv\\Scripts\\python -m uvicorn main:app --host 0.0.0.0 --port 8000"
+Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd ..\\backend; ..\\.venv\\Scripts\\python -m uvicorn main:app --host 127.0.0.1 --port 8010"
 npm run dev -- --host 0.0.0.0 --port 5173
 ```
 
@@ -72,7 +72,7 @@ The frontend reads `VITE_API_BASE_URL` from `frontend/.env`.
 Default:
 
 ```env
-VITE_API_BASE_URL=http://localhost:8000/api
+VITE_API_BASE_URL=http://127.0.0.1:8010/api
 ```
 
 ## Quality Gates
@@ -106,7 +106,7 @@ npm run test:run
 - Automated smoke suite:
 
 ```bash
-python scripts/production_smoke.py --base-url http://localhost:8000
+python scripts/production_smoke.py --base-url http://127.0.0.1:8010
 ```
 
 ## LLM Interaction Logs

@@ -4,6 +4,7 @@ from schemas import InsightResponse, ChartConfig, ChartSelection, ActionItem
 from semantic import field_label, field_labels
 from config import settings
 from cache import get_named_cache, set_named_cache
+from units import format_value_for_column, metric_family_for_column
 import json
 import re
 from typing import Any
@@ -112,19 +113,65 @@ def _replace_technical_field_names(text: str, labels_map: dict[str, str]) -> str
   return normalized
 
 
-def _sanitize_insight_text_payload(payload: dict[str, Any], labels_map: dict[str, str]) -> dict[str, Any]:
+def _number_pattern(value: float) -> str:
+  fixed = f"{value:.2f}"
+  trimmed = fixed.rstrip("0").rstrip(".")
+  candidates = {fixed, trimmed, fixed.replace(".", ","), trimmed.replace(".", ",")}
+  return r"(?:%s)" % "|".join(re.escape(item) for item in sorted(candidates, key=len, reverse=True) if item)
+
+
+def _sanitize_unit_text(text: str, rows: list[dict[str, Any]], columns: list[str]) -> str:
+  output = str(text or "")
+  if not output or not rows or not columns:
+    return output
+
+  for column in columns:
+    if metric_family_for_column(column) != "currency_vnd":
+      continue
+    seen_values: set[float] = set()
+    for row in rows[:50]:
+      value = _coerce_number(row.get(column))
+      if value is None:
+        continue
+      rounded = round(float(value), 2)
+      if rounded in seen_values:
+        continue
+      seen_values.add(rounded)
+      correct = format_value_for_column(column, value)
+      abs_value = abs(value)
+      wrong_candidates: list[tuple[float, str]] = []
+      if abs_value >= 1_000_000_000:
+        wrong_candidates.append((value / 1_000_000_000, "triệu"))
+      elif abs_value >= 1_000_000:
+        wrong_candidates.append((value / 1_000_000, "tỷ"))
+      elif abs_value >= 1_000:
+        wrong_candidates.extend([(value / 1_000, "triệu"), (value / 1_000, "tỷ")])
+      for scaled, wrong_unit in wrong_candidates:
+        pattern = rf"{_number_pattern(scaled)}\s*{wrong_unit}(?:\s*đồng)?"
+        output = re.sub(pattern, correct, output, flags=re.IGNORECASE)
+  return output
+
+
+def _sanitize_insight_text_payload(
+  payload: dict[str, Any],
+  labels_map: dict[str, str],
+  rows: list[dict[str, Any]] | None = None,
+  columns: list[str] | None = None,
+) -> dict[str, Any]:
   if not isinstance(payload, dict) or not labels_map:
     return payload
+  rows = rows or []
+  columns = columns or []
 
   for key in ("summary",):
     if isinstance(payload.get(key), str):
-      payload[key] = _replace_technical_field_names(payload[key], labels_map)
+      payload[key] = _sanitize_unit_text(_replace_technical_field_names(payload[key], labels_map), rows, columns)
 
   for key in ("trends", "anomalies", "causes"):
     items = payload.get(key)
     if isinstance(items, list):
       payload[key] = [
-        _replace_technical_field_names(item, labels_map) if isinstance(item, str) else item
+        _sanitize_unit_text(_replace_technical_field_names(item, labels_map), rows, columns) if isinstance(item, str) else item
         for item in items
       ]
 
@@ -132,7 +179,7 @@ def _sanitize_insight_text_payload(payload: dict[str, Any], labels_map: dict[str
   if isinstance(actions, list):
     for action in actions:
       if isinstance(action, dict) and isinstance(action.get("title"), str):
-        action["title"] = _replace_technical_field_names(action["title"], labels_map)
+        action["title"] = _sanitize_unit_text(_replace_technical_field_names(action["title"], labels_map), rows, columns)
 
   return payload
 
@@ -180,12 +227,12 @@ def _build_evidence_facts(question: str, rows: list[dict[str, Any]], columns: li
     rev_mar = _coerce_number(r.get("revenue_mar")) or 0.0
     c_feb = _coerce_number(r.get("active_contracts_feb")) or 0.0
     c_mar = _coerce_number(r.get("active_contracts_mar")) or 0.0
-    facts.append(f"Doanh thu thang 2={_format_metric(rev_feb)}, thang 3={_format_metric(rev_mar)}.")
+    facts.append(f"Doanh thu thang 2={_format_value_for_column('revenue', rev_feb)}, thang 3={_format_value_for_column('revenue', rev_mar)}.")
     facts.append(f"So hop dong active thang 2={int(c_feb)}, thang 3={int(c_mar)}.")
     driver = str(r.get("top_negative_driver_project", "") or "").strip()
     delta = _coerce_number(r.get("top_negative_driver_delta"))
     if driver and delta is not None:
-      facts.append(f"Du an giam manh nhat: {driver} ({_format_metric(delta)}).")
+      facts.append(f"Du an giam manh nhat: {driver} ({_format_value_for_column('revenue', delta)}).")
 
   if {"section", "item_name", "metric_value"}.issubset(set(columns)):
     sections = [str(row.get("section", "")).strip().lower() for row in rows]
@@ -198,7 +245,7 @@ def _build_evidence_facts(question: str, rows: list[dict[str, Any]], columns: li
   values = [_coerce_number(r.get(first_num)) for r in rows]
   values = [v for v in values if v is not None]
   if values:
-    facts.append(f"{field_label(first_num)} min={_format_metric(min(values))}, max={_format_metric(max(values))}.")
+    facts.append(f"{field_label(first_num)} min={_format_value_for_column(first_num, min(values))}, max={_format_value_for_column(first_num, max(values))}.")
   if "risk" in q:
     risk_cols = [c for c in columns if "risk" in c.lower()]
     if risk_cols:
@@ -206,7 +253,7 @@ def _build_evidence_facts(question: str, rows: list[dict[str, Any]], columns: li
       rv = [_coerce_number(r.get(rc)) for r in rows]
       rv = [v for v in rv if v is not None]
       if rv:
-        facts.append(f"Muc do rui ro ({field_label(rc)}) dao dong {_format_metric(min(rv))} den {_format_metric(max(rv))}.")
+        facts.append(f"Muc do rui ro ({field_label(rc)}) dao dong {_format_value_for_column(rc, min(rv))} den {_format_value_for_column(rc, max(rv))}.")
   return facts[:8]
 
 
@@ -241,16 +288,7 @@ def _coerce_number(value: Any) -> float | None:
 
 
 def _format_metric(value: float) -> str:
-  abs_value = abs(value)
-  if abs_value >= 1_000_000_000:
-    return f"{value / 1_000_000_000:.2f} tỷ"
-  if abs_value >= 1_000_000:
-    return f"{value / 1_000_000:.2f} triệu"
-  if abs_value >= 1_000:
-    return f"{value:,.0f}".replace(",", ".")
-  if value.is_integer():
-    return str(int(value))
-  return f"{value:.2f}"
+  return format_value_for_column("", value)
 
 
 def _is_ratio_column(column: str) -> bool:
@@ -262,14 +300,7 @@ def _is_ratio_column(column: str) -> bool:
 
 
 def _format_value_for_column(column: str, value: Any) -> str:
-  numeric = _coerce_number(value)
-  if numeric is None:
-    text = str(value).strip()
-    return text or "N/A"
-
-  if _is_ratio_column(column) and abs(numeric) <= 10:
-    return f"{numeric * 100:.1f}%"
-  return _format_metric(numeric)
+  return format_value_for_column(column, value)
 
 
 def _pick_dimension_column(columns: list[str], rows: list[dict[str, Any]], numeric_cols: list[str]) -> str:
@@ -364,8 +395,8 @@ def _build_chart_description(
     total = sum(primary_values)
     top_share = (max_value / total * 100) if total else 0
     return (
-      f"Biểu đồ cơ cấu {primary_label} theo {x_label}: tổng đạt {_format_metric(total)}, "
-      f"nhóm cao nhất là {max_label} với {_format_metric(max_value)} ({top_share:.1f}%)."
+      f"Biểu đồ cơ cấu {primary_label} theo {x_label}: tổng đạt {_format_value_for_column(primary_key, total)}, "
+      f"nhóm cao nhất là {max_label} với {_format_value_for_column(primary_key, max_value)} ({top_share:.1f}%)."
     )
 
   first_label, first_value = primary_points[0]
@@ -383,7 +414,7 @@ def _build_chart_description(
 
   description = (
     f"Biểu đồ thể hiện {', '.join(y_labels)} theo {x_label}. "
-    f"{primary_label} dao động từ {_format_metric(min_value)} ({min_label}) đến {_format_metric(max_value)} ({max_label}); "
+    f"{primary_label} dao động từ {_format_value_for_column(primary_key, min_value)} ({min_label}) đến {_format_value_for_column(primary_key, max_value)} ({max_label}); "
     f"so với điểm đầu {first_label}, điểm cuối {last_label} {trend_phrase}."
   )
 
@@ -395,7 +426,7 @@ def _build_chart_description(
       secondary_values = [value for _, value in secondary_points]
       description += (
         f" {secondary_label} nằm trong khoảng "
-        f"{_format_metric(min(secondary_values))} - {_format_metric(max(secondary_values))}."
+        f"{_format_value_for_column(secondary_key, min(secondary_values))} - {_format_value_for_column(secondary_key, max(secondary_values))}."
       )
 
   return description
@@ -940,7 +971,7 @@ async def generate_insight_payload(question: str, sql: str, rows: list[dict], ta
         force_mode=fallback_force_mode,
       )
 
-    payload = _sanitize_insight_text_payload(payload, labels_map)
+    payload = _sanitize_insight_text_payload(payload, labels_map, rows, columns)
 
     if "actions" not in payload:
       payload["actions"] = []

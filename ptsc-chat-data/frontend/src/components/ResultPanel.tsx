@@ -1,5 +1,5 @@
 import { lazy, Suspense, useMemo, useState } from 'react';
-import { ChartConfig, QueryResponse } from '../types';
+import { ChartConfig, MetricUnit, QueryResponse } from '../types';
 import { TaskCard } from './TaskCard';
 import { ActivitySquare, LayoutDashboard, Table as TableIcon } from 'lucide-react';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -30,6 +30,18 @@ function formatMetric(value: number): string {
   if (absValue >= 1_000_000) return `${(value / 1_000_000).toFixed(2)} triệu`;
   if (absValue >= 1_000) return value.toLocaleString('vi-VN', { maximumFractionDigits: 0 });
   return value.toLocaleString('vi-VN', { maximumFractionDigits: 2 });
+}
+
+function formatWithUnit(value: number, unit?: MetricUnit): string {
+  if (unit?.family === 'currency_vnd') {
+    const scale = unit.scale || 1;
+    return `${(value / scale).toLocaleString('vi-VN', { maximumFractionDigits: unit.precision ?? 2 })} ${unit.unit || 'đồng'}`;
+  }
+  if (unit?.family === 'ratio') {
+    const percentValue = Math.abs(value) <= 1.5 ? value * 100 : value;
+    return `${percentValue.toLocaleString('vi-VN', { maximumFractionDigits: unit.precision ?? 2 })}%`;
+  }
+  return formatMetric(value);
 }
 
 function sanitizeDisplayText(text: string, columnLabels: Record<string, string>): string {
@@ -163,21 +175,18 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
       ? margin.total / Math.max(rows.length, 1)
       : (revenue.total !== 0 ? profitValue / revenue.total : 0);
 
-    const formatMoney = (val: number) => `${val.toLocaleString('vi-VN', { maximumFractionDigits: 0 })} đ`;
-    const formatPercent = (val: number) => `${(val * 100).toLocaleString('vi-VN', { maximumFractionDigits: 2 })}%`;
-
     const items = [];
     if (revenue.matchedCols.length > 0)
-      items.push({ key: 'revenue', label: 'Tổng doanh thu', value: formatMoney(revenue.total), tone: 'text-emerald-700 bg-emerald-50 border-emerald-100' });
+      items.push({ key: 'revenue', label: 'Tổng doanh thu', value: formatWithUnit(revenue.total, data.unit_metadata?.[revenue.matchedCols[0]]), tone: 'text-emerald-700 bg-emerald-50 border-emerald-100' });
     if (cost.matchedCols.length > 0)
-      items.push({ key: 'cost', label: 'Tổng chi phí', value: formatMoney(cost.total), tone: 'text-amber-700 bg-amber-50 border-amber-100' });
+      items.push({ key: 'cost', label: 'Tổng chi phí', value: formatWithUnit(cost.total, data.unit_metadata?.[cost.matchedCols[0]]), tone: 'text-amber-700 bg-amber-50 border-amber-100' });
     if (profit.matchedCols.length > 0 || (revenue.matchedCols.length > 0 && cost.matchedCols.length > 0))
-      items.push({ key: 'profit', label: 'Lợi nhuận', value: formatMoney(profitValue), tone: 'text-cyan-700 bg-cyan-50 border-cyan-100' });
+      items.push({ key: 'profit', label: 'Lợi nhuận', value: formatWithUnit(profitValue, data.unit_metadata?.[profit.matchedCols[0]] || data.unit_metadata?.[revenue.matchedCols[0]]), tone: 'text-cyan-700 bg-cyan-50 border-cyan-100' });
     if (margin.matchedCols.length > 0 || items.length >= 3)
-      items.push({ key: 'margin', label: 'Biên lợi nhuận', value: formatPercent(marginValue), tone: 'text-sky-700 bg-sky-50 border-sky-100' });
+      items.push({ key: 'margin', label: 'Biên lợi nhuận', value: formatWithUnit(marginValue, data.unit_metadata?.[margin.matchedCols[0]] || { family: 'ratio', display_value: '', unit: '%', scale: 0.01, precision: 2 }), tone: 'text-sky-700 bg-sky-50 border-sky-100' });
 
     return items.length > 0 ? items : null;
-  }, [data.columns, data.rows, data.query_mode, data.planner?.query_mode]);
+  }, [data.columns, data.rows, data.query_mode, data.planner?.query_mode, data.unit_metadata]);
 
   const tabs = [
     { id: 'overview', label: 'Tổng quan', icon: <LayoutDashboard className="w-4 h-4" /> },
@@ -282,7 +291,7 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
                       <div className="min-h-[320px] h-[320px]">
                         <ErrorBoundary area="chart">
                           <Suspense fallback={<div className="h-full flex items-center justify-center text-gray-500">Đang tải biểu đồ...</div>}>
-                            <ChartView config={chart} data={data.rows} columnLabels={data.column_labels} />
+                            <ChartView config={chart} data={data.rows} columnLabels={data.column_labels} unitMetadata={data.unit_metadata} />
                           </Suspense>
                         </ErrorBoundary>
                       </div>
@@ -302,7 +311,7 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
           <div className="h-full bg-white rounded-lg border border-slate-200 overflow-hidden shadow-sm flex flex-col min-h-[400px]">
              <ErrorBoundary area="table">
                <Suspense fallback={<div className="p-8 text-center text-gray-500">Đang tải bảng dữ liệu...</div>}>
-                 <TableView columns={data.columns} rows={data.rows} columnLabels={data.column_labels} />
+                 <TableView columns={data.columns} rows={data.rows} columnLabels={data.column_labels} unitMetadata={data.unit_metadata} />
                </Suspense>
              </ErrorBoundary>
           </div>

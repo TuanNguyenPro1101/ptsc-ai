@@ -10,7 +10,7 @@ cd ptsc-chat-data && bash start.sh
 
 # Windows - backend
 cd ptsc-chat-data\backend
-..\.venv\Scripts\python -m uvicorn main:app --host 0.0.0.0 --port 8000
+..\.venv\Scripts\python -m uvicorn main:app --host 127.0.0.1 --port 8010
 
 # Windows - frontend
 cd ptsc-chat-data\frontend
@@ -18,7 +18,7 @@ npm install
 npm run dev -- --host 0.0.0.0 --port 5173
 ```
 
-URLs: frontend http://localhost:5173 · backend http://localhost:8000/api/health
+URLs: frontend http://localhost:5173 · backend http://127.0.0.1:8010/api/health
 
 ## Test
 
@@ -28,7 +28,7 @@ pytest tests/backend -q                    # backend
 cd frontend && npm run test:run            # frontend
 python scripts/verify_demo_9q_local.py     # V4 demo (9q)
 python scripts/run_demo_15q.py             # legacy demo (15q)
-python scripts/production_smoke.py --base-url http://localhost:8000
+python scripts/production_smoke.py --base-url http://127.0.0.1:8010
 ```
 
 ## Build

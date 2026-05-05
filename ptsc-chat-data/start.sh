@@ -11,7 +11,7 @@ if [ -f .env ]; then
 	set +a
 fi
 
-BACKEND_PORT=${BACKEND_PORT:-8000}
+BACKEND_PORT=${BACKEND_PORT:-8010}
 FRONTEND_PORT=${FRONTEND_PORT:-5173}
 
 if [ -z "$OPENAI_API_KEY" ]; then
@@ -40,7 +40,7 @@ BACKEND_PID=$!
 
 echo ">>> Starting frontend dev server..."
 cd ../frontend
-VITE_API_BASE_URL=${VITE_API_BASE_URL:-"http://localhost:${BACKEND_PORT}/api"} npm run dev -- --host 0.0.0.0 --port "$FRONTEND_PORT" &
+VITE_API_BASE_URL=${VITE_API_BASE_URL:-"http://127.0.0.1:${BACKEND_PORT}/api"} npm run dev -- --host 0.0.0.0 --port "$FRONTEND_PORT" &
 FRONTEND_PID=$!
 
 echo "App running at http://localhost:${FRONTEND_PORT}"

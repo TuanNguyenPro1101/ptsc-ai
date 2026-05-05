@@ -6,7 +6,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-BASE_URL = os.getenv("DEMO_API_URL", "http://127.0.0.1:8000/api/query")
+BASE_URL = os.getenv("DEMO_API_URL", "http://127.0.0.1:8010/api/query")
 SESSION_ID = os.getenv("DEMO_SESSION_ID", f"demo-9q-{time.strftime('%Y%m%d-%H%M%S')}")
 OUT_FILE = Path("docs/demo-9q-results.json")
 

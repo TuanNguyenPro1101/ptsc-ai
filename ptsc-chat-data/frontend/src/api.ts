@@ -1,6 +1,6 @@
 import { QueryResponse, ActionItem, QueryStreamEvent, LogsResponse, EvalRunResult, ChatSessionSummary, ChatSessionDetail, Message } from './types';
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api').replace(/\/$/, '');
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8010/api').replace(/\/$/, '');
 const DEFAULT_STREAM_TIMEOUT_MS = 90_000;
 
 function getStreamTimeoutMs(): number {

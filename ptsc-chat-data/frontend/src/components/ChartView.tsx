@@ -1,4 +1,4 @@
-import { ChartConfig } from '../types';
+import { ChartConfig, MetricUnit } from '../types';
 import { 
   ResponsiveContainer, BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
   XAxis, YAxis, CartesianGrid, Tooltip, Legend, ComposedChart, AreaChart, Area, LabelList
@@ -10,10 +10,12 @@ export function ChartView({
   config,
   data,
   columnLabels,
+  unitMetadata,
 }: {
   config: ChartConfig;
   data: any[];
   columnLabels?: Record<string, string>;
+  unitMetadata?: Record<string, MetricUnit>;
 }) {
   const type = config.type;
   const showValueLabels = data.length <= 14 && config.y_keys.length <= 2;
@@ -33,6 +35,10 @@ export function ChartView({
   };
 
   const metricKind = (field: string): MetricKind => {
+    const family = unitMetadata?.[field]?.family;
+    if (family === 'ratio') return 'ratio';
+    if (family === 'currency_vnd') return 'currency';
+    if (family === 'count') return 'count';
     const normalized = String(field || '').toLowerCase();
     if (/(margin|progress|rate|ratio|spi)/i.test(normalized)) return 'ratio';
     if (/(man_days|ngày công|days)/i.test(normalized)) return 'days';
@@ -49,6 +55,12 @@ export function ChartView({
   };
 
   const formatYAxisByField = (field: string, value: number): string => {
+    const unit = unitMetadata?.[field];
+    if (unit?.family === 'currency_vnd') {
+      const scale = unit.scale || 1;
+      const suffix = unit.unit === 'tỷ đồng' ? ' tỷ' : unit.unit === 'triệu đồng' ? ' tr' : unit.unit === 'nghìn đồng' ? 'k' : 'đ';
+      return `${(value / scale).toLocaleString('vi-VN', { maximumFractionDigits: unit.precision ?? 1 })}${suffix}`;
+    }
     const kind = metricKind(field);
     if (kind === 'ratio') {
       const ratioMax = maxAbsValue(field);
@@ -75,6 +87,15 @@ export function ChartView({
 
   const formatMetricValue = (name: string, value: unknown): string => {
     if (typeof value !== 'number') return String(value ?? '-');
+    const unit = unitMetadata?.[name];
+    if (unit?.family === 'currency_vnd') {
+      const scale = unit.scale || 1;
+      return `${(value / scale).toLocaleString('vi-VN', { maximumFractionDigits: unit.precision ?? 2 })} ${unit.unit || 'đồng'}`;
+    }
+    if (unit?.family === 'ratio') {
+      const percentValue = Math.abs(value) <= 1.5 ? value * 100 : value;
+      return `${percentValue.toLocaleString('vi-VN', { maximumFractionDigits: unit.precision ?? 2 })}%`;
+    }
     const normalized = name.toLowerCase();
     if (/(margin|progress|rate|ratio|spi)/i.test(normalized)) {
       return `${(value * 100).toLocaleString('vi-VN', { maximumFractionDigits: 2 })}%`;
@@ -109,7 +130,7 @@ export function ChartView({
           <BarChart data={data} margin={{ top: 48, right: 20, left: 8, bottom: 72 }}>
             <CartesianGrid strokeDasharray="2 4" vertical={false} stroke="#E2E8F0" />
             <XAxis dataKey={config.x_key} axisLine={false} tickLine={false} tick={{fill: '#64748B', fontSize: 11}} tickFormatter={formatXAxis} angle={-35} textAnchor="end" height={56} />
-            <YAxis axisLine={false} tickLine={false} tick={{fill: '#6B7280', fontSize: 12}} tickFormatter={formatYAxis} />
+            <YAxis axisLine={false} tickLine={false} tick={{fill: '#6B7280', fontSize: 12}} tickFormatter={(val: number) => formatYAxisByField(config.y_keys[0] || '', val)} />
             <Tooltip cursor={{fill: '#F8FAFC'}} contentStyle={tooltipStyle} formatter={tooltipFormatter} />
             <Legend
               verticalAlign="top"
@@ -133,7 +154,7 @@ export function ChartView({
           <LineChart data={data} margin={{ top: 48, right: 20, left: 8, bottom: 72 }}>
             <CartesianGrid strokeDasharray="2 4" vertical={false} stroke="#E2E8F0" />
             <XAxis dataKey={config.x_key} axisLine={false} tickLine={false} tick={{fill: '#64748B', fontSize: 11}} tickFormatter={formatXAxis} angle={-35} textAnchor="end" height={56} />
-            <YAxis axisLine={false} tickLine={false} tick={{fill: '#6B7280', fontSize: 12}} tickFormatter={formatYAxis} />
+            <YAxis axisLine={false} tickLine={false} tick={{fill: '#6B7280', fontSize: 12}} tickFormatter={(val: number) => formatYAxisByField(config.y_keys[0] || '', val)} />
             <Tooltip contentStyle={tooltipStyle} formatter={tooltipFormatter} />
             <Legend
               verticalAlign="top"
@@ -157,7 +178,7 @@ export function ChartView({
           <AreaChart data={data} margin={{ top: 48, right: 20, left: 8, bottom: 72 }}>
             <CartesianGrid strokeDasharray="2 4" vertical={false} stroke="#E2E8F0" />
             <XAxis dataKey={config.x_key} axisLine={false} tickLine={false} tick={{fill: '#64748B', fontSize: 11}} tickFormatter={formatXAxis} angle={-35} textAnchor="end" height={56} />
-            <YAxis axisLine={false} tickLine={false} tick={{fill: '#6B7280', fontSize: 12}} tickFormatter={formatYAxis} />
+            <YAxis axisLine={false} tickLine={false} tick={{fill: '#6B7280', fontSize: 12}} tickFormatter={(val: number) => formatYAxisByField(config.y_keys[0] || '', val)} />
             <Tooltip contentStyle={tooltipStyle} formatter={tooltipFormatter} />
             <Legend
               verticalAlign="top"

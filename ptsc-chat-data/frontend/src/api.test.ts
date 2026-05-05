@@ -54,7 +54,7 @@ describe('api.askQuestion', () => {
     const result = await askQuestion('Doanh thu?', 'session_1');
 
     expect(fetchMock).toHaveBeenCalledWith(
-      'http://localhost:8000/api/query',
+      'http://127.0.0.1:8010/api/query',
       expect.objectContaining({ method: 'POST' })
     );
     expect(result.sql).toBe('SELECT 1');

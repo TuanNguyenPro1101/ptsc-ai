@@ -32,6 +32,23 @@ export interface ChartConfig {
   colors: string[];
 }
 
+export interface RequestIntentDecision {
+  request_intent: "analytics_query" | "greeting_or_help" | "out_of_scope";
+  confidence: number;
+  reason: string;
+  blocked: boolean;
+  suggested_questions: string[];
+}
+
+export interface MetricUnit {
+  family: "currency_vnd" | "ratio" | "count";
+  raw_value?: number | null;
+  display_value: string;
+  unit: string;
+  scale: number;
+  precision: number;
+}
+
 export interface QueryPlan {
   intent: "customer" | "project" | "contract" | "generic";
   query_mode: "ranking" | "comparison" | "trend" | "risk" | "breakdown" | "generic";
@@ -193,9 +210,14 @@ export interface QueryResponse {
   planner?: QueryPlan;
   observability?: ObservabilitySummary;
   debug_metadata?: QueryDebugMetadata;
+  request_intent?: RequestIntentDecision;
+  direct_response?: string;
+  unit_metadata?: Record<string, MetricUnit>;
 }
 
 export type QueryStreamEvent =
+  | { event: "request_intent"; data: { request_intent: RequestIntentDecision } }
+  | { event: "message"; data: { message: string } }
   | { event: "table"; data: Partial<QueryResponse> }
   | { event: "insight"; data: { insight: InsightResponse } }
   | { event: "charts"; data: { charts: ChartConfig[]; chart_config?: ChartConfig } }

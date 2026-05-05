@@ -27,12 +27,16 @@ from schemas import (
     TaskRequest,
     InsightResponse,
     ChartConfig,
+    RequestIntentDecision,
+    ObservabilitySummary,
 )
 import sqlite3
 from mock_data import init_db
 from mdm import mdm_resolver
 from sql_engine import run_pipeline
 from semantic import field_labels
+from request_intent import build_direct_response, classify_request_intent
+from units import build_unit_metadata
 from conversation_store import build_conversation_state_store
 from insight import (
     _fallback_chart_configs,
@@ -267,6 +271,7 @@ def _append_query_log(
     correction_reasons: list[str] | None = None,
     sql_generation_attempts: int = 0,
     observability: dict | None = None,
+    request_intent: RequestIntentDecision | dict | None = None,
 ) -> None:
     reasons = [str(item).strip().lower() for item in (correction_reasons or []) if str(item).strip()]
     planner_llm_calls = _count_planner_llm_calls(observability)
@@ -292,6 +297,7 @@ def _append_query_log(
         "sql_retry_count": sql_retry_count,
         "schema_validation_failures": schema_validation_failures,
         "sql_timeout": sql_timeout,
+        "request_intent": request_intent.model_dump() if hasattr(request_intent, "model_dump") else request_intent,
         "observability": observability,
     }
     with open(settings.LOG_FILE, "a", encoding="utf-8") as f:
@@ -356,6 +362,43 @@ async def _resolve_postprocess_results(
 def _sse_envelope(event: str, data: dict) -> str:
     payload = {"event": event, "data": data}
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+def _build_direct_query_response(
+    req: QueryRequest,
+    decision: RequestIntentDecision,
+    message: str,
+    latency_ms: int,
+) -> QueryResponse:
+    insight = InsightResponse(
+        summary=message,
+        trends=[],
+        anomalies=[],
+        causes=[],
+        actions=[],
+        confidence=decision.confidence,
+        data_sources=[],
+    )
+    return QueryResponse(
+        question=req.question,
+        sql="",
+        columns=[],
+        column_labels={},
+        rows=[],
+        charts=[],
+        chart_config=None,
+        entity_resolutions=[],
+        cached=False,
+        latency_ms=latency_ms,
+        insight=insight,
+        query_mode=decision.request_intent,
+        planner=None,
+        observability=None,
+        debug_metadata=None,
+        request_intent=decision,
+        direct_response=message,
+        unit_metadata={},
+    )
 
 
 def _read_recent_logs(limit: int) -> list[dict]:
@@ -485,6 +528,24 @@ async def query(req: QueryRequest, request: Request):
     trace_id = begin_trace(req.question, req.session_id)
     trace_token = activate_trace(trace_id)
     try:
+        request_intent = classify_request_intent(req.question)
+        if request_intent.request_intent != "analytics_query":
+            message = build_direct_response(request_intent)
+            latency = int((time.time() - start) * 1000)
+            observability = finalize_trace(trace_id, total_latency_ms=latency)
+            response = _build_direct_query_response(req, request_intent, message, latency)
+            response.observability = ObservabilitySummary(**observability) if isinstance(observability, dict) else observability
+            _append_query_log(
+                req,
+                [],
+                latency,
+                False,
+                query_mode=request_intent.request_intent,
+                observability=observability,
+                request_intent=request_intent,
+            )
+            return response
+
         followup_context = session_context_store.get_followup_context(req.session_id, req.question)
         ambiguity = (followup_context or {}).get("ambiguity") or {}
         if isinstance(ambiguity, dict) and ambiguity.get("requires_clarification"):
@@ -527,6 +588,8 @@ async def query(req: QueryRequest, request: Request):
             planner=res.get("planner"),
             observability=observability,
             debug_metadata=_build_debug_metadata(followup_context, res["sql"]),
+            request_intent=request_intent,
+            unit_metadata=build_unit_metadata(res["rows"], res["columns"]),
         )
 
         session_context_store.record_turn(
@@ -551,6 +614,7 @@ async def query(req: QueryRequest, request: Request):
             correction_reasons=res.get("correction_reasons", []),
             sql_generation_attempts=int(res.get("sql_generation_attempts", 0) or 0),
             observability=observability,
+            request_intent=request_intent,
         )
         _emit_runtime_alerts(
             correction_attempts=int(res.get("correction_attempts", 0) or 0),
@@ -586,6 +650,27 @@ async def query_stream(req: QueryRequest, request: Request):
         trace_id = begin_trace(req.question, req.session_id)
         trace_token = activate_trace(trace_id)
         try:
+            request_intent = classify_request_intent(req.question)
+            yield _sse_envelope("request_intent", {"request_intent": request_intent.model_dump()})
+            if request_intent.request_intent != "analytics_query":
+                message = build_direct_response(request_intent)
+                yield _sse_envelope("message", {"message": message})
+                latency = int((time.time() - start) * 1000)
+                observability = finalize_trace(trace_id, total_latency_ms=latency)
+                response = _build_direct_query_response(req, request_intent, message, latency)
+                response.observability = ObservabilitySummary(**observability) if isinstance(observability, dict) else observability
+                _append_query_log(
+                    req,
+                    [],
+                    latency,
+                    False,
+                    query_mode=request_intent.request_intent,
+                    observability=observability,
+                    request_intent=request_intent,
+                )
+                yield _sse_envelope("done", {"response": response.model_dump()})
+                return
+
             followup_context = session_context_store.get_followup_context(req.session_id, req.question)
             ambiguity = (followup_context or {}).get("ambiguity") or {}
             if isinstance(ambiguity, dict) and ambiguity.get("requires_clarification"):
@@ -632,6 +717,8 @@ async def query_stream(req: QueryRequest, request: Request):
                 "planner": res.get("planner"),
                 "debug_metadata": _build_debug_metadata(followup_context, res["sql"]),
                 "observability": get_trace_summary(trace_id, total_latency_ms=sql_stage_latency).model_dump(),
+                "request_intent": request_intent.model_dump(),
+                "unit_metadata": {key: unit.model_dump() for key, unit in build_unit_metadata(res["rows"], res["columns"]).items()},
             }
             yield _sse_envelope("table", table_payload)
 
@@ -664,6 +751,7 @@ async def query_stream(req: QueryRequest, request: Request):
                 correction_reasons=res.get("correction_reasons", []),
                 sql_generation_attempts=int(res.get("sql_generation_attempts", 0) or 0),
                 observability=observability,
+                request_intent=request_intent,
             )
             _emit_runtime_alerts(
                 correction_attempts=int(res.get("correction_attempts", 0) or 0),
@@ -686,6 +774,8 @@ async def query_stream(req: QueryRequest, request: Request):
                 planner=res.get("planner"),
                 observability=observability,
                 debug_metadata=_build_debug_metadata(followup_context, res["sql"]),
+                request_intent=request_intent,
+                unit_metadata=build_unit_metadata(res["rows"], res["columns"]),
             )
             yield _sse_envelope("done", {"response": done_response.model_dump()})
         except ValueError as e:
