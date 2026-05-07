@@ -108,6 +108,10 @@ export function LogsView({ currentData }: { currentData?: QueryResponse }) {
               avg_tokens: 0,
               avg_cost_usd: 0,
               cache_hit_ratio: 0,
+              feedback_total: 0,
+              feedback_positive: 0,
+              feedback_negative: 0,
+              feedback_positive_rate: 0,
             },
             latest_eval: result,
           };
@@ -160,7 +164,7 @@ export function LogsView({ currentData }: { currentData?: QueryResponse }) {
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-6 gap-3">
         <div className="rounded border border-slate-200 bg-white p-3">
           <p className="text-[11px] uppercase tracking-wide text-slate-500">Avg Latency</p>
           <p className="mt-1 text-lg font-semibold text-slate-800">{logs?.summary.avg_latency_ms ?? 0} ms</p>
@@ -180,6 +184,13 @@ export function LogsView({ currentData }: { currentData?: QueryResponse }) {
         <div className="rounded border border-slate-200 bg-white p-3">
           <p className="text-[11px] uppercase tracking-wide text-slate-500">Queries</p>
           <p className="mt-1 text-lg font-semibold text-slate-800">{logs?.summary.total_queries ?? 0}</p>
+        </div>
+        <div className="rounded border border-slate-200 bg-white p-3">
+          <p className="text-[11px] uppercase tracking-wide text-slate-500">Feedback +</p>
+          <p className="mt-1 text-lg font-semibold text-slate-800">{formatPct(logs?.summary.feedback_positive_rate ?? 0)}</p>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            {logs?.summary.feedback_positive ?? 0}/{logs?.summary.feedback_total ?? 0}
+          </p>
         </div>
       </div>
 
@@ -241,6 +252,8 @@ export function LogsView({ currentData }: { currentData?: QueryResponse }) {
             <p><span className="text-slate-500">Dimensions:</span> {(currentData?.planner?.dimensions || []).join(', ') || '-'}</p>
             <p><span className="text-slate-500">Correction attempts:</span> {(currentData as any)?.correction_attempts ?? 0}</p>
             <p><span className="text-slate-500">Latency:</span> {currentData?.latency_ms ?? 0} ms</p>
+            <p><span className="text-slate-500">Decision:</span> {currentData?.decision?.mode || '-'}</p>
+            <p><span className="text-slate-500">RBAC filters:</span> {currentData?.rbac_filters_applied?.length ?? 0}</p>
           </div>
         </div>
       </section>

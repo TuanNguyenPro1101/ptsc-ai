@@ -14,12 +14,15 @@ from schemas import QueryRequest
 from schemas import QueryPlan
 from sql_engine import (
     _detect_primary_dimension_intent,
+    _decision_metadata,
     _execute_sql_query,
     _prepare_entities_for_prompt,
+    _apply_row_level_filters,
     _sql_matches_followup_context,
     _sql_matches_intent,
     validate_sql_or_raise,
 )
+from metric_registry import allowed_metric_names, metric_prompt_catalog
 from schemas import EntityResolution
 from conversation_context import SessionContextStore
 from planner import build_deterministic_sql, heuristic_plan
@@ -35,6 +38,55 @@ def test_validate_sql_adds_limit_when_missing() -> None:
 def test_validate_sql_rejects_multiple_statements() -> None:
     with pytest.raises(ValueError, match="Only one SQL statement is allowed"):
         validate_sql_or_raise("SELECT * FROM dim_project; SELECT * FROM dim_contract")
+
+
+def test_row_level_filters_inject_business_unit_policy() -> None:
+    sql = "SELECT p.project_id, p.business_unit_id FROM dim_project p LIMIT 20"
+    filtered, applied = _apply_row_level_filters(
+        sql,
+        {
+            "rbac_enabled": True,
+            "policy": {"business_unit": ["BU001", "BU002"]},
+        },
+    )
+
+    assert "p.business_unit_id IN ('BU001', 'BU002')" in filtered
+    assert " WHERE " in filtered
+    assert applied[0]["scope_type"] == "business_unit"
+    validate_sql_or_raise(filtered)
+
+
+def test_row_level_filters_deny_all_without_policy() -> None:
+    filtered, applied = _apply_row_level_filters(
+        "SELECT project_id FROM dim_project LIMIT 20",
+        {"rbac_enabled": True, "policy": {}},
+    )
+
+    assert "1 = 0" in filtered
+    assert applied[0]["deny_all"] is True
+    validate_sql_or_raise(filtered)
+
+
+def test_metric_registry_exposes_single_catalog() -> None:
+    catalog = metric_prompt_catalog()
+    assert "revenue" in catalog
+    assert "profit" in allowed_metric_names()
+    assert catalog["revenue"]["source_table"] == "fact_project_finance"
+
+
+def test_decision_metadata_auto_with_explain_for_medium_confidence() -> None:
+    plan = QueryPlan(
+        intent="project",
+        query_mode="ranking",
+        strategy="llm",
+        complexity="medium",
+        dimensions=["project_name"],
+        kpis=["revenue"],
+        ranking_metric="revenue",
+    )
+    decision = _decision_metadata(plan, "du an nao doanh thu cao")
+    assert decision["mode"] in {"auto", "auto_with_explain"}
+    assert decision["confidence"] >= 0.5
 
 
 def test_validate_sql_rejects_non_select() -> None:

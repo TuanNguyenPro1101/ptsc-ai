@@ -7,6 +7,8 @@ import json
 import os
 import hashlib
 import logging
+import uuid
+import inspect
 from datetime import datetime
 from statistics import mean
 from typing import Any
@@ -19,6 +21,8 @@ from schemas import (
     ChatSessionRenameRequest,
     ChatSessionSummary,
     ChatSessionUpsertRequest,
+    FeedbackRequest,
+    FeedbackResponse,
     LogsResponse,
     LogsSummary,
     QueryLogEntry,
@@ -33,6 +37,8 @@ from schemas import (
 import sqlite3
 from mock_data import init_db
 from mdm import mdm_resolver
+from data_connector import build_data_connector
+from learning_store import ensure_learning_tables, promote_feedback_example
 from sql_engine import run_pipeline
 from semantic import field_labels
 from request_intent import build_direct_response, classify_request_intent
@@ -78,6 +84,165 @@ session_context_store = build_conversation_state_store(
 
 _RATE_LIMIT_EVENTS: dict[str, deque[float]] = defaultdict(deque)
 _ALERT_STATE: dict[str, int] = {"consecutive_schema_validation_failures": 0}
+FINANCE_ROLES = {"Finance Viewer", "Finance Analyst", "Admin"}
+
+
+def _new_query_id() -> str:
+    return uuid.uuid4().hex
+
+
+def _connect_app_db() -> sqlite3.Connection:
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _ensure_pilot_tables() -> None:
+    conn = _connect_app_db()
+    try:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS feedback (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                query_id TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                question TEXT NOT NULL DEFAULT '',
+                sql TEXT NOT NULL DEFAULT '',
+                rating TEXT NOT NULL CHECK (rating IN ('up', 'down')),
+                reason TEXT,
+                user_id TEXT NOT NULL DEFAULT 'anonymous',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_query_id ON feedback(query_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_created_at ON feedback(created_at)")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS pilot_user_policy (
+                user_id TEXT NOT NULL,
+                role TEXT NOT NULL,
+                scope_type TEXT NOT NULL CHECK (scope_type IN ('business_unit', 'customer', 'project')),
+                scope_value TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (user_id, scope_type, scope_value)
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_policy_user ON pilot_user_policy(user_id)")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS audit_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                query_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                user_role TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                question TEXT NOT NULL DEFAULT '',
+                sql TEXT NOT NULL DEFAULT '',
+                tables_used TEXT NOT NULL DEFAULT '[]',
+                row_count INTEGER NOT NULL DEFAULT 0,
+                duration_ms INTEGER NOT NULL DEFAULT 0,
+                connector TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL,
+                error TEXT,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_query_id ON audit_log(query_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_user_created ON audit_log(user_id, created_at)")
+        ensure_learning_tables(conn)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _ensure_feedback_tables() -> None:
+    _ensure_pilot_tables()
+
+
+def _get_pilot_user(request: Request) -> dict[str, str]:
+    raw_user = request.headers.get(settings.AUTH_USER_HEADER)
+    if settings.AUTH_ENABLED and not str(raw_user or "").strip():
+        raise HTTPException(status_code=401, detail="Missing pilot user header")
+    user_id = str(raw_user or settings.DEFAULT_USER_ID).strip()
+    role = str(request.headers.get(settings.AUTH_ROLE_HEADER) or settings.DEFAULT_USER_ROLE).strip()
+    if role not in FINANCE_ROLES:
+        raise HTTPException(status_code=403, detail="Invalid pilot role")
+    return {"user_id": user_id or "anonymous", "role": role}
+
+
+def _get_user_policy_sync(user_id: str, role: str) -> dict[str, list[str]]:
+    if role == "Admin" or not settings.RBAC_ENABLED:
+        return {}
+    conn = _connect_app_db()
+    try:
+        cur = conn.execute(
+            "SELECT scope_type, scope_value FROM pilot_user_policy WHERE user_id = ?",
+            (user_id,),
+        )
+        policy: dict[str, list[str]] = {}
+        for row in cur.fetchall():
+            policy.setdefault(str(row["scope_type"]), []).append(str(row["scope_value"]))
+        return policy
+    finally:
+        conn.close()
+
+
+async def _build_access_context(request: Request) -> dict[str, Any]:
+    user = _get_pilot_user(request)
+    policy = await asyncio.to_thread(_get_user_policy_sync, user["user_id"], user["role"])
+    return {
+        "user_id": user["user_id"],
+        "role": user["role"],
+        "rbac_enabled": bool(settings.RBAC_ENABLED and user["role"] != "Admin"),
+        "policy": policy,
+    }
+
+
+def _append_audit_log(
+    *,
+    query_id: str,
+    access_context: dict[str, Any],
+    session_id: str,
+    question: str,
+    sql: str,
+    tables_used: list[str],
+    row_count: int,
+    duration_ms: int,
+    status: str,
+    error: str | None = None,
+) -> None:
+    conn = _connect_app_db()
+    try:
+        conn.execute(
+            """
+            INSERT INTO audit_log (
+                query_id, user_id, user_role, session_id, question, sql, tables_used,
+                row_count, duration_ms, connector, status, error, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                query_id,
+                str(access_context.get("user_id") or "anonymous"),
+                str(access_context.get("role") or ""),
+                session_id,
+                question,
+                sql,
+                json.dumps(tables_used, ensure_ascii=False),
+                int(row_count),
+                int(duration_ms),
+                settings.DATA_CONNECTOR,
+                status,
+                error,
+                datetime.utcnow().isoformat() + "Z",
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def _rate_limit_key(req: QueryRequest, client_host: str | None) -> str:
@@ -264,6 +429,8 @@ def _append_query_log(
     tables_used: list[str],
     latency: int,
     cached: bool,
+    query_id: str,
+    sql: str = "",
     query_mode: str | None = None,
     planner_profile: str | None = None,
     plan_violations: list[str] | None = None,
@@ -281,10 +448,12 @@ def _append_query_log(
 
     log_entry = {
         "ts": datetime.now().isoformat(),
+        "query_id": query_id,
         "question": req.question,
         "session_hash": hashlib.sha256(req.session_id.encode("utf-8")).hexdigest(),
         "question_hash": hashlib.sha256(req.question.strip().lower().encode("utf-8")).hexdigest(),
         "tables_used": tables_used,
+        "sql": sql,
         "latency_ms": latency,
         "cached": cached,
         "query_mode": query_mode,
@@ -369,6 +538,8 @@ def _build_direct_query_response(
     decision: RequestIntentDecision,
     message: str,
     latency_ms: int,
+    query_id: str,
+    access_context: dict[str, Any] | None = None,
 ) -> QueryResponse:
     insight = InsightResponse(
         summary=message,
@@ -380,6 +551,7 @@ def _build_direct_query_response(
         data_sources=[],
     )
     return QueryResponse(
+        query_id=query_id,
         question=req.question,
         sql="",
         columns=[],
@@ -398,7 +570,32 @@ def _build_direct_query_response(
         request_intent=decision,
         direct_response=message,
         unit_metadata={},
+        user_id=str((access_context or {}).get("user_id") or ""),
+        user_role=str((access_context or {}).get("role") or ""),
+        decision={
+            "mode": "auto",
+            "confidence": decision.confidence,
+            "explanation": decision.reason,
+            "options": decision.suggested_questions[:3],
+        },
     )
+
+
+async def _run_pipeline_with_access(
+    question: str,
+    db_path: str,
+    followup_context: dict[str, Any] | None,
+    access_context: dict[str, Any],
+) -> dict[str, Any]:
+    signature = inspect.signature(run_pipeline)
+    if "access_context" in signature.parameters:
+        return await run_pipeline(
+            question,
+            db_path,
+            conversation_context=followup_context,
+            access_context=access_context,
+        )
+    return await run_pipeline(question, db_path, conversation_context=followup_context)
 
 
 def _read_recent_logs(limit: int) -> list[dict]:
@@ -425,7 +622,7 @@ def _read_recent_logs(limit: int) -> list[dict]:
 
 def _build_logs_summary(items: list[dict]) -> LogsSummary:
     if not items:
-        return LogsSummary()
+        return LogsSummary(**_get_feedback_summary_sync())
 
     latencies = [int(item.get("latency_ms", 0) or 0) for item in items]
     cached_hits = sum(1 for item in items if item.get("cached"))
@@ -437,25 +634,131 @@ def _build_logs_summary(items: list[dict]) -> LogsSummary:
         tokens.append(int(obs.get("total_tokens", 0) or 0))
         costs.append(float(obs.get("estimated_cost_usd", 0.0) or 0.0))
 
+    feedback_summary = _get_feedback_summary_sync()
+
     return LogsSummary(
         total_queries=len(items),
         avg_latency_ms=round(mean(latencies), 2),
         avg_tokens=round(mean(tokens), 2),
         avg_cost_usd=round(mean(costs), 8),
         cache_hit_ratio=round(cached_hits / max(len(items), 1), 4),
+        **feedback_summary,
     )
+
+
+def _get_feedback_summary_sync() -> dict[str, int | float]:
+    try:
+        conn = _connect_app_db()
+    except Exception:
+        return {
+            "feedback_total": 0,
+            "feedback_positive": 0,
+            "feedback_negative": 0,
+            "feedback_positive_rate": 0.0,
+        }
+
+    try:
+        cur = conn.execute(
+            """
+            SELECT
+                COUNT(1) AS total,
+                SUM(CASE WHEN rating = 'up' THEN 1 ELSE 0 END) AS positive,
+                SUM(CASE WHEN rating = 'down' THEN 1 ELSE 0 END) AS negative
+            FROM feedback
+            """
+        )
+        row = cur.fetchone()
+        total = int(row["total"] or 0) if row else 0
+        positive = int(row["positive"] or 0) if row else 0
+        negative = int(row["negative"] or 0) if row else 0
+        return {
+            "feedback_total": total,
+            "feedback_positive": positive,
+            "feedback_negative": negative,
+            "feedback_positive_rate": round(positive / max(total, 1), 4),
+        }
+    except sqlite3.Error:
+        return {
+            "feedback_total": 0,
+            "feedback_positive": 0,
+            "feedback_negative": 0,
+            "feedback_positive_rate": 0.0,
+        }
+    finally:
+        conn.close()
+
+
+def _find_query_log_entry(query_id: str) -> dict[str, Any]:
+    for item in _read_recent_logs(500):
+        if str(item.get("query_id", "")).strip() == query_id:
+            return item
+    return {}
+
+
+def _save_feedback_sync(req: FeedbackRequest, request: Request) -> FeedbackResponse:
+    query_id = req.query_id.strip()
+    log_item = _find_query_log_entry(query_id)
+    session_hash = str(log_item.get("session_hash") or "")
+    user_id = str(request.headers.get(settings.AUTH_USER_HEADER) or settings.DEFAULT_USER_ID).strip() or "anonymous"
+    conn = _connect_app_db()
+    try:
+        conn.execute(
+            """
+            INSERT INTO feedback (query_id, session_id, question, sql, rating, reason, user_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                query_id,
+                session_hash,
+                str(log_item.get("question") or ""),
+                str(log_item.get("sql") or ""),
+                req.rating,
+                req.reason,
+                user_id,
+                datetime.utcnow().isoformat() + "Z",
+            ),
+        )
+        if req.rating == "up" and settings.ENABLE_FEWSHOT_RETRIEVAL:
+            promote_feedback_example(
+                conn,
+                query_id=query_id,
+                question=str(log_item.get("question") or ""),
+                sql=str(log_item.get("sql") or ""),
+                tables_used=json.dumps(log_item.get("tables_used") or [], ensure_ascii=False),
+                user_id=user_id,
+            )
+        conn.commit()
+    finally:
+        conn.close()
+    return FeedbackResponse(ok=True, query_id=query_id, rating=req.rating)
 
 @app.on_event("startup")
 async def startup_event():
     settings.validate_runtime_settings()
     settings.validate_required_settings()
     await init_db(DB_PATH)
+    await asyncio.to_thread(_ensure_pilot_tables)
     await mdm_resolver.load_from_db(DB_PATH)
     logger.info("Backend initialized and ready")
 
 @app.get("/api/health")
 async def health():
     return {"status": "ok", "message": "PTSC Data Engine running"}
+
+
+@app.get("/api/ops/summary")
+async def ops_summary():
+    raw_items = _read_recent_logs(200)
+    summary = _build_logs_summary(raw_items)
+    connector = build_data_connector(DB_PATH)
+    connector_ok = await connector.test_connection()
+    return {
+        "summary": summary.model_dump(),
+        "data_connector": settings.DATA_CONNECTOR,
+        "connector_ok": connector_ok,
+        "conversation_store": settings.CONVERSATION_STORE,
+        "redis_configured": bool(str(settings.REDIS_URL or "").strip()),
+    }
 
 @app.get("/api/suggestions")
 async def suggestions():
@@ -510,6 +813,16 @@ async def get_logs(limit: int = 30):
     )
 
 
+@app.post("/api/feedback", response_model=FeedbackResponse)
+async def submit_feedback(req: FeedbackRequest, request: Request):
+    try:
+        await asyncio.to_thread(_ensure_feedback_tables)
+        return await asyncio.to_thread(_save_feedback_sync, req, request)
+    except Exception:
+        logger.exception("Failed to save feedback")
+        raise HTTPException(status_code=500, detail="Could not save feedback")
+
+
 @app.post("/api/evals/run")
 async def run_evals_endpoint():
     try:
@@ -524,6 +837,8 @@ async def run_evals_endpoint():
 @app.post("/api/query", response_model=QueryResponse)
 async def query(req: QueryRequest, request: Request):
     _check_rate_limit(req, request.client.host if request.client else None)
+    query_id = _new_query_id()
+    access_context = await _build_access_context(request)
     start = time.time()
     trace_id = begin_trace(req.question, req.session_id)
     trace_token = activate_trace(trace_id)
@@ -533,16 +848,28 @@ async def query(req: QueryRequest, request: Request):
             message = build_direct_response(request_intent)
             latency = int((time.time() - start) * 1000)
             observability = finalize_trace(trace_id, total_latency_ms=latency)
-            response = _build_direct_query_response(req, request_intent, message, latency)
+            response = _build_direct_query_response(req, request_intent, message, latency, query_id, access_context)
             response.observability = ObservabilitySummary(**observability) if isinstance(observability, dict) else observability
             _append_query_log(
                 req,
                 [],
                 latency,
                 False,
+                query_id=query_id,
                 query_mode=request_intent.request_intent,
                 observability=observability,
                 request_intent=request_intent,
+            )
+            _append_audit_log(
+                query_id=query_id,
+                access_context=access_context,
+                session_id=req.session_id,
+                question=req.question,
+                sql="",
+                tables_used=[],
+                row_count=0,
+                duration_ms=latency,
+                status="success",
             )
             return response
 
@@ -554,7 +881,7 @@ async def query(req: QueryRequest, request: Request):
         sql_started = time.perf_counter()
         try:
             res = await asyncio.wait_for(
-                run_pipeline(req.question, DB_PATH, conversation_context=followup_context),
+                _run_pipeline_with_access(req.question, DB_PATH, followup_context, access_context),
                 timeout=max(float(settings.SQL_PIPELINE_TIMEOUT_SECONDS), 1.0),
             )
         except asyncio.TimeoutError as exc:
@@ -573,6 +900,7 @@ async def query(req: QueryRequest, request: Request):
         observability = finalize_trace(trace_id, total_latency_ms=latency)
 
         response = QueryResponse(
+            query_id=query_id,
             question=res["question"],
             sql=res["sql"],
             columns=res["columns"],
@@ -590,6 +918,10 @@ async def query(req: QueryRequest, request: Request):
             debug_metadata=_build_debug_metadata(followup_context, res["sql"]),
             request_intent=request_intent,
             unit_metadata=build_unit_metadata(res["rows"], res["columns"]),
+            user_id=str(access_context.get("user_id") or ""),
+            user_role=str(access_context.get("role") or ""),
+            rbac_filters_applied=res.get("rbac_filters_applied", []),
+            decision=res.get("decision"),
         )
 
         session_context_store.record_turn(
@@ -607,6 +939,8 @@ async def query(req: QueryRequest, request: Request):
             res.get("tables_used", []),
             latency,
             res.get("cached", False),
+            query_id=query_id,
+            sql=res.get("sql", ""),
             query_mode=res.get("query_mode"),
             planner_profile=res.get("planner_profile"),
             plan_violations=res.get("plan_violations", []),
@@ -616,6 +950,17 @@ async def query(req: QueryRequest, request: Request):
             observability=observability,
             request_intent=request_intent,
         )
+        _append_audit_log(
+            query_id=query_id,
+            access_context=access_context,
+            session_id=req.session_id,
+            question=req.question,
+            sql=res.get("sql", ""),
+            tables_used=res.get("tables_used", []),
+            row_count=len(res.get("rows", []) or []),
+            duration_ms=latency,
+            status="success",
+        )
         _emit_runtime_alerts(
             correction_attempts=int(res.get("correction_attempts", 0) or 0),
             correction_reasons=res.get("correction_reasons", []),
@@ -624,6 +969,18 @@ async def query(req: QueryRequest, request: Request):
         return response
     except ValueError as e:
         abort_trace(trace_id)
+        _append_audit_log(
+            query_id=query_id,
+            access_context=access_context,
+            session_id=req.session_id,
+            question=req.question,
+            sql="",
+            tables_used=[],
+            row_count=0,
+            duration_ms=int((time.time() - start) * 1000),
+            status="error",
+            error=str(e),
+        )
         raise HTTPException(status_code=400, detail=str(e))
     except HTTPException:
         abort_trace(trace_id)
@@ -632,10 +989,34 @@ async def query(req: QueryRequest, request: Request):
         abort_trace(trace_id)
         status_code, detail = _map_runtime_error(str(e))
         logger.exception("LLM runtime failure while handling query")
+        _append_audit_log(
+            query_id=query_id,
+            access_context=access_context,
+            session_id=req.session_id,
+            question=req.question,
+            sql="",
+            tables_used=[],
+            row_count=0,
+            duration_ms=int((time.time() - start) * 1000),
+            status="error",
+            error=str(e),
+        )
         raise HTTPException(status_code=status_code, detail=detail)
     except Exception:
         abort_trace(trace_id)
         logger.exception("Unexpected error while handling query")
+        _append_audit_log(
+            query_id=query_id,
+            access_context=access_context,
+            session_id=req.session_id,
+            question=req.question,
+            sql="",
+            tables_used=[],
+            row_count=0,
+            duration_ms=int((time.time() - start) * 1000),
+            status="error",
+            error="Internal server error",
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         reset_trace(trace_token)
@@ -644,6 +1025,8 @@ async def query(req: QueryRequest, request: Request):
 @app.post("/api/query/stream")
 async def query_stream(req: QueryRequest, request: Request):
     _check_rate_limit(req, request.client.host if request.client else None)
+    query_id = _new_query_id()
+    access_context = await _build_access_context(request)
 
     async def event_generator():
         start = time.time()
@@ -657,16 +1040,28 @@ async def query_stream(req: QueryRequest, request: Request):
                 yield _sse_envelope("message", {"message": message})
                 latency = int((time.time() - start) * 1000)
                 observability = finalize_trace(trace_id, total_latency_ms=latency)
-                response = _build_direct_query_response(req, request_intent, message, latency)
+                response = _build_direct_query_response(req, request_intent, message, latency, query_id, access_context)
                 response.observability = ObservabilitySummary(**observability) if isinstance(observability, dict) else observability
                 _append_query_log(
                     req,
                     [],
                     latency,
                     False,
+                    query_id=query_id,
                     query_mode=request_intent.request_intent,
                     observability=observability,
                     request_intent=request_intent,
+                )
+                _append_audit_log(
+                    query_id=query_id,
+                    access_context=access_context,
+                    session_id=req.session_id,
+                    question=req.question,
+                    sql="",
+                    tables_used=[],
+                    row_count=0,
+                    duration_ms=latency,
+                    status="success",
                 )
                 yield _sse_envelope("done", {"response": response.model_dump()})
                 return
@@ -686,7 +1081,7 @@ async def query_stream(req: QueryRequest, request: Request):
             sql_started = time.perf_counter()
             try:
                 res = await asyncio.wait_for(
-                    run_pipeline(req.question, DB_PATH, conversation_context=followup_context),
+                    _run_pipeline_with_access(req.question, DB_PATH, followup_context, access_context),
                     timeout=max(float(settings.SQL_PIPELINE_TIMEOUT_SECONDS), 1.0),
                 )
             except asyncio.TimeoutError as exc:
@@ -705,6 +1100,7 @@ async def query_stream(req: QueryRequest, request: Request):
             )
 
             table_payload = {
+                "query_id": query_id,
                 "question": res["question"],
                 "sql": res["sql"],
                 "columns": res["columns"],
@@ -719,6 +1115,10 @@ async def query_stream(req: QueryRequest, request: Request):
                 "observability": get_trace_summary(trace_id, total_latency_ms=sql_stage_latency).model_dump(),
                 "request_intent": request_intent.model_dump(),
                 "unit_metadata": {key: unit.model_dump() for key, unit in build_unit_metadata(res["rows"], res["columns"]).items()},
+                "user_id": str(access_context.get("user_id") or ""),
+                "user_role": str(access_context.get("role") or ""),
+                "rbac_filters_applied": res.get("rbac_filters_applied", []),
+                "decision": res.get("decision"),
             }
             yield _sse_envelope("table", table_payload)
 
@@ -744,6 +1144,8 @@ async def query_stream(req: QueryRequest, request: Request):
                 res.get("tables_used", []),
                 latency,
                 res.get("cached", False),
+                query_id=query_id,
+                sql=res.get("sql", ""),
                 query_mode=res.get("query_mode"),
                 planner_profile=res.get("planner_profile"),
                 plan_violations=res.get("plan_violations", []),
@@ -753,12 +1155,24 @@ async def query_stream(req: QueryRequest, request: Request):
                 observability=observability,
                 request_intent=request_intent,
             )
+            _append_audit_log(
+                query_id=query_id,
+                access_context=access_context,
+                session_id=req.session_id,
+                question=req.question,
+                sql=res.get("sql", ""),
+                tables_used=res.get("tables_used", []),
+                row_count=len(res.get("rows", []) or []),
+                duration_ms=latency,
+                status="success",
+            )
             _emit_runtime_alerts(
                 correction_attempts=int(res.get("correction_attempts", 0) or 0),
                 correction_reasons=res.get("correction_reasons", []),
             )
 
             done_response = QueryResponse(
+                query_id=query_id,
                 question=res["question"],
                 sql=res["sql"],
                 columns=res["columns"],
@@ -776,19 +1190,59 @@ async def query_stream(req: QueryRequest, request: Request):
                 debug_metadata=_build_debug_metadata(followup_context, res["sql"]),
                 request_intent=request_intent,
                 unit_metadata=build_unit_metadata(res["rows"], res["columns"]),
+                user_id=str(access_context.get("user_id") or ""),
+                user_role=str(access_context.get("role") or ""),
+                rbac_filters_applied=res.get("rbac_filters_applied", []),
+                decision=res.get("decision"),
             )
             yield _sse_envelope("done", {"response": done_response.model_dump()})
         except ValueError as e:
             abort_trace(trace_id)
+            _append_audit_log(
+                query_id=query_id,
+                access_context=access_context,
+                session_id=req.session_id,
+                question=req.question,
+                sql="",
+                tables_used=[],
+                row_count=0,
+                duration_ms=int((time.time() - start) * 1000),
+                status="error",
+                error=str(e),
+            )
             yield _sse_envelope("error", {"status_code": 400, "detail": str(e)})
         except RuntimeError as e:
             abort_trace(trace_id)
             status_code, detail = _map_runtime_error(str(e))
             logger.exception("LLM runtime failure while streaming query")
+            _append_audit_log(
+                query_id=query_id,
+                access_context=access_context,
+                session_id=req.session_id,
+                question=req.question,
+                sql="",
+                tables_used=[],
+                row_count=0,
+                duration_ms=int((time.time() - start) * 1000),
+                status="error",
+                error=str(e),
+            )
             yield _sse_envelope("error", {"status_code": status_code, "detail": detail})
         except Exception:
             abort_trace(trace_id)
             logger.exception("Unexpected error while streaming query")
+            _append_audit_log(
+                query_id=query_id,
+                access_context=access_context,
+                session_id=req.session_id,
+                question=req.question,
+                sql="",
+                tables_used=[],
+                row_count=0,
+                duration_ms=int((time.time() - start) * 1000),
+                status="error",
+                error="Internal server error",
+            )
             yield _sse_envelope("error", {"status_code": 500, "detail": "Internal server error"})
         finally:
             reset_trace(trace_token)

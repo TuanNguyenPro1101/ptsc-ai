@@ -186,6 +186,17 @@ export interface LogsSummary {
   avg_tokens: number;
   avg_cost_usd: number;
   cache_hit_ratio: number;
+  feedback_total?: number;
+  feedback_positive?: number;
+  feedback_negative?: number;
+  feedback_positive_rate?: number;
+}
+
+export interface DecisionLayerMetadata {
+  mode: "auto" | "auto_with_explain" | "clarification";
+  confidence: number;
+  explanation: string;
+  options: string[];
 }
 
 export interface LogsResponse {
@@ -195,6 +206,7 @@ export interface LogsResponse {
 }
 
 export interface QueryResponse {
+  query_id?: string;
   question: string;
   sql: string;
   columns: string[];
@@ -213,7 +225,13 @@ export interface QueryResponse {
   request_intent?: RequestIntentDecision;
   direct_response?: string;
   unit_metadata?: Record<string, MetricUnit>;
+  user_id?: string;
+  user_role?: string;
+  rbac_filters_applied?: Array<Record<string, any>>;
+  decision?: DecisionLayerMetadata;
 }
+
+export type FeedbackRating = "up" | "down";
 
 export type QueryStreamEvent =
   | { event: "request_intent"; data: { request_intent: RequestIntentDecision } }

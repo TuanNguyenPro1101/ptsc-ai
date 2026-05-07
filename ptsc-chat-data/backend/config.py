@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     CACHE_TTL_SECONDS: int = 3600
     LOG_FILE: str = "query_log.jsonl"
     DB_PATH: str = "./ptsc_demo.db"
+    DATA_CONNECTOR: str = "sqlite"
     BACKEND_PORT: int = 8010
     FRONTEND_PORT: int = 5173
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000"
@@ -32,6 +33,22 @@ class Settings(BaseSettings):
     RATE_LIMIT_ENABLED: bool = False
     RATE_LIMIT_WINDOW_SECONDS: int = 60
     RATE_LIMIT_MAX_REQUESTS: int = 30
+    AUTH_ENABLED: bool = False
+    DEFAULT_USER_ID: str = "anonymous"
+    DEFAULT_USER_ROLE: str = "Finance Viewer"
+    AUTH_USER_HEADER: str = "X-PTSC-User"
+    AUTH_ROLE_HEADER: str = "X-PTSC-Role"
+    RBAC_ENABLED: bool = False
+    ENABLE_DECISION_LAYER: bool = True
+    DECISION_AUTO_CONFIDENCE: float = 0.8
+    DECISION_CLARIFY_CONFIDENCE: float = 0.5
+    ENABLE_FEWSHOT_RETRIEVAL: bool = False
+    FEWSHOT_TOP_K: int = 3
+    ENABLE_SEMANTIC_SQL_CACHE: bool = False
+    SEMANTIC_CACHE_SIMILARITY_THRESHOLD: float = 0.86
+    INTENT_MODEL: str = "gpt-5.4-nano-2026-03-17"
+    SQL_MODEL: str = "gpt-5.4-mini-2026-03-17"
+    REASONING_MODEL: str = "gpt-5.4-mini-2026-03-17"
     AMBIGUITY_CLARIFY_CONFIDENCE_THRESHOLD: float = 0.88
     AMBIGUITY_CONFIDENCE_GAP_THRESHOLD: float = 0.12
 
@@ -60,6 +77,10 @@ class Settings(BaseSettings):
         if trace_store not in {"in_memory", "jsonl"}:
             raise ValueError("TRACE_STORE must be one of: in_memory, jsonl")
 
+        data_connector = str(self.DATA_CONNECTOR or "").strip().lower()
+        if data_connector not in {"sqlite", "duckdb"}:
+            raise ValueError("DATA_CONNECTOR must be one of: sqlite, duckdb")
+
         if conversation_store == "redis" and not str(self.REDIS_URL or "").strip():
             raise ValueError("CONVERSATION_STORE=redis requires REDIS_URL to be set")
 
@@ -80,6 +101,15 @@ class Settings(BaseSettings):
 
         if self.RATE_LIMIT_MAX_REQUESTS <= 0:
             raise ValueError("RATE_LIMIT_MAX_REQUESTS must be greater than 0")
+
+        if self.AUTH_ENABLED and not str(self.AUTH_USER_HEADER or "").strip():
+            raise ValueError("AUTH_ENABLED requires AUTH_USER_HEADER to be set")
+
+        if not (0 <= self.DECISION_CLARIFY_CONFIDENCE <= self.DECISION_AUTO_CONFIDENCE <= 1):
+            raise ValueError("Decision confidence thresholds must satisfy 0 <= clarify <= auto <= 1")
+
+        if self.FEWSHOT_TOP_K < 0:
+            raise ValueError("FEWSHOT_TOP_K must be >= 0")
 
         if self.PRODUCTION_MODE:
             localhost_origins = [

@@ -142,6 +142,7 @@ class EvalRunResult(BaseModel):
 
 class QueryLogEntry(BaseModel):
     ts: str
+    query_id: Optional[str] = None
     question: str = ""
     question_hash: str
     session_hash: str
@@ -168,6 +169,10 @@ class LogsSummary(BaseModel):
     avg_tokens: float = 0.0
     avg_cost_usd: float = 0.0
     cache_hit_ratio: float = 0.0
+    feedback_total: int = 0
+    feedback_positive: int = 0
+    feedback_negative: int = 0
+    feedback_positive_rate: float = 0.0
 
 
 class LogsResponse(BaseModel):
@@ -234,7 +239,16 @@ class QueryDebugMetadata(BaseModel):
     filters_applied: list[FilterAppliedItemDebug] = Field(default_factory=list)
     ambiguity: Optional[AmbiguityDebug] = None
 
+
+class DecisionLayerMetadata(BaseModel):
+    mode: Literal["auto", "auto_with_explain", "clarification"]
+    confidence: float = 1.0
+    explanation: str = ""
+    options: list[str] = Field(default_factory=list)
+
+
 class QueryResponse(BaseModel):
+    query_id: str = ""
     question: str
     sql: str
     columns: list[str]
@@ -253,6 +267,10 @@ class QueryResponse(BaseModel):
     request_intent: Optional[RequestIntentDecision] = None
     direct_response: Optional[str] = None
     unit_metadata: dict[str, MetricUnit] = Field(default_factory=dict)
+    user_id: str = ""
+    user_role: str = ""
+    rbac_filters_applied: list[dict[str, Any]] = Field(default_factory=list)
+    decision: Optional[DecisionLayerMetadata] = None
 
 
 class StreamEnvelope(BaseModel):
@@ -262,6 +280,18 @@ class StreamEnvelope(BaseModel):
 class QueryRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=500)
     session_id: str = Field(..., min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")
+
+class FeedbackRequest(BaseModel):
+    query_id: str = Field(..., min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")
+    rating: Literal["up", "down"]
+    reason: Optional[str] = Field(default=None, max_length=1000)
+
+
+class FeedbackResponse(BaseModel):
+    ok: bool
+    query_id: str
+    rating: Literal["up", "down"]
+
 
 class TaskRequest(BaseModel):
     action: ActionItem

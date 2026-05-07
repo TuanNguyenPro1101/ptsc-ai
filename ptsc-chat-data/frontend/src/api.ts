@@ -1,7 +1,16 @@
-import { QueryResponse, ActionItem, QueryStreamEvent, LogsResponse, EvalRunResult, ChatSessionSummary, ChatSessionDetail, Message } from './types';
+import { QueryResponse, ActionItem, QueryStreamEvent, LogsResponse, EvalRunResult, ChatSessionSummary, ChatSessionDetail, Message, FeedbackRating } from './types';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8010/api').replace(/\/$/, '');
 const DEFAULT_STREAM_TIMEOUT_MS = 90_000;
+
+function pilotHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const user = String(import.meta.env.VITE_PTSC_USER || '').trim();
+  const role = String(import.meta.env.VITE_PTSC_ROLE || '').trim();
+  if (user) headers['X-PTSC-User'] = user;
+  if (role) headers['X-PTSC-Role'] = role;
+  return headers;
+}
 
 function getStreamTimeoutMs(): number {
   const value = Number(import.meta.env.VITE_STREAM_TIMEOUT_MS ?? DEFAULT_STREAM_TIMEOUT_MS);
@@ -19,7 +28,7 @@ export async function askQuestion(question: string, sessionId: string): Promise<
   try {
     res = await fetch(`${API_BASE}/query`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
       body: JSON.stringify({ question, session_id: sessionId })
     });
   } catch {
@@ -53,7 +62,7 @@ export async function askQuestionStream(
   try {
     res = await fetch(`${API_BASE}/query/stream`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
       body: JSON.stringify({ question, session_id: sessionId }),
       signal: controller.signal,
     });
@@ -167,6 +176,17 @@ export async function runEvals(): Promise<EvalRunResult> {
     throw new Error(await parseErrorMessage(res));
   }
   return res.json();
+}
+
+export async function submitFeedback(queryId: string, rating: FeedbackRating, reason?: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/feedback`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify({ query_id: queryId, rating, reason }),
+  });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res));
+  }
 }
 
 export async function listSessions(): Promise<ChatSessionSummary[]> {

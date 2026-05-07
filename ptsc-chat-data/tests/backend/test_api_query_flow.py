@@ -37,12 +37,14 @@ def test_api_query_returns_non_empty_rows_with_db_seed(tmp_path: Path) -> None:
     original_charts = main.generate_chart_configs
     original_db_path = main.DB_PATH
     original_openai_key = main.settings.OPENAI_API_KEY
+    original_auth_enabled = main.settings.AUTH_ENABLED
 
     sql_engine.generate_sql = fake_generate_sql
     main.generate_insight_payload = fake_insight
     main.generate_chart_configs = fake_charts
     main.DB_PATH = db_path
     main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.AUTH_ENABLED = False
 
     try:
         with TestClient(main.app) as client:
@@ -58,18 +60,71 @@ def test_api_query_returns_non_empty_rows_with_db_seed(tmp_path: Path) -> None:
             assert payload["column_labels"]
             assert payload["column_labels"].get("revenue") == "doanh thu"
             assert payload["debug_metadata"]
+            assert payload["query_id"]
+            assert payload["decision"]
+            assert payload["decision"]["mode"] in {"auto", "auto_with_explain", "clarification"}
             assert "answer_scope" in payload["debug_metadata"]
             assert "source_scope" in payload["debug_metadata"]
             assert "anchor_scope" in payload["debug_metadata"]
             assert "lineage" in payload["debug_metadata"]
             assert "filter_applied" in payload["debug_metadata"]
             assert "filters_applied" in payload["debug_metadata"]
+
+            feedback_response = client.post(
+                "/api/feedback",
+                json={"query_id": payload["query_id"], "rating": "up"},
+            )
+            assert feedback_response.status_code == 200
+            assert feedback_response.json()["ok"] is True
+
+            logs_response = client.get("/api/logs")
+            assert logs_response.status_code == 200
+            logs_payload = logs_response.json()
+            assert logs_payload["summary"]["feedback_total"] >= 1
+            assert logs_payload["summary"]["feedback_positive"] >= 1
+
+            audit_conn = main.sqlite3.connect(db_path)
+            try:
+                audit_row = audit_conn.execute(
+                    "SELECT query_id, user_id, user_role, status, row_count FROM audit_log WHERE query_id = ?",
+                    (payload["query_id"],),
+                ).fetchone()
+                assert audit_row is not None
+                assert audit_row[1] == "anonymous"
+                assert audit_row[2] == "Finance Viewer"
+                assert audit_row[3] == "success"
+                assert audit_row[4] > 0
+            finally:
+                audit_conn.close()
     finally:
         sql_engine.generate_sql = original_sql_generator
         main.generate_insight_payload = original_insight
         main.generate_chart_configs = original_charts
         main.DB_PATH = original_db_path
         main.settings.OPENAI_API_KEY = original_openai_key
+        main.settings.AUTH_ENABLED = original_auth_enabled
+
+
+def test_api_query_requires_user_header_when_auth_enabled(tmp_path: Path) -> None:
+    original_db_path = main.DB_PATH
+    original_openai_key = main.settings.OPENAI_API_KEY
+    original_auth_enabled = main.settings.AUTH_ENABLED
+
+    main.DB_PATH = str(tmp_path / "ptsc_demo.db")
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.AUTH_ENABLED = True
+
+    try:
+        with TestClient(main.app) as client:
+            response = client.post(
+                "/api/query",
+                json={"question": "xin chao", "session_id": "session_auth"},
+            )
+            assert response.status_code == 401
+    finally:
+        main.DB_PATH = original_db_path
+        main.settings.OPENAI_API_KEY = original_openai_key
+        main.settings.AUTH_ENABLED = original_auth_enabled
 
 
 def test_api_query_returns_409_for_ambiguous_generic_followup() -> None:

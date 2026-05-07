@@ -2,7 +2,10 @@ from mdm import mdm_resolver, ENTITY_ALIASES
 from metadata_registry import QUERY_COMPILER, REGISTRY
 from schemas import EntityResolution, QueryPlan
 from cache import get_query_cache, set_query_cache
+from data_connector import build_data_connector
+from learning_store import ensure_learning_tables, retrieve_few_shots
 from llm import generate_sql
+from metric_registry import metric_prompt_catalog
 from semantic import KPI_DEFINITIONS, SCHEMA_DDL, SCHEMA_COLUMNS, ALLOWED_TABLES, field_labels
 from planner import build_query_plan, build_deterministic_sql, heuristic_plan
 from config import settings
@@ -70,6 +73,7 @@ Quy tắc bám theo planner payload:
 - Nếu payload có required_limit thì LIMIT PHẢI bằng đúng required_limit.
 - Nếu payload có required_columns thì SELECT phải chứa các cột bắt buộc này (ưu tiên alias đúng tên).
 - Nếu payload có required_tables thì chỉ dùng các bảng liên quan và tránh join dư thừa.
+- Nếu payload có few_shot_examples thì chỉ tham khảo style SQL/schema; không copy filter/limit sai với câu hỏi hiện tại.
 """
 
 INTENT_KEYWORD_PATTERNS = {
@@ -115,6 +119,147 @@ KNOWN_FIELD_NAMES = {
     *(metric.lower() for metric in REGISTRY.metric_by_name.keys()),
     "period",
 }
+
+RBAC_SCOPE_FIELDS = {
+    "business_unit": "business_unit_id",
+    "customer": "customer_id",
+    "project": "project_id",
+}
+
+
+def _sql_literal(value: Any) -> str:
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def _rbac_conditions_for_policy(sql: str, policy: dict[str, list[str]]) -> tuple[list[str], list[dict[str, Any]]]:
+    aliases = _extract_table_aliases(sql)
+    conditions: list[str] = []
+    applied: list[dict[str, Any]] = []
+
+    for scope_type, field_name in RBAC_SCOPE_FIELDS.items():
+        values = [str(v).strip() for v in policy.get(scope_type, []) if str(v).strip()]
+        if not values:
+            continue
+
+        qualified_fields: list[str] = []
+        for alias, table in aliases.items():
+            if field_name in SCHEMA_COLUMNS.get(table, set()):
+                qualified_fields.append(f"{alias}.{field_name}")
+
+        if not qualified_fields and re.search(rf"\b{re.escape(field_name)}\b", sql, flags=re.IGNORECASE):
+            qualified_fields.append(field_name)
+
+        if not qualified_fields:
+            continue
+
+        value_list = ", ".join(_sql_literal(v) for v in sorted(set(values)))
+        per_scope = " OR ".join(f"{field} IN ({value_list})" for field in sorted(set(qualified_fields)))
+        conditions.append(f"({per_scope})")
+        applied.append(
+            {
+                "scope_type": scope_type,
+                "field": field_name,
+                "value_count": len(set(values)),
+                "targets": sorted(set(qualified_fields)),
+            }
+        )
+
+    return conditions, applied
+
+
+def _apply_row_level_filters(sql: str, access_context: dict[str, Any] | None) -> tuple[str, list[dict[str, Any]]]:
+    if not access_context or not access_context.get("rbac_enabled"):
+        return sql, []
+
+    policy = access_context.get("policy") if isinstance(access_context.get("policy"), dict) else {}
+    if not any(policy.get(scope_type) for scope_type in RBAC_SCOPE_FIELDS):
+        return _inject_where_condition(sql, "1 = 0"), [
+            {
+                "scope_type": "none",
+                "field": None,
+                "value_count": 0,
+                "targets": [],
+                "deny_all": True,
+            }
+        ]
+
+    conditions, applied = _rbac_conditions_for_policy(sql, policy)
+    if not conditions:
+        return _inject_where_condition(sql, "1 = 0"), [
+            {
+                "scope_type": "unmatched_policy",
+                "field": None,
+                "value_count": 0,
+                "targets": [],
+                "deny_all": True,
+            }
+        ]
+
+    filtered_sql = sql
+    for condition in conditions:
+        filtered_sql = _inject_where_condition(filtered_sql, condition)
+    return filtered_sql, applied
+
+
+def _planner_confidence(plan: QueryPlan, question: str) -> float:
+    confidence = 0.55
+    if plan.strategy == "deterministic":
+        confidence += 0.18
+    if plan.intent != "generic":
+        confidence += 0.08
+    if plan.kpis:
+        confidence += 0.08
+    if plan.dimensions:
+        confidence += 0.06
+    if plan.hard_reasoning:
+        confidence -= 0.08
+    if str(plan.rationale or "").startswith("heuristic"):
+        confidence += 0.04
+    if len(str(question or "").split()) <= 8:
+        confidence += 0.03
+    return round(max(0.0, min(0.99, confidence)), 3)
+
+
+def _decision_metadata(plan: QueryPlan, question: str) -> dict[str, Any]:
+    confidence = _planner_confidence(plan, question)
+    metric = plan.ranking_metric or (plan.kpis[0] if plan.kpis else "")
+    dimension = plan.dimensions[0] if plan.dimensions else ""
+    options = [item for item in [metric, dimension, plan.intent] if item]
+
+    if confidence >= settings.DECISION_AUTO_CONFIDENCE:
+        mode = "auto"
+        explanation = ""
+    elif confidence >= settings.DECISION_CLARIFY_CONFIDENCE:
+        mode = "auto_with_explain"
+        explanation = (
+            f"Hệ thống hiểu câu hỏi theo metric '{metric or 'default'}'"
+            f" và dimension '{dimension or plan.intent}'."
+        )
+    else:
+        mode = "clarification"
+        explanation = "Câu hỏi chưa đủ rõ để chọn metric/dimension chắc chắn."
+
+    return {
+        "mode": mode,
+        "confidence": confidence,
+        "explanation": explanation,
+        "options": list(dict.fromkeys(options))[:3],
+    }
+
+
+def _retrieve_few_shot_examples(db_path: str, question: str, required_tables: list[str]) -> list[dict[str, Any]]:
+    if not settings.ENABLE_FEWSHOT_RETRIEVAL:
+        return []
+    try:
+        conn = sqlite3.connect(db_path)
+        conn.row_factory = sqlite3.Row
+        try:
+            ensure_learning_tables(conn)
+            return retrieve_few_shots(conn, question=question, required_tables=required_tables)
+        finally:
+            conn.close()
+    except Exception:
+        return []
 
 def extract_tables(sql: str) -> list[str]:
     tables = re.findall(r"\b(?:from|join)\s+([a-zA-Z_][a-zA-Z0-9_]*)", sql, flags=re.IGNORECASE)
@@ -818,7 +963,7 @@ async def _execute_sql_query(db_path: str, sql: str) -> tuple[list[dict], list[s
 
     connect_target = db_path
     connect_uri = db_path.startswith("file:")
-    if is_read_query:
+    if is_read_query and str(settings.DATA_CONNECTOR or "").strip().lower() == "sqlite":
         if connect_uri:
             if "mode=" not in connect_target.lower() and not connect_target.lower().startswith("file::memory:"):
                 delimiter = "&" if "?" in connect_target else "?"
@@ -829,26 +974,11 @@ async def _execute_sql_query(db_path: str, sql: str) -> tuple[list[dict], list[s
             connect_uri = True
 
     timeout_seconds = max(float(settings.SQL_TIMEOUT_SECONDS or 0), 0.0)
-    progress_steps = max(int(settings.SQL_PROGRESS_HANDLER_STEPS or 10000), 1)
 
     try:
-        async with aiosqlite.connect(connect_target, uri=connect_uri) as db:
-            db.row_factory = aiosqlite.Row
-            deadline = time.monotonic() + timeout_seconds if timeout_seconds > 0 else None
-
-            def _progress_handler() -> int:
-                if deadline is None:
-                    return 0
-                return 1 if time.monotonic() > deadline else 0
-
-            await db.set_progress_handler(_progress_handler, progress_steps)
-            async with db.execute(sql) as cursor:
-                fetched = await cursor.fetchmany(settings.MAX_RESULT_ROWS + 1)
-                rows = [dict(row) for row in fetched[:settings.MAX_RESULT_ROWS]]
-                columns = [col[0] for col in cursor.description] if cursor.description else []
-                await db.set_progress_handler(None, 0)
-                return rows, columns
-    except sqlite3.OperationalError as exc:
+        connector = build_data_connector(connect_target)
+        return await connector.execute(sql)
+    except (sqlite3.OperationalError, RuntimeError) as exc:
         raw_message = str(exc).strip()
         lowered = raw_message.lower()
         if "interrupted" in lowered:
@@ -964,6 +1094,7 @@ async def run_pipeline(
     question: str,
     db_path: str = "./ptsc_demo.db",
     conversation_context: dict[str, Any] | None = None,
+    access_context: dict[str, Any] | None = None,
 ):
     primary_intent = _detect_primary_dimension_intent(question)
     heuristic = heuristic_plan(question, primary_intent=primary_intent)
@@ -977,11 +1108,13 @@ async def run_pipeline(
     }
 
     # Step 1: Cache
-    use_cache = conversation_context is None
+    use_cache = conversation_context is None and not bool((access_context or {}).get("rbac_enabled"))
     if use_cache:
         cached = get_query_cache(question, cache_meta=cache_meta)
         if cached:
             cached["cached"] = True
+            if settings.ENABLE_DECISION_LAYER and not cached.get("decision"):
+                cached["decision"] = _decision_metadata(heuristic, question)
             return cached
 
     # Step 2: Resolve entities with full-question alias then 3/2/1-gram phrases.
@@ -1012,7 +1145,7 @@ async def run_pipeline(
     # Step 3: LLM SQL
     prompt = SQL_SYSTEM_PROMPT.format(
         schema=SCHEMA_DDL,
-        kpis=json.dumps(KPI_DEFINITIONS, ensure_ascii=False),
+        kpis=json.dumps(metric_prompt_catalog(), ensure_ascii=False),
         max_rows=settings.MAX_RESULT_ROWS
     )
     prompt_entities = _prepare_entities_for_prompt(entities, question)
@@ -1041,6 +1174,7 @@ async def run_pipeline(
     planner_profile = _planner_profile_name(planner)
     plan_violation_history: list[str] = []
     correction_reasons: list[str] = []
+    rbac_filters_applied: list[dict[str, Any]] = []
     correction_attempts = 0
     sql_generation_attempts = 0
     uses_external_sql_generator = getattr(generate_sql, "__module__", "") != "llm"
@@ -1071,6 +1205,8 @@ async def run_pipeline(
 
     required_columns = _required_columns_for_plan(planner)
     required_tables = _required_tables_for_plan(planner)
+    few_shot_examples = _retrieve_few_shot_examples(db_path, question, required_tables)
+    decision = _decision_metadata(planner, question) if settings.ENABLE_DECISION_LAYER else None
 
     user_payload = {
         "question": question,
@@ -1082,6 +1218,7 @@ async def run_pipeline(
         "required_limit": planner.limit,
         "required_columns": required_columns,
         "required_tables": required_tables,
+        "few_shot_examples": few_shot_examples,
         "conversation_context": conversation_context,
         "previous_sql": (conversation_context or {}).get("previous_sql", "") if isinstance(conversation_context, dict) else "",
         "previous_columns": (conversation_context or {}).get("previous_columns", []) if isinstance(conversation_context, dict) else [],
@@ -1157,6 +1294,9 @@ async def run_pipeline(
         if not _sql_matches_followup_context(sql, conversation_context):
             raise ValueError("Không thể tạo SQL bám đúng ngữ cảnh hội thoại của câu hỏi trước.")
 
+    sql, rbac_filters_applied = _apply_row_level_filters(sql, access_context)
+    sql = validate_sql_or_raise(sql)
+
     # Step 4: Execute + validate against planner coverage profile.
     try:
         rows, columns = await _execute_sql_query(db_path, sql)
@@ -1182,6 +1322,8 @@ async def run_pipeline(
             ),
         }
         sql = await _generate_sql_from_payload(correction_payload)
+        sql, rbac_filters_applied = _apply_row_level_filters(sql, access_context)
+        sql = validate_sql_or_raise(sql)
 
         if primary_intent and not _sql_matches_intent(sql, primary_intent):
             raise ValueError("Không thể tạo SQL đúng intent sau khi sửa lỗi schema runtime.")
@@ -1202,6 +1344,8 @@ async def run_pipeline(
             ),
         }
         sql = await _generate_sql_from_payload(correction_payload)
+        sql, rbac_filters_applied = _apply_row_level_filters(sql, access_context)
+        sql = validate_sql_or_raise(sql)
 
         if primary_intent and not _sql_matches_intent(sql, primary_intent):
             raise ValueError("Không thể tạo SQL đúng intent sau khi sửa lỗi timeout runtime.")
@@ -1227,6 +1371,8 @@ async def run_pipeline(
             ),
         }
         sql = await _generate_sql_from_payload(correction_payload)
+        sql, rbac_filters_applied = _apply_row_level_filters(sql, access_context)
+        sql = validate_sql_or_raise(sql)
 
         if primary_intent and not _sql_matches_intent(sql, primary_intent):
             raise ValueError(
@@ -1263,6 +1409,9 @@ async def run_pipeline(
         "correction_reasons": correction_reasons,
         "sql_generation_attempts": sql_generation_attempts,
         "entity_resolutions": [e.model_dump() for e in display_entities],
+        "rbac_filters_applied": rbac_filters_applied,
+        "decision": decision,
+        "few_shot_examples_used": few_shot_examples,
         "cached": False,
         "tables_used": extract_tables(sql)
     }

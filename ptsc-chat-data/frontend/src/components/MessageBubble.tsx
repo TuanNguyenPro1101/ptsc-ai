@@ -1,6 +1,7 @@
-import { useMemo } from 'react';
-import { Message } from '../types';
-import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Message, FeedbackRating } from '../types';
+import { AlertCircle, CheckCircle2, Loader2, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { submitFeedback } from '../api';
 
 type StreamStage = 'planning' | 'sql' | 'insight' | 'charts' | 'done';
 
@@ -79,6 +80,9 @@ function LoadingStepper({ stage }: { stage: StreamStage }) {
 
 export function MessageBubble({ message, onRetry }: { message: Message; onRetry?: (id: string) => void }) {
   const isUser = message.role === 'user';
+  const [feedback, setFeedback] = useState<FeedbackRating | null>(null);
+  const [feedbackError, setFeedbackError] = useState('');
+  const [submittingFeedback, setSubmittingFeedback] = useState(false);
 
   const stage = useMemo(() => {
     if (isUser || !message.isLoading) return 'done' as StreamStage;
@@ -119,6 +123,23 @@ export function MessageBubble({ message, onRetry }: { message: Message; onRetry?
     if (!ts) return '';
     return new Date(ts).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
   }, [message.createdAt]);
+
+  const onFeedback = async (rating: FeedbackRating) => {
+    const queryId = message.data?.query_id;
+    if (!queryId || submittingFeedback) return;
+    setSubmittingFeedback(true);
+    setFeedbackError('');
+    try {
+      await submitFeedback(queryId, rating);
+      setFeedback(rating);
+    } catch (error) {
+      setFeedbackError(error instanceof Error ? error.message : 'Khong luu duoc feedback.');
+    } finally {
+      setSubmittingFeedback(false);
+    }
+  };
+
+  const showFeedback = !isUser && !message.isLoading && !message.error && Boolean(message.data?.query_id);
 
   return (
     <div className={`flex w-full ${isUser ? 'justify-end' : 'justify-start'}`}>
@@ -164,15 +185,55 @@ export function MessageBubble({ message, onRetry }: { message: Message; onRetry?
                   ))}
                 </div>
               )}
+              {message.data?.decision?.mode === 'auto_with_explain' && message.data.decision.explanation && (
+                <div className="mt-2 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-800">
+                  {message.data.decision.explanation}
+                </div>
+              )}
             </div>
           )}
         </div>
 
         {!message.isLoading && !message.error && (
-          <span className={`text-[10px] text-slate-400 mt-1 ${isUser ? 'mr-1' : 'ml-1'}`}>
+          <div className={`mt-1 flex items-center gap-2 ${isUser ? 'self-end' : 'self-start'}`}>
+          <span className={`text-[10px] text-slate-400 ${isUser ? 'mr-1' : 'ml-1'}`}>
             {isUser ? '' : 'PTSC Intelligence • '}
             {formattedTime}
           </span>
+            {showFeedback && (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => onFeedback('up')}
+                  disabled={submittingFeedback}
+                  className={`rounded border p-1 transition-colors ${
+                    feedback === 'up'
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                      : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+                  }`}
+                  aria-label="Danh gia cau tra loi huu ich"
+                  title="Huu ich"
+                >
+                  <ThumbsUp className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onFeedback('down')}
+                  disabled={submittingFeedback}
+                  className={`rounded border p-1 transition-colors ${
+                    feedback === 'down'
+                      ? 'border-red-300 bg-red-50 text-red-700'
+                      : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+                  }`}
+                  aria-label="Danh gia cau tra loi chua dung"
+                  title="Chua dung"
+                >
+                  <ThumbsDown className="h-3.5 w-3.5" />
+                </button>
+                {feedbackError && <span className="text-[10px] text-red-600">{feedbackError}</span>}
+              </div>
+            )}
+          </div>
         )}
       </div>
     </div>

@@ -143,8 +143,8 @@ Khong dong y bat dau Phase 2 cho den khi #1, #2, #5 da chot. #3, #4, #6, #7, #8 
 | T2.1 | Doi SQLite -> DuckDB | Thay `aiosqlite.connect(db_path)` bang `duckdb.connect(db_path)`. Cung SQL dialect cho query analytical, doc Parquet truc tiep neu can. Chay lai full test va eval. **Effort: 3h - ROI cao nhat trong nhom plumbing.** |
 | T2.2 | Dinh nghia data contract va dung F&A data mart toi thieu | Voi data owner PTSC (xac dinh tu B2.1): tao read-only mart cho AR, AP, revenue, cost, project, contract, customer. Refresh theo cadence chot tai quyet dinh #4. Mart la PostgreSQL hoac DuckDB doc Parquet tu nightly export ERP. |
 | T2.3 | Redis session store | Bat `CONVERSATION_STORE=redis`. Chi serialize scope IDs + entity types + turn metadata, **khong serialize raw rows** (CTO assessment). Rows giu trong cache thoi gian gioi han rieng. |
-| T2.4 | Auth that + audit log | Login noi bo (username/password trong Postgres) hoac SSO so dang neu IT PTSC ho tro. Moi query log: user_id, session_id, timestamp, SQL, row_count, duration. Bang `audit_log` tach rieng, retention >= 90 ngay. |
-| T2.5 | RBAC theo role + row-level scope | 3 role: Finance Viewer, Finance Analyst, Admin. Row-level: filter business_unit/customer/project theo role mapping (chot tai quyet dinh #3). Implement bang query rewriter inject `WHERE business_unit IN (...)` truoc khi execute. |
+| [X] T2.4 | Auth that + audit log | Login noi bo (username/password trong Postgres) hoac SSO so dang neu IT PTSC ho tro. Moi query log: user_id, session_id, timestamp, SQL, row_count, duration. Bang `audit_log` tach rieng, retention >= 90 ngay. |
+| [X] T2.5 | RBAC theo role + row-level scope | 3 role: Finance Viewer, Finance Analyst, Admin. Row-level: filter business_unit/customer/project theo role mapping (chot tai quyet dinh #3). Implement bang query rewriter inject `WHERE business_unit IN (...)` truoc khi execute. |
 
 #### LLM & SQL accuracy (tuan 2-5)
 
@@ -159,7 +159,7 @@ Khong dong y bat dau Phase 2 cho den khi #1, #2, #5 da chot. #3, #4, #6, #7, #8 
 
 | # | Nhiem vu | Huong dan ngan gon |
 |---|---|---|
-| T2.10 | **Feedback thumbs-up/down (frontend + backend)** | Frontend: them 2 nut sau moi response, gui `POST /api/feedback {query_id, rating, reason?}`. Backend: bang `feedback (query_id, question, sql, rating, reason, user_id, ts)`. **Day la khuyen nghi quan trong nhat tu CTO assessment - phai co tu ngay 1 cua pilot.** |
+| [X] T2.10 | **Feedback thumbs-up/down (frontend + backend)** | Frontend: them 2 nut sau moi response, gui `POST /api/feedback {query_id, rating, reason?}`. Backend: bang `feedback (query_id, question, sql, rating, reason, user_id, ts)`. **Day la khuyen nghi quan trong nhat tu CTO assessment - phai co tu ngay 1 cua pilot.** |
 | T2.11 | Auto-promote positive examples vao few-shot store | Cron hang ngay: filter rating=positive trong 24h, embed question, push vao vector store cho T2.8. |
 | T2.12 | Dashboard van hanh cho PM | Single page: cache hit rate, % cau hoi co LLM, p50/p95 latency, LLM cost/ngay, top failure pattern. Brian xem hang ngay trong pilot. |
 

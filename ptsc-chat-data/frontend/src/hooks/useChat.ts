@@ -331,6 +331,7 @@ export function useChat() {
   };
 
   const buildSeedResponse = (question: string): QueryResponse => ({
+    query_id: '',
     question,
     sql: '',
     columns: [],
