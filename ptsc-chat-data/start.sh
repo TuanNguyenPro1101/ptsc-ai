@@ -15,8 +15,7 @@ BACKEND_PORT=${BACKEND_PORT:-8000}
 FRONTEND_PORT=${FRONTEND_PORT:-5173}
 
 if [ -z "$OPENAI_API_KEY" ]; then
-	echo "ERROR: OPENAI_API_KEY is not set. Configure it in ptsc-chat-data/.env"
-	exit 1
+	echo "WARNING: OPENAI_API_KEY is not set. LLM-powered queries will fail until it is configured."
 fi
 
 # Setup Backend

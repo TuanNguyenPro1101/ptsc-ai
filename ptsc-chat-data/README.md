@@ -21,7 +21,7 @@ This folder is the canonical source of truth for running and developing the PTSC
 ## Environment Setup
 
 1. Copy `.env.example` to `.env` in `ptsc-chat-data`.
-2. Set `OPENAI_API_KEY` in `.env`.
+2. Set `OPENAI_API_KEY` in `.env` for LLM-powered queries (optional if you only need to run FE/BE and basic health checks).
 3. Optional: adjust CORS and runtime limits in `.env`.
 
 ## Run (Linux/macOS)

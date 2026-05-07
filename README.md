@@ -49,7 +49,7 @@ API URL: `http://localhost:8000`
 ## Environment
 
 1. Copy `ptsc-chat-data/.env.example` to `ptsc-chat-data/.env`.
-2. Set `OPENAI_API_KEY`.
+2. Set `OPENAI_API_KEY` for LLM-powered queries (optional if you only need to run FE/BE and basic health checks).
 3. (Frontend) set `ptsc-chat-data/frontend/.env` if you need a custom API base URL.
 
 ## Testing
