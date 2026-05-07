@@ -1314,6 +1314,27 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
     )
 
 
+def _heuristic_confidence(plan: QueryPlan, question: str) -> float:
+    if plan.hard_reasoning or plan.complexity == "hard":
+        return 0.2
+
+    confidence = 0.55
+    if plan.strategy == "deterministic":
+        confidence += 0.2
+    if plan.intent != "generic":
+        confidence += 0.1
+    if plan.query_mode in {"ranking", "comparison", "trend", "risk", "breakdown"}:
+        confidence += 0.05
+    if plan.dimensions:
+        confidence += 0.05
+    if plan.kpis:
+        confidence += 0.05
+    if _detect_limit(question) != 20:
+        confidence += 0.03
+
+    return min(0.99, confidence)
+
+
 async def build_query_plan(
     question: str,
     primary_intent: str | None,
@@ -1379,8 +1400,9 @@ async def build_query_plan(
             fallback = heuristic_plan("Neu hom nay la ngay hop giao ban cuoi thang, cau hoi nao ban giam doc thuong hoi ban tai chinh nhat - va cau tra loi hien tai la gi?")
     fallback = _apply_refinement_followup_to_fallback(question, fallback, conversation_context)
     fallback = _apply_resolved_reference_to_fallback(fallback, conversation_context)
+    heuristic_confidence = _heuristic_confidence(fallback, question)
 
-    if fallback.strategy == "deterministic" and fallback.complexity != "hard":
+    if heuristic_confidence > 0.9:
         return fallback
 
     payload = {
@@ -1403,7 +1425,6 @@ async def build_query_plan(
             schema_name="query_plan",
             force_model=settings.SAVING_MODEL,
             force_mode="saving",
-            max_validation_retries=1,
         )
         merged = _merge_kpis_with_fallback(planned, fallback)
         refined = _apply_refinement_followup_to_fallback(question, _sanitize_plan(merged), conversation_context)

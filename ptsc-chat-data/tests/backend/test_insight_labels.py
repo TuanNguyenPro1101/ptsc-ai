@@ -6,7 +6,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import insight
-from semantic import field_label, field_labels
+from semantic import FIELD_METADATA, field_label, field_labels
 
 
 def test_chart_description_uses_business_labels() -> None:
@@ -134,3 +134,12 @@ def test_chart_description_uses_generalized_labels_for_unknown_fields() -> None:
     assert "số lượng hợp đồng" in description_1
     assert "tiến độ thực tế trung bình" in description_2
     assert "tiến độ kế hoạch" in description_2
+
+
+def test_field_labels_stay_consistent_with_metadata_for_named_dimensions() -> None:
+    labels_map = field_labels(["customer_name", "vendor_name", "asset_name", "contract_progress"])
+
+    assert labels_map["customer_name"] == FIELD_METADATA["customer_name"]["label"]
+    assert labels_map["vendor_name"] == FIELD_METADATA["vendor_name"]["label"]
+    assert labels_map["asset_name"] == FIELD_METADATA["asset_name"]["label"]
+    assert labels_map["contract_progress"] == FIELD_METADATA["contract_progress"]["label"]

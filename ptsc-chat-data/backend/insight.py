@@ -642,7 +642,6 @@ async def generate_chart_configs(
       temperature=0.1,
       schema_name="chart_selection",
       force_mode=force_mode,
-      max_validation_retries=1,
     )
     raw = selected.model_dump()
   except Exception:
@@ -954,7 +953,6 @@ async def generate_insight_payload(question: str, sql: str, rows: list[dict], ta
         temperature=0.2,
         schema_name="insight_response",
         force_mode=force_mode,
-        max_validation_retries=1,
       )
       payload = insight.model_dump()
     except Exception:

@@ -6,7 +6,7 @@ from typing import Any
 from config import settings
 
 cache = diskcache.Cache(settings.CACHE_DIR)
-CACHE_KEY_VERSION = "sql-v8-demo9-locked"
+CACHE_KEY_VERSION = "sql-v9-fc-heuristic-labels"
 
 def _normalize_cache_meta(cache_meta: dict[str, Any] | None) -> str:
     if not cache_meta:

@@ -136,6 +136,12 @@ def test_build_query_plan_skips_llm_for_q1_business_unit_multi_kpi() -> None:
         planner_module.generate_structured_output = original_generate_structured_output
 
 
+def test_heuristic_confidence_marks_top_customer_query_as_high_confidence() -> None:
+    plan = heuristic_plan("top 5 khách hàng theo doanh thu", primary_intent="customer")
+
+    assert planner_module._heuristic_confidence(plan, "top 5 khách hàng theo doanh thu") > 0.9
+
+
 @pytest.mark.parametrize(
     "question,primary_intent",
     [

@@ -20,6 +20,17 @@ San pham hien o muc prototype tot, du de demo dieu hanh nhung **chua du de pilot
 
 **Khuyen nghi quan trong nhat tu CTO assessment:** trien khai **feedback thumbs-up/thumbs-down tu ngay dau Phase 2**. Sau 4 tuan se co 200-300 cap (cau hoi, SQL, rating) - day chinh la training data bien san pham tu "demo tot" thanh "he thong nguoi dung tin de ra quyet dinh".
 
+### Vi tri canh tranh va two-track adoption strategy
+
+PTSC AI **khong canh tranh truc tiep** voi Microsoft Copilot/M365. Hai san pham giai quyet hai bai toan khac nhau:
+
+- **PTSC AI:** chat-to-data tren **DWH noi bo + KPI nghiep vu PTSC** + (Phase 3) hop dong/tai lieu nghiep vu. Cai Microsoft khong lam duoc voi schema/KPI rieng cua PTSC.
+- **Microsoft Copilot:** soan email, tom tat meeting Teams, search SharePoint. Cai PTSC AI khong lam.
+
+**Khuyen nghi PM:** neu PTSC da co M365 license, **deploy Copilot song song** trong khi PTSC AI pilot - quick win cho lanh dao thay AI chay nhanh, giam suc ep "tai sao chua xong". Hai track khong xung dot ngan sach vi Copilot la per-seat license san co. Ghi vao change-management plan o §4.1 (B3.6) khi sang Phase 3.
+
+**Capability moat Phase 3:** **hybrid SQL+RAG response fusion** - vi du cau hoi "Hop dong PVN nam ngoai co dieu khoan bao lanh thuc hien khong, va du an do hien tai loi nhuan bao nhieu?" tra ve mot response ket hop SQL (loi nhuan) + RAG (dieu khoan trong PDF hop dong). Khong he thong nao tren thi truong lam duoc tren custom DWH cua PTSC. Day la ly do dau tu Phase 3.
+
 ---
 
 ## 1. Hien trang ky thuat (snapshot 2026-05-04)
@@ -43,7 +54,9 @@ San pham hien o muc prototype tot, du de demo dieu hanh nhung **chua du de pilot
 | Text-to-SQL | Khong co few-shot retrieval tu lich su query thanh cong; khong co schema-constrained validator chan hallucination truoc khi cham DB. |
 | Memory | State machine implicit, nam rai trong nhieu method; chua co lineage graph cho scope. |
 | Data layer | SQLite local file - khong scale cho multi-user/du lieu that; chua co connector abstraction sang DWH/ERP. |
-| Semantic layer | KPI hardcode trong Python; them KPI = code deploy. |
+| Semantic layer | KPI hardcode trong Python rai rac (KPI_DEFINITIONS + MetricSpec + planner logic) - **khong co single MetricRegistry**; them KPI = code deploy. |
+| Decision UX | Khi confidence thap, he thong **execute thang khong hoi lai**. Khong co clarification flow, khong co explain "tai sao chon metric nay". User khong tin va khong sua duoc. |
+| Document Q&A | **Khong co RAG**. Hop dong PDF/Word, quy trinh ISO, manual HSE - khong truy van duoc. Khoang trong nay chan **moat capability hybrid SQL+RAG cua Phase 3.** |
 | Observability | Co latency/token nhung **chua co user feedback signal** va **chua co auto few-shot extraction**. |
 | Security | Chua co auth, chua co RBAC, chua co row-level security, CORS chi mo localhost. |
 
@@ -72,10 +85,10 @@ San pham hien o muc prototype tot, du de demo dieu hanh nhung **chua du de pilot
 |---|---|---|
 | T1.1 | Freeze dataset demo va cache | Khong reseed `ptsc_demo.db`. Bump `CACHE_KEY_VERSION` neu can. Run `python scripts/verify_demo_9q_local.py`, luu output vao `docs/demo-results/`. |
 | T1.2 | Sua loi `pytest` temp directory tren Windows/CI | 35 setup error hien co la do moi truong, khong phai logic. Tao `pytest.ini` set `tmp_path_retention_policy=failed` va `tmp_path_retention_count=1`, hoac override `basetemp` vao `%TEMP%\ptsc-pytest`. Backend suite phai pass sach trong CI. |
-| T1.3 | Quick win 1 - structured outputs cho LLM JSON | Thay tat ca path parse JSON tu free-form text bang `tool_use` (Anthropic) hoac function calling (OpenAI). Xoa `_extract_json_payload` va correction retry tuong ung. Anh huong: `backend/planner.py`, `backend/llm.py`. Tiet kiem 1 retry/query trung binh. |
-| T1.4 | Quick win 2 - early return trong `build_query_plan` | Neu `heuristic_plan` tra confidence > 0.9 thi return ngay khong goi LLM. Anh huong: `backend/planner.py`. Tiet kiem 1 LLM call/query cho ~80% cau hoi deterministic. |
-| T1.5 | Quick win 3 - dedup `semantic.py` + sua `field_labels` | Loai bo ban sao trong `KPI_DEFINITIONS` va `FIELD_METADATA`. Sua label tieng Viet bi sai/trung. Re-run backend tests. |
-| T1.6 | Quick win 4 - them `tai sao` vao HARD_PATTERN | Trong planner work-mode classifier, neu cau hoi co tu khoa "tai sao", "vi sao", "ly do", route sang HARD_PATTERN/reasoning model. Cau hoi V4 #2 yeu cau giai thich nguyen nhan can dung route nay. |
+| [X] T1.3 | Quick win 1 - structured outputs cho LLM JSON | Thay tat ca path parse JSON tu free-form text bang function calling (OpenAI). Xoa `_extract_json_payload` va correction retry tuong ung. Anh huong: `backend/planner.py`, `backend/llm.py`. Tiet kiem 1 retry/query trung binh. |
+| [X] T1.4 | Quick win 2 - early return trong `build_query_plan` | Neu `heuristic_plan` tra confidence > 0.9 thi return ngay khong goi LLM. Anh huong: `backend/planner.py`. Tiet kiem 1 LLM call/query cho ~80% cau hoi deterministic. |
+| [X] T1.5 | Quick win 3 - dedup `semantic.py` + sua `field_labels` | Loai bo ban sao trong `KPI_DEFINITIONS` va `FIELD_METADATA`. Sua label tieng Viet bi sai/trung. Re-run backend tests. |
+| [X] T1.6 | Quick win 4 - them `tai sao` vao HARD_PATTERN | Trong planner work-mode classifier, neu cau hoi co tu khoa "tai sao", "vi sao", "ly do", route sang HARD_PATTERN/reasoning model. Cau hoi V4 #2 yeu cau giai thich nguyen nhan can dung route nay. |
 | T1.7 | Auth toi thieu cho demo URL | Them API key header check trong middleware FastAPI (`X-PTSC-Key`). Frontend doc tu `VITE_PTSC_KEY`. Du de chong cao bi roi link trong luc demo. Khong tinh la Phase 2 auth. |
 | T1.8 | Smoke run truoc demo | 1 ngay truoc demo: chay full pytest + frontend test + `verify_demo_9q_local.py` + `production_smoke.py`. Luu log. Neu co bat ky failure nao, dung roll. |
 | T1.9 | UI polish: loading state + Vietnamese copy | Theo feedback tu B1.4. Loading bubble co text "dang phan tich..." thay vi spinner trang; export PDF co header PTSC. |
@@ -150,6 +163,14 @@ Khong dong y bat dau Phase 2 cho den khi #1, #2, #5 da chot. #3, #4, #6, #7, #8 
 | T2.11 | Auto-promote positive examples vao few-shot store | Cron hang ngay: filter rating=positive trong 24h, embed question, push vao vector store cho T2.8. |
 | T2.12 | Dashboard van hanh cho PM | Single page: cache hit rate, % cau hoi co LLM, p50/p95 latency, LLM cost/ngay, top failure pattern. Brian xem hang ngay trong pilot. |
 
+#### Decision Layer & semantic foundation (tuan 3-5)
+
+| # | Nhiem vu | Huong dan ngan gon |
+|---|---|---|
+| T2.13 | **L5 Decision & Interaction Layer** (confidence-based UX) | Sau khi resolve_metric tra ve confidence, route theo nguong: `>=0.8` AUTO execute; `0.5-0.8` AUTO_WITH_EXPLAIN (execute kem 1 dong "'tre' duoc hieu la billing_gap, neu y khac chon ben duoi"); `<0.5` CLARIFICATION (hoi lai voi 2-3 lua chon). Frontend hien clarification chip + "nhap tay". Anh huong: `backend/planner.py`, frontend `components/Clarification.tsx`. **Day la UX win lon nhat tu consultant - giam silent-failure va tang trust F&A.** |
+| T2.14 | Consolidate **MetricRegistry single source of truth** | Hien tai metric definitions nam o 3 cho: `KPI_DEFINITIONS` trong `semantic.py`, `MetricSpec` trong `planner.py`, va metric-pick logic an trong `_build_*_sql`. Gop thanh 1 module `backend/metric_registry.py` voi schema `(metric, source_table, expression, compatible_intents, grain, priority)`. Tat ca call site doc tu day. **Tien de bat buoc cho T2.13 va T3.2 (dbt YAML Phase 3).** |
+| T2.15 | (Stretch, optional) **Basic RAG cho hop dong F&A** | **Chi lam neu B2.5 user pilot xac dinh truy van noi dung hop dong la pain point uu tien.** Pham vi gioi han: PDF text-based (khong OCR), chunking paragraph-level, embedding `text-embedding-3-small`, store o pgvector cung Postgres voi audit log. Tra loi co citation `[CT-2024-018, p.12]`. Khong lam hybrid fusion - de Phase 3. Effort 1-2 tuan; cat neu khong fit timeline. |
+
 ### 3.5 Tieu chi pilot dat
 
 - 10-20 user F&A active >= 4 tuan, >= 50 query/tuan/group.
@@ -165,10 +186,11 @@ Khong dong y bat dau Phase 2 cho den khi #1, #2, #5 da chot. #3, #4, #6, #7, #8 
 **Thoi gian:** 3-6 thang, sau khi Phase 2 dat tieu chi.
 **Muc tieu:** mo rong domain (PMO/Procurement/Asset/Manpower) va dat enterprise readiness (SSO, RBAC, governance, CI/CD, DR).
 
-Phase 3 chia thanh 2 lop song song:
+Phase 3 chia thanh 3 lop song song:
 
 - **Lop 3A - Domain expansion:** them PMO/Procurement/Asset/Manpower len cung nen tang.
 - **Lop 3B - Enterprise hardening:** kien truc, bao mat, governance, van hanh.
+- **Lop 3C - RAG + Hybrid SQL+RAG (capability moat):** truy van tai lieu nghiep vu va ket hop voi SQL trong 1 response. Day la differentiator chinh so voi Microsoft Copilot va cac san pham generic.
 
 ### 4.1 Cong viec Business team
 
@@ -179,7 +201,7 @@ Phase 3 chia thanh 2 lop song song:
 | B3.3 | Golden question suite tung domain | 30-50 cau/domain, phan loai must-pass/nice-to-have/edge. Theo mau B2.3. |
 | B3.4 | Champion network | Moi domain chon 1-2 user senior lam champion: train va dung, phan hoi truc tiep cho tech. |
 | B3.5 | Operating model | Chot vai tro: Product Owner, Technical Owner, Data Owners (tung domain), Support L1/L2. SLA chinh thuc voi end user. |
-| B3.6 | Change management va adoption tracking | KPI adoption thang: # active user, # query/user, % positive feedback. Survey hang quy. |
+| B3.6 | Change management va adoption tracking | KPI adoption thang: # active user, # query/user, % positive feedback. Survey hang quy. **Two-track tip:** neu PTSC da co M365 license, deploy Microsoft Copilot cho use case email/Teams/SharePoint song song voi PTSC AI - khong xung dot vi giai quyet 2 bai toan khac nhau, va tao quick win trong khi PTSC AI mo rong domain. Ghi vao adoption plan. |
 | B3.7 | Process tiep nhan KPI moi/cau hoi moi | Form: ai yeu cau, KPI gi, source data, owner. Tech estimate effort, PM uu tien hang tuan. |
 | B3.8 | Security/data sign-off | Voi IT va Phap che PTSC: ky review SSO, RBAC, row-level, masking, retention truoc khi go-live moi domain. |
 
@@ -211,6 +233,24 @@ Phase 3 chia thanh 2 lop song song:
 | T3.15 | Optimistic UI cho SuggestionChip | Khi user click suggestion, append message vao chat ngay khong cho API (200ms saving). |
 | T3.16 | Rate limiting per-user | Mo rong rate limit hien tai (per session/IP) sang per-user va per-org. |
 
+#### Lop 3C - RAG + Hybrid SQL+RAG
+
+| # | Nhiem vu | Huong dan ngan gon |
+|---|---|---|
+| T3.17 | Document ingestion pipeline | Pipeline: detect format (PDF text / DOCX / XLSX / HTML) -> hierarchical chunking (chuong -> muc -> doan) -> dual embedding (dense `text-embedding-3-small` + sparse BM25 index). Metadata moi chunk: `{source, page, section, doc_id, doc_date, allowed_departments, project_ids}`. Source tai lieu: SharePoint connector hoac local mount. |
+| T3.18 | Migrate vector store pgvector -> **Qdrant** | Khi data mart RAG vuot 100K chunks va can advanced filtering/multi-tenant collection. Qdrant ho tro hybrid search BM25+dense natively va filter theo payload. Giu pgvector cho SQL cache (T2.7) - phan tach concern. |
+| T3.19 | Hybrid retrieval pipeline | Per query: query rewriting (expand acronym, inject conversation context) -> dense search + BM25 search -> Reciprocal Rank Fusion -> top-20 candidate -> **cross-encoder reranker** (`ms-marco-MiniLM` hoac tuong duong) -> top-5 -> context compression -> LLM answer voi inline citation `[source: doc_name, page]`. |
+| T3.20 | **Document RBAC** | Chunk metadata gan `allowed_departments` va `project_ids`. Query time: filter chunks theo `user.department` va `user.accessible_project_ids`. Test bang attacker scenario: user ke toan khong duoc thay hop dong cua phong khac. Phoi hop voi T3.7. |
+| T3.21 | **Hybrid SQL+RAG response fusion** (capability moat) | Intent classifier them mode `hybrid`. Vi du: "Hop dong PVN nam ngoai co dieu khoan bao lanh khong, va du an do loi nhuan bao nhieu?" -> chay song song: SQL (loi nhuan) + RAG (dieu khoan hop dong) -> Response Fusion module ghep thanh 1 cau tra loi voi citation. **Day la differentiator chinh so voi Copilot - khong san pham generic nao lam duoc voi schema PTSC.** |
+| T3.22 | OCR cho PDF scan (stretch) | Chi lam neu khao sat thuc te phat hien hop dong PTSC nhieu ban scan. Dung Unstructured.io (Tesseract backend). Effort 1-2 tuan. Bo qua neu hop dong da text-based. |
+
+#### Lop 3C-bonus - Intelligence & self-improvement
+
+| # | Nhiem vu | Huong dan ngan gon |
+|---|---|---|
+| T3.23 | User preference memory | Khi user chon clarification option o T2.13, luu `(user_id, intent_context, chosen_metric)`. Lan sau gap intent tuong tu, boost score metric do trong scoring (vi du +0.15). Reset khi user explicit "khac di". |
+| T3.24 | Shadow testing v1 vs v2 rules | Run heuristic_plan (v1) song song voi llm_plan (v2) tren cung cau hoi. Log diff (metric mismatch, SQL khac biet). Khong anh huong response thuc te (chi v1 chay). Review log hang tuan -> nang rule khi v2 consistently dung hon. **Cong cu de cai thien rules ma khong phai doan.** |
+
 ### 4.3 Tieu chi enterprise readiness
 
 - Security sign-off (IT + Phap che PTSC).
@@ -219,6 +259,8 @@ Phase 3 chia thanh 2 lop song song:
 - Audit log day du theo user/session/query/result, retention >= 1 nam.
 - Chi phi LLM + ha tang trong budget.
 - Eval pass rate >= 85% moi domain, on dinh 4 tuan lien tiep.
+- RAG precision@5 >= 0.85 tren golden question suite tai lieu (Lop 3C).
+- Hybrid SQL+RAG response demo duoc voi >= 5 use case thuc cua PTSC.
 
 ---
 
@@ -274,9 +316,19 @@ Uu tien tuan 1-2 Phase 2:
 4. T2.2 F&A data mart va data contract (cho phep tat data mock).
 5. B2.1 chot F&A Business Owner, B2.2 dictionary KPI.
 
+### Khoi dong Phase 2 (sau khi 8 quyet dinh chot) - tiep
+
+Uu tien tuan 3-5 Phase 2:
+
+6. T2.13 L5 Decision Layer (auto/explain/clarify) - giam silent failure, tang trust F&A.
+7. T2.14 Consolidate MetricRegistry - tien de bat buoc cho dbt YAML Phase 3.
+8. T2.6 multi-tier model routing, T2.7 semantic SQL cache, T2.8 few-shot retrieval - sau khi T2.10 da co rating data 2 tuan dau.
+9. T2.15 (optional) basic RAG hop dong - chi lam neu pilot user yeu cau.
+
 ### Khong lam trong Phase 1/2
 
 - SSO enterprise, dbt YAML semantic, DataConnector abstraction, explicit state machine, virtualized message list, DR drill - tat ca la Phase 3.
+- **Hybrid SQL+RAG fusion, advanced RAG voi Qdrant/cross-encoder, document RBAC, OCR, shadow testing, user preference memory** - tat ca la Phase 3 Lop 3C.
 - Forecast tai chinh tu do, action recommendation tu dong - khong nam trong roadmap nay neu chua co model validation va approval workflow.
 
 ---

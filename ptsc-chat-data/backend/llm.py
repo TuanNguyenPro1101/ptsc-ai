@@ -177,28 +177,14 @@ def _select_model(user_prompt: str, force_mode: str | None = None) -> tuple[str,
     return settings.MODEL, work_mode
 
 
-def _extract_json_payload(text: str) -> dict:
-    cleaned = (text or "").strip()
-    if not cleaned:
-        return {}
-
-    if "```json" in cleaned:
-        cleaned = cleaned.split("```json", 1)[1].split("```", 1)[0].strip()
-    elif "```" in cleaned:
-        cleaned = cleaned.split("```", 1)[1].split("```", 1)[0].strip()
-
-    try:
-        parsed = json.loads(cleaned)
-        return parsed if isinstance(parsed, dict) else {}
-    except Exception:
-        return {}
-
-
-def _json_schema_for_model(model_type: type[BaseModel], name: str) -> dict:
+def _function_tool_for_model(model_type: type[BaseModel], name: str) -> dict:
     return {
-        "name": name,
-        "strict": True,
-        "schema": model_type.model_json_schema(),
+        "type": "function",
+        "function": {
+            "name": name,
+            "strict": True,
+            "parameters": model_type.model_json_schema(),
+        },
     }
 
 
@@ -212,55 +198,36 @@ async def generate_structured_output(
     schema_name: str,
     force_mode: str | None = None,
     force_model: str | None = None,
-    max_validation_retries: int = 1,
 ) -> T:
     started = time.perf_counter()
     selected_model, work_mode = _select_model(user_prompt, force_mode=force_mode)
     if force_model:
         selected_model = force_model
 
-    last_error: Exception | None = None
     last_response_text = ""
+    try:
+        response = await get_client().chat.completions.create(
+            model=selected_model,
+            temperature=temperature,
+            tools=[_function_tool_for_model(model_type, schema_name)],
+            tool_choice={"type": "function", "function": {"name": schema_name}},
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            timeout=settings.SQL_TIMEOUT_SECONDS,
+        )
 
-    for attempt in range(max_validation_retries + 1):
-        response_format = {
-            "type": "json_schema",
-            "json_schema": _json_schema_for_model(model_type, schema_name),
-        }
-        retry_hint = ""
-        if attempt > 0:
-            retry_hint = (
-                "\n\nRetry policy: previous output did not pass strict validation. "
-                "Return valid JSON that exactly matches the schema."
-            )
+        message = response.choices[0].message
+        tool_calls = message.tool_calls or []
+        if not tool_calls:
+            raise RuntimeError(f"Structured output function call missing for kind={kind}")
 
-        try:
-            response = await get_client().chat.completions.create(
-                model=selected_model,
-                temperature=temperature,
-                response_format=response_format,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": f"{user_prompt}{retry_hint}"},
-                ],
-                timeout=settings.SQL_TIMEOUT_SECONDS,
-            )
-        except Exception:
-            # Fallback when json_schema response format is not accepted.
-            response = await get_client().chat.completions.create(
-                model=selected_model,
-                temperature=temperature,
-                response_format={"type": "json_object"},
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": f"{user_prompt}{retry_hint}"},
-                ],
-                timeout=settings.SQL_TIMEOUT_SECONDS,
-            )
+        function_call = tool_calls[0].function
+        if not function_call or not function_call.arguments:
+            raise RuntimeError(f"Structured output arguments missing for kind={kind}")
 
-        last_response_text = (response.choices[0].message.content or "").strip()
-        payload = _extract_json_payload(last_response_text)
-
+        last_response_text = function_call.arguments.strip()
         usage = response.usage.model_dump() if response.usage else {}
         _log_llm_interaction(
             kind=kind,
@@ -274,24 +241,34 @@ async def generate_structured_output(
             work_mode=work_mode,
         )
 
-        try:
-            return model_type.model_validate(payload)
-        except ValidationError as e:
-            last_error = e
-            continue
-
-    _log_llm_interaction(
-        kind=kind,
-        model=selected_model,
-        temperature=temperature,
-        system_prompt=system_prompt,
-        user_prompt=user_prompt,
-        response_text=last_response_text,
-        error=str(last_error or "Structured output validation failed"),
-        duration_ms=int((time.perf_counter() - started) * 1000),
-        work_mode=work_mode,
-    )
-    raise RuntimeError(f"Structured output validation failed for kind={kind}: {last_error}")
+        payload = json.loads(last_response_text)
+        return model_type.model_validate(payload)
+    except (ValidationError, json.JSONDecodeError, RuntimeError) as e:
+        _log_llm_interaction(
+            kind=kind,
+            model=selected_model,
+            temperature=temperature,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            response_text=last_response_text,
+            error=str(e),
+            duration_ms=int((time.perf_counter() - started) * 1000),
+            work_mode=work_mode,
+        )
+        raise RuntimeError(f"Structured output validation failed for kind={kind}: {e}")
+    except Exception as e:
+        _log_llm_interaction(
+            kind=kind,
+            model=selected_model,
+            temperature=temperature,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            response_text=last_response_text,
+            error=str(e),
+            duration_ms=int((time.perf_counter() - started) * 1000),
+            work_mode=work_mode,
+        )
+        raise RuntimeError(f"Structured output call failed for kind={kind}: {e}")
 
 async def generate_sql(system_prompt: str, user_prompt: str) -> str:
     started = time.perf_counter()

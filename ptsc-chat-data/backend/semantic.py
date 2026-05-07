@@ -569,7 +569,7 @@ FIELD_METADATA = {
     "aliases": ["tỷ suất lợi nhuận", "biên lợi nhuận"],
   },
   "contract_progress": {
-    "label": "tiến độ hợp đồng",
+    "label": "tiến độ billing",
     "aliases": ["tiến độ hợp đồng", "tỷ lệ thanh toán"],
   },
   "billing_gap": {
@@ -614,7 +614,8 @@ FIELD_METADATA = {
   },
 }
 
-FIELD_LABELS = {
+
+FIELD_LABEL_OVERRIDES = {
   "business_unit_id": "mã đơn vị kinh doanh",
   "unit_name": "đơn vị kinh doanh",
   "service_type_id": "mã loại dịch vụ",
@@ -622,51 +623,33 @@ FIELD_LABELS = {
   "employee_id": "mã nhân sự",
   "full_name": "nhân sự",
   "vendor_id": "mã nhà thầu",
-  "vendor_name": "nhà thầu",
   "asset_id": "mã tài sản",
-  "asset_name": "tài sản",
   "project_id": "mã dự án",
-  "project_name": "tên dự án",
   "business_unit": "đơn vị kinh doanh",
   "project_type": "loại dự án",
   "customer_id": "mã khách hàng",
-  "customer_name": "khách hàng",
   "contract_id": "mã hợp đồng",
-  "contract_name": "tên hợp đồng",
   "service_type": "dịch vụ",
   "work_package_id": "mã gói công việc",
   "work_package_name": "gói công việc",
   "project_value": "giá trị dự án",
   "contract_value": "giá trị hợp đồng",
-  "revenue": "doanh thu",
-  "cost": "chi phí",
-  "profit": "lợi nhuận",
-  "margin": "biên lợi nhuận",
-  "billing_gap": "giá trị chưa thanh toán",
-  "contract_progress": "tiến độ billing",
   "project_progress": "tiến độ dự án",
   "actual_progress_avg": "tiến độ thực tế trung bình",
   "planned_progress": "tiến độ kế hoạch",
   "period": "kỳ",
   "period_month": "tháng",
-  "earned_value": "giá trị hoàn thành",
   "planned_value_to_date": "giá trị kế hoạch lũy kế",
   "percent_complete": "phần trăm hoàn thành",
   "po_value": "giá trị đơn mua",
   "man_days": "ngày công",
   "utilization_hours": "giờ sử dụng",
   "downtime_hours": "giờ dừng máy",
-  "asset_utilization_rate": "tỷ lệ sử dụng tài sản",
-  "contract_risk_score": "điểm rủi ro hợp đồng",
-  "project_risk_score": "điểm rủi ro dự án",
-  "customer_revenue_risk_score": "điểm rủi ro mất doanh thu khách hàng",
   "revenue_concentration_risk": "rủi ro tập trung doanh thu",
   "revenue_loss_probability": "xác suất mất doanh thu",
   "customer_financial_health": "sức khỏe tài chính khách hàng",
   "contract_payment_performance": "hiệu suất thanh toán hợp đồng",
   "contract_currency": "đồng tiền hợp đồng",
-  "currency_usd_exposure": "giá trị phơi nhiễm USD",
-  "fx_impact_5pct": "tác động tỷ giá USD tăng 5%",
   "risk_category": "nhóm rủi ro",
   "schedule_delay_flag": "cờ chậm tiến độ",
   "cost_overrun_flag": "cờ vượt chi phí",
@@ -676,6 +659,11 @@ FIELD_LABELS = {
   "billing_deviation_flag": "cờ lệch billing",
   "billing_currency": "đồng tiền thanh toán",
   "exchange_rate_on_date": "tỷ giá tại ngày thanh toán",
+}
+
+FIELD_LABELS = {
+  **{key: value["label"] for key, value in FIELD_METADATA.items()},
+  **FIELD_LABEL_OVERRIDES,
 }
 
 
