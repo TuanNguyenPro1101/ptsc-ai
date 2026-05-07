@@ -244,7 +244,9 @@ def _build_logs_summary(items: list[dict]) -> LogsSummary:
 @app.on_event("startup")
 async def startup_event():
     if not settings.OPENAI_API_KEY:
-        logger.warning("OPENAI_API_KEY is not set. LLM-powered endpoints will return errors until it is configured.")
+        logger.warning(
+            "OPENAI_API_KEY is not set. /api/query and other LLM-powered endpoints will fail until it is configured."
+        )
     await init_db(DB_PATH)
     await mdm_resolver.load_from_db(DB_PATH)
     logger.info("Backend initialized and ready")
