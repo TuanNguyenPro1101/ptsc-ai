@@ -1,4 +1,12 @@
-export function SuggestionChips({ suggestions, onSelect }: { suggestions: string[], onSelect: (val: string) => void }) {
+export function SuggestionChips({
+  suggestions,
+  onSelect,
+  disabled,
+}: {
+  suggestions: string[];
+  onSelect: (val: string) => void;
+  disabled?: boolean;
+}) {
   if (!suggestions.length) return null;
 
   return (
@@ -9,9 +17,10 @@ export function SuggestionChips({ suggestions, onSelect }: { suggestions: string
           <button
             type="button"
             key={i}
+            disabled={disabled}
             onClick={() => onSelect(text)}
             aria-label={`Gửi gợi ý: ${text}`}
-            className="text-xs px-3 py-1.5 bg-white border border-slate-200 rounded-full hover:border-cyan-400 hover:bg-cyan-50 text-slate-600 transition-colors text-left break-words min-w-0"
+            className="text-xs px-3 py-1.5 bg-white border border-slate-200 rounded-full hover:border-cyan-400 hover:bg-cyan-50 text-slate-600 transition-colors text-left break-words min-w-0 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-slate-200 disabled:hover:bg-white"
           >
             {text}
           </button>

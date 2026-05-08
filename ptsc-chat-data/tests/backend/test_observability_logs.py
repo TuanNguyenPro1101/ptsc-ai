@@ -35,7 +35,10 @@ def test_observability_trace_aggregates_stage_and_llm_usage() -> None:
     assert summary["total_tokens"] == 120
     assert summary["cached_input_tokens"] == 40
     assert summary["estimated_cost_usd"] > 0
-    assert any(stage["stage"] == "llm_sql" for stage in summary["stage_metrics"])
+    llm_sql_stage = next(stage for stage in summary["stage_metrics"] if stage["stage"] == "llm_sql")
+    assert llm_sql_stage["models"] == ["gpt-5.4-nano-2026-03-17"]
+    assert llm_sql_stage["llm_call_details"][0]["model"] == "gpt-5.4-nano-2026-03-17"
+    assert llm_sql_stage["llm_call_details"][0]["total_tokens"] == 120
 
 
 def test_logs_endpoint_returns_summary_and_latest_eval(tmp_path: Path) -> None:
@@ -50,6 +53,7 @@ def test_logs_endpoint_returns_summary_and_latest_eval(tmp_path: Path) -> None:
             "latency_ms": 1000,
             "cached": False,
             "query_mode": "ranking",
+            "request_intent": {"request_intent": "analytics_query"},
             "observability": {
                 "trace_id": "t1",
                 "total_latency_ms": 1000,
@@ -69,6 +73,14 @@ def test_logs_endpoint_returns_summary_and_latest_eval(tmp_path: Path) -> None:
             "latency_ms": 2000,
             "cached": True,
             "query_mode": "trend",
+            "request_intent": {"request_intent": "analytics_query"},
+            "sql_attempted": "SELECT period, revenue FROM fact_project_finance",
+            "error_message": "schema mismatch",
+            "error_type": "validation",
+            "correction_steps": [{"attempt_num": 1, "reason": "schema_mismatch", "error": "bad column"}],
+            "cache_key_version": "sql-v9-fc-heuristic-labels",
+            "cache_check_status": "ok",
+            "schema_check_status": "warning",
             "observability": {
                 "trace_id": "t2",
                 "total_latency_ms": 2000,
@@ -76,6 +88,62 @@ def test_logs_endpoint_returns_summary_and_latest_eval(tmp_path: Path) -> None:
                 "output_tokens": 80,
                 "total_tokens": 380,
                 "estimated_cost_usd": 0.003,
+                "stage_metrics": [
+                    {
+                        "stage": "llm_insight",
+                        "latency_ms": 10949,
+                        "input_tokens": 4200,
+                        "cached_input_tokens": 0,
+                        "output_tokens": 1566,
+                        "total_tokens": 5766,
+                        "estimated_cost_usd": 0.005734,
+                        "llm_calls": 2,
+                        "models": ["gpt-5.4-mini-2026-03-17", "gpt-5.4-nano-2026-03-17"],
+                        "llm_call_details": [
+                            {
+                                "model": "gpt-5.4-mini-2026-03-17",
+                                "latency_ms": 7079,
+                                "input_tokens": 3900,
+                                "cached_input_tokens": 0,
+                                "output_tokens": 1500,
+                                "total_tokens": 5400,
+                                "estimated_cost_usd": 0.0051,
+                                "pricing_source": "exact",
+                                "unit_price_used": {"input": 0.75, "cached_input": 0.075, "output": 4.5},
+                            },
+                            {
+                                "model": "gpt-5.4-nano-2026-03-17",
+                                "latency_ms": 3870,
+                                "input_tokens": 300,
+                                "cached_input_tokens": 0,
+                                "output_tokens": 66,
+                                "total_tokens": 366,
+                                "estimated_cost_usd": 0.000634,
+                                "pricing_source": "exact",
+                                "unit_price_used": {"input": 0.2, "cached_input": 0.02, "output": 1.25},
+                            },
+                        ],
+                    }
+                ],
+            },
+        },
+        {
+            "ts": "2026-04-24T10:02:00",
+            "question": "thời tiết hôm nay thế nào",
+            "session_hash": "s3",
+            "question_hash": "q3",
+            "tables_used": [],
+            "latency_ms": 0,
+            "cached": False,
+            "query_mode": "out_of_scope",
+            "request_intent": {"request_intent": "out_of_scope"},
+            "observability": {
+                "trace_id": "t3",
+                "total_latency_ms": 0,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "total_tokens": 0,
+                "estimated_cost_usd": 0.0,
                 "stage_metrics": [],
             },
         },
@@ -99,10 +167,15 @@ def test_logs_endpoint_returns_summary_and_latest_eval(tmp_path: Path) -> None:
         main.settings.LOG_FILE = original_log_file
         main.get_latest_eval_result = original_get_latest_eval_result
 
-    assert response.summary.total_queries == 2
+    assert response.summary.total_queries == 3
     assert response.summary.avg_latency_ms == 1500.0
     assert response.summary.avg_tokens == 250.0
     assert response.latest_eval is not None
+    assert response.summary.cache_hit_ratio == 0.5
+    failure_item = next(item for item in response.items if item.error_type == "validation")
+    assert failure_item.correction_steps[0]["reason"] == "schema_mismatch"
+    assert failure_item.observability is not None
+    assert failure_item.observability.stage_metrics[0].llm_call_details[0].model == "gpt-5.4-mini-2026-03-17"
 
 
 def test_run_evals_endpoint_uses_runner() -> None:

@@ -1,9 +1,11 @@
 import asyncio
+import argparse
 import json
 import sqlite3
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -17,6 +19,7 @@ from backend.planner import build_deterministic_sql, build_query_plan
 from backend.sql_engine import _apply_compiler_temporal_filter
 
 OUT_FILE = Path("docs/demo-9q-local-verify.json")
+CHECKPOINT_FILE = Path("docs/demo-checkpoints.json")
 
 SCREENS = [
     [
@@ -89,6 +92,74 @@ def _quality_gate(q_num: int, rows: list, cols: list[str], planner: dict, sql: s
     return True, ""
 
 
+def _normalize_checkpoint_value(value: Any) -> Any:
+    if isinstance(value, float):
+        return round(value, 4)
+    if isinstance(value, list):
+        return [_normalize_checkpoint_value(item) for item in value]
+    if isinstance(value, dict):
+        return {str(key): _normalize_checkpoint_value(val) for key, val in value.items()}
+    return value
+
+
+def _build_first_row_key_values(cols: list[str], rows: list[dict[str, Any]]) -> dict[str, Any]:
+    if not rows:
+        return {}
+    first_row = rows[0]
+    keys = cols[: min(len(cols), 4)]
+    return {
+        key: _normalize_checkpoint_value(first_row.get(key))
+        for key in keys
+    }
+
+
+def _build_checkpoint_entry(item: dict[str, Any]) -> dict[str, Any]:
+    row_count = int(item.get("rows", 0) or 0)
+    tolerance = 0 if row_count <= 1 else max(1, int(round(row_count * 0.1)))
+    return {
+        "id": item["id"],
+        "question": item["question"],
+        "expected_columns": item.get("cols", []),
+        "row_count": row_count,
+        "row_count_range": [max(0, row_count - tolerance), row_count + tolerance],
+        "first_row_key_values": item.get("first_row_key_values", {}),
+    }
+
+
+def _load_checkpoints() -> dict[int, dict[str, Any]]:
+    if not CHECKPOINT_FILE.exists():
+        return {}
+    payload = json.loads(CHECKPOINT_FILE.read_text(encoding="utf-8"))
+    questions = payload.get("questions", []) if isinstance(payload, dict) else []
+    return {int(item["id"]): item for item in questions if "id" in item}
+
+
+def _validate_checkpoint(item: dict[str, Any], checkpoint: dict[str, Any]) -> tuple[bool, str]:
+    expected_columns = checkpoint.get("expected_columns", []) or []
+    if list(item.get("cols", [])) != list(expected_columns):
+        return False, f"checkpoint columns mismatch: expected {expected_columns}, got {item.get('cols', [])}"
+
+    min_rows, max_rows = checkpoint.get("row_count_range", [0, 0])
+    row_count = int(item.get("rows", 0) or 0)
+    if row_count < int(min_rows) or row_count > int(max_rows):
+        return False, f"checkpoint row_count out of range: expected {min_rows}-{max_rows}, got {row_count}"
+
+    expected_first_row = checkpoint.get("first_row_key_values", {}) or {}
+    actual_first_row = item.get("first_row_key_values", {}) or {}
+    if expected_first_row != actual_first_row:
+        return False, f"checkpoint first_row mismatch: expected {expected_first_row}, got {actual_first_row}"
+
+    return True, ""
+
+
+def _write_checkpoints(results: list[dict[str, Any]]) -> None:
+    payload = {
+        "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "questions": [_build_checkpoint_entry(item) for item in results],
+    }
+    CHECKPOINT_FILE.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
 async def run() -> dict:
     conn = sqlite3.connect("ptsc_demo.db")
     conn.row_factory = sqlite3.Row
@@ -146,6 +217,7 @@ async def run() -> dict:
                     "mode": planner.query_mode,
                     "strategy": planner.strategy,
                     "rationale": planner.rationale,
+                    "first_row_key_values": _build_first_row_key_values(cols, rows),
                     "gate_fail": gate_reason,
                     "error": err,
                 }
@@ -162,7 +234,29 @@ async def run() -> dict:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Verify the 9-question local demo flow and compare against frozen checkpoints.")
+    parser.add_argument("--update-checkpoints", action="store_true", help="Regenerate docs/demo-checkpoints.json from the current demo DB.")
+    args = parser.parse_args()
+
     report = asyncio.run(run())
+
+    checkpoints = _load_checkpoints()
+    if checkpoints and not args.update_checkpoints:
+        for item in report["results"]:
+            checkpoint = checkpoints.get(int(item["id"]))
+            if not checkpoint or not item["ok"]:
+                continue
+            checkpoint_ok, checkpoint_reason = _validate_checkpoint(item, checkpoint)
+            if not checkpoint_ok:
+                item["ok"] = False
+                item["gate_fail"] = checkpoint_reason
+
+        report["all_ok"] = all(r["ok"] for r in report["results"])
+        report["passed"] = sum(1 for r in report["results"] if r["ok"])
+
+    if args.update_checkpoints or not checkpoints:
+        _write_checkpoints(report["results"])
+
     OUT_FILE.parent.mkdir(parents=True, exist_ok=True)
     OUT_FILE.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 

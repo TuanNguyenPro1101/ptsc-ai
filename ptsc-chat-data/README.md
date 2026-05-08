@@ -32,6 +32,7 @@ This folder is the canonical source of truth for running and developing the PTSC
 1. Copy `.env.example` to `.env` in `ptsc-chat-data`.
 2. Set `OPENAI_API_KEY` in `.env`.
 3. Optional: adjust CORS and runtime limits in `.env`.
+4. Optional for manual frontend startup: copy `frontend/.env.example` to `frontend/.env` and set `VITE_API_BASE_URL` if you are not using `bash start.sh`.
 
 ### Production Runtime Controls
 
@@ -49,7 +50,9 @@ From `ptsc-chat-data`:
 bash start.sh
 ```
 
-The app starts at `http://localhost:5173` and backend at `http://127.0.0.1:8010`.
+`start.sh` now auto-creates `frontend/.env` from `frontend/.env.example` when missing, validates that `OPENAI_API_KEY` starts with `sk-`, and offers a one-step cache warmup using `scripts/verify_demo_9q_local.py`.
+
+The app starts at `http://localhost:5173` and backend health is at `http://127.0.0.1:8010/api/health`.
 
 ## Run (Windows PowerShell)
 
@@ -68,6 +71,8 @@ npm run dev -- --host 0.0.0.0 --port 5173
 ## Frontend API Base URL
 
 The frontend reads `VITE_API_BASE_URL` from `frontend/.env`.
+
+If you launch via `bash start.sh`, this file is bootstrapped automatically on first run.
 
 Default:
 
@@ -103,6 +108,8 @@ npm run test:run
 ## Production Readiness
 
 - Full production checklist: `docs/DEPLOYMENT.md`
+- Local lead-demo checklist: `docs/demo-day-runbook.md`
+- One-shot readiness gate: `python scripts/run_demo_readiness_gate.py --base-url http://127.0.0.1:8010`
 - Automated smoke suite:
 
 ```bash

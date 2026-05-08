@@ -17,6 +17,16 @@ function formatTs(value?: string): string {
   return d.toLocaleString('vi-VN');
 }
 
+function renderModelDetails(stage: QueryResponse['observability']['stage_metrics'][number]): string {
+  const details = stage.llm_call_details || [];
+  if (details.length === 0) {
+    return stage.models.join(', ') || '-';
+  }
+  return details
+    .map((detail) => `${detail.model || '-'} · ${detail.latency_ms} ms · ${detail.total_tokens} tok · ${formatUsd(detail.estimated_cost_usd)}`)
+    .join('\n');
+}
+
 function renderScopeCard(
   title: string,
   scope?: {
@@ -204,7 +214,7 @@ export function LogsView({ currentData }: { currentData?: QueryResponse }) {
                     <td className="py-2 pr-3">{stage.latency_ms} ms</td>
                     <td className="py-2 pr-3">{stage.total_tokens}</td>
                     <td className="py-2 pr-3">{formatUsd(stage.estimated_cost_usd)}</td>
-                    <td className="py-2">{stage.models.join(', ') || '-'}</td>
+                    <td className="py-2 whitespace-pre-line">{renderModelDetails(stage)}</td>
                   </tr>
                 ))}
               </tbody>

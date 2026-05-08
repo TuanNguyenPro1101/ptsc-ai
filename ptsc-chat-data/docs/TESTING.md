@@ -45,8 +45,9 @@ In [ptsc-chat-data/scripts/](../scripts/). All require backend running on the co
 | Script | Purpose |
 |---|---|
 | `run_demo_15q.py` | Original 15-question demo run |
-| `verify_demo_9q_local.py` | V4 demo: 9-question local verification (currently passing — see `demo-results/demo-9q-local-verify.json`) |
+| `verify_demo_9q_local.py` | V4 demo: 9-question local verification + checkpoint drift gate against `docs/demo-checkpoints.json` |
 | `production_smoke.py` | 4 core scenarios + stream order + follow-up scope retention |
+| `run_demo_readiness_gate.py` | One-shot readiness gate: backend tests + frontend tests + 9q verify + smoke, writes `docs/demo-results/demo-readiness-gate.json` |
 
 Example:
 
@@ -54,9 +55,22 @@ Example:
 cd ptsc-chat-data
 python scripts/verify_demo_9q_local.py
 python scripts/production_smoke.py --base-url http://127.0.0.1:8010
+python scripts/run_demo_readiness_gate.py --base-url http://127.0.0.1:8010
+```
+
+To intentionally refresh the frozen baseline after an approved demo-data change:
+
+```bash
+python scripts/verify_demo_9q_local.py --update-checkpoints
 ```
 
 Latest results live in [demo-results/](demo-results/).
+
+Phase 2 backend regression coverage now also includes:
+
+- health payload and schema-check endpoint trust state
+- failure logging with `sql_attempted`, `error_type`, and `correction_steps`
+- checkpoint validation for the 9-question demo path
 
 ## Eval Suite
 

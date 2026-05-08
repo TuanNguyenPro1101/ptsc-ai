@@ -1,4 +1,6 @@
 import re
+import sqlite3
+from typing import Any
 
 KPI_DEFINITIONS = {
   "revenue": "SUM(f.revenue) FROM fact_project_finance f",
@@ -318,6 +320,57 @@ TABLE_METADATA = {
     "label": "hiệu suất sử dụng tài sản",
   },
 }
+
+
+def validate_schema_matches_semantic_model(db_path: str) -> dict[str, Any]:
+  actual_tables: dict[str, set[str]] = {}
+  expected_tables = set(SCHEMA_COLUMNS.keys())
+
+  with sqlite3.connect(db_path) as conn:
+    cursor = conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    table_names = {
+      str(row[0]).lower()
+      for row in cursor.fetchall()
+      if str(row[0]).strip() and not str(row[0]).lower().startswith("sqlite_")
+    }
+
+    for table_name in sorted(expected_tables & table_names):
+      info = conn.execute(f"PRAGMA table_info({table_name})")
+      actual_tables[table_name] = {str(row[1]).lower() for row in info.fetchall() if str(row[1]).strip()}
+
+  missing_tables = sorted(expected_tables - set(actual_tables.keys()))
+  unexpected_tables = sorted(table for table in table_names - expected_tables if table != "sqlite_sequence")
+  missing_columns: dict[str, list[str]] = {}
+  unexpected_columns: dict[str, list[str]] = {}
+
+  for table_name, expected_columns in SCHEMA_COLUMNS.items():
+    actual_columns = actual_tables.get(table_name)
+    if actual_columns is None:
+      continue
+    missing = sorted(expected_columns - actual_columns)
+    extra = sorted(actual_columns - expected_columns)
+    if missing:
+      missing_columns[table_name] = missing
+    if extra:
+      unexpected_columns[table_name] = extra
+
+  ok = not missing_tables and not missing_columns
+  status = "ok" if ok and not unexpected_tables and not unexpected_columns else ("warning" if ok else "error")
+  message = "Schema matches semantic allowlist."
+  if status == "warning":
+    message = "Schema has extra tables or columns outside semantic metadata."
+  if status == "error":
+    message = "Schema is missing required tables or columns from semantic metadata."
+
+  return {
+    "status": status,
+    "message": message,
+    "db_path": db_path,
+    "missing_tables": missing_tables,
+    "unexpected_tables": unexpected_tables,
+    "missing_columns": missing_columns,
+    "unexpected_columns": unexpected_columns,
+  }
 
 JOIN_PATHS = [
   {

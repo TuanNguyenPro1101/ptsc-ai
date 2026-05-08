@@ -165,6 +165,7 @@ def _stage_bucket(trace: dict[str, Any], stage: str) -> dict[str, Any]:
             "estimated_cost_usd": 0.0,
             "llm_calls": 0,
             "models": set(),
+            "llm_call_details": [],
             "pricing_source": "",
             "unit_price_used": {},
         }
@@ -251,6 +252,19 @@ def record_llm_usage(kind: str, model: str, usage: dict | None, duration_ms: int
         bucket["latency_ms"] += max(int(duration_ms), 0)
     if model:
         bucket["models"].add(model)
+    bucket["llm_call_details"].append(
+        {
+            "model": model or "",
+            "latency_ms": max(int(duration_ms or 0), 0),
+            "input_tokens": input_tokens,
+            "cached_input_tokens": cached_input_tokens,
+            "output_tokens": output_tokens,
+            "total_tokens": total_tokens,
+            "estimated_cost_usd": round(float(cost_usd), 8),
+            "pricing_source": pricing_source,
+            "unit_price_used": dict(pricing),
+        }
+    )
     bucket["pricing_source"] = pricing_source
     bucket["unit_price_used"] = dict(pricing)
     if pricing_source.startswith("default"):
@@ -268,6 +282,7 @@ def _serialize_stage(bucket: dict[str, Any]) -> StageMetric:
         estimated_cost_usd=round(float(bucket["estimated_cost_usd"]), 8),
         llm_calls=int(bucket["llm_calls"]),
         models=sorted(bucket["models"]),
+        llm_call_details=list(bucket.get("llm_call_details", []) or []),
         pricing_source=str(bucket.get("pricing_source", "") or ""),
         unit_price_used=dict(bucket.get("unit_price_used", {}) or {}),
     )

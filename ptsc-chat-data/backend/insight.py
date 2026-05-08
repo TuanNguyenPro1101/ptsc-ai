@@ -646,7 +646,12 @@ async def generate_chart_configs(
     raw = selected.model_dump()
   except Exception:
     fallback_force_mode = force_mode if settings.production_upgrades_enabled or settings.ENABLE_INSIGHT_FALLBACK_FORCE_MODE else None
-    raw = await llm_generate_insight(CHART_SYSTEM_PROMPT, user_prompt, force_mode=fallback_force_mode)
+    raw = await llm_generate_insight(
+      CHART_SYSTEM_PROMPT,
+      user_prompt,
+      force_mode=fallback_force_mode,
+      kind="charts",
+    )
 
   candidates: list[Any] = []
   if isinstance(raw, dict):

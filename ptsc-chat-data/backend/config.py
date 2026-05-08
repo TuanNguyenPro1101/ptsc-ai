@@ -1,4 +1,9 @@
+from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
 class Settings(BaseSettings):
     OPENAI_API_KEY: str = ""
@@ -29,9 +34,9 @@ class Settings(BaseSettings):
     ENABLE_FLEXIBLE_MODEL_PRICING: bool = False
     ENABLE_ATOMIC_SEED_ENRICHMENT: bool = False
     DEMO_SCRIPT_MODE: bool = False
-    RATE_LIMIT_ENABLED: bool = False
+    RATE_LIMIT_ENABLED: bool = True
     RATE_LIMIT_WINDOW_SECONDS: int = 60
-    RATE_LIMIT_MAX_REQUESTS: int = 30
+    RATE_LIMIT_MAX_REQUESTS: int = 10
     AMBIGUITY_CLARIFY_CONFIDENCE_THRESHOLD: float = 0.88
     AMBIGUITY_CONFIDENCE_GAP_THRESHOLD: float = 0.12
 
@@ -102,6 +107,6 @@ class Settings(BaseSettings):
             if db_path in {":memory:", "file::memory:"}:
                 raise ValueError("PRODUCTION_MODE requires DB_PATH to be a persistent file path")
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=str(ENV_FILE), extra="ignore")
 
 settings = Settings()

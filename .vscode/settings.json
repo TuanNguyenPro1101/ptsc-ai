@@ -1,0 +1,8 @@
+{
+  "python.defaultInterpreterPath": "${workspaceFolder}/ptsc-chat-data/.venv/bin/python",
+  "python.testing.pytestEnabled": true,
+  "python.testing.pytestArgs": [
+    "ptsc-chat-data/tests/backend"
+  ],
+  "python.testing.cwd": "${workspaceFolder}/ptsc-chat-data"
+}

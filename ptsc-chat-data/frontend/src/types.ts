@@ -72,6 +72,19 @@ export interface StageMetric {
   estimated_cost_usd: number;
   llm_calls: number;
   models: string[];
+  llm_call_details?: LlmCallMetric[];
+}
+
+export interface LlmCallMetric {
+  model: string;
+  latency_ms: number;
+  input_tokens: number;
+  cached_input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  estimated_cost_usd: number;
+  pricing_source: string;
+  unit_price_used: Record<string, number>;
 }
 
 export interface ObservabilitySummary {
@@ -119,6 +132,29 @@ export interface QueryLogEntry {
   cached: boolean;
   query_mode?: string;
   observability?: ObservabilitySummary;
+}
+
+export interface GenericHealthCheck {
+  status: string;
+  message?: string;
+  [key: string]: unknown;
+}
+
+export interface RateLimitHealthCheck extends GenericHealthCheck {
+  enabled: boolean;
+  window_seconds: number;
+  max_requests: number;
+  active_buckets: number;
+}
+
+export interface HealthResponse {
+  status: string;
+  message?: string;
+  checks?: {
+    cache?: GenericHealthCheck;
+    schema?: GenericHealthCheck;
+    rate_limit?: RateLimitHealthCheck;
+  };
 }
 
 export interface ScopeDebug {
@@ -222,7 +258,8 @@ export type QueryStreamEvent =
   | { event: "insight"; data: { insight: InsightResponse } }
   | { event: "charts"; data: { charts: ChartConfig[]; chart_config?: ChartConfig } }
   | { event: "done"; data: { response: QueryResponse } }
-  | { event: "error"; data: { status_code?: number; detail: string } };
+  | { event: "error"; data: { status_code?: number; detail: string } }
+  | { event: "checkpoint"; data: { elapsedMs: number; remainingMs: number; message: string } };
 
 export interface Message {
   id: string;
@@ -231,7 +268,10 @@ export interface Message {
   isLoading?: boolean;
   data?: QueryResponse;
   error?: string;
+  errorKind?: "timeout" | "network" | "rate_limit" | "stream_contract" | "cancelled" | "server";
   requestText?: string;
+  canCancel?: boolean;
+  statusTone?: "default" | "warning";
   createdAt: string;
 }
 

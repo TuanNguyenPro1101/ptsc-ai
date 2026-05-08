@@ -10,6 +10,7 @@ import {
   renameSessionApi,
   saveSession,
 } from '../api';
+import type { StreamRequestHandle } from '../api';
 
 export function truncateTitle(question: string, maxLen = 50): string {
   const trimmed = (question || '').trim().replace(/\s+/g, ' ');
@@ -257,6 +258,7 @@ export function useChat() {
   const sessionTitleRef = useRef<string>('');
   const messagesRef = useRef<Message[]>([]);
   const isRequestInFlightRef = useRef(false);
+  const activeStreamRef = useRef<{ messageId: string; handle: StreamRequestHandle } | null>(null);
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -318,6 +320,16 @@ export function useChat() {
       return error.message;
     }
     return 'Có lỗi xảy ra khi xử lý yêu cầu.';
+  };
+
+  const getErrorKind = (error: unknown): Message['errorKind'] => {
+    const message = getErrorMessage(error).toLowerCase();
+    if (message.includes('đã hủy')) return 'cancelled';
+    if (message.includes('thời gian chờ')) return 'timeout';
+    if (message.includes('rate limit') || message.includes('429')) return 'rate_limit';
+    if (message.includes('không thể kết nối')) return 'network';
+    if (message.includes('luồng streaming backend không đúng thứ tự')) return 'stream_contract';
+    return 'server';
   };
 
   const emptyInsight: InsightResponse = {
@@ -433,7 +445,16 @@ export function useChat() {
     const now = new Date().toISOString();
     const userMsg: Message = { id: Date.now().toString(), role: 'user', content: text, createdAt: now };
     const assistMsgId = (Date.now() + 1).toString();
-    const assistMsg: Message = { id: assistMsgId, role: 'assistant', content: '', isLoading: true, requestText: text, createdAt: now };
+    const assistMsg: Message = {
+      id: assistMsgId,
+      role: 'assistant',
+      content: '',
+      isLoading: true,
+      requestText: text,
+      canCancel: true,
+      statusTone: 'default',
+      createdAt: now,
+    };
 
     const isFirstMessage = messagesRef.current.length === 0;
     if (isFirstMessage) {
@@ -449,9 +470,16 @@ export function useChat() {
 
     try {
       let streamed = false;
-
-      const streamedFinal = await askQuestionStream(text, sessionId, (event) => {
+      const streamHandle = askQuestionStream(text, sessionId, (event) => {
         if (event.event === 'error') {
+          return;
+        }
+        if (event.event === 'checkpoint') {
+          setMessages(prev => prev.map(m =>
+            m.id === assistMsgId
+              ? { ...m, content: event.data.message, statusTone: 'warning', canCancel: true }
+              : m
+          ));
           return;
         }
         streamed = true;
@@ -470,21 +498,23 @@ export function useChat() {
 
         setMessages(prev => prev.map(m =>
           m.id === assistMsgId
-            ? { ...m, data: currentData, content: statusText, isLoading: event.event !== 'done' }
+            ? { ...m, data: currentData, content: statusText, isLoading: event.event !== 'done', canCancel: event.event !== 'done', statusTone: 'default' }
             : m
         ));
       });
+      activeStreamRef.current = { messageId: assistMsgId, handle: streamHandle };
+      const streamedFinal = await streamHandle.response;
 
       setMessages(prev => prev.map(m =>
         m.id === assistMsgId
-          ? { ...m, isLoading: false, data: streamedFinal, content: streamedFinal.direct_response || 'Đã phân tích xong dữ liệu.' }
+          ? { ...m, isLoading: false, data: streamedFinal, content: streamedFinal.direct_response || 'Đã phân tích xong dữ liệu.', canCancel: false, statusTone: 'default' }
           : m
       ));
 
       if (!streamed) {
         const fallback = await askQuestion(text, sessionId);
         setMessages(prev => prev.map(m =>
-          m.id === assistMsgId ? { ...m, isLoading: false, data: fallback, content: 'Đã phân tích xong dữ liệu.' } : m
+          m.id === assistMsgId ? { ...m, isLoading: false, data: fallback, content: 'Đã phân tích xong dữ liệu.', canCancel: false, statusTone: 'default' } : m
         ));
       }
 
@@ -500,6 +530,8 @@ export function useChat() {
                 error: undefined,
                 data: partialData,
                 content: 'Da co bang du lieu; phan phan tich nang cao chua hoan tat.',
+                canCancel: false,
+                statusTone: getErrorKind(error) === 'timeout' ? 'warning' : 'default',
               }
             : m
         ));
@@ -507,9 +539,20 @@ export function useChat() {
         return;
       }
       setMessages(prev => prev.map(m =>
-        m.id === assistMsgId ? { ...m, isLoading: false, error: getErrorMessage(error), content: "Có lỗi xảy ra khi xử lý yêu cầu." } : m
+        m.id === assistMsgId
+          ? {
+              ...m,
+              isLoading: false,
+              error: getErrorMessage(error),
+              errorKind: getErrorKind(error),
+              content: 'Có lỗi xảy ra khi xử lý yêu cầu.',
+              canCancel: false,
+              statusTone: getErrorKind(error) === 'cancelled' ? 'warning' : 'default',
+            }
+          : m
       ));
     } finally {
+      activeStreamRef.current = null;
       if (ENABLE_REQUEST_DEDUP) {
         isRequestInFlightRef.current = false;
       }
@@ -528,27 +571,37 @@ export function useChat() {
 
     setMessages(prev => prev.map(m =>
       m.id === messageId
-        ? { ...m, isLoading: true, error: undefined, data: undefined, content: '' }
+        ? { ...m, isLoading: true, error: undefined, errorKind: undefined, data: undefined, content: '', canCancel: true, statusTone: 'default' }
         : m
     ));
 
     let currentData = buildSeedResponse(target.requestText);
 
     try {
-      const streamedFinal = await askQuestionStream(target.requestText, sessionId, (event) => {
+      const streamHandle = askQuestionStream(target.requestText, sessionId, (event) => {
         if (event.event === 'error') {
+          return;
+        }
+        if (event.event === 'checkpoint') {
+          setMessages(prev => prev.map(m =>
+            m.id === messageId
+              ? { ...m, content: event.data.message, statusTone: 'warning', canCancel: true }
+              : m
+          ));
           return;
         }
         currentData = mergeStreamEvent(currentData, event);
         setMessages(prev => prev.map(m =>
           m.id === messageId
-            ? { ...m, data: currentData, isLoading: event.event !== 'done', content: 'Đang cập nhật kết quả...' }
+            ? { ...m, data: currentData, isLoading: event.event !== 'done', content: 'Đang cập nhật kết quả...', canCancel: event.event !== 'done', statusTone: 'default' }
             : m
         ));
       });
+      activeStreamRef.current = { messageId, handle: streamHandle };
+      const streamedFinal = await streamHandle.response;
 
       setMessages(prev => prev.map(m =>
-        m.id === messageId ? { ...m, isLoading: false, data: streamedFinal, content: streamedFinal.direct_response || 'Đã phân tích xong dữ liệu.' } : m
+        m.id === messageId ? { ...m, isLoading: false, data: streamedFinal, content: streamedFinal.direct_response || 'Đã phân tích xong dữ liệu.', canCancel: false, statusTone: 'default' } : m
       ));
       await persistSession();
     } catch (error: unknown) {
@@ -562,6 +615,8 @@ export function useChat() {
                 error: undefined,
                 data: partialData,
                 content: 'Da co bang du lieu; phan phan tich nang cao chua hoan tat.',
+                canCancel: false,
+                statusTone: getErrorKind(error) === 'timeout' ? 'warning' : 'default',
               }
             : m
         ));
@@ -571,7 +626,7 @@ export function useChat() {
       try {
         const data = await askQuestion(target.requestText, sessionId);
         setMessages(prev => prev.map(m =>
-          m.id === messageId ? { ...m, isLoading: false, data, content: 'Đã phân tích xong dữ liệu.' } : m
+          m.id === messageId ? { ...m, isLoading: false, data, content: 'Đã phân tích xong dữ liệu.', canCancel: false, statusTone: 'default' } : m
         ));
         await persistSession();
       } catch (innerError: unknown) {
@@ -582,11 +637,17 @@ export function useChat() {
         ));
       }
     } finally {
+      activeStreamRef.current = null;
       if (ENABLE_REQUEST_DEDUP) {
         isRequestInFlightRef.current = false;
       }
     }
   };
+
+  const cancelMessage = useCallback((messageId: string) => {
+    if (activeStreamRef.current?.messageId !== messageId) return;
+    activeStreamRef.current.handle.cancel();
+  }, []);
 
   const resetToNewSession = useCallback(() => {
     const newId = createSessionId();
@@ -699,6 +760,7 @@ export function useChat() {
     suggestions,
     sendMessage,
     retryMessage,
+    cancelMessage,
     sessionTitle,
     sessions,
     currentSessionId: sessionId,

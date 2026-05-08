@@ -388,21 +388,33 @@ class MetadataRegistry:
 
     def detect_source_entity_type(self, question: str) -> str | None:
         text = (question or "").strip()
+        matches: list[tuple[int, str]] = []
         for entity_type, pattern in self.source_patterns.items():
-            if pattern.search(text):
-                return entity_type
+            for match in pattern.finditer(text):
+                matches.append((match.start(), entity_type))
+        if matches:
+            return max(matches, key=lambda item: item[0])[1]
         if re.search(r"(các\s*cái\s*này|nhóm\s*này|danh\s*sách\s*này|những\s*điều\s*này)", text, flags=re.IGNORECASE):
             return "generic"
         return None
 
     def detect_target_entity_type(self, question: str) -> str | None:
         text = (question or "").strip()
-        best_match: tuple[int, str] | None = None
+        source_hint = self.detect_source_entity_type(text)
+        matches: list[tuple[int, str]] = []
         for entity_type, pattern in self.target_patterns.items():
             for match in pattern.finditer(text):
-                if best_match is None or match.start() > best_match[0]:
-                    best_match = (match.start(), entity_type)
-        return best_match[1] if best_match else None
+                matches.append((match.start(), entity_type))
+
+        if not matches:
+            return None
+
+        if source_hint:
+            non_source = [item for item in matches if item[1] != source_hint]
+            if non_source:
+                return min(non_source, key=lambda item: item[0])[1]
+
+        return max(matches, key=lambda item: item[0])[1]
 
     def validate(self) -> None:
         for spec in self.entities:

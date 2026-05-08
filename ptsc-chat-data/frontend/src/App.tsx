@@ -1,7 +1,9 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useChat } from './hooks/useChat';
 import { ChatPanel } from './components/ChatPanel';
 import { Activity, Database, Gauge, Sparkles } from 'lucide-react';
+import { checkHealth } from './api';
+import type { HealthResponse } from './types';
 
 const ResultPanel = lazy(async () => {
   const mod = await import('./components/ResultPanel');
@@ -9,11 +11,16 @@ const ResultPanel = lazy(async () => {
 });
 
 export default function App() {
+  const [backendStatus, setBackendStatus] = useState<'checking' | 'online' | 'offline'>('checking');
+  const [backendMessage, setBackendMessage] = useState('Đang kiểm tra kết nối backend demo...');
+  const [backendHealth, setBackendHealth] = useState<HealthResponse | null>(null);
+
   const {
     messages,
     suggestions,
     sendMessage,
     retryMessage,
+    cancelMessage,
     sessionTitle,
     sessions,
     currentSessionId,
@@ -26,14 +33,63 @@ export default function App() {
 
   const latestData = [...messages].reverse().find(m => m.role === 'assistant' && m.data)?.data;
 
+  useEffect(() => {
+    let isMounted = true;
+    let timerId = 0;
+
+    const scheduleProbe = (delayMs: number) => {
+      window.clearTimeout(timerId);
+      timerId = window.setTimeout(() => {
+        void probeBackend();
+      }, delayMs);
+    };
+
+    const probeBackend = async () => {
+      const controller = new AbortController();
+      const abortId = window.setTimeout(() => controller.abort(), 5000);
+
+      try {
+        const health = await checkHealth(controller.signal);
+        if (!isMounted) return;
+        setBackendStatus('online');
+        setBackendMessage(health.message || 'Backend demo đã sẵn sàng.');
+        setBackendHealth(health);
+        scheduleProbe(30000);
+      } catch (error) {
+        if (!isMounted) return;
+        setBackendStatus('offline');
+        setBackendMessage(error instanceof Error ? error.message : 'Không thể kết nối tới backend demo.');
+        setBackendHealth(null);
+        scheduleProbe(10000);
+      } finally {
+        window.clearTimeout(abortId);
+      }
+    };
+
+    void probeBackend();
+
+    return () => {
+      isMounted = false;
+      window.clearTimeout(timerId);
+    };
+  }, []);
+
+  const canQueryBackend = backendStatus === 'online';
+
+  const handleSendMessage = (text: string) => {
+    if (!canQueryBackend) return;
+    sendMessage(text);
+  };
+
   return (
     <div className="app-shell flex w-full h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] font-sans overflow-hidden print:h-auto print:overflow-visible print:bg-white lg:flex-row flex-col">
       <aside className="lg:w-[400px] lg:min-w-[380px] lg:max-w-[420px] w-full lg:h-full h-[48vh] bg-white border-r border-slate-200 border-b lg:border-b-0 flex flex-col shadow-sm z-10 print:hidden">
         <ChatPanel
           messages={messages}
           suggestions={suggestions}
-          onSendMessage={sendMessage}
+          onSendMessage={handleSendMessage}
           onRetryMessage={retryMessage}
+          onCancelMessage={cancelMessage}
           sessionTitle={sessionTitle}
           sessions={sessions}
           currentSessionId={currentSessionId}
@@ -42,6 +98,9 @@ export default function App() {
           onRenameSession={renameSession}
           onDeleteSession={deleteSession}
           onNewChat={newChat}
+          backendStatus={backendStatus}
+          backendMessage={backendMessage}
+          backendHealth={backendHealth}
         />
       </aside>
 
@@ -69,7 +128,8 @@ export default function App() {
                   <button
                     key={idx}
                     type="button"
-                    onClick={() => sendMessage(item.text)}
+                    onClick={() => handleSendMessage(item.text)}
+                    disabled={!canQueryBackend}
                     className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 transition-colors"
                   >
                     <span className="inline-flex items-center gap-2 font-semibold text-slate-800 mb-1">{item.icon} {item.label}</span>

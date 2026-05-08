@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { Message } from '../types';
-import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Loader2, Octagon } from 'lucide-react';
 
 type StreamStage = 'planning' | 'sql' | 'insight' | 'charts' | 'done';
 
@@ -23,7 +23,7 @@ function stageIndex(stage: StreamStage): number {
   return STAGES.findIndex(s => s.key === stage);
 }
 
-function LoadingStepper({ stage }: { stage: StreamStage }) {
+function LoadingStepper({ stage, warning }: { stage: StreamStage; warning?: boolean }) {
   const activeIdx = stageIndex(stage);
 
   return (
@@ -42,7 +42,9 @@ function LoadingStepper({ stage }: { stage: StreamStage }) {
                     isDone
                       ? 'bg-emerald-500 text-white'
                       : isActive
-                      ? 'bg-cyan-500 text-white'
+                      ? warning
+                        ? 'bg-amber-500 text-white'
+                        : 'bg-cyan-500 text-white'
                       : 'bg-slate-200 text-slate-400'
                   }`}
                 >
@@ -56,7 +58,7 @@ function LoadingStepper({ stage }: { stage: StreamStage }) {
                 </div>
                 <span
                   className={`text-[9px] font-medium whitespace-nowrap ${
-                    isDone ? 'text-emerald-600' : isActive ? 'text-cyan-600' : 'text-slate-400'
+                    isDone ? 'text-emerald-600' : isActive ? (warning ? 'text-amber-600' : 'text-cyan-600') : 'text-slate-400'
                   }`}
                 >
                   {s.label}
@@ -77,13 +79,33 @@ function LoadingStepper({ stage }: { stage: StreamStage }) {
   );
 }
 
-export function MessageBubble({ message, onRetry }: { message: Message; onRetry?: (id: string) => void }) {
+function getErrorGuidance(message: Message): string | null {
+  const kind = message.errorKind;
+  if (kind === 'timeout') return 'Thử rút gọn câu hỏi hoặc giảm bớt bộ lọc, rồi gửi lại để backend hoàn tất trong giới hạn thời gian.';
+  if (kind === 'network') return 'Kiểm tra badge Online/Offline ở đầu panel. Nếu backend vừa restart, đợi vài giây rồi thử lại.';
+  if (kind === 'rate_limit') return 'Demo profile đang giới hạn số request mỗi phút. Chờ ít giây rồi thử lại để tránh dồn tải.';
+  if (kind === 'stream_contract') return 'Luồng stream từ backend có dấu hiệu lệch contract. Nên chạy lại production_smoke.py trước buổi demo.';
+  if (kind === 'cancelled') return 'Bạn có thể gửi lại cùng câu hỏi hoặc rút gọn yêu cầu nếu muốn có phản hồi nhanh hơn.';
+  return 'Nếu lỗi lặp lại, kiểm tra query_log.jsonl hoặc failing_queries.jsonl để xác định SQL và nguyên nhân fail.';
+}
+
+export function MessageBubble({
+  message,
+  onRetry,
+  onCancel,
+}: {
+  message: Message;
+  onRetry?: (id: string) => void;
+  onCancel?: (id: string) => void;
+}) {
   const isUser = message.role === 'user';
 
   const stage = useMemo(() => {
     if (isUser || !message.isLoading) return 'done' as StreamStage;
     return detectStage(message.content || '', true);
   }, [isUser, message.content, message.isLoading]);
+  const guidance = useMemo(() => getErrorGuidance(message), [message]);
+  const errorToneClassName = message.errorKind === 'cancelled' ? 'text-amber-700' : 'text-red-600';
 
   const entitiesToShow = useMemo(() => {
     const data = message.data;
@@ -131,13 +153,27 @@ export function MessageBubble({ message, onRetry }: { message: Message; onRetry?
           }`}
         >
           {message.isLoading ? (
-            <LoadingStepper stage={stage} />
+            <div className="space-y-2">
+              <LoadingStepper stage={stage} warning={message.statusTone === 'warning'} />
+              {!!onCancel && message.canCancel && (
+                <button
+                  type="button"
+                  onClick={() => onCancel(message.id)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 hover:text-amber-900"
+                  aria-label="Hủy truy vấn đang chạy"
+                >
+                  <Octagon className="h-3.5 w-3.5" />
+                  Hủy truy vấn
+                </button>
+              )}
+            </div>
           ) : message.error ? (
             <div className="space-y-2">
-              <div className="flex items-start gap-2 text-red-600">
+              <div className={`flex items-start gap-2 ${errorToneClassName}`}>
                 <AlertCircle className="w-4 h-4 mt-0.5" aria-hidden="true" />
                 <span>{message.error}</span>
               </div>
+              {guidance && <p className="text-xs text-slate-500">{guidance}</p>}
               {!!onRetry && !!message.requestText && (
                 <button
                   type="button"

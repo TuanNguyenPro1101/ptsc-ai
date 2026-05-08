@@ -7,6 +7,7 @@ import json
 import os
 import hashlib
 import logging
+from pathlib import Path
 from datetime import datetime
 from statistics import mean
 from typing import Any
@@ -34,7 +35,7 @@ import sqlite3
 from mock_data import init_db
 from mdm import mdm_resolver
 from sql_engine import run_pipeline
-from semantic import field_labels
+from semantic import field_labels, validate_schema_matches_semantic_model
 from request_intent import build_direct_response, classify_request_intent
 from units import build_unit_metadata
 from conversation_store import build_conversation_state_store
@@ -54,6 +55,7 @@ from observability import (
     record_stage_latency,
     reset_trace,
 )
+from cache import CACHE_KEY_VERSION, validate_cache_version_lock
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +80,11 @@ session_context_store = build_conversation_state_store(
 
 _RATE_LIMIT_EVENTS: dict[str, deque[float]] = defaultdict(deque)
 _ALERT_STATE: dict[str, int] = {"consecutive_schema_validation_failures": 0}
+_HEALTH_STATE: dict[str, Any] = {
+    "cache": {"status": "unknown", "message": "Cache version not validated yet."},
+    "schema": {"status": "unknown", "message": "Schema health not validated yet."},
+    "rate_limit": {"status": "unknown", "message": "Rate limit status not validated yet."},
+}
 
 
 def _rate_limit_key(req: QueryRequest, client_host: str | None) -> str:
@@ -145,6 +152,22 @@ def _emit_runtime_alerts(correction_attempts: int, correction_reasons: list[str]
             "Consecutive schema validation failures detected: count=%s",
             _ALERT_STATE["consecutive_schema_validation_failures"],
         )
+
+
+def _build_rate_limit_health() -> dict[str, Any]:
+    enabled = bool(settings.RATE_LIMIT_ENABLED)
+    return {
+        "status": "ok" if enabled else "warning",
+        "message": (
+            f"Rate limiting enabled at {settings.RATE_LIMIT_MAX_REQUESTS} requests / {settings.RATE_LIMIT_WINDOW_SECONDS}s."
+            if enabled
+            else "Rate limiting is disabled for this backend profile."
+        ),
+        "enabled": enabled,
+        "window_seconds": int(settings.RATE_LIMIT_WINDOW_SECONDS),
+        "max_requests": int(settings.RATE_LIMIT_MAX_REQUESTS),
+        "active_buckets": len(_RATE_LIMIT_EVENTS),
+    }
 
 
 def _build_debug_metadata(followup_context: dict[str, Any] | None, sql: str) -> dict[str, Any]:
@@ -272,6 +295,10 @@ def _append_query_log(
     sql_generation_attempts: int = 0,
     observability: dict | None = None,
     request_intent: RequestIntentDecision | dict | None = None,
+    sql_attempted: str | None = None,
+    error_message: str | None = None,
+    error_type: str | None = None,
+    correction_steps: list[dict[str, Any]] | None = None,
 ) -> None:
     reasons = [str(item).strip().lower() for item in (correction_reasons or []) if str(item).strip()]
     planner_llm_calls = _count_planner_llm_calls(observability)
@@ -297,11 +324,38 @@ def _append_query_log(
         "sql_retry_count": sql_retry_count,
         "schema_validation_failures": schema_validation_failures,
         "sql_timeout": sql_timeout,
+        "sql_attempted": (sql_attempted or "")[:2000] or None,
+        "error_message": error_message,
+        "error_type": error_type,
+        "correction_steps": correction_steps or [],
+        "cache_key_version": CACHE_KEY_VERSION,
+        "cache_check_status": (_HEALTH_STATE.get("cache") or {}).get("status"),
+        "schema_check_status": (_HEALTH_STATE.get("schema") or {}).get("status"),
         "request_intent": request_intent.model_dump() if hasattr(request_intent, "model_dump") else request_intent,
         "observability": observability,
     }
     with open(settings.LOG_FILE, "a", encoding="utf-8") as f:
         f.write(json.dumps(log_entry, ensure_ascii=False) + "\n")
+
+    if error_type:
+        failing_log_path = Path(settings.LOG_FILE).with_name("failing_queries.jsonl")
+        with open(failing_log_path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(log_entry, ensure_ascii=False) + "\n")
+
+
+def _extract_pipeline_failure(exc: Exception) -> dict[str, Any]:
+    return {
+        "sql_attempted": getattr(exc, "sql", "") or None,
+        "error_message": str(exc),
+        "error_type": getattr(exc, "error_type", None) or ("runtime" if isinstance(exc, RuntimeError) else "validation"),
+        "correction_attempts": int(getattr(exc, "correction_attempts", 0) or 0),
+        "correction_reasons": list(getattr(exc, "correction_reasons", []) or []),
+        "correction_steps": list(getattr(exc, "correction_steps", []) or []),
+        "sql_generation_attempts": int(getattr(exc, "sql_generation_attempts", 0) or 0),
+        "planner_profile": getattr(exc, "planner_profile", None),
+        "plan_violations": list(getattr(exc, "plan_violations", []) or []),
+        "tables_used": [],
+    }
 
 
 async def _resolve_postprocess_results(
@@ -427,12 +481,22 @@ def _build_logs_summary(items: list[dict]) -> LogsSummary:
     if not items:
         return LogsSummary()
 
-    latencies = [int(item.get("latency_ms", 0) or 0) for item in items]
-    cached_hits = sum(1 for item in items if item.get("cached"))
+    def _is_analytics_log_item(item: dict[str, Any]) -> bool:
+        request_intent = ((item.get("request_intent") or {}).get("request_intent") or "").strip().lower()
+        if request_intent:
+            return request_intent == "analytics_query"
+
+        query_mode = str(item.get("query_mode", "") or "").strip().lower()
+        return query_mode not in {"out_of_scope", "greeting", "smalltalk", "chitchat", "help"}
+
+    metric_items = [item for item in items if _is_analytics_log_item(item)] or items
+
+    latencies = [int(item.get("latency_ms", 0) or 0) for item in metric_items]
+    cached_hits = sum(1 for item in metric_items if item.get("cached"))
 
     tokens: list[int] = []
     costs: list[float] = []
-    for item in items:
+    for item in metric_items:
         obs = item.get("observability") or {}
         tokens.append(int(obs.get("total_tokens", 0) or 0))
         costs.append(float(obs.get("estimated_cost_usd", 0.0) or 0.0))
@@ -442,7 +506,7 @@ def _build_logs_summary(items: list[dict]) -> LogsSummary:
         avg_latency_ms=round(mean(latencies), 2),
         avg_tokens=round(mean(tokens), 2),
         avg_cost_usd=round(mean(costs), 8),
-        cache_hit_ratio=round(cached_hits / max(len(items), 1), 4),
+        cache_hit_ratio=round(cached_hits / max(len(metric_items), 1), 4),
     )
 
 @app.on_event("startup")
@@ -451,11 +515,44 @@ async def startup_event():
     settings.validate_required_settings()
     await init_db(DB_PATH)
     await mdm_resolver.load_from_db(DB_PATH)
+    _HEALTH_STATE["cache"] = validate_cache_version_lock()
+    _HEALTH_STATE["schema"] = validate_schema_matches_semantic_model(DB_PATH)
+    _HEALTH_STATE["rate_limit"] = _build_rate_limit_health()
+    if _HEALTH_STATE["cache"].get("status") != "ok":
+        logger.warning("Cache validation warning: %s", _HEALTH_STATE["cache"])
+    if _HEALTH_STATE["schema"].get("status") != "ok":
+        logger.warning("Schema validation warning: %s", _HEALTH_STATE["schema"])
+    if _HEALTH_STATE["rate_limit"].get("status") != "ok":
+        logger.warning("Rate limit warning: %s", _HEALTH_STATE["rate_limit"])
     logger.info("Backend initialized and ready")
 
 @app.get("/api/health")
 async def health():
-    return {"status": "ok", "message": "PTSC Data Engine running"}
+    _HEALTH_STATE["rate_limit"] = _build_rate_limit_health()
+    overall_status = "ok"
+    if any(check.get("status") == "error" for check in _HEALTH_STATE.values()):
+        overall_status = "degraded"
+    elif any(check.get("status") == "warning" for check in _HEALTH_STATE.values()):
+        overall_status = "warning"
+
+    return {
+        "status": overall_status,
+        "message": "PTSC Data Engine running",
+        "checks": _HEALTH_STATE,
+    }
+
+
+@app.get("/api/health/schema-check")
+async def schema_check():
+    _HEALTH_STATE["cache"] = validate_cache_version_lock()
+    _HEALTH_STATE["schema"] = validate_schema_matches_semantic_model(DB_PATH)
+    _HEALTH_STATE["rate_limit"] = _build_rate_limit_health()
+    if any(check.get("status") == "error" for check in _HEALTH_STATE.values()):
+        raise HTTPException(status_code=503, detail=_HEALTH_STATE)
+    return {
+        "status": "ok" if all(check.get("status") == "ok" for check in _HEALTH_STATE.values()) else "warning",
+        "checks": _HEALTH_STATE,
+    }
 
 @app.get("/api/suggestions")
 async def suggestions():
@@ -527,6 +624,7 @@ async def query(req: QueryRequest, request: Request):
     start = time.time()
     trace_id = begin_trace(req.question, req.session_id)
     trace_token = activate_trace(trace_id)
+    request_intent: RequestIntentDecision | None = None
     try:
         request_intent = classify_request_intent(req.question)
         if request_intent.request_intent != "analytics_query":
@@ -613,8 +711,10 @@ async def query(req: QueryRequest, request: Request):
             correction_attempts=int(res.get("correction_attempts", 0) or 0),
             correction_reasons=res.get("correction_reasons", []),
             sql_generation_attempts=int(res.get("sql_generation_attempts", 0) or 0),
+            correction_steps=res.get("correction_steps", []),
             observability=observability,
             request_intent=request_intent,
+            sql_attempted=res.get("sql"),
         )
         _emit_runtime_alerts(
             correction_attempts=int(res.get("correction_attempts", 0) or 0),
@@ -624,17 +724,60 @@ async def query(req: QueryRequest, request: Request):
         return response
     except ValueError as e:
         abort_trace(trace_id)
+        failure = _extract_pipeline_failure(e)
+        _append_query_log(
+            req,
+            failure["tables_used"],
+            int((time.time() - start) * 1000),
+            False,
+            planner_profile=failure["planner_profile"],
+            plan_violations=failure["plan_violations"],
+            correction_attempts=failure["correction_attempts"],
+            correction_reasons=failure["correction_reasons"],
+            sql_generation_attempts=failure["sql_generation_attempts"],
+            request_intent=request_intent,
+            sql_attempted=failure["sql_attempted"],
+            error_message=failure["error_message"],
+            error_type=failure["error_type"],
+            correction_steps=failure["correction_steps"],
+        )
         raise HTTPException(status_code=400, detail=str(e))
     except HTTPException:
         abort_trace(trace_id)
         raise
     except RuntimeError as e:
         abort_trace(trace_id)
+        failure = _extract_pipeline_failure(e)
+        _append_query_log(
+            req,
+            failure["tables_used"],
+            int((time.time() - start) * 1000),
+            False,
+            planner_profile=failure["planner_profile"],
+            plan_violations=failure["plan_violations"],
+            correction_attempts=failure["correction_attempts"],
+            correction_reasons=failure["correction_reasons"],
+            sql_generation_attempts=failure["sql_generation_attempts"],
+            request_intent=request_intent,
+            sql_attempted=failure["sql_attempted"],
+            error_message=failure["error_message"],
+            error_type=failure["error_type"],
+            correction_steps=failure["correction_steps"],
+        )
         status_code, detail = _map_runtime_error(str(e))
         logger.exception("LLM runtime failure while handling query")
         raise HTTPException(status_code=status_code, detail=detail)
     except Exception:
         abort_trace(trace_id)
+        _append_query_log(
+            req,
+            [],
+            int((time.time() - start) * 1000),
+            False,
+            request_intent=request_intent,
+            error_message="Internal server error",
+            error_type="internal",
+        )
         logger.exception("Unexpected error while handling query")
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
@@ -649,6 +792,7 @@ async def query_stream(req: QueryRequest, request: Request):
         start = time.time()
         trace_id = begin_trace(req.question, req.session_id)
         trace_token = activate_trace(trace_id)
+        request_intent: RequestIntentDecision | None = None
         try:
             request_intent = classify_request_intent(req.question)
             yield _sse_envelope("request_intent", {"request_intent": request_intent.model_dump()})
@@ -750,8 +894,10 @@ async def query_stream(req: QueryRequest, request: Request):
                 correction_attempts=int(res.get("correction_attempts", 0) or 0),
                 correction_reasons=res.get("correction_reasons", []),
                 sql_generation_attempts=int(res.get("sql_generation_attempts", 0) or 0),
+                correction_steps=res.get("correction_steps", []),
                 observability=observability,
                 request_intent=request_intent,
+                sql_attempted=res.get("sql"),
             )
             _emit_runtime_alerts(
                 correction_attempts=int(res.get("correction_attempts", 0) or 0),
@@ -780,14 +926,57 @@ async def query_stream(req: QueryRequest, request: Request):
             yield _sse_envelope("done", {"response": done_response.model_dump()})
         except ValueError as e:
             abort_trace(trace_id)
+            failure = _extract_pipeline_failure(e)
+            _append_query_log(
+                req,
+                failure["tables_used"],
+                int((time.time() - start) * 1000),
+                False,
+                planner_profile=failure["planner_profile"],
+                plan_violations=failure["plan_violations"],
+                correction_attempts=failure["correction_attempts"],
+                correction_reasons=failure["correction_reasons"],
+                sql_generation_attempts=failure["sql_generation_attempts"],
+                request_intent=request_intent,
+                sql_attempted=failure["sql_attempted"],
+                error_message=failure["error_message"],
+                error_type=failure["error_type"],
+                correction_steps=failure["correction_steps"],
+            )
             yield _sse_envelope("error", {"status_code": 400, "detail": str(e)})
         except RuntimeError as e:
             abort_trace(trace_id)
+            failure = _extract_pipeline_failure(e)
+            _append_query_log(
+                req,
+                failure["tables_used"],
+                int((time.time() - start) * 1000),
+                False,
+                planner_profile=failure["planner_profile"],
+                plan_violations=failure["plan_violations"],
+                correction_attempts=failure["correction_attempts"],
+                correction_reasons=failure["correction_reasons"],
+                sql_generation_attempts=failure["sql_generation_attempts"],
+                request_intent=request_intent,
+                sql_attempted=failure["sql_attempted"],
+                error_message=failure["error_message"],
+                error_type=failure["error_type"],
+                correction_steps=failure["correction_steps"],
+            )
             status_code, detail = _map_runtime_error(str(e))
             logger.exception("LLM runtime failure while streaming query")
             yield _sse_envelope("error", {"status_code": status_code, "detail": detail})
         except Exception:
             abort_trace(trace_id)
+            _append_query_log(
+                req,
+                [],
+                int((time.time() - start) * 1000),
+                False,
+                request_intent=request_intent,
+                error_message="Internal server error",
+                error_type="internal",
+            )
             logger.exception("Unexpected error while streaming query")
             yield _sse_envelope("error", {"status_code": 500, "detail": "Internal server error"})
         finally:

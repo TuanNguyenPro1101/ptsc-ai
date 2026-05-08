@@ -10,6 +10,7 @@ if str(BACKEND_DIR) not in sys.path:
 import main
 import sql_engine
 from conversation_context import SessionContextStore
+from sql_engine import PipelineExecutionError
 
 
 def test_api_query_returns_non_empty_rows_with_db_seed(tmp_path: Path) -> None:
@@ -247,3 +248,120 @@ def test_api_query_rate_limit_blocks_second_request() -> None:
         main.settings.RATE_LIMIT_WINDOW_SECONDS = original_rate_limit_window
         main.settings.RATE_LIMIT_MAX_REQUESTS = original_rate_limit_max
         main._RATE_LIMIT_EVENTS.clear()
+
+
+def test_health_endpoint_exposes_cache_and_schema_checks() -> None:
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_cache_validator = main.validate_cache_version_lock
+    original_schema_validator = main.validate_schema_matches_semantic_model
+    original_rate_limit_enabled = main.settings.RATE_LIMIT_ENABLED
+    original_rate_limit_window = main.settings.RATE_LIMIT_WINDOW_SECONDS
+    original_rate_limit_max = main.settings.RATE_LIMIT_MAX_REQUESTS
+    original_db_path = main.DB_PATH
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.DB_PATH = "./ptsc_demo.db"
+    main.settings.RATE_LIMIT_ENABLED = True
+    main.settings.RATE_LIMIT_WINDOW_SECONDS = 60
+    main.settings.RATE_LIMIT_MAX_REQUESTS = 10
+    main.validate_cache_version_lock = lambda: {"status": "ok", "message": "cache ok"}
+    main.validate_schema_matches_semantic_model = lambda _db_path: {
+        "status": "warning",
+        "message": "schema warning",
+    }
+
+    try:
+        with TestClient(main.app) as client:
+            response = client.get("/api/health")
+            assert response.status_code == 200
+            payload = response.json()
+            assert payload["status"] == "warning"
+            assert payload["checks"]["cache"]["status"] == "ok"
+            assert payload["checks"]["schema"]["status"] == "warning"
+            assert payload["checks"]["rate_limit"]["status"] == "ok"
+            assert payload["checks"]["rate_limit"]["max_requests"] == 10
+    finally:
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.validate_cache_version_lock = original_cache_validator
+        main.validate_schema_matches_semantic_model = original_schema_validator
+        main.settings.RATE_LIMIT_ENABLED = original_rate_limit_enabled
+        main.settings.RATE_LIMIT_WINDOW_SECONDS = original_rate_limit_window
+        main.settings.RATE_LIMIT_MAX_REQUESTS = original_rate_limit_max
+        main.DB_PATH = original_db_path
+
+
+def test_schema_check_endpoint_returns_503_on_schema_error() -> None:
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_cache_validator = main.validate_cache_version_lock
+    original_schema_validator = main.validate_schema_matches_semantic_model
+    original_db_path = main.DB_PATH
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.DB_PATH = "./ptsc_demo.db"
+
+    main.validate_cache_version_lock = lambda: {"status": "ok", "message": "cache ok"}
+    main.validate_schema_matches_semantic_model = lambda _db_path: {
+        "status": "error",
+        "message": "schema mismatch",
+        "missing_tables": ["dim_project"],
+    }
+
+    try:
+        with TestClient(main.app) as client:
+            response = client.get("/api/health/schema-check")
+            assert response.status_code == 503
+            payload = response.json()
+            assert payload["detail"]["schema"]["status"] == "error"
+            assert payload["detail"]["schema"]["missing_tables"] == ["dim_project"]
+    finally:
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.validate_cache_version_lock = original_cache_validator
+        main.validate_schema_matches_semantic_model = original_schema_validator
+        main.DB_PATH = original_db_path
+
+
+def test_api_query_logs_pipeline_failure_details(tmp_path: Path) -> None:
+    original_run_pipeline = main.run_pipeline
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_log_file = main.settings.LOG_FILE
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.LOG_FILE = str(tmp_path / "query_log.jsonl")
+
+    async def fake_run_pipeline(_question: str, _db_path: str, conversation_context=None):
+        raise PipelineExecutionError(
+            "schema mismatch while running demo query",
+            sql="SELECT missing_col FROM dim_project",
+            error_type="validation",
+            correction_attempts=2,
+            correction_reasons=["schema_mismatch", "planner_profile_violation"],
+            correction_steps=[
+                {"attempt_num": 1, "reason": "schema_mismatch", "error": "missing_col", "sql_preview": "SELECT missing_col FROM dim_project"},
+                {"attempt_num": 2, "reason": "planner_profile_violation", "error": "missing metric", "sql_preview": "SELECT missing_col FROM dim_project"},
+            ],
+            sql_generation_attempts=2,
+            planner_profile="project:ranking:summary:profit",
+            plan_violations=["missing metric alias"],
+        )
+
+    main.run_pipeline = fake_run_pipeline
+
+    try:
+        with TestClient(main.app) as client:
+            response = client.post(
+                "/api/query",
+                json={"question": "bad query", "session_id": "session_failure_log"},
+            )
+            assert response.status_code == 400
+
+        log_text = Path(main.settings.LOG_FILE).read_text(encoding="utf-8")
+        assert '"error_type": "validation"' in log_text
+        assert '"sql_attempted": "SELECT missing_col FROM dim_project"' in log_text
+        assert '"planner_profile": "project:ranking:summary:profit"' in log_text
+        assert '"correction_steps": [' in log_text
+
+        failing_log = tmp_path / "failing_queries.jsonl"
+        assert failing_log.exists()
+        failing_text = failing_log.read_text(encoding="utf-8")
+        assert '"error_message": "schema mismatch while running demo query"' in failing_text
+    finally:
+        main.run_pipeline = original_run_pipeline
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.LOG_FILE = original_log_file

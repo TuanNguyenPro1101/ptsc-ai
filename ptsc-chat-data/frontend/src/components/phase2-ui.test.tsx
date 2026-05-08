@@ -96,6 +96,7 @@ describe('Phase 2 UI fixes', () => {
         suggestions={['Gợi ý 1', 'Gợi ý 2']}
         onSendMessage={() => {}}
         onRetryMessage={() => {}}
+        onCancelMessage={() => {}}
         sessionTitle="Test session"
         sessions={[]}
         currentSessionId="test-id"
@@ -104,12 +105,92 @@ describe('Phase 2 UI fixes', () => {
         onRenameSession={() => {}}
         onDeleteSession={() => {}}
         onNewChat={() => {}}
+        backendStatus="online"
+        backendMessage="Backend demo đã sẵn sàng."
+        backendHealth={{
+          status: 'ok',
+          message: 'PTSC Data Engine running',
+          checks: {
+            rate_limit: {
+              status: 'ok',
+              enabled: true,
+              window_seconds: 60,
+              max_requests: 10,
+              active_buckets: 1,
+              message: 'Rate limiting enabled at 10 requests / 60s.',
+            },
+          },
+        }}
       />
     );
 
     expect(screen.getByText('Gợi ý truy vấn')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Gửi gợi ý: Gợi ý 1' })).toBeInTheDocument();
     expect(screen.queryByText('Live')).not.toBeInTheDocument();
+  });
+
+  it('shows backend warning and disables chat actions when backend is offline', () => {
+    render(
+      <ChatPanel
+        messages={[]}
+        suggestions={['Gợi ý 1']}
+        onSendMessage={() => {}}
+        onRetryMessage={() => {}}
+        onCancelMessage={() => {}}
+        sessionTitle="Test session"
+        sessions={[]}
+        currentSessionId="test-id"
+        onRenameCurrentSession={() => {}}
+        onLoadSession={() => {}}
+        onRenameSession={() => {}}
+        onDeleteSession={() => {}}
+        onNewChat={() => {}}
+        backendStatus="offline"
+        backendMessage="Không thể kết nối tới backend demo."
+        backendHealth={null}
+      />
+    );
+
+    expect(screen.getByText('Không kết nối được tới backend.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Gửi gợi ý: Gợi ý 1' })).toBeDisabled();
+    expect(screen.getByLabelText('Ô nhập câu hỏi phân tích dữ liệu')).toBeDisabled();
+  });
+
+  it('shows rate limit badge when backend health exposes demo limits', () => {
+    render(
+      <ChatPanel
+        messages={[]}
+        suggestions={['Gợi ý 1']}
+        onSendMessage={() => {}}
+        onRetryMessage={() => {}}
+        onCancelMessage={() => {}}
+        sessionTitle="Test session"
+        sessions={[]}
+        currentSessionId="test-id"
+        onRenameCurrentSession={() => {}}
+        onLoadSession={() => {}}
+        onRenameSession={() => {}}
+        onDeleteSession={() => {}}
+        onNewChat={() => {}}
+        backendStatus="online"
+        backendMessage="Backend demo đã sẵn sàng."
+        backendHealth={{
+          status: 'ok',
+          checks: {
+            rate_limit: {
+              status: 'ok',
+              enabled: true,
+              window_seconds: 60,
+              max_requests: 10,
+              active_buckets: 0,
+              message: 'Rate limiting enabled at 10 requests / 60s.',
+            },
+          },
+        }}
+      />
+    );
+
+    expect(screen.getByText('10/60s')).toBeInTheDocument();
   });
 
   it('shows fallback instead of crashing when y_keys is empty', () => {

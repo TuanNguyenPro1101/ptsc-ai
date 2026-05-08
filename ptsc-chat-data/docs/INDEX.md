@@ -5,6 +5,7 @@ Navigation hub for everything in `ptsc-chat-data/docs/`.
 ## I want to start developing
 
 - [QUICK_REF.md](QUICK_REF.md) — one-page cheat sheet (run, test, build, common fixes)
+- [demo-day-runbook.md](demo-day-runbook.md) — local demo checklist and fast recovery steps
 - [../README.md](../README.md) — runtime README (prerequisites, quick start)
 - [../../README.md](../../README.md) — top-level project README
 - [../../CLAUDE.md](../../CLAUDE.md) — context for Claude Code sessions
@@ -19,6 +20,8 @@ Navigation hub for everything in `ptsc-chat-data/docs/`.
 ## I want to test
 
 - [TESTING.md](TESTING.md) — pytest, vitest, demo scripts, eval suite
+- [demo-checkpoints.json](demo-checkpoints.json) — frozen baseline for the 9-question local demo verifier
+- [demo-results/demo-readiness-gate.json](demo-results/demo-readiness-gate.json) — latest readiness gate artifact after running the one-shot demo check
 - [demo-results/](demo-results/) — captured demo run output (15q, 9q V4)
 
 ## I want to deploy
@@ -38,6 +41,8 @@ Navigation hub for everything in `ptsc-chat-data/docs/`.
 docs/
 ├── INDEX.md                      ← you are here
 ├── QUICK_REF.md                  ← one-page cheat sheet
+├── demo-day-runbook.md           ← local lead-demo preflight + recovery
+├── demo-checkpoints.json         ← frozen baseline for verify_demo_9q_local.py
 ├── API.md                        ← endpoints + schemas
 ├── DATABASE.md                   ← schema, KPIs, reset
 ├── TESTING.md                    ← pytest + vitest + demo scripts

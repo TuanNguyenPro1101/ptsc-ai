@@ -316,7 +316,13 @@ async def generate_sql(system_prompt: str, user_prompt: str) -> str:
         logger.exception("LLM SQL generation failed")
         raise RuntimeError(f"LLM SQL generation failed: {e}")
 
-async def generate_insight(system_prompt: str, user_prompt: str, force_mode: str | None = None) -> dict:
+async def generate_insight(
+    system_prompt: str,
+    user_prompt: str,
+    force_mode: str | None = None,
+    *,
+    kind: str = "insight",
+) -> dict:
     if not settings.OPENAI_API_KEY:
         return {"summary": "Thiếu API Key", "trends": [], "anomalies": [], "causes": [], "actions": [], "confidence": 0.0, "data_sources": []}
     started = time.perf_counter()
@@ -339,7 +345,7 @@ async def generate_insight(system_prompt: str, user_prompt: str, force_mode: str
 
         usage = response.usage.model_dump() if response.usage else {}
         _log_llm_interaction(
-            kind="insight",
+            kind=kind,
             model=response.model or selected_model,
             temperature=0.2,
             system_prompt=system_prompt,
@@ -353,7 +359,7 @@ async def generate_insight(system_prompt: str, user_prompt: str, force_mode: str
         return json.loads(result)
     except Exception as e:
         _log_llm_interaction(
-            kind="insight",
+            kind=kind,
             model=selected_model,
             temperature=0.2,
             system_prompt=system_prompt,

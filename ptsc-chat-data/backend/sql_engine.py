@@ -16,6 +16,49 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+
+class PipelineExecutionError(ValueError):
+    def __init__(
+        self,
+        message: str,
+        *,
+        sql: str | None = None,
+        error_type: str = "validation",
+        correction_attempts: int = 0,
+        correction_reasons: list[str] | None = None,
+        correction_steps: list[dict[str, Any]] | None = None,
+        sql_generation_attempts: int = 0,
+        planner_profile: str | None = None,
+        plan_violations: list[str] | None = None,
+    ):
+        super().__init__(message)
+        self.sql = sql or ""
+        self.error_type = error_type
+        self.correction_attempts = correction_attempts
+        self.correction_reasons = correction_reasons or []
+        self.correction_steps = correction_steps or []
+        self.sql_generation_attempts = sql_generation_attempts
+        self.planner_profile = planner_profile
+        self.plan_violations = plan_violations or []
+
+
+def _record_correction_step(
+    steps: list[dict[str, Any]],
+    *,
+    attempt_num: int,
+    reason: str,
+    error: str,
+    sql: str | None,
+) -> None:
+    steps.append(
+        {
+            "attempt_num": attempt_num,
+            "reason": reason,
+            "error": error,
+            "sql_preview": (sql or "")[:2000],
+        }
+    )
+
 SQL_SYSTEM_PROMPT = """Bạn là một chuyên gia phân tích dữ liệu và kỹ sư SQL làm việc cho PTSC.
 Nhiệm vụ: Chuyển đổi câu hỏi tiếng Việt thành câu lệnh SQL hợp lệ chạy trên SQLite.
 
@@ -218,10 +261,24 @@ def _inject_where_condition(sql: str, condition: str) -> str:
     if condition.lower() in lowered:
         return sql
 
+    def _top_level_marker(keyword: str) -> int:
+        depth = 0
+        idx = 0
+        while idx < len(lowered):
+            ch = lowered[idx]
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth = max(0, depth - 1)
+            elif depth == 0 and lowered.startswith(keyword, idx):
+                return idx
+            idx += 1
+        return -1
+
     markers = [
-        lowered.find(" group by "),
-        lowered.find(" order by "),
-        lowered.find(" limit "),
+        _top_level_marker(" group by "),
+        _top_level_marker(" order by "),
+        _top_level_marker(" limit "),
     ]
     markers = [idx for idx in markers if idx >= 0]
     insert_at = min(markers) if markers else len(sql)
@@ -1041,9 +1098,12 @@ async def run_pipeline(
     planner_profile = _planner_profile_name(planner)
     plan_violation_history: list[str] = []
     correction_reasons: list[str] = []
+    correction_steps: list[dict[str, Any]] = []
     correction_attempts = 0
     sql_generation_attempts = 0
     uses_external_sql_generator = getattr(generate_sql, "__module__", "") != "llm"
+    planner_requested_llm = planner.strategy == "llm"
+    allow_external_generator_corrections = (not uses_external_sql_generator) or planner_requested_llm
 
     # Keep compatibility with monkeypatched tests that expect sql_engine.generate_sql to be used.
     if uses_external_sql_generator:
@@ -1101,150 +1161,218 @@ async def run_pipeline(
         sql_generation_attempts += 1
         return validate_sql_or_raise(await generate_sql(prompt, json.dumps(payload, ensure_ascii=False)))
 
-    if not sql:
-        sql = await _generate_sql_from_payload(user_payload)
-
-    planner_intent = str((planner.intent or "")).strip().lower()
-    if (not uses_external_sql_generator) and planner_intent in INTENT_GUARDRAIL_INTENTS and not _sql_matches_intent(sql, planner_intent):
-        correction_attempts += 1
-        correction_reasons.append("planner_intent_mismatch")
-        correction_payload = {
-            **user_payload,
-            "previous_sql": sql,
-            "force_mode": "saving",
-            "violation": (
-                f"SQL trước đó không bám đúng schema intent '{planner_intent}'. "
-                "Hãy tạo lại SQL chỉ theo đúng entity chính của planner."
-            ),
-        }
-        sql = await _generate_sql_from_payload(correction_payload)
-        if not _sql_matches_intent(sql, planner_intent):
-            raise ValueError(
-                f"Không thể tạo SQL đúng intent schema mới '{planner_intent}'."
-            )
-
-    if (not uses_external_sql_generator) and primary_intent and not _sql_matches_intent(sql, primary_intent):
-        correction_attempts += 1
-        correction_reasons.append("intent_mismatch")
-        correction_payload = {
-            **user_payload,
-            "previous_sql": sql,
-            "force_mode": "saving",
-            "violation": (
-                f"SQL trước đó không bám đúng dimension chính cho intent '{primary_intent}'. "
-                "Hãy sửa SQL để bám đúng intent câu hỏi."
-            ),
-        }
-        sql = await _generate_sql_from_payload(correction_payload)
-
-        if not _sql_matches_intent(sql, primary_intent):
-            raise ValueError("Không thể tạo SQL đúng intent câu hỏi (khách hàng/dự án/hợp đồng).")
-
-    if (not uses_external_sql_generator) and conversation_context and not _sql_matches_followup_context(sql, conversation_context):
-        correction_attempts += 1
-        correction_reasons.append("followup_context_mismatch")
-        correction_payload = {
-            **user_payload,
-            "previous_sql": sql,
-            "force_mode": "saving",
-            "violation": (
-                "SQL follow-up chưa bám phạm vi conversation_context. "
-                "Hãy lọc kết quả đúng theo focus_values trong conversation_context."
-            ),
-        }
-        sql = await _generate_sql_from_payload(correction_payload)
-
-        if not _sql_matches_followup_context(sql, conversation_context):
-            raise ValueError("Không thể tạo SQL bám đúng ngữ cảnh hội thoại của câu hỏi trước.")
-
-    # Step 4: Execute + validate against planner coverage profile.
     try:
-        rows, columns = await _execute_sql_query(db_path, sql)
-    except ValueError as exec_error:
-        if not _is_schema_mismatch_error(exec_error):
-            raise
+        if not sql:
+            sql = await _generate_sql_from_payload(user_payload)
 
-        correction_attempts += 1
-        correction_reasons.append("schema_mismatch")
-        runtime_violation_hint = (
-            ""
-            if "window function" not in str(exec_error).lower()
-            else "Lưu ý: Với window function, không được lọc alias trong WHERE cùng cấp; dùng CTE/subquery trước rồi mới WHERE ở lớp ngoài. "
-        )
-        correction_payload = {
-            **user_payload,
-            "previous_sql": sql,
-            "force_mode": "saving",
-            "violation": (
-                f"{exec_error}. {runtime_violation_hint}"
-                "Hãy tạo lại SQL tương thích SQLite runtime, chỉ dùng bảng/cột hiện có theo SCHEMA_DDL, "
-                "và giữ đúng intent/planner."
-            ),
-        }
-        sql = await _generate_sql_from_payload(correction_payload)
-
-        if primary_intent and not _sql_matches_intent(sql, primary_intent):
-            raise ValueError("Không thể tạo SQL đúng intent sau khi sửa lỗi schema runtime.")
-        if conversation_context and not _sql_matches_followup_context(sql, conversation_context):
-            raise ValueError("Không thể giữ đúng phạm vi follow-up sau khi sửa lỗi schema runtime.")
-
-        rows, columns = await _execute_sql_query(db_path, sql)
-    except TimeoutError as timeout_error:
-        correction_attempts += 1
-        correction_reasons.append("sql_timeout")
-        correction_payload = {
-            **user_payload,
-            "previous_sql": sql,
-            "force_mode": "saving",
-            "violation": (
-                f"{timeout_error}. SQL quá nặng hoặc thiếu điều kiện lọc. "
-                "Hãy tạo lại SQL nhẹ hơn theo đúng planner, ưu tiên index-friendly filters, nhóm/limit hợp lý."
-            ),
-        }
-        sql = await _generate_sql_from_payload(correction_payload)
-
-        if primary_intent and not _sql_matches_intent(sql, primary_intent):
-            raise ValueError("Không thể tạo SQL đúng intent sau khi sửa lỗi timeout runtime.")
-        if conversation_context and not _sql_matches_followup_context(sql, conversation_context):
-            raise ValueError("Không thể giữ đúng phạm vi follow-up sau khi sửa lỗi timeout runtime.")
-
-        rows, columns = await _execute_sql_query(db_path, sql)
-
-    rows = await _enrich_rows_with_memory_ids(db_path, rows, columns)
-
-    plan_violations = [] if uses_external_sql_generator else _validate_sql_result_against_plan(sql, columns, planner, conversation_context)
-    if plan_violations:
-        plan_violation_history.extend(plan_violations)
-        correction_attempts += 1
-        correction_reasons.append("planner_profile_violation")
-        correction_payload = {
-            **user_payload,
-            "previous_sql": sql,
-            "force_mode": "saving",
-            "violation": (
-                "SQL chưa đáp ứng planner profile. "
-                f"Yêu cầu cần đạt: {'; '.join(plan_violations)}"
-            ),
-        }
-        sql = await _generate_sql_from_payload(correction_payload)
-
-        if primary_intent and not _sql_matches_intent(sql, primary_intent):
-            raise ValueError(
-                f"Planner profile '{planner_profile}' chưa đáp ứng sau correction: sai intent câu hỏi"
+        planner_intent = str((planner.intent or "")).strip().lower()
+        if allow_external_generator_corrections and planner_intent in INTENT_GUARDRAIL_INTENTS and not _sql_matches_intent(sql, planner_intent):
+            correction_attempts += 1
+            correction_reasons.append("planner_intent_mismatch")
+            _record_correction_step(
+                correction_steps,
+                attempt_num=correction_attempts,
+                reason="planner_intent_mismatch",
+                error=f"SQL trước đó không bám đúng schema intent '{planner_intent}'.",
+                sql=sql,
             )
-        if conversation_context and not _sql_matches_followup_context(sql, conversation_context):
-            raise ValueError(
-                f"Planner profile '{planner_profile}' chưa đáp ứng sau correction: sai phạm vi follow-up context"
-            )
+            correction_payload = {
+                **user_payload,
+                "previous_sql": sql,
+                "force_mode": "saving",
+                "violation": (
+                    f"SQL trước đó không bám đúng schema intent '{planner_intent}'. "
+                    "Hãy tạo lại SQL chỉ theo đúng entity chính của planner."
+                ),
+            }
+            sql = await _generate_sql_from_payload(correction_payload)
+            if not _sql_matches_intent(sql, planner_intent):
+                raise ValueError(
+                    f"Không thể tạo SQL đúng intent schema mới '{planner_intent}'."
+                )
 
-        rows, columns = await _execute_sql_query(db_path, sql)
+        if allow_external_generator_corrections and primary_intent and not _sql_matches_intent(sql, primary_intent):
+            correction_attempts += 1
+            correction_reasons.append("intent_mismatch")
+            _record_correction_step(
+                correction_steps,
+                attempt_num=correction_attempts,
+                reason="intent_mismatch",
+                error=f"SQL trước đó không bám đúng dimension chính cho intent '{primary_intent}'.",
+                sql=sql,
+            )
+            correction_payload = {
+                **user_payload,
+                "previous_sql": sql,
+                "force_mode": "saving",
+                "violation": (
+                    f"SQL trước đó không bám đúng dimension chính cho intent '{primary_intent}'. "
+                    "Hãy sửa SQL để bám đúng intent câu hỏi."
+                ),
+            }
+            sql = await _generate_sql_from_payload(correction_payload)
+
+            if not _sql_matches_intent(sql, primary_intent):
+                raise ValueError("Không thể tạo SQL đúng intent câu hỏi (khách hàng/dự án/hợp đồng).")
+
+        if allow_external_generator_corrections and conversation_context and not _sql_matches_followup_context(sql, conversation_context):
+            correction_attempts += 1
+            correction_reasons.append("followup_context_mismatch")
+            _record_correction_step(
+                correction_steps,
+                attempt_num=correction_attempts,
+                reason="followup_context_mismatch",
+                error="SQL follow-up chưa bám phạm vi conversation_context.",
+                sql=sql,
+            )
+            correction_payload = {
+                **user_payload,
+                "previous_sql": sql,
+                "force_mode": "saving",
+                "violation": (
+                    "SQL follow-up chưa bám phạm vi conversation_context. "
+                    "Hãy lọc kết quả đúng theo focus_values trong conversation_context."
+                ),
+            }
+            sql = await _generate_sql_from_payload(correction_payload)
+
+            if not _sql_matches_followup_context(sql, conversation_context):
+                raise ValueError("Không thể tạo SQL bám đúng ngữ cảnh hội thoại của câu hỏi trước.")
+
+        try:
+            rows, columns = await _execute_sql_query(db_path, sql)
+        except ValueError as exec_error:
+            if not _is_schema_mismatch_error(exec_error):
+                raise
+
+            correction_attempts += 1
+            correction_reasons.append("schema_mismatch")
+            _record_correction_step(
+                correction_steps,
+                attempt_num=correction_attempts,
+                reason="schema_mismatch",
+                error=str(exec_error),
+                sql=sql,
+            )
+            runtime_violation_hint = (
+                ""
+                if "window function" not in str(exec_error).lower()
+                else "Lưu ý: Với window function, không được lọc alias trong WHERE cùng cấp; dùng CTE/subquery trước rồi mới WHERE ở lớp ngoài. "
+            )
+            correction_payload = {
+                **user_payload,
+                "previous_sql": sql,
+                "force_mode": "saving",
+                "violation": (
+                    f"{exec_error}. {runtime_violation_hint}"
+                    "Hãy tạo lại SQL tương thích SQLite runtime, chỉ dùng bảng/cột hiện có theo SCHEMA_DDL, "
+                    "và giữ đúng intent/planner."
+                ),
+            }
+            sql = await _generate_sql_from_payload(correction_payload)
+
+            if primary_intent and not _sql_matches_intent(sql, primary_intent):
+                raise ValueError("Không thể tạo SQL đúng intent sau khi sửa lỗi schema runtime.")
+            if conversation_context and not _sql_matches_followup_context(sql, conversation_context):
+                raise ValueError("Không thể giữ đúng phạm vi follow-up sau khi sửa lỗi schema runtime.")
+
+            rows, columns = await _execute_sql_query(db_path, sql)
+        except TimeoutError as timeout_error:
+            correction_attempts += 1
+            correction_reasons.append("sql_timeout")
+            _record_correction_step(
+                correction_steps,
+                attempt_num=correction_attempts,
+                reason="sql_timeout",
+                error=str(timeout_error),
+                sql=sql,
+            )
+            correction_payload = {
+                **user_payload,
+                "previous_sql": sql,
+                "force_mode": "saving",
+                "violation": (
+                    f"{timeout_error}. SQL quá nặng hoặc thiếu điều kiện lọc. "
+                    "Hãy tạo lại SQL nhẹ hơn theo đúng planner, ưu tiên index-friendly filters, nhóm/limit hợp lý."
+                ),
+            }
+            sql = await _generate_sql_from_payload(correction_payload)
+
+            if primary_intent and not _sql_matches_intent(sql, primary_intent):
+                raise ValueError("Không thể tạo SQL đúng intent sau khi sửa lỗi timeout runtime.")
+            if conversation_context and not _sql_matches_followup_context(sql, conversation_context):
+                raise ValueError("Không thể giữ đúng phạm vi follow-up sau khi sửa lỗi timeout runtime.")
+
+            rows, columns = await _execute_sql_query(db_path, sql)
+
         rows = await _enrich_rows_with_memory_ids(db_path, rows, columns)
-        residual_violations = _validate_sql_result_against_plan(sql, columns, planner, conversation_context)
-        if residual_violations:
-            plan_violation_history.extend(residual_violations)
-            raise ValueError(
-                f"Planner profile '{planner_profile}' chưa đáp ứng: {'; '.join(residual_violations)}"
+
+        plan_violations = [] if uses_external_sql_generator else _validate_sql_result_against_plan(sql, columns, planner, conversation_context)
+        if plan_violations:
+            plan_violation_history.extend(plan_violations)
+            correction_attempts += 1
+            correction_reasons.append("planner_profile_violation")
+            _record_correction_step(
+                correction_steps,
+                attempt_num=correction_attempts,
+                reason="planner_profile_violation",
+                error="; ".join(plan_violations),
+                sql=sql,
             )
+            correction_payload = {
+                **user_payload,
+                "previous_sql": sql,
+                "force_mode": "saving",
+                "violation": (
+                    "SQL chưa đáp ứng planner profile. "
+                    f"Yêu cầu cần đạt: {'; '.join(plan_violations)}"
+                ),
+            }
+            sql = await _generate_sql_from_payload(correction_payload)
+
+            if primary_intent and not _sql_matches_intent(sql, primary_intent):
+                raise ValueError(
+                    f"Planner profile '{planner_profile}' chưa đáp ứng sau correction: sai intent câu hỏi"
+                )
+            if conversation_context and not _sql_matches_followup_context(sql, conversation_context):
+                raise ValueError(
+                    f"Planner profile '{planner_profile}' chưa đáp ứng sau correction: sai phạm vi follow-up context"
+                )
+
+            rows, columns = await _execute_sql_query(db_path, sql)
+            rows = await _enrich_rows_with_memory_ids(db_path, rows, columns)
+            residual_violations = _validate_sql_result_against_plan(sql, columns, planner, conversation_context)
+            if residual_violations:
+                plan_violation_history.extend(residual_violations)
+                raise ValueError(
+                    f"Planner profile '{planner_profile}' chưa đáp ứng: {'; '.join(residual_violations)}"
+                )
+    except PipelineExecutionError:
+        raise
+    except TimeoutError as exc:
+        raise PipelineExecutionError(
+            str(exc),
+            sql=sql,
+            error_type="timeout",
+            correction_attempts=correction_attempts,
+            correction_reasons=correction_reasons,
+            correction_steps=correction_steps,
+            sql_generation_attempts=sql_generation_attempts,
+            planner_profile=planner_profile,
+            plan_violations=list(dict.fromkeys(plan_violation_history)),
+        ) from exc
+    except ValueError as exc:
+        raise PipelineExecutionError(
+            str(exc),
+            sql=sql,
+            error_type="validation",
+            correction_attempts=correction_attempts,
+            correction_reasons=correction_reasons,
+            correction_steps=correction_steps,
+            sql_generation_attempts=sql_generation_attempts,
+            planner_profile=planner_profile,
+            plan_violations=list(dict.fromkeys(plan_violation_history)),
+        ) from exc
 
     display_entities = _filter_entities_for_output(entities, question, sql, rows)
 
@@ -1261,6 +1389,7 @@ async def run_pipeline(
         "correction_attempted": correction_attempts > 0,
         "correction_attempts": correction_attempts,
         "correction_reasons": correction_reasons,
+        "correction_steps": correction_steps,
         "sql_generation_attempts": sql_generation_attempts,
         "entity_resolutions": [e.model_dump() for e in display_entities],
         "cached": False,

@@ -91,6 +91,18 @@ class QueryPlan(BaseModel):
     rationale: str = ""
 
 
+class LlmCallMetric(BaseModel):
+    model: str = ""
+    latency_ms: int = 0
+    input_tokens: int = 0
+    cached_input_tokens: int = 0
+    output_tokens: int = 0
+    total_tokens: int = 0
+    estimated_cost_usd: float = 0.0
+    pricing_source: str = ""
+    unit_price_used: dict[str, float] = Field(default_factory=dict)
+
+
 class StageMetric(BaseModel):
     stage: str
     latency_ms: int = 0
@@ -101,6 +113,7 @@ class StageMetric(BaseModel):
     estimated_cost_usd: float = 0.0
     llm_calls: int = 0
     models: list[str] = Field(default_factory=list)
+    llm_call_details: list[LlmCallMetric] = Field(default_factory=list)
     pricing_source: str = ""
     unit_price_used: dict[str, float] = Field(default_factory=dict)
 
@@ -158,6 +171,13 @@ class QueryLogEntry(BaseModel):
     sql_retry_count: int = 0
     schema_validation_failures: int = 0
     sql_timeout: int = 0
+    sql_attempted: Optional[str] = None
+    error_message: Optional[str] = None
+    error_type: Optional[str] = None
+    correction_steps: list[dict[str, Any]] = Field(default_factory=list)
+    cache_key_version: Optional[str] = None
+    cache_check_status: Optional[str] = None
+    schema_check_status: Optional[str] = None
     request_intent: Optional[RequestIntentDecision] = None
     observability: Optional[ObservabilitySummary] = None
 

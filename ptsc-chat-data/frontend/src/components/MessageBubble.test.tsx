@@ -26,4 +26,28 @@ describe('MessageBubble', () => {
 
     expect(onRetry).toHaveBeenCalledWith('m1');
   });
+
+  it('shows cancel button for loading assistant message and invokes callback', async () => {
+    const onCancel = vi.fn();
+
+    render(
+      <MessageBubble
+        message={{
+          id: 'm2',
+          role: 'assistant',
+          content: 'Truy vấn vẫn đang chạy sau 30s.',
+          isLoading: true,
+          canCancel: true,
+          statusTone: 'warning',
+          createdAt: new Date().toISOString(),
+        }}
+        onCancel={onCancel}
+      />
+    );
+
+    const button = screen.getByRole('button', { name: 'Hủy truy vấn đang chạy' });
+    await userEvent.click(button);
+
+    expect(onCancel).toHaveBeenCalledWith('m2');
+  });
 });

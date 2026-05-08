@@ -150,7 +150,7 @@ RISK_METRIC_BY_ENTITY = {
     "project": "project_risk_score",
     "customer": "customer_revenue_risk_score",
     "work_package": "spi",
-    "contract": "contract_risk_score",
+    "contract": "billing_gap",
     "asset": "asset_downtime_hours",
     "vendor": "procurement_value",
     "employee": "total_man_days",
@@ -1639,12 +1639,17 @@ def _build_project_ranking_sql(
     limit: int,
 ) -> str:
     """Q1: Project ranking with margin, planned_progress, and temporal period support."""
-    raw_metric = (plan.kpis[0] if plan.kpis else None) or plan.ranking_metric or "profit"
+    raw_metric = plan.ranking_metric or (plan.kpis[0] if plan.kpis else None) or "profit"
+    include_project_value = raw_metric == "project_value" or any(
+        field == "project_value"
+        for field in [*(plan.requested_fields or []), *(plan.coverage_profile or [])]
+    )
     metric_exprs: dict[str, str] = {
         "profit": "ROUND(SUM(f.revenue - f.cost), 2)",
         "revenue": "ROUND(SUM(f.revenue), 2)",
         "margin": "ROUND(SUM(f.revenue - f.cost) / NULLIF(SUM(f.revenue), 0), 4)",
         "cost": "ROUND(SUM(f.cost), 2)",
+        "project_value": "ROUND(COALESCE(c.project_value, 0), 2)",
     }
     metric_alias = raw_metric if raw_metric in metric_exprs else "profit"
 
@@ -1660,6 +1665,8 @@ def _build_project_ranking_sql(
         ("actual_progress_avg", "ROUND(AVG(f.actual_progress), 4)"),
         ("progress_gap", "ROUND(MAX(p.planned_progress) - AVG(f.actual_progress), 4)"),
     ]:
+        if col == "project_value" and not include_project_value:
+            continue
         if col not in seen:
             select_items.append(f"{expr} AS {col}")
             seen.add(col)
@@ -1677,7 +1684,12 @@ def _build_project_ranking_sql(
     sql = (
         f"SELECT {', '.join(select_items)} "
         "FROM fact_project_finance f "
-        "JOIN dim_project p ON p.project_id = f.project_id"
+        "JOIN dim_project p ON p.project_id = f.project_id "
+        "LEFT JOIN ("
+        "SELECT project_id, SUM(contract_value) AS project_value "
+        "FROM dim_contract "
+        "GROUP BY project_id"
+        ") c ON c.project_id = p.project_id"
     )
     sql = _apply_where_clause(
         sql,
@@ -1686,7 +1698,7 @@ def _build_project_ranking_sql(
             {"project_name": "p.project_name", "project_id": "p.project_id"},
         ),
     )
-    order_col = metric_alias if metric_alias in {"profit", "revenue", "margin", "cost"} else "profit"
+    order_col = metric_alias if metric_alias in {"profit", "revenue", "margin", "cost", "project_value"} else "profit"
     return f"{sql} GROUP BY p.project_name, p.planned_progress ORDER BY {order_col} DESC LIMIT {limit}"
 
 
@@ -2040,8 +2052,8 @@ def build_deterministic_sql(
         if relationship_sql:
             return relationship_sql
 
-    # Q7: Business unit comparison — always use dedicated template before compiler path
-    if plan.intent == "business_unit" and plan.query_mode in {"comparison", "breakdown", "ranking"}:
+    # Q7-style business unit comparison should not shadow detail/breakdown paths.
+    if plan.intent == "business_unit" and not is_detail and plan.query_mode in {"comparison", "ranking"}:
         return _build_business_unit_comparison_sql(plan, conversation_context, limit)
 
     if plan.intent in COMPILER_FIRST_INTENTS:
@@ -2075,7 +2087,7 @@ def build_deterministic_sql(
 
     # Q1 override: always use comprehensive ranking template for project+ranking+project_name
     # regardless of which KPI the planner chose as primary (duration_vs_plan may leak in).
-    if plan.query_mode == "ranking" and plan.intent == "project" and (dimension or "project_name") == "project_name":
+    if not is_detail and plan.query_mode == "ranking" and plan.intent == "project" and (dimension or "project_name") == "project_name":
         return _build_project_ranking_sql(plan, conversation_context, limit)
 
     # Q3 override: customer billing risk with unpaid_pct — must come before the generic

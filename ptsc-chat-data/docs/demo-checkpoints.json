@@ -1,0 +1,224 @@
+{
+  "generated_at": "2026-05-08 00:42:31",
+  "questions": [
+    {
+      "id": 1,
+      "question": "Top 5 dự án có lợi nhuận cao nhất quý 1 năm 2024, kèm biên lợi nhuận và so sánh với kế hoạch",
+      "expected_columns": [
+        "project_name",
+        "profit",
+        "revenue",
+        "margin",
+        "planned_progress",
+        "actual_progress_avg",
+        "progress_gap",
+        "period"
+      ],
+      "row_count": 5,
+      "row_count_range": [
+        4,
+        6
+      ],
+      "first_row_key_values": {
+        "project_name": "Giếng khoan Lô B 32",
+        "profit": 1415594.15,
+        "revenue": 4160864.84,
+        "margin": 0.3402
+      }
+    },
+    {
+      "id": 2,
+      "question": "Các dự án này đang phục vụ khách hàng nào? Khách hàng nào đang chiếm tỷ trọng doanh thu lớn nhất?",
+      "expected_columns": [
+        "project_name",
+        "customer_id",
+        "customer_name",
+        "project_value",
+        "revenue",
+        "profit",
+        "margin",
+        "revenue_share_pct"
+      ],
+      "row_count": 12,
+      "row_count_range": [
+        11,
+        13
+      ],
+      "first_row_key_values": {
+        "project_name": "Sửa chữa Thái Bình 36,Năng lượng Cá Voi Xanh 2",
+        "customer_id": "CUST-011",
+        "customer_name": "Liên doanh Việt - Nga Vietsovpetro 11",
+        "project_value": 9603467.4
+      }
+    },
+    {
+      "id": 3,
+      "question": "Trong số các khách hàng vừa nêu, ai đang có công nợ billing chậm hoặc chưa thanh toán trên 30%?",
+      "expected_columns": [
+        "customer_name",
+        "total_contract_value",
+        "total_billed",
+        "billing_gap",
+        "unpaid_pct"
+      ],
+      "row_count": 2,
+      "row_count_range": [
+        1,
+        3
+      ],
+      "first_row_key_values": {
+        "customer_name": "Công ty TNHH Lọc hóa dầu Nghi Sơn 7",
+        "total_contract_value": 68343017.79,
+        "total_billed": 46101030.71,
+        "billing_gap": 22241987.08
+      }
+    },
+    {
+      "id": 4,
+      "question": "Dự án nào có chi phí tăng đột biến trên 20% so với tháng trước trong 6 tháng qua?",
+      "expected_columns": [
+        "project_name",
+        "period",
+        "cost",
+        "cost_prev_month",
+        "cost_change_pct"
+      ],
+      "row_count": 12,
+      "row_count_range": [
+        11,
+        13
+      ],
+      "first_row_key_values": {
+        "project_name": "Năng lượng Biển Đông 22",
+        "period": "2026-02",
+        "cost": 1240623.99,
+        "cost_prev_month": 340843.24
+      }
+    },
+    {
+      "id": 5,
+      "question": "Dự án nào đang trễ tiến độ trên 15% nhưng vẫn được billing bình thường — tức là đang billing không tương xứng với thực tế thi công?",
+      "expected_columns": [
+        "project_name",
+        "actual_progress_avg",
+        "planned_progress",
+        "progress_gap",
+        "total_contract_value",
+        "total_billed",
+        "billing_progress",
+        "billing_gap"
+      ],
+      "row_count": 10,
+      "row_count_range": [
+        9,
+        11
+      ],
+      "first_row_key_values": {
+        "project_name": "Năng lượng Cá Voi Xanh 28",
+        "actual_progress_avg": 0.3888,
+        "planned_progress": 0.7198,
+        "progress_gap": 0.331
+      }
+    },
+    {
+      "id": 6,
+      "question": "Tại sao doanh thu tháng 3 thấp hơn tháng 2 trong khi số lượng hợp đồng active không giảm?",
+      "expected_columns": [
+        "period_feb",
+        "period_mar",
+        "revenue_feb",
+        "revenue_mar",
+        "revenue_drop",
+        "active_contracts_feb",
+        "active_contracts_mar",
+        "top_negative_driver_project",
+        "top_negative_driver_delta",
+        "period"
+      ],
+      "row_count": 1,
+      "row_count_range": [
+        1,
+        1
+      ],
+      "first_row_key_values": {
+        "period_feb": "2026-02",
+        "period_mar": "2026-03",
+        "revenue_feb": 24792699.35,
+        "revenue_mar": 16059562.21
+      }
+    },
+    {
+      "id": 7,
+      "question": "So sánh hiệu quả tài chính của 3 đơn vị Offshore, Onshore và Marine theo biên lợi nhuận và tốc độ thu hồi công nợ trong 2024",
+      "expected_columns": [
+        "operation_zone",
+        "unit_name",
+        "period",
+        "revenue",
+        "cost",
+        "profit",
+        "margin",
+        "total_contract_value",
+        "total_billed",
+        "collection_rate",
+        "billing_gap"
+      ],
+      "row_count": 3,
+      "row_count_range": [
+        2,
+        4
+      ],
+      "first_row_key_values": {
+        "operation_zone": "Marine",
+        "unit_name": "Marine",
+        "period": "2024",
+        "revenue": 316818031.59
+      }
+    },
+    {
+      "id": 8,
+      "question": "Tạo báo cáo tóm tắt tình hình tài chính tháng này để tôi gửi lên ban giám đốc — bao gồm doanh thu, chi phí, lợi nhuận, top 3 dự án nổi bật và 3 rủi ro cần chú ý",
+      "expected_columns": [
+        "period",
+        "section",
+        "item_name",
+        "revenue",
+        "cost",
+        "profit",
+        "metric_value"
+      ],
+      "row_count": 7,
+      "row_count_range": [
+        6,
+        8
+      ],
+      "first_row_key_values": {
+        "period": "2026-05",
+        "section": "summary",
+        "item_name": "",
+        "revenue": 3011695.51
+      }
+    },
+    {
+      "id": 9,
+      "question": "Nếu hôm nay là ngày họp giao ban cuối tháng, câu hỏi nào ban giám đốc thường hỏi ban tài chính nhất — và câu trả lời hiện tại là gì?",
+      "expected_columns": [
+        "period",
+        "priority",
+        "board_question",
+        "current_answer"
+      ],
+      "row_count": 5,
+      "row_count_range": [
+        4,
+        6
+      ],
+      "first_row_key_values": {
+        "period": "2026-05",
+        "priority": 1,
+        "board_question": "Doanh thu và lợi nhuận tháng này?",
+        "current_answer": "Doanh thu=1780217478.1, lợi nhuận=314971680.22"
+      }
+    }
+  ]
+}

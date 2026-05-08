@@ -1,0 +1,65 @@
+{
+  "generated_at": "2026-05-08 07:42:25",
+  "base_url": "http://127.0.0.1:8010",
+  "all_ok": true,
+  "steps": [
+    {
+      "name": "backend_tests",
+      "command": [
+        "/Users/zik/Library/Mobile Documents/com~apple~CloudDocs/[local] ORCA AI/ptsc-chat-data/.venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/backend",
+        "-q"
+      ],
+      "cwd": "/Users/zik/Library/Mobile Documents/com~apple~CloudDocs/[local] ORCA AI/ptsc-chat-data",
+      "passed": true,
+      "exit_code": 0,
+      "duration_ms": 27356,
+      "stdout": "........................................................................ [ 18%]\n........................................................................ [ 36%]\n........................................................................ [ 55%]\n........................................................................ [ 73%]\n...................................................................sssss [ 91%]\nsssssssssss.....................                                         [100%]\n=============================== warnings summary ===============================\n.venv/lib/python3.14/site-packages/starlette/formparsers.py:12\n  /Users/zik/Library/Mobile Documents/com~apple~CloudDocs/[local] ORCA AI/ptsc-chat-data/.venv/lib/python3.14/site-packages/starlette/formparsers.py:12: PendingDeprecationWarning: Please use `import python_multipart` instead.\n    import multipart\n\nbackend/main.py:502\n  /Users/zik/Library/Mobile Documents/com~apple~CloudDocs/[local] ORCA AI/ptsc-chat-data/backend/main.py:502: DeprecationWarning: \n          on_event is deprecated, use lifespan event handlers instead.\n  \n          Read more about it in the\n          [FastAPI docs for Lifespan Events](https://fastapi.tiangolo.com/advanced/events/).\n          \n    @app.on_event(\"startup\")\n\n.venv/lib/python3.14/site-packages/fastapi/applications.py:4495\n  /Users/zik/Library/Mobile Documents/com~apple~CloudDocs/[local] ORCA AI/ptsc-chat-data/.venv/lib/python3.14/site-packages/fastapi/applications.py:4495: DeprecationWarning: \n          on_event is deprecated, use lifespan event handlers instead.\n  \n          Read more about it in the\n          [FastAPI docs for Lifespan Events](https://fastapi.tiangolo.com/advanced/events/).\n          \n    return self.router.on_event(event_type)\n\n.venv/lib/python3.14/site-packages/fastapi/routing.py:211: 13 warnings\n  /Users/zik/Library/Mobile Documents/com~apple~CloudDocs/[local] ORCA AI/ptsc-chat-data/.venv/lib/python3.14/site-packages/fastapi/routing.py:211: DeprecationWarning: 'asyncio.iscoroutinefunction' is deprecated and slated for removal in Python 3.16; use inspect.iscoroutinefunction() instead\n    is_coroutine = asyncio.iscoroutinefunction(dependant.call)\n\ntests/backend/test_api_query_flow.py: 29 warnings\ntests/backend/test_planner_stream.py: 8 warnings\n  /Users/zik/Library/Mobile Documents/com~apple~CloudDocs/[local] ORCA AI/ptsc-chat-data/.venv/lib/python3.14/site-packages/starlette/_utils.py:42: DeprecationWarning: 'asyncio.iscoroutinefunction' is deprecated and slated for removal in Python 3.16; use inspect.iscoroutinefunction() instead\n    return asyncio.iscoroutinefunction(obj) or (\n\ntests/backend/test_api_query_flow.py: 8 warnings\ntests/backend/test_planner_stream.py: 2 warnings\n  /Users/zik/Library/Mobile Documents/com~apple~CloudDocs/[local] ORCA AI/ptsc-chat-data/.venv/lib/python3.14/site-packages/starlette/_utils.py:43: DeprecationWarning: 'asyncio.iscoroutinefunction' is deprecated and slated for removal in Python 3.16; use inspect.iscoroutinefunction() instead\n    callable(obj) and asyncio.iscoroutinefunction(obj.__call__)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n376 passed, 16 skipped, 63 warnings in 27.18s\n",
+      "stderr": ""
+    },
+    {
+      "name": "frontend_tests",
+      "command": [
+        "npm",
+        "run",
+        "test:run"
+      ],
+      "cwd": "/Users/zik/Library/Mobile Documents/com~apple~CloudDocs/[local] ORCA AI/ptsc-chat-data/frontend",
+      "passed": true,
+      "exit_code": 0,
+      "duration_ms": 1289,
+      "stdout": "\n> ptsc-chat-data@1.0.0 test:run\n> vitest run\n\n\n RUN  v2.1.9 /Users/zik/Library/Mobile Documents/com~apple~CloudDocs/[local] ORCA AI/ptsc-chat-data/frontend\n\n ✓ src/api.test.ts (6 tests) 4ms\n ✓ src/hooks/useChat.test.ts (5 tests) 6ms\n ✓ src/components/table-view.test.tsx (2 tests) 33ms\n ✓ src/components/MessageBubble.test.tsx (2 tests) 87ms\n ✓ src/components/error-boundary.test.tsx (3 tests) 184ms\n ✓ src/components/HistoryDropdown.test.tsx (6 tests) 160ms\n ✓ src/components/SessionBar.test.tsx (6 tests) 167ms\n ✓ src/components/phase2-ui.test.tsx (8 tests) 93ms\n\n Test Files  8 passed (8)\n      Tests  38 passed (38)\n   Start at  07:42:08\n   Duration  1.06s (transform 280ms, setup 462ms, collect 1.21s, tests 734ms, environment 2.95s, prepare 379ms)\n\n",
+      "stderr": ""
+    },
+    {
+      "name": "demo_verify",
+      "command": [
+        "/Users/zik/Library/Mobile Documents/com~apple~CloudDocs/[local] ORCA AI/ptsc-chat-data/.venv/bin/python",
+        "scripts/verify_demo_9q_local.py"
+      ],
+      "cwd": "/Users/zik/Library/Mobile Documents/com~apple~CloudDocs/[local] ORCA AI/ptsc-chat-data",
+      "passed": true,
+      "exit_code": 0,
+      "duration_ms": 1072,
+      "stdout": "Q01: PASS screen=1 rows=5 intent=project mode=ranking rationale=heuristic-demo-q1\nQ02: PASS screen=1 rows=12 intent=customer mode=comparison rationale=heuristic-demo-q2\nQ03: PASS screen=1 rows=2 intent=customer mode=risk rationale=heuristic-demo-q3\nQ04: PASS screen=2 rows=12 intent=project mode=comparison rationale=heuristic-demo-q4\nQ05: PASS screen=2 rows=10 intent=project mode=risk rationale=heuristic-demo-q5\nQ06: PASS screen=2 rows=1 intent=project mode=comparison rationale=heuristic-demo-q6\nQ07: PASS screen=2 rows=3 intent=business_unit mode=comparison rationale=heuristic-demo-q7\nQ08: PASS screen=3 rows=7 intent=project mode=breakdown rationale=heuristic-demo-q8\nQ09: PASS screen=3 rows=5 intent=generic mode=ranking rationale=heuristic-demo-q9\n\n{\"all_ok\": true, \"passed\": 9, \"total\": 9}\n",
+      "stderr": ""
+    },
+    {
+      "name": "production_smoke",
+      "command": [
+        "/Users/zik/Library/Mobile Documents/com~apple~CloudDocs/[local] ORCA AI/ptsc-chat-data/.venv/bin/python",
+        "scripts/production_smoke.py",
+        "--base-url",
+        "http://127.0.0.1:8010"
+      ],
+      "cwd": "/Users/zik/Library/Mobile Documents/com~apple~CloudDocs/[local] ORCA AI/ptsc-chat-data",
+      "passed": true,
+      "exit_code": 0,
+      "duration_ms": 14734,
+      "stdout": "Production smoke results:\n- PASS query_case_1: ok\n- PASS query_case_2: ok\n- PASS query_case_3: ok\n- PASS query_case_4: ok\n- PASS query_case_5: ok\n- PASS query_case_6: ok\n- PASS query_case_7: ok\n- PASS stream_event_order: events=['request_intent', 'table', 'insight', 'charts', 'done']\n- PASS followup_scope_retention: source_values_count=5\n\nManual checks required:\n- Restart Redis, repeat a follow-up query in same session, and verify scope is retained.\n- Run malformed-data scenario (null/missing columns) and confirm API responds safely.\n- Verify frontend rendering on mobile width (<=390px) for table/chart/log tabs.\n- Ensure HTTPS is terminated at reverse proxy/load balancer in production.\n",
+      "stderr": ""
+    }
+  ]
+}

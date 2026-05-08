@@ -59,6 +59,19 @@ Check, in order:
 3. `CORS_ORIGINS` in `.env` contains the frontend origin (e.g. `http://localhost:5173`)
 4. If `PRODUCTION_MODE=true`, `CORS_ORIGINS` must not be `localhost`
 
+If you launch through `bash start.sh`, `frontend/.env` is auto-created from `frontend/.env.example` on first run.
+
+### Chat header shows `Checking` or `Offline`
+
+The frontend now probes `GET /api/health` on startup and retries automatically in the background.
+
+Check, in order:
+
+1. Backend is up: `curl http://127.0.0.1:8010/api/health`
+2. `frontend/.env` points `VITE_API_BASE_URL` to `http://127.0.0.1:8010/api`
+3. Restart `bash start.sh` if either backend or frontend process exited
+4. Only resume live questions after the header status returns to `Online`
+
 ### Recharts bundle warning
 
 Vite warns about a ~570 KB `vendor-recharts` chunk. This is intentional — it's split out via `manualChunks` in [frontend/vite.config.ts](../../frontend/vite.config.ts). Not a blocker.
