@@ -16,6 +16,7 @@ from sql_engine import (
     _detect_primary_dimension_intent,
     _decision_metadata,
     _execute_sql_query,
+    SCHEMA_PARSER,
     _prepare_entities_for_prompt,
     _apply_row_level_filters,
     _sql_matches_followup_context,
@@ -72,6 +73,31 @@ def test_metric_registry_exposes_single_catalog() -> None:
     assert "revenue" in catalog
     assert "profit" in allowed_metric_names()
     assert catalog["revenue"]["source_table"] == "fact_project_finance"
+
+
+def test_schema_parser_reads_schema_ddl_columns() -> None:
+    assert SCHEMA_PARSER.validate_reference("fact_project_finance", "revenue")
+    assert not SCHEMA_PARSER.validate_reference("fact_project_finance", "no_such_column")
+
+
+def test_duckdb_connector_executes_native_duckdb_file(tmp_path: Path) -> None:
+    pytest.importorskip("duckdb")
+    import duckdb
+    from data_connector import DuckDBConnector
+
+    db_path = str(tmp_path / "pilot.duckdb")
+    conn = duckdb.connect(db_path)
+    try:
+        conn.execute("CREATE TABLE fact_project_finance(project_id TEXT, revenue DOUBLE)")
+        conn.execute("INSERT INTO fact_project_finance VALUES ('P1', 100.0)")
+    finally:
+        conn.close()
+
+    rows, columns = asyncio.run(
+        DuckDBConnector(db_path).execute("SELECT project_id, revenue FROM fact_project_finance")
+    )
+    assert columns == ["project_id", "revenue"]
+    assert rows == [{"project_id": "P1", "revenue": 100.0}]
 
 
 def test_decision_metadata_auto_with_explain_for_medium_confidence() -> None:

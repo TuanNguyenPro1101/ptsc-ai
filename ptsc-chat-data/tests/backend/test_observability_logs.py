@@ -50,6 +50,9 @@ def test_logs_endpoint_returns_summary_and_latest_eval(tmp_path: Path) -> None:
             "latency_ms": 1000,
             "cached": False,
             "query_mode": "ranking",
+            "planner_llm_calls": 1,
+            "correction_reasons": ["schema_mismatch"],
+            "schema_validation_failures": 1,
             "observability": {
                 "trace_id": "t1",
                 "total_latency_ms": 1000,
@@ -101,6 +104,10 @@ def test_logs_endpoint_returns_summary_and_latest_eval(tmp_path: Path) -> None:
 
     assert response.summary.total_queries == 2
     assert response.summary.avg_latency_ms == 1500.0
+    assert response.summary.p50_latency_ms == 1000.0
+    assert response.summary.p95_latency_ms == 2000.0
+    assert response.summary.llm_query_ratio == 0.5
+    assert response.summary.top_failure_patterns
     assert response.summary.avg_tokens == 250.0
     assert response.latest_eval is not None
 

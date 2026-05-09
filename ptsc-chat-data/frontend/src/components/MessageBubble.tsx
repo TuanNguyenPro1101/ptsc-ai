@@ -78,7 +78,25 @@ function LoadingStepper({ stage }: { stage: StreamStage }) {
   );
 }
 
-export function MessageBubble({ message, onRetry }: { message: Message; onRetry?: (id: string) => void }) {
+function clarificationOptions(error?: string): string[] {
+  const text = String(error || '');
+  const marker = text.includes(':') ? text.split(':').pop() || '' : '';
+  return marker
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .slice(0, 3);
+}
+
+export function MessageBubble({
+  message,
+  onRetry,
+  onClarify,
+}: {
+  message: Message;
+  onRetry?: (id: string) => void;
+  onClarify?: (messageId: string, option: string) => void;
+}) {
   const isUser = message.role === 'user';
   const [feedback, setFeedback] = useState<FeedbackRating | null>(null);
   const [feedbackError, setFeedbackError] = useState('');
@@ -140,6 +158,7 @@ export function MessageBubble({ message, onRetry }: { message: Message; onRetry?
   };
 
   const showFeedback = !isUser && !message.isLoading && !message.error && Boolean(message.data?.query_id);
+  const clarifyOptions = useMemo(() => clarificationOptions(message.error), [message.error]);
 
   return (
     <div className={`flex w-full ${isUser ? 'justify-end' : 'justify-start'}`}>
@@ -168,6 +187,20 @@ export function MessageBubble({ message, onRetry }: { message: Message; onRetry?
                 >
                   Thử lại
                 </button>
+              )}
+              {!!onClarify && clarifyOptions.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {clarifyOptions.map((option) => (
+                    <button
+                      key={option}
+                      type="button"
+                      onClick={() => onClarify(message.id, option)}
+                      className="rounded border border-cyan-200 bg-cyan-50 px-2 py-1 text-xs font-medium text-cyan-800 hover:bg-cyan-100"
+                    >
+                      {option}
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
           ) : (

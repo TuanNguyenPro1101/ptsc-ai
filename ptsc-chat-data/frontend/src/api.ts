@@ -19,7 +19,15 @@ function getStreamTimeoutMs(): number {
 
 async function parseErrorMessage(res: Response): Promise<string> {
   const body = await res.json().catch(() => null);
-  if (body?.detail) return String(body.detail);
+  if (body?.detail) {
+    if (typeof body.detail === 'object' && body.detail?.detail) {
+      const labels = Array.isArray(body.detail.options)
+        ? body.detail.options.map((item: any) => item?.label).filter(Boolean).join(', ')
+        : '';
+      return labels ? `${body.detail.detail}: ${labels}` : String(body.detail.detail);
+    }
+    return String(body.detail);
+  }
   return `Lỗi máy chủ (${res.status})`;
 }
 

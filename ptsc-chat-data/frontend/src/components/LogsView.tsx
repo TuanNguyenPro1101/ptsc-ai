@@ -105,9 +105,13 @@ export function LogsView({ currentData }: { currentData?: QueryResponse }) {
             summary: {
               total_queries: 0,
               avg_latency_ms: 0,
+              p50_latency_ms: 0,
+              p95_latency_ms: 0,
               avg_tokens: 0,
               avg_cost_usd: 0,
               cache_hit_ratio: 0,
+              llm_query_ratio: 0,
+              top_failure_patterns: [],
               feedback_total: 0,
               feedback_positive: 0,
               feedback_negative: 0,
@@ -168,6 +172,9 @@ export function LogsView({ currentData }: { currentData?: QueryResponse }) {
         <div className="rounded border border-slate-200 bg-white p-3">
           <p className="text-[11px] uppercase tracking-wide text-slate-500">Avg Latency</p>
           <p className="mt-1 text-lg font-semibold text-slate-800">{logs?.summary.avg_latency_ms ?? 0} ms</p>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            p50 {logs?.summary.p50_latency_ms ?? 0} / p95 {logs?.summary.p95_latency_ms ?? 0}
+          </p>
         </div>
         <div className="rounded border border-slate-200 bg-white p-3">
           <p className="text-[11px] uppercase tracking-wide text-slate-500">Avg Tokens</p>
@@ -180,6 +187,7 @@ export function LogsView({ currentData }: { currentData?: QueryResponse }) {
         <div className="rounded border border-slate-200 bg-white p-3">
           <p className="text-[11px] uppercase tracking-wide text-slate-500">Cache Hit</p>
           <p className="mt-1 text-lg font-semibold text-slate-800">{formatPct(logs?.summary.cache_hit_ratio ?? 0)}</p>
+          <p className="mt-0.5 text-[11px] text-slate-500">LLM {formatPct(logs?.summary.llm_query_ratio ?? 0)}</p>
         </div>
         <div className="rounded border border-slate-200 bg-white p-3">
           <p className="text-[11px] uppercase tracking-wide text-slate-500">Queries</p>
@@ -193,6 +201,19 @@ export function LogsView({ currentData }: { currentData?: QueryResponse }) {
           </p>
         </div>
       </div>
+
+      {!!logs?.summary.top_failure_patterns?.length && (
+        <section className="rounded border border-slate-200 bg-white p-4">
+          <h3 className="text-xs font-bold uppercase tracking-wide text-slate-600">Top Failure Patterns</h3>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {logs.summary.top_failure_patterns.map((item) => (
+              <span key={item.pattern} className="rounded border border-red-100 bg-red-50 px-2 py-1 text-xs text-red-700">
+                {item.pattern}: {item.count}
+              </span>
+            ))}
+          </div>
+        </section>
+      )}
 
       <section className="rounded border border-slate-200 bg-white p-4">
         <h3 className="text-xs font-bold uppercase tracking-wide text-slate-600">Current Query Stage Metrics</h3>

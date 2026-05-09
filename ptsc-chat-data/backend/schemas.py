@@ -166,9 +166,13 @@ class QueryLogEntry(BaseModel):
 class LogsSummary(BaseModel):
     total_queries: int = 0
     avg_latency_ms: float = 0.0
+    p50_latency_ms: float = 0.0
+    p95_latency_ms: float = 0.0
     avg_tokens: float = 0.0
     avg_cost_usd: float = 0.0
     cache_hit_ratio: float = 0.0
+    llm_query_ratio: float = 0.0
+    top_failure_patterns: list[dict[str, Any]] = Field(default_factory=list)
     feedback_total: int = 0
     feedback_positive: int = 0
     feedback_negative: int = 0
@@ -245,6 +249,18 @@ class DecisionLayerMetadata(BaseModel):
     confidence: float = 1.0
     explanation: str = ""
     options: list[str] = Field(default_factory=list)
+
+
+class ClarificationOption(BaseModel):
+    id: str
+    label: str
+    entity_type: Optional[str] = None
+    confidence: float = 0.0
+
+
+class ClarificationResponse(BaseModel):
+    detail: str
+    options: list[ClarificationOption] = Field(default_factory=list)
 
 
 class QueryResponse(BaseModel):

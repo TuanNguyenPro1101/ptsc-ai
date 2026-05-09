@@ -82,6 +82,36 @@ def promote_feedback_example(
     )
 
 
+def promote_recent_positive_feedback(conn: sqlite3.Connection, *, limit: int = 500) -> int:
+    rows = conn.execute(
+        """
+        SELECT f.query_id, f.question, f.sql, f.user_id
+        FROM feedback f
+        WHERE f.rating = 'up'
+          AND COALESCE(f.question, '') <> ''
+          AND COALESCE(f.sql, '') <> ''
+          AND NOT EXISTS (
+              SELECT 1 FROM few_shot_examples e WHERE e.query_id = f.query_id
+          )
+        ORDER BY f.id DESC
+        LIMIT ?
+        """,
+        (limit,),
+    ).fetchall()
+    promoted = 0
+    for row in rows:
+        promote_feedback_example(
+            conn,
+            query_id=str(row["query_id"]),
+            question=str(row["question"]),
+            sql=str(row["sql"]),
+            tables_used="[]",
+            user_id=str(row["user_id"] or "anonymous"),
+        )
+        promoted += 1
+    return promoted
+
+
 def retrieve_few_shots(
     conn: sqlite3.Connection,
     *,

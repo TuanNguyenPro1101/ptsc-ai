@@ -4,6 +4,7 @@ import asyncio
 import sqlite3
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Protocol
 
 import aiosqlite
@@ -69,16 +70,28 @@ class SQLiteConnector:
 class DuckDBConnector:
     db_path: str
 
-    async def execute(self, sql: str) -> tuple[list[dict[str, Any]], list[str]]:
-        return await asyncio.to_thread(self._execute_sync, sql)
-
-    def _execute_sync(self, sql: str) -> tuple[list[dict[str, Any]], list[str]]:
+    def _connect(self):
         try:
             import duckdb
         except ImportError as exc:
             raise RuntimeError("DATA_CONNECTOR=duckdb requires duckdb package. Install with: pip install duckdb") from exc
 
-        conn = duckdb.connect(self.db_path, read_only=True)
+        suffix = Path(self.db_path).suffix.lower()
+        if suffix in {".sqlite", ".sqlite3", ".db"}:
+            conn = duckdb.connect(":memory:")
+            sqlite_path = self.db_path.replace("'", "''")
+            conn.execute("INSTALL sqlite")
+            conn.execute("LOAD sqlite")
+            conn.execute(f"ATTACH '{sqlite_path}' AS sqlite_db (TYPE sqlite, READ_ONLY)")
+            conn.execute("USE sqlite_db")
+            return conn
+        return duckdb.connect(self.db_path, read_only=True)
+
+    async def execute(self, sql: str) -> tuple[list[dict[str, Any]], list[str]]:
+        return await asyncio.to_thread(self._execute_sync, sql)
+
+    def _execute_sync(self, sql: str) -> tuple[list[dict[str, Any]], list[str]]:
+        conn = self._connect()
         try:
             cursor = conn.execute(sql)
             columns = [col[0] for col in (cursor.description or [])]
@@ -92,12 +105,7 @@ class DuckDBConnector:
         return await asyncio.to_thread(self._get_schema_sync)
 
     def _get_schema_sync(self) -> dict[str, list[str]]:
-        try:
-            import duckdb
-        except ImportError as exc:
-            raise RuntimeError("DATA_CONNECTOR=duckdb requires duckdb package. Install with: pip install duckdb") from exc
-
-        conn = duckdb.connect(self.db_path, read_only=True)
+        conn = self._connect()
         try:
             tables = [row[0] for row in conn.execute("SHOW TABLES").fetchall()]
             schema: dict[str, list[str]] = {}
@@ -111,12 +119,7 @@ class DuckDBConnector:
         return await asyncio.to_thread(self._test_connection_sync)
 
     def _test_connection_sync(self) -> bool:
-        try:
-            import duckdb
-        except ImportError as exc:
-            raise RuntimeError("DATA_CONNECTOR=duckdb requires duckdb package. Install with: pip install duckdb") from exc
-
-        conn = duckdb.connect(self.db_path, read_only=True)
+        conn = self._connect()
         try:
             return conn.execute("SELECT 1").fetchone()[0] == 1
         finally:

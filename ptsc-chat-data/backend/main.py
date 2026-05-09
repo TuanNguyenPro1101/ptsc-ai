@@ -38,7 +38,7 @@ import sqlite3
 from mock_data import init_db
 from mdm import mdm_resolver
 from data_connector import build_data_connector
-from learning_store import ensure_learning_tables, promote_feedback_example
+from learning_store import ensure_learning_tables, promote_feedback_example, promote_recent_positive_feedback
 from sql_engine import run_pipeline
 from semantic import field_labels
 from request_intent import build_direct_response, classify_request_intent
@@ -85,6 +85,7 @@ session_context_store = build_conversation_state_store(
 _RATE_LIMIT_EVENTS: dict[str, deque[float]] = defaultdict(deque)
 _ALERT_STATE: dict[str, int] = {"consecutive_schema_validation_failures": 0}
 FINANCE_ROLES = {"Finance Viewer", "Finance Analyst", "Admin"}
+_BACKGROUND_TASKS: list[asyncio.Task] = []
 
 
 def _new_query_id() -> str:
@@ -243,6 +244,31 @@ def _append_audit_log(
         conn.commit()
     finally:
         conn.close()
+
+
+def _promote_recent_feedback_sync() -> int:
+    conn = _connect_app_db()
+    try:
+        ensure_learning_tables(conn)
+        promoted = promote_recent_positive_feedback(conn)
+        conn.commit()
+        return promoted
+    finally:
+        conn.close()
+
+
+async def _feedback_promotion_loop() -> None:
+    while True:
+        try:
+            if settings.ENABLE_FEWSHOT_RETRIEVAL:
+                promoted = await asyncio.to_thread(_promote_recent_feedback_sync)
+                if promoted:
+                    logger.info("Promoted %s positive feedback examples into few-shot store", promoted)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Failed to promote positive feedback examples")
+        await asyncio.sleep(24 * 60 * 60)
 
 
 def _rate_limit_key(req: QueryRequest, client_host: str | None) -> str:
@@ -409,6 +435,21 @@ def _clarification_prompt_from_ambiguity(ambiguity: dict[str, Any]) -> str:
         joined = ", ".join(labels)
         return f"Cụm tham chiếu chưa đủ rõ. Bạn muốn nói tới nhóm nào: {joined}?"
     return "Cụm tham chiếu chưa đủ rõ. Bạn có thể nói rõ bạn muốn theo nhóm dự án, khách hàng hay hợp đồng không?"
+
+def _clarification_detail_from_ambiguity(ambiguity: dict[str, Any]) -> dict[str, Any]:
+    options: list[dict[str, Any]] = []
+    for idx, item in enumerate((ambiguity.get("candidates") or [])[:3]):
+        entity_type = str(item.get("entity_type", "")).strip()
+        label = entity_type or str(item.get("label", "")).strip() or f"option_{idx + 1}"
+        options.append(
+            {
+                "id": str(item.get("entity_set_id") or entity_type or idx + 1),
+                "label": label,
+                "entity_type": entity_type or None,
+                "confidence": float(item.get("confidence", 0.0) or 0.0),
+            }
+        )
+    return {"detail": _clarification_prompt_from_ambiguity(ambiguity), "options": options}
 
 
 def _map_runtime_error(detail: str) -> tuple[int, str]:
@@ -625,7 +666,29 @@ def _build_logs_summary(items: list[dict]) -> LogsSummary:
         return LogsSummary(**_get_feedback_summary_sync())
 
     latencies = [int(item.get("latency_ms", 0) or 0) for item in items]
+    sorted_latencies = sorted(latencies)
+
+    def percentile(values: list[int], pct: float) -> float:
+        if not values:
+            return 0.0
+        idx = min(len(values) - 1, max(0, round((len(values) - 1) * pct)))
+        return float(values[idx])
+
     cached_hits = sum(1 for item in items if item.get("cached"))
+    llm_queries = sum(1 for item in items if int(item.get("planner_llm_calls", 0) or 0) > 0)
+    failure_counts: dict[str, int] = defaultdict(int)
+    for item in items:
+        for reason in item.get("correction_reasons", []) or []:
+            if str(reason).strip():
+                failure_counts[str(reason).strip()] += 1
+        if int(item.get("schema_validation_failures", 0) or 0) > 0:
+            failure_counts["schema_validation_failures"] += int(item.get("schema_validation_failures", 0) or 0)
+        if int(item.get("sql_timeout", 0) or 0) > 0:
+            failure_counts["sql_timeout"] += int(item.get("sql_timeout", 0) or 0)
+    top_failure_patterns = [
+        {"pattern": key, "count": count}
+        for key, count in sorted(failure_counts.items(), key=lambda item: item[1], reverse=True)[:5]
+    ]
 
     tokens: list[int] = []
     costs: list[float] = []
@@ -639,9 +702,13 @@ def _build_logs_summary(items: list[dict]) -> LogsSummary:
     return LogsSummary(
         total_queries=len(items),
         avg_latency_ms=round(mean(latencies), 2),
+        p50_latency_ms=round(percentile(sorted_latencies, 0.50), 2),
+        p95_latency_ms=round(percentile(sorted_latencies, 0.95), 2),
         avg_tokens=round(mean(tokens), 2),
         avg_cost_usd=round(mean(costs), 8),
         cache_hit_ratio=round(cached_hits / max(len(items), 1), 4),
+        llm_query_ratio=round(llm_queries / max(len(items), 1), 4),
+        top_failure_patterns=top_failure_patterns,
         **feedback_summary,
     )
 
@@ -739,6 +806,9 @@ async def startup_event():
     await init_db(DB_PATH)
     await asyncio.to_thread(_ensure_pilot_tables)
     await mdm_resolver.load_from_db(DB_PATH)
+    if settings.ENABLE_FEWSHOT_RETRIEVAL:
+        await asyncio.to_thread(_promote_recent_feedback_sync)
+        _BACKGROUND_TASKS.append(asyncio.create_task(_feedback_promotion_loop()))
     logger.info("Backend initialized and ready")
 
 @app.get("/api/health")
@@ -1073,7 +1143,7 @@ async def query_stream(req: QueryRequest, request: Request):
                     "error",
                     {
                         "status_code": 409,
-                        "detail": _clarification_prompt_from_ambiguity(ambiguity),
+                        **_clarification_detail_from_ambiguity(ambiguity),
                     },
                 )
                 return

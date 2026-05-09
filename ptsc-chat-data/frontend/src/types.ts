@@ -183,9 +183,13 @@ export interface QueryDebugMetadata {
 export interface LogsSummary {
   total_queries: number;
   avg_latency_ms: number;
+  p50_latency_ms?: number;
+  p95_latency_ms?: number;
   avg_tokens: number;
   avg_cost_usd: number;
   cache_hit_ratio: number;
+  llm_query_ratio?: number;
+  top_failure_patterns?: Array<{ pattern: string; count: number }>;
   feedback_total?: number;
   feedback_positive?: number;
   feedback_negative?: number;
@@ -240,7 +244,7 @@ export type QueryStreamEvent =
   | { event: "insight"; data: { insight: InsightResponse } }
   | { event: "charts"; data: { charts: ChartConfig[]; chart_config?: ChartConfig } }
   | { event: "done"; data: { response: QueryResponse } }
-  | { event: "error"; data: { status_code?: number; detail: string } };
+  | { event: "error"; data: { status_code?: number; detail: string; options?: Array<{ id: string; label: string; entity_type?: string; confidence?: number }> } };
 
 export interface Message {
   id: string;

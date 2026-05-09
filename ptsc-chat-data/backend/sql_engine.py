@@ -120,6 +120,38 @@ KNOWN_FIELD_NAMES = {
     "period",
 }
 
+
+class SchemaParser:
+    def __init__(self, ddl: str) -> None:
+        self.tables: dict[str, set[str]] = self._parse_ddl(ddl)
+
+    @staticmethod
+    def _parse_ddl(ddl: str) -> dict[str, set[str]]:
+        parsed: dict[str, set[str]] = {}
+        pattern = re.compile(
+            r"create\s+table\s+(?:if\s+not\s+exists\s+)?([a-zA-Z_][a-zA-Z0-9_]*)\s*\((.*?)\);",
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        for table_name, body in pattern.findall(ddl or ""):
+            columns: set[str] = set()
+            for raw_line in body.splitlines():
+                line = raw_line.strip().strip(",")
+                if not line:
+                    continue
+                first = line.split()[0].strip('"`[]').lower()
+                if first in {"primary", "foreign", "unique", "constraint", "check", "key"}:
+                    continue
+                if re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", first):
+                    columns.add(first)
+            parsed[table_name.lower()] = columns
+        return parsed
+
+    def validate_reference(self, table: str, column: str) -> bool:
+        return column.lower() in self.tables.get(table.lower(), set())
+
+
+SCHEMA_PARSER = SchemaParser(SCHEMA_DDL)
+
 RBAC_SCOPE_FIELDS = {
     "business_unit": "business_unit_id",
     "customer": "customer_id",
@@ -480,7 +512,7 @@ def _validate_sql_column_references(sql: str) -> None:
             else:
                 continue
 
-        table_columns = SCHEMA_COLUMNS.get(resolved_table, set())
+        table_columns = SCHEMA_PARSER.tables.get(resolved_table, SCHEMA_COLUMNS.get(resolved_table, set()))
         if table_columns and column not in table_columns:
             raise ValueError(f"Unknown column reference: {alias_name}.{column_name}")
 

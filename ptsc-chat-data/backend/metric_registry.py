@@ -6,6 +6,13 @@ from typing import Any
 from metadata_registry import REGISTRY, MetricSpec
 
 
+def legacy_kpi_definitions() -> dict[str, str]:
+    return {
+        name: spec.expression
+        for name, spec in sorted(REGISTRY.metric_by_name.items())
+    }
+
+
 def get_metric_spec(metric: str) -> MetricSpec | None:
     return REGISTRY.metric_by_name.get(str(metric or "").strip().lower())
 

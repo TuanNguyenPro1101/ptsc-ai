@@ -14,6 +14,7 @@ export default function App() {
     suggestions,
     sendMessage,
     retryMessage,
+    clarifyMessage,
     sessionTitle,
     sessions,
     currentSessionId,
@@ -34,6 +35,7 @@ export default function App() {
           suggestions={suggestions}
           onSendMessage={sendMessage}
           onRetryMessage={retryMessage}
+          onClarifyMessage={clarifyMessage}
           sessionTitle={sessionTitle}
           sessions={sessions}
           currentSessionId={currentSessionId}

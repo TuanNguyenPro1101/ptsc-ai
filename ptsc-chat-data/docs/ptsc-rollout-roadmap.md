@@ -140,9 +140,9 @@ Khong dong y bat dau Phase 2 cho den khi #1, #2, #5 da chot. #3, #4, #6, #7, #8 
 
 | # | Nhiem vu | Huong dan ngan gon |
 |---|---|---|
-| T2.1 | Doi SQLite -> DuckDB | Thay `aiosqlite.connect(db_path)` bang `duckdb.connect(db_path)`. Cung SQL dialect cho query analytical, doc Parquet truc tiep neu can. Chay lai full test va eval. **Effort: 3h - ROI cao nhat trong nhom plumbing.** |
+| [X] T2.1 | Doi SQLite -> DuckDB | Thay `aiosqlite.connect(db_path)` bang `duckdb.connect(db_path)`. Cung SQL dialect cho query analytical, doc Parquet truc tiep neu can. Chay lai full test va eval. **Effort: 3h - ROI cao nhat trong nhom plumbing.** |
 | T2.2 | Dinh nghia data contract va dung F&A data mart toi thieu | Voi data owner PTSC (xac dinh tu B2.1): tao read-only mart cho AR, AP, revenue, cost, project, contract, customer. Refresh theo cadence chot tai quyet dinh #4. Mart la PostgreSQL hoac DuckDB doc Parquet tu nightly export ERP. |
-| T2.3 | Redis session store | Bat `CONVERSATION_STORE=redis`. Chi serialize scope IDs + entity types + turn metadata, **khong serialize raw rows** (CTO assessment). Rows giu trong cache thoi gian gioi han rieng. |
+| [X] T2.3 | Redis session store | Bat `CONVERSATION_STORE=redis`. Chi serialize scope IDs + entity types + turn metadata, **khong serialize raw rows** (CTO assessment). Rows giu trong cache thoi gian gioi han rieng. |
 | [X] T2.4 | Auth that + audit log | Login noi bo (username/password trong Postgres) hoac SSO so dang neu IT PTSC ho tro. Moi query log: user_id, session_id, timestamp, SQL, row_count, duration. Bang `audit_log` tach rieng, retention >= 90 ngay. |
 | [X] T2.5 | RBAC theo role + row-level scope | 3 role: Finance Viewer, Finance Analyst, Admin. Row-level: filter business_unit/customer/project theo role mapping (chot tai quyet dinh #3). Implement bang query rewriter inject `WHERE business_unit IN (...)` truoc khi execute. |
 
@@ -150,10 +150,10 @@ Khong dong y bat dau Phase 2 cho den khi #1, #2, #5 da chot. #3, #4, #6, #7, #8 
 
 | # | Nhiem vu | Huong dan ngan gon |
 |---|---|---|
-| T2.6 | Multi-tier model routing | 3 tier: `INTENT_MODEL` (Haiku/4o-mini cho classify), `SQL_MODEL` (Sonnet/4o cho gen SQL), `REASONING_MODEL` (Opus/o1 cho HARD_PATTERN). Lo gic route trong `_infer_work_mode`. Tat tier rieng theo feature flag de A/B. |
+| [X] T2.6 | Multi-tier model routing | 3 tier: `INTENT_MODEL` (Haiku/4o-mini cho classify), `SQL_MODEL` (Sonnet/4o cho gen SQL), `REASONING_MODEL` (Opus/o1 cho HARD_PATTERN). Lo gic route trong `_infer_work_mode`. Tat tier rieng theo feature flag de A/B. |
 | T2.7 | Embedding-based semantic SQL cache | Thay exact SHA-256 cache key bang cosine similarity tren question embedding. Tang cache hit rate tu ~15% len ~60%. Storage: pgvector trong cung Postgres voi data mart, hoac Qdrant standalone. **Bump `CACHE_KEY_VERSION` khi merge.** |
 | T2.8 | Few-shot retrieval tu vector store | Moi query thanh cong (rated positive boi feedback hoac do user khong sua) -> luu (question_embedding, sql, schema_tables). Khi query moi den, retrieve top-3 similar pair voi filter theo required_tables, inject vao SQL prompt. **Anh huong cao nhat den SQL accuracy.** |
-| T2.9 | Schema-constrained SQL validator | Xay `SchemaParser` doc DDL, extract tat ca `table.column` hop le. Validate output LLM truoc execute. Chan ~80% hallucination truoc khi cham DB. |
+| [X] T2.9 | Schema-constrained SQL validator | Xay `SchemaParser` doc DDL, extract tat ca `table.column` hop le. Validate output LLM truoc execute. Chan ~80% hallucination truoc khi cham DB. |
 
 #### Observability & feedback loop (tuan 1-2, **uu tien cao nhat**)
 
@@ -161,14 +161,14 @@ Khong dong y bat dau Phase 2 cho den khi #1, #2, #5 da chot. #3, #4, #6, #7, #8 
 |---|---|---|
 | [X] T2.10 | **Feedback thumbs-up/down (frontend + backend)** | Frontend: them 2 nut sau moi response, gui `POST /api/feedback {query_id, rating, reason?}`. Backend: bang `feedback (query_id, question, sql, rating, reason, user_id, ts)`. **Day la khuyen nghi quan trong nhat tu CTO assessment - phai co tu ngay 1 cua pilot.** |
 | T2.11 | Auto-promote positive examples vao few-shot store | Cron hang ngay: filter rating=positive trong 24h, embed question, push vao vector store cho T2.8. |
-| T2.12 | Dashboard van hanh cho PM | Single page: cache hit rate, % cau hoi co LLM, p50/p95 latency, LLM cost/ngay, top failure pattern. Brian xem hang ngay trong pilot. |
+| [X] T2.12 | Dashboard van hanh cho PM | Single page: cache hit rate, % cau hoi co LLM, p50/p95 latency, LLM cost/ngay, top failure pattern. Brian xem hang ngay trong pilot. |
 
 #### Decision Layer & semantic foundation (tuan 3-5)
 
 | # | Nhiem vu | Huong dan ngan gon |
 |---|---|---|
-| T2.13 | **L5 Decision & Interaction Layer** (confidence-based UX) | Sau khi resolve_metric tra ve confidence, route theo nguong: `>=0.8` AUTO execute; `0.5-0.8` AUTO_WITH_EXPLAIN (execute kem 1 dong "'tre' duoc hieu la billing_gap, neu y khac chon ben duoi"); `<0.5` CLARIFICATION (hoi lai voi 2-3 lua chon). Frontend hien clarification chip + "nhap tay". Anh huong: `backend/planner.py`, frontend `components/Clarification.tsx`. **Day la UX win lon nhat tu consultant - giam silent-failure va tang trust F&A.** |
-| T2.14 | Consolidate **MetricRegistry single source of truth** | Hien tai metric definitions nam o 3 cho: `KPI_DEFINITIONS` trong `semantic.py`, `MetricSpec` trong `planner.py`, va metric-pick logic an trong `_build_*_sql`. Gop thanh 1 module `backend/metric_registry.py` voi schema `(metric, source_table, expression, compatible_intents, grain, priority)`. Tat ca call site doc tu day. **Tien de bat buoc cho T2.13 va T3.2 (dbt YAML Phase 3).** |
+| [X] T2.13 | **L5 Decision & Interaction Layer** (confidence-based UX) | Sau khi resolve_metric tra ve confidence, route theo nguong: `>=0.8` AUTO execute; `0.5-0.8` AUTO_WITH_EXPLAIN (execute kem 1 dong "'tre' duoc hieu la billing_gap, neu y khac chon ben duoi"); `<0.5` CLARIFICATION (hoi lai voi 2-3 lua chon). Frontend hien clarification chip + "nhap tay". Anh huong: `backend/planner.py`, frontend `components/Clarification.tsx`. **Day la UX win lon nhat tu consultant - giam silent-failure va tang trust F&A.** |
+| [X] T2.14 | Consolidate **MetricRegistry single source of truth** | Hien tai metric definitions nam o 3 cho: `KPI_DEFINITIONS` trong `semantic.py`, `MetricSpec` trong `planner.py`, va metric-pick logic an trong `_build_*_sql`. Gop thanh 1 module `backend/metric_registry.py` voi schema `(metric, source_table, expression, compatible_intents, grain, priority)`. Tat ca call site doc tu day. **Tien de bat buoc cho T2.13 va T3.2 (dbt YAML Phase 3).** |
 | T2.15 | (Stretch, optional) **Basic RAG cho hop dong F&A** | **Chi lam neu B2.5 user pilot xac dinh truy van noi dung hop dong la pain point uu tien.** Pham vi gioi han: PDF text-based (khong OCR), chunking paragraph-level, embedding `text-embedding-3-small`, store o pgvector cung Postgres voi audit log. Tra loi co citation `[CT-2024-018, p.12]`. Khong lam hybrid fusion - de Phase 3. Effort 1-2 tuan; cat neu khong fit timeline. |
 
 ### 3.5 Tieu chi pilot dat

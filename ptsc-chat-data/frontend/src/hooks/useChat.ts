@@ -589,6 +589,16 @@ export function useChat() {
     }
   };
 
+  const clarifyMessage = useCallback(
+    (messageId: string, option: string) => {
+      const target = messagesRef.current.find(m => m.id === messageId && m.requestText);
+      if (!target?.requestText) return;
+      const clarified = `${target.requestText} (${option})`;
+      sendMessage(clarified).catch(console.error);
+    },
+    [],
+  );
+
   const resetToNewSession = useCallback(() => {
     const newId = createSessionId();
     setSessionId(newId);
@@ -700,6 +710,7 @@ export function useChat() {
     suggestions,
     sendMessage,
     retryMessage,
+    clarifyMessage,
     sessionTitle,
     sessions,
     currentSessionId: sessionId,

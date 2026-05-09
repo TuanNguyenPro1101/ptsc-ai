@@ -6,7 +6,7 @@ from typing import Any
 from config import settings
 from llm import generate_structured_output
 from metadata_registry import QUERY_COMPILER, REGISTRY
-from semantic import KPI_DEFINITIONS
+from metric_registry import allowed_metric_names
 from schemas import QueryPlan
 
 
@@ -168,6 +168,7 @@ COMPILER_FIRST_INTENTS = {
 }
 
 VALID_DIMENSIONS = set(REGISTRY.dimension_to_entity_type.keys())
+ALLOWED_METRICS = allowed_metric_names()
 
 ENTITY_TYPE_TO_DIMENSION = dict(REGISTRY.entity_type_to_dimension)
 
@@ -815,7 +816,7 @@ def _resolve_deterministic_profile(intent: str, query_mode: str, detail_level: s
 
 def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
     dimensions = [d for d in plan.dimensions if d in VALID_DIMENSIONS]
-    kpis = [k for k in plan.kpis if k in KPI_DEFINITIONS]
+    kpis = [k for k in plan.kpis if k in ALLOWED_METRICS]
     preserve_explicit_profile = str(plan.rationale or "").strip().lower().startswith("heuristic-demo-")
 
     intent = plan.intent if plan.intent in SUPPORTED_INTENTS else "generic"
@@ -909,12 +910,12 @@ def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
 
 
 def _merge_kpis_with_fallback(planned: QueryPlan, fallback: QueryPlan) -> QueryPlan:
-    fallback_kpis = [k for k in (fallback.kpis or []) if k in KPI_DEFINITIONS]
+    fallback_kpis = [k for k in (fallback.kpis or []) if k in ALLOWED_METRICS]
     if not fallback_kpis:
         return planned
 
     merged = planned.model_copy(deep=True)
-    merged_kpis = [k for k in (merged.kpis or []) if k in KPI_DEFINITIONS]
+    merged_kpis = [k for k in (merged.kpis or []) if k in ALLOWED_METRICS]
     for kpi in fallback_kpis:
         if kpi not in merged_kpis:
             merged_kpis.append(kpi)
@@ -1411,7 +1412,7 @@ async def build_query_plan(
         "conversation_context": conversation_context,
         "fallback_plan": fallback.model_dump(),
         "allowed_dimensions": sorted(VALID_DIMENSIONS),
-        "allowed_kpis": sorted(KPI_DEFINITIONS.keys()),
+        "allowed_kpis": sorted(ALLOWED_METRICS),
         "detail_levels": ["summary", "detail"],
     }
 
@@ -1423,7 +1424,7 @@ async def build_query_plan(
             model_type=QueryPlan,
             temperature=0.0,
             schema_name="query_plan",
-            force_model=settings.SAVING_MODEL,
+            force_model=settings.INTENT_MODEL,
             force_mode="saving",
         )
         merged = _merge_kpis_with_fallback(planned, fallback)

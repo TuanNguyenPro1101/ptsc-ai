@@ -11,6 +11,7 @@ interface Props {
   suggestions: string[];
   onSendMessage: (text: string) => void;
   onRetryMessage: (messageId: string) => void;
+  onClarifyMessage?: (messageId: string, option: string) => void;
   sessionTitle: string;
   sessions: ChatSessionSummary[];
   currentSessionId: string;
@@ -26,6 +27,7 @@ export function ChatPanel({
   suggestions,
   onSendMessage,
   onRetryMessage,
+  onClarifyMessage,
   sessionTitle,
   sessions,
   currentSessionId,
@@ -94,7 +96,14 @@ export function ChatPanel({
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-6 bg-[var(--bg-soft)]" ref={scrollRef}>
-        {messages.map(msg => <MessageBubble key={msg.id} message={msg} onRetry={onRetryMessage} />)}
+        {messages.map(msg => (
+          <MessageBubble
+            key={msg.id}
+            message={msg}
+            onRetry={onRetryMessage}
+            onClarify={onClarifyMessage}
+          />
+        ))}
       </div>
 
       <div className="flex-none p-4 border-t border-slate-200 bg-white placeholder-container">

@@ -177,6 +177,24 @@ def _select_model(user_prompt: str, force_mode: str | None = None) -> tuple[str,
     return settings.MODEL, work_mode
 
 
+def _select_model_for_kind(kind: str, user_prompt: str, force_mode: str | None = None) -> tuple[str, str]:
+    selected_model, work_mode = _select_model(user_prompt, force_mode=force_mode)
+    normalized_kind = str(kind or "").strip().lower()
+    payload = _extract_payload(user_prompt)
+    complexity = str(payload.get("planner_complexity", "")).strip().lower()
+    hard_reasoning = bool(payload.get("hard_reasoning", False)) or complexity == "hard"
+
+    if normalized_kind in {"planner", "intent", "request_intent"}:
+        return settings.INTENT_MODEL or selected_model, work_mode
+    if normalized_kind == "sql":
+        if hard_reasoning:
+            return settings.REASONING_MODEL or selected_model, "standard"
+        return settings.SQL_MODEL or selected_model, work_mode
+    if hard_reasoning:
+        return settings.REASONING_MODEL or selected_model, "standard"
+    return selected_model, work_mode
+
+
 def _function_tool_for_model(model_type: type[BaseModel], name: str) -> dict:
     return {
         "type": "function",
@@ -200,7 +218,7 @@ async def generate_structured_output(
     force_model: str | None = None,
 ) -> T:
     started = time.perf_counter()
-    selected_model, work_mode = _select_model(user_prompt, force_mode=force_mode)
+    selected_model, work_mode = _select_model_for_kind(kind, user_prompt, force_mode=force_mode)
     if force_model:
         selected_model = force_model
 
@@ -272,7 +290,7 @@ async def generate_structured_output(
 
 async def generate_sql(system_prompt: str, user_prompt: str) -> str:
     started = time.perf_counter()
-    selected_model, work_mode = _select_model(user_prompt)
+    selected_model, work_mode = _select_model_for_kind("sql", user_prompt)
     try:
         response = await get_client().chat.completions.create(
             model=selected_model,
@@ -320,7 +338,7 @@ async def generate_insight(system_prompt: str, user_prompt: str, force_mode: str
     if not settings.OPENAI_API_KEY:
         return {"summary": "Thiếu API Key", "trends": [], "anomalies": [], "causes": [], "actions": [], "confidence": 0.0, "data_sources": []}
     started = time.perf_counter()
-    selected_model, work_mode = _select_model(user_prompt, force_mode=force_mode)
+    selected_model, work_mode = _select_model_for_kind("insight", user_prompt, force_mode=force_mode)
     try:
         response = await get_client().chat.completions.create(
             model=selected_model,
