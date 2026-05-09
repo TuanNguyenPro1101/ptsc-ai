@@ -3,6 +3,7 @@ import { ChartConfig, MetricUnit, QueryResponse } from '../types';
 import { TaskCard } from './TaskCard';
 import { ActivitySquare, LayoutDashboard, Table as TableIcon } from 'lucide-react';
 import { ErrorBoundary } from './ErrorBoundary';
+import { RagAnswerCard } from './RagAnswerCard';
 
 const InsightView = lazy(async () => {
   const mod = await import('./InsightView');
@@ -194,6 +195,23 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
     { id: 'logs', label: 'SQL & Logs', icon: <ActivitySquare className="w-4 h-4" /> },
   ] as const;
 
+  // Phase 2 RAG branch: skip the analytics layout entirely (no rows/charts/KPIs)
+  // and render the document-citation card directly. SQL+RAG fusion is Phase 3,
+  // so we never mix the two surfaces here.
+  if (data.response_type === 'rag') {
+    return (
+      <div className="result-panel flex flex-col h-full bg-[#F1F3F5] w-full relative print:bg-white">
+        <div className="flex-1 p-6 space-y-4 overflow-y-auto">
+          <RagAnswerCard
+            question={data.question}
+            hits={data.rag_hits || []}
+            summary={data.direct_response || data.insight?.summary}
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="result-panel flex flex-col h-full bg-[#F1F3F5] w-full relative print:h-auto print:bg-white print:overflow-visible">
       {/* Tabs Navigation */}
@@ -204,8 +222,8 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
             className={`my-2 py-2.5 px-4 text-sm font-medium flex items-center gap-2 rounded-md transition-colors ${
-              activeTab === tab.id 
-                ? 'bg-cyan-50 text-cyan-700 font-semibold border border-cyan-200' 
+              activeTab === tab.id
+                ? 'bg-cyan-50 text-cyan-700 font-semibold border border-cyan-200'
                 : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100 border border-transparent'
             }`}
           >

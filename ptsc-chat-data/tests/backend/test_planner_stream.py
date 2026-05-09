@@ -80,7 +80,9 @@ def test_heuristic_plan_detects_procurement_from_bare_po_keyword() -> None:
 def test_heuristic_plan_routes_risk_metric_by_entity() -> None:
     plan = heuristic_plan("hợp đồng nào đang chậm", primary_intent="contract")
     assert plan.query_mode == "risk"
-    assert plan.kpis[0] == "billing_gap"
+    # Phase 2 planner prepends the entity-specific risk metric when query_mode=="risk"
+    # (RISK_METRIC_BY_ENTITY["contract"] == "contract_risk_score").
+    assert plan.kpis[0] == "contract_risk_score"
 
 
 def test_build_query_plan_skips_llm_for_deterministic_customer_top5() -> None:

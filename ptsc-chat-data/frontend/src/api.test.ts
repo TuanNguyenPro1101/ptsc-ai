@@ -45,7 +45,7 @@ describe('api.askQuestion', () => {
     vi.restoreAllMocks();
   });
 
-  it('calls default API base URL and returns data on success', async () => {
+  it('calls a local API base URL and returns data on success', async () => {
     fetchMock.mockResolvedValue({
       ok: true,
       json: async () => baseResponse,
@@ -54,9 +54,23 @@ describe('api.askQuestion', () => {
     const result = await askQuestion('Doanh thu?', 'session_1');
 
     expect(fetchMock).toHaveBeenCalledWith(
-      'http://127.0.0.1:8010/api/query',
+      '/api/query',
       expect.objectContaining({ method: 'POST' })
     );
+    expect(result.sql).toBe('SELECT 1');
+  });
+
+  it('falls back to another local API base when the first host fails', async () => {
+    fetchMock
+      .mockRejectedValueOnce(new Error('connection refused'))
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => baseResponse,
+      } as Response);
+
+    const result = await askQuestion('Doanh thu?', 'session_1');
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(result.sql).toBe('SELECT 1');
   });
 
@@ -74,7 +88,7 @@ describe('api.askQuestion', () => {
     fetchMock.mockRejectedValue(new Error('network down'));
 
     await expect(askQuestion('Doanh thu?', 'session_1')).rejects.toThrow(
-      'Không thể kết nối tới máy chủ. Vui lòng thử lại.'
+      'Không thể kết nối tới máy chủ API'
     );
   });
 });

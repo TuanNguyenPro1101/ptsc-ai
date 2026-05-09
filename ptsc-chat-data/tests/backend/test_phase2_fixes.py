@@ -308,6 +308,11 @@ def test_sql_pipeline_forces_saving_mode_even_for_hard_plan(tmp_path: Path) -> N
             "GROUP BY p.project_name ORDER BY revenue DESC LIMIT 5"
         )
 
+    # `uses_external_sql_generator` in run_pipeline disables correction guards when
+    # generate_sql.__module__ != "llm"; pretend this fake comes from `llm` so the
+    # intent-mismatch correction loop is exercised.
+    fake_generate_sql.__module__ = "llm"
+
     sql_engine.build_query_plan = fake_build_query_plan
     sql_engine.generate_sql = fake_generate_sql
 

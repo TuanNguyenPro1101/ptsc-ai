@@ -39,6 +39,47 @@ jobs:
           TEMP: ${{ github.workspace }}/ptsc-chat-data/.tmp
         run: pytest tests/backend -q
 
+  # E2/E4: Demo V4 9-question gate. Failing this job blocks merge.
+  demo-9q-verification:
+    name: Demo V4 (9 questions, ${{ matrix.connector }})
+    runs-on: ubuntu-latest
+    needs: backend-tests
+    strategy:
+      fail-fast: false
+      matrix:
+        connector: [sqlite]
+        # Postgres connector entry left as a stub for when the docker-compose
+        # service-job is wired in (gating decision #5 + pilot infra). Until
+        # then we keep CI light by only running SQLite.
+    defaults:
+      run:
+        working-directory: ptsc-chat-data
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install backend dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Run Demo V4 9-question verification (${{ matrix.connector }})
+        env:
+          OPENAI_API_KEY: test-key
+        run: |
+          python scripts/verify_demo_9q_local.py --connector ${{ matrix.connector }}
+
+      - name: Upload demo verification artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-9q-${{ matrix.connector }}
+          path: ptsc-chat-data/docs/demo-9q-local-verify-${{ matrix.connector }}.json
+          if-no-files-found: warn
+
   frontend-tests:
     runs-on: ubuntu-latest
     defaults:

@@ -1,0 +1,374 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+from config import settings
+from rag_embeddings import (
+    embed_query,
+    embed_texts,
+    embedding_dim,
+    embedding_model_name,
+    to_pgvector,
+)
+
+
+@dataclass(frozen=True)
+class DocumentChunk:
+    content: str
+    page: int | None = None
+    section: str = ""
+
+
+@dataclass(frozen=True)
+class IngestedDocument:
+    doc_id: str
+    title: str
+    chunks: int
+    source_path: str
+    doc_type: str
+
+
+def rag_database_url() -> str:
+    return str(settings.RAG_DATABASE_URL or settings.LEARNING_DATABASE_URL or settings.DATABASE_URL or "").strip()
+
+
+def _connect():
+    """Yield a pooled Postgres connection for the RAG document store."""
+    from postgres_pool import acquire
+    database_url = rag_database_url()
+    if not database_url:
+        raise RuntimeError("RAG requires RAG_DATABASE_URL, LEARNING_DATABASE_URL, or DATABASE_URL")
+    return acquire(database_url)
+
+
+def ensure_document_tables() -> None:
+    dim = embedding_dim()
+    ddl = f"""
+    CREATE EXTENSION IF NOT EXISTS vector;
+
+    CREATE TABLE IF NOT EXISTS documents (
+        doc_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        source_path TEXT NOT NULL,
+        doc_type TEXT NOT NULL,
+        doc_date DATE,
+        allowed_departments JSONB NOT NULL DEFAULT '[]'::jsonb,
+        project_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+        metadata JSONB NOT NULL DEFAULT '{{}}'::jsonb,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_documents_doc_type ON documents(doc_type);
+    CREATE INDEX IF NOT EXISTS idx_documents_allowed_departments ON documents USING gin (allowed_departments);
+    CREATE INDEX IF NOT EXISTS idx_documents_project_ids ON documents USING gin (project_ids);
+
+    CREATE TABLE IF NOT EXISTS document_chunks (
+        chunk_id TEXT PRIMARY KEY,
+        doc_id TEXT NOT NULL REFERENCES documents(doc_id) ON DELETE CASCADE,
+        chunk_index INTEGER NOT NULL,
+        content TEXT NOT NULL,
+        content_tsv tsvector GENERATED ALWAYS AS (to_tsvector('simple', content)) STORED,
+        page INTEGER,
+        section TEXT,
+        embedding vector({dim}) NOT NULL,
+        embedding_model TEXT NOT NULL DEFAULT 'local-hash-v1',
+        metadata JSONB NOT NULL DEFAULT '{{}}'::jsonb,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_document_chunks_doc_id ON document_chunks(doc_id);
+    CREATE INDEX IF NOT EXISTS idx_document_chunks_tsv ON document_chunks USING gin (content_tsv);
+    CREATE INDEX IF NOT EXISTS idx_document_chunks_embedding
+        ON document_chunks USING ivfflat (embedding vector_cosine_ops)
+        WITH (lists = 64);
+    """
+    with _connect() as conn:
+        conn.execute(ddl)
+
+
+def _doc_id_for_path(path: Path) -> str:
+    digest = hashlib.sha256(str(path.resolve()).encode("utf-8")).hexdigest()[:16]
+    return f"doc_{digest}"
+
+
+def infer_doc_type(path: Path) -> str:
+    normalized = path.name.lower()
+    if "hop dong" in normalized or "hop_dong" in normalized or "contract" in normalized:
+        return "contract"
+    if "quy che" in normalized or "quy_che" in normalized or "policy" in normalized:
+        return "policy"
+    if "quy dinh" in normalized or "quy_dinh" in normalized or "regulation" in normalized:
+        return "regulation"
+    if "cong van" in normalized or "cong_van" in normalized or "official" in normalized:
+        return "official_letter"
+    if "kiem toan" in normalized or "kiem_toan" in normalized or "audit" in normalized:
+        return "audit"
+    return "document"
+
+
+def _read_text(path: Path) -> list[DocumentChunk]:
+    text = path.read_text(encoding="utf-8")
+    return [DocumentChunk(content=text, page=None, section=path.stem)]
+
+
+def _read_pdf(path: Path) -> list[DocumentChunk]:
+    try:
+        from pypdf import PdfReader
+    except ImportError as exc:
+        raise RuntimeError("PDF ingestion requires pypdf. Install backend requirements first.") from exc
+    reader = PdfReader(str(path))
+    chunks: list[DocumentChunk] = []
+    for index, page in enumerate(reader.pages, start=1):
+        text = page.extract_text() or ""
+        if text.strip():
+            chunks.append(DocumentChunk(content=text, page=index, section=f"p.{index}"))
+    return chunks
+
+
+def _read_docx(path: Path) -> list[DocumentChunk]:
+    try:
+        from docx import Document
+    except ImportError as exc:
+        raise RuntimeError("DOCX ingestion requires python-docx. Install backend requirements first.") from exc
+    doc = Document(str(path))
+    paragraphs = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
+    return [DocumentChunk(content="\n\n".join(paragraphs), section=path.stem)]
+
+
+def read_document(path: str | Path) -> list[DocumentChunk]:
+    source = Path(path)
+    suffix = source.suffix.lower()
+    if suffix in {".txt", ".md"}:
+        return _read_text(source)
+    if suffix == ".pdf":
+        return _read_pdf(source)
+    if suffix == ".docx":
+        return _read_docx(source)
+    raise ValueError("Supported RAG document formats: .txt, .md, .pdf, .docx")
+
+
+def split_chunks(raw_chunks: list[DocumentChunk], *, max_chars: int = 1200, overlap: int = 150) -> list[DocumentChunk]:
+    output: list[DocumentChunk] = []
+    for raw in raw_chunks:
+        text = re.sub(r"\n{3,}", "\n\n", raw.content.strip())
+        if not text:
+            continue
+        paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+        buffer = ""
+        for paragraph in paragraphs:
+            candidate = f"{buffer}\n\n{paragraph}".strip() if buffer else paragraph
+            if len(candidate) <= max_chars:
+                buffer = candidate
+                continue
+            if buffer:
+                output.append(DocumentChunk(content=buffer, page=raw.page, section=raw.section))
+                buffer = buffer[-overlap:] + "\n\n" + paragraph if overlap > 0 else paragraph
+            while len(buffer) > max_chars:
+                output.append(DocumentChunk(content=buffer[:max_chars], page=raw.page, section=raw.section))
+                buffer = buffer[max(0, max_chars - overlap):]
+        if buffer:
+            output.append(DocumentChunk(content=buffer, page=raw.page, section=raw.section))
+    return output
+
+
+def ingest_document(
+    path: str | Path,
+    *,
+    title: str | None = None,
+    doc_type: str | None = None,
+    doc_date: date | str | None = None,
+    allowed_departments: list[str] | None = None,
+    project_ids: list[str] | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> IngestedDocument:
+    ensure_document_tables()
+    source = Path(path)
+    raw_chunks = read_document(source)
+    chunks = split_chunks(raw_chunks)
+    resolved_doc_id = _doc_id_for_path(source)
+    resolved_title = title or source.stem.replace("_", " ").replace("-", " ")
+    resolved_type = doc_type or infer_doc_type(source)
+    departments = allowed_departments or []
+    projects = project_ids or []
+    meta = metadata or {}
+
+    # Batch-embed chunks once (cheaper than per-chunk for OpenAI/E5).
+    chunk_texts = [c.content for c in chunks]
+    chunk_vectors = embed_texts(chunk_texts) if chunk_texts else []
+    embed_model = embedding_model_name()
+
+    with _connect() as conn:
+        conn.execute("DELETE FROM documents WHERE doc_id = %s", (resolved_doc_id,))
+        conn.execute(
+            """
+            INSERT INTO documents (
+                doc_id, title, source_path, doc_type, doc_date, allowed_departments, project_ids, metadata
+            )
+            VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb)
+            """,
+            (
+                resolved_doc_id,
+                resolved_title,
+                str(source),
+                resolved_type,
+                doc_date,
+                json.dumps(departments, ensure_ascii=False),
+                json.dumps(projects, ensure_ascii=False),
+                json.dumps(meta, ensure_ascii=False),
+            ),
+        )
+        for index, (chunk, vector) in enumerate(zip(chunks, chunk_vectors)):
+            chunk_id = f"{resolved_doc_id}_chunk_{index:04d}"
+            conn.execute(
+                """
+                INSERT INTO document_chunks (
+                    chunk_id, doc_id, chunk_index, content, page, section, embedding, embedding_model, metadata
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s::vector, %s, %s::jsonb)
+                """,
+                (
+                    chunk_id,
+                    resolved_doc_id,
+                    index,
+                    chunk.content,
+                    chunk.page,
+                    chunk.section,
+                    to_pgvector(vector),
+                    embed_model,
+                    json.dumps({}, ensure_ascii=False),
+                ),
+            )
+    return IngestedDocument(
+        doc_id=resolved_doc_id,
+        title=resolved_title,
+        chunks=len(chunks),
+        source_path=str(source),
+        doc_type=resolved_type,
+    )
+
+
+_VI_STOPWORDS = {
+    "là", "gì", "của", "có", "về", "và", "cho", "với", "theo", "trong",
+    "nói", "được", "các", "một", "từ", "đến", "hay", "hoặc", "như", "thế",
+    "nào", "khi", "để", "tại", "ra", "đã", "sẽ", "đang", "bị", "được",
+    "không", "cũng", "chỉ", "đó", "này", "đây", "rằng", "mà", "vì",
+    "nhưng", "tuy", "dù", "nên", "thì", "lại", "cả", "ai", "gồm",
+}
+
+
+def _build_tsquery_or(query: str) -> str:
+    """Convert a natural-language query to a tsquery OR expression.
+
+    Uses OR instead of AND so partial keyword matches contribute BM25 signal.
+    Vietnamese stop words and tokens < 3 chars are filtered out.
+    """
+    tokens = re.sub(r"[^\w\s]", " ", query.lower()).split()
+    meaningful = [t for t in tokens if len(t) >= 3 and t not in _VI_STOPWORDS]
+    if not meaningful:
+        return ""
+    return " | ".join(meaningful)
+
+
+def search_documents(
+    query: str,
+    *,
+    top_k: int | None = None,
+    doc_types: list[str] | None = None,
+    department: str = "",
+    project_ids: list[str] | None = None,
+    threshold: float | None = None,
+) -> list[dict[str, Any]]:
+    ensure_document_tables()
+    limit = top_k or settings.RAG_TOP_K
+    min_score = settings.RAG_SIMILARITY_THRESHOLD if threshold is None else threshold
+    query_vector = to_pgvector(embed_query(query))
+    tsquery_or = _build_tsquery_or(query)
+    projects = project_ids or []
+    types = [item for item in (doc_types or []) if item]
+    where_params: list[Any] = []
+    filters = ["(1 - (c.embedding <=> %s::vector)) >= %s"]
+    where_params.extend([query_vector, min_score])
+
+    if types:
+        filters.append("d.doc_type = ANY(%s)")
+        where_params.append(types)
+    if department:
+        filters.append("(d.allowed_departments = '[]'::jsonb OR d.allowed_departments ? %s)")
+        where_params.append(department)
+    if projects:
+        filters.append("(d.project_ids = '[]'::jsonb OR d.project_ids ?| %s)")
+        where_params.append(projects)
+
+    where_clause = " AND ".join(filters)
+
+    # Hybrid scoring: 70% vector cosine + 30% BM25 (OR-token tsquery).
+    # ts_rank_cd normalization=1 → rank/(rank+1), bounded [0,1].
+    # OR-token query gives partial BM25 credit when only some query words appear.
+    if tsquery_or:
+        sql = f"""
+            SELECT
+                d.doc_id, d.title, d.doc_type, d.source_path, d.doc_date,
+                c.chunk_id, c.chunk_index, c.content, c.page, c.section,
+                (1 - (c.embedding <=> %s::vector)) AS vector_score,
+                ts_rank_cd(c.content_tsv, to_tsquery('simple', %s), 1) AS text_score,
+                (1 - (c.embedding <=> %s::vector)) * 0.7
+                    + LEAST(ts_rank_cd(c.content_tsv, to_tsquery('simple', %s), 1), 1.0) * 0.3
+                    AS hybrid_score
+            FROM document_chunks c
+            JOIN documents d ON d.doc_id = c.doc_id
+            WHERE {where_clause}
+            ORDER BY hybrid_score DESC
+            LIMIT %s
+        """
+        params: list[Any] = [query_vector, tsquery_or, query_vector, tsquery_or, *where_params, limit]
+    else:
+        sql = f"""
+            SELECT
+                d.doc_id, d.title, d.doc_type, d.source_path, d.doc_date,
+                c.chunk_id, c.chunk_index, c.content, c.page, c.section,
+                (1 - (c.embedding <=> %s::vector)) AS vector_score,
+                0.0::float AS text_score,
+                (1 - (c.embedding <=> %s::vector)) AS hybrid_score
+            FROM document_chunks c
+            JOIN documents d ON d.doc_id = c.doc_id
+            WHERE {where_clause}
+            ORDER BY hybrid_score DESC
+            LIMIT %s
+        """
+        params = [query_vector, query_vector, *where_params, limit]
+
+    with _connect() as conn:
+        rows = conn.execute(sql, params).fetchall()
+
+    results: list[dict[str, Any]] = []
+    for row in rows:
+        page = row.get("page")
+        citation = f"{row['title']}"
+        if page:
+            citation += f", p.{page}"
+        elif row.get("section"):
+            citation += f", {row['section']}"
+        results.append(
+            {
+                "doc_id": row["doc_id"],
+                "chunk_id": row["chunk_id"],
+                "title": row["title"],
+                "doc_type": row["doc_type"],
+                "source_path": row["source_path"],
+                "doc_date": str(row["doc_date"]) if row.get("doc_date") else None,
+                "page": page,
+                "section": row.get("section") or "",
+                "content": row["content"],
+                "score": round(float(row.get("hybrid_score") or 0.0), 4),
+                "vector_score": round(float(row.get("vector_score") or 0.0), 4),
+                "text_score": round(float(row.get("text_score") or 0.0), 4),
+                "citation": citation,
+            }
+        )
+    return results

@@ -24,6 +24,7 @@ Navigation hub for everything in `ptsc-chat-data/docs/`.
 ## I want to deploy
 
 - [DEPLOYMENT.md](DEPLOYMENT.md) — required env vars, production gating, smoke suite
+- [RAG.md](RAG.md) — document ingestion/search for contracts, policies, letters, audit reports
 - [ptsc-rollout-roadmap.md](ptsc-rollout-roadmap.md) — Phase 0 → Phase 3 plan + gating decisions
 
 ## I need to troubleshoot
@@ -42,6 +43,7 @@ docs/
 ├── DATABASE.md                   ← schema, KPIs, reset
 ├── TESTING.md                    ← pytest + vitest + demo scripts
 ├── DEPLOYMENT.md                 ← production checklist + smoke
+├── RAG.md                        ← RAG ingest/search
 ├── ptsc-rollout-roadmap.md       ← multi-phase rollout plan
 ├── demo-results/
 │   ├── demo-9q-local-verify.json     ← V4 demo (current)

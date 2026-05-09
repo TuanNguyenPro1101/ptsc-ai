@@ -9,7 +9,7 @@ import hashlib
 import logging
 import uuid
 import inspect
-from datetime import datetime
+from datetime import datetime, timedelta
 from statistics import mean
 from typing import Any
 from collections import deque, defaultdict
@@ -28,6 +28,9 @@ from schemas import (
     QueryLogEntry,
     QueryRequest,
     QueryResponse,
+    RagSearchHit,
+    RagSearchRequest,
+    RagSearchResponse,
     TaskRequest,
     InsightResponse,
     ChartConfig,
@@ -38,7 +41,15 @@ import sqlite3
 from mock_data import init_db
 from mdm import mdm_resolver
 from data_connector import build_data_connector
-from learning_store import ensure_learning_tables, promote_feedback_example, promote_recent_positive_feedback
+from learning_store import (
+    ensure_learning_tables,
+    ensure_postgres_learning_tables,
+    promote_feedback_example,
+    promote_feedback_example_postgres,
+    promote_recent_positive_feedback,
+)
+from document_store import ensure_document_tables, search_documents
+from rag_reranker import rerank as rag_rerank
 from sql_engine import run_pipeline
 from semantic import field_labels
 from request_intent import build_direct_response, classify_request_intent
@@ -59,7 +70,10 @@ from observability import (
     get_trace_summary,
     record_stage_latency,
     reset_trace,
+    utcnow,
+    utcnow_iso,
 )
+from operational_store import OperationalStore, operations_store_type
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +102,10 @@ FINANCE_ROLES = {"Finance Viewer", "Finance Analyst", "Admin"}
 _BACKGROUND_TASKS: list[asyncio.Task] = []
 
 
+def _ops_store() -> OperationalStore:
+    return OperationalStore(DB_PATH)
+
+
 def _new_query_id() -> str:
     return uuid.uuid4().hex
 
@@ -99,64 +117,14 @@ def _connect_app_db() -> sqlite3.Connection:
 
 
 def _ensure_pilot_tables() -> None:
-    conn = _connect_app_db()
-    try:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS feedback (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                query_id TEXT NOT NULL,
-                session_id TEXT NOT NULL,
-                question TEXT NOT NULL DEFAULT '',
-                sql TEXT NOT NULL DEFAULT '',
-                rating TEXT NOT NULL CHECK (rating IN ('up', 'down')),
-                reason TEXT,
-                user_id TEXT NOT NULL DEFAULT 'anonymous',
-                created_at TEXT NOT NULL
-            )
-            """
-        )
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_query_id ON feedback(query_id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_created_at ON feedback(created_at)")
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS pilot_user_policy (
-                user_id TEXT NOT NULL,
-                role TEXT NOT NULL,
-                scope_type TEXT NOT NULL CHECK (scope_type IN ('business_unit', 'customer', 'project')),
-                scope_value TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                PRIMARY KEY (user_id, scope_type, scope_value)
-            )
-            """
-        )
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_policy_user ON pilot_user_policy(user_id)")
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS audit_log (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                query_id TEXT NOT NULL,
-                user_id TEXT NOT NULL,
-                user_role TEXT NOT NULL,
-                session_id TEXT NOT NULL,
-                question TEXT NOT NULL DEFAULT '',
-                sql TEXT NOT NULL DEFAULT '',
-                tables_used TEXT NOT NULL DEFAULT '[]',
-                row_count INTEGER NOT NULL DEFAULT 0,
-                duration_ms INTEGER NOT NULL DEFAULT 0,
-                connector TEXT NOT NULL DEFAULT '',
-                status TEXT NOT NULL,
-                error TEXT,
-                created_at TEXT NOT NULL
-            )
-            """
-        )
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_query_id ON audit_log(query_id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_user_created ON audit_log(user_id, created_at)")
-        ensure_learning_tables(conn)
-        conn.commit()
-    finally:
-        conn.close()
+    _ops_store().ensure_tables()
+    if str(settings.LEARNING_STORE or "").strip().lower() != "postgres":
+        conn = _connect_app_db()
+        try:
+            ensure_learning_tables(conn)
+            conn.commit()
+        finally:
+            conn.close()
 
 
 def _ensure_feedback_tables() -> None:
@@ -171,35 +139,69 @@ def _get_pilot_user(request: Request) -> dict[str, str]:
     role = str(request.headers.get(settings.AUTH_ROLE_HEADER) or settings.DEFAULT_USER_ROLE).strip()
     if role not in FINANCE_ROLES:
         raise HTTPException(status_code=403, detail="Invalid pilot role")
-    return {"user_id": user_id or "anonymous", "role": role}
+    department = str(request.headers.get(settings.AUTH_DEPARTMENT_HEADER) or "").strip()
+    return {"user_id": user_id or "anonymous", "role": role, "department": department}
+
+
+def _verify_api_key(request: Request) -> None:
+    expected = str(settings.PTSC_API_KEY or "").strip()
+    if not expected:
+        return
+    header_name = str(settings.PTSC_API_KEY_HEADER or "X-PTSC-Key").strip() or "X-PTSC-Key"
+    provided = str(request.headers.get(header_name) or "").strip()
+    if provided != expected:
+        raise HTTPException(status_code=401, detail="Invalid or missing pilot API key")
 
 
 def _get_user_policy_sync(user_id: str, role: str) -> dict[str, list[str]]:
-    if role == "Admin" or not settings.RBAC_ENABLED:
-        return {}
-    conn = _connect_app_db()
-    try:
-        cur = conn.execute(
-            "SELECT scope_type, scope_value FROM pilot_user_policy WHERE user_id = ?",
-            (user_id,),
-        )
-        policy: dict[str, list[str]] = {}
-        for row in cur.fetchall():
-            policy.setdefault(str(row["scope_type"]), []).append(str(row["scope_value"]))
-        return policy
-    finally:
-        conn.close()
+    return _ops_store().get_user_policy(user_id, role)
 
 
 async def _build_access_context(request: Request) -> dict[str, Any]:
+    _verify_api_key(request)
     user = _get_pilot_user(request)
     policy = await asyncio.to_thread(_get_user_policy_sync, user["user_id"], user["role"])
     return {
         "user_id": user["user_id"],
         "role": user["role"],
+        "department": user.get("department", ""),
         "rbac_enabled": bool(settings.RBAC_ENABLED and user["role"] != "Admin"),
         "policy": policy,
     }
+
+
+def _extract_observability_audit_fields(observability: Any) -> dict[str, Any]:
+    """Pull token / cost / model-tier fields from an observability summary.
+
+    Defensive: observability can be a Pydantic model, a dict, or None depending
+    on whether `finalize_trace` has run. Anything missing is reduced to a safe
+    default so audit_log writes never raise.
+    """
+    if observability is None:
+        return {}
+    if hasattr(observability, "model_dump"):
+        try:
+            data = observability.model_dump()  # type: ignore[union-attr]
+        except Exception:
+            data = {}
+    elif isinstance(observability, dict):
+        data = dict(observability)
+    else:
+        data = {}
+    extracted = {
+        "prompt_tokens": int(data.get("total_prompt_tokens") or data.get("prompt_tokens") or 0),
+        "completion_tokens": int(data.get("total_completion_tokens") or data.get("completion_tokens") or 0),
+        "estimated_cost_usd": float(data.get("estimated_cost_usd") or data.get("total_cost_usd") or 0.0),
+    }
+    model_used = str(data.get("primary_model") or data.get("model") or "").lower()
+    if model_used:
+        if "nano" in model_used:
+            extracted["llm_tier"] = "intent"
+        elif "mini" in model_used:
+            extracted["llm_tier"] = "sql"
+        else:
+            extracted["llm_tier"] = "reasoning"
+    return extracted
 
 
 def _append_audit_log(
@@ -214,39 +216,74 @@ def _append_audit_log(
     duration_ms: int,
     status: str,
     error: str | None = None,
+    decision_mode: str = "",
+    llm_tier: str = "",
+    prompt_tokens: int = 0,
+    completion_tokens: int = 0,
+    estimated_cost_usd: float = 0.0,
+    cache_layer: str = "",
+    observability: Any = None,
+    decision: Any = None,
 ) -> None:
-    conn = _connect_app_db()
-    try:
-        conn.execute(
-            """
-            INSERT INTO audit_log (
-                query_id, user_id, user_role, session_id, question, sql, tables_used,
-                row_count, duration_ms, connector, status, error, created_at
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                query_id,
-                str(access_context.get("user_id") or "anonymous"),
-                str(access_context.get("role") or ""),
-                session_id,
-                question,
-                sql,
-                json.dumps(tables_used, ensure_ascii=False),
-                int(row_count),
-                int(duration_ms),
-                settings.DATA_CONNECTOR,
-                status,
-                error,
-                datetime.utcnow().isoformat() + "Z",
-            ),
-        )
-        conn.commit()
-    finally:
-        conn.close()
+    """Insert an audit row. Optional `observability` / `decision` arguments
+    let call sites pass already-built objects so the function self-extracts
+    LLM tier, token counts, cost, and decision mode.
+    """
+    obs_fields = _extract_observability_audit_fields(observability)
+    if not llm_tier:
+        llm_tier = obs_fields.get("llm_tier", "")
+    if not prompt_tokens:
+        prompt_tokens = obs_fields.get("prompt_tokens", 0)
+    if not completion_tokens:
+        completion_tokens = obs_fields.get("completion_tokens", 0)
+    if not estimated_cost_usd:
+        estimated_cost_usd = obs_fields.get("estimated_cost_usd", 0.0)
+    if not decision_mode and decision is not None:
+        if hasattr(decision, "mode"):
+            decision_mode = str(getattr(decision, "mode", "") or "")
+        elif isinstance(decision, dict):
+            decision_mode = str(decision.get("mode", "") or "")
+
+    _ops_store().append_audit_log(
+        {
+            "query_id": query_id,
+            "user_id": str(access_context.get("user_id") or "anonymous"),
+            "user_role": str(access_context.get("role") or ""),
+            "session_id": session_id,
+            "question": question,
+            "sql": sql,
+            "tables_used": tables_used,
+            "row_count": int(row_count),
+            "duration_ms": int(duration_ms),
+            "connector": settings.DATA_CONNECTOR,
+            "status": status,
+            "error": error,
+            "decision_mode": str(decision_mode or ""),
+            "llm_tier": str(llm_tier or ""),
+            "prompt_tokens": int(prompt_tokens or 0),
+            "completion_tokens": int(completion_tokens or 0),
+            "estimated_cost_usd": float(estimated_cost_usd or 0.0),
+            "cache_layer": str(cache_layer or ""),
+            "created_at": utcnow_iso(),
+        }
+    )
 
 
 def _promote_recent_feedback_sync() -> int:
+    if str(settings.LEARNING_STORE or "").strip().lower() == "postgres":
+        rows = _ops_store().recent_positive_feedback(limit=500)
+        promoted = 0
+        for row in rows:
+            promote_feedback_example_postgres(
+                query_id=str(row["query_id"]),
+                question=str(row["question"]),
+                sql=str(row["sql"]),
+                tables_used="[]",
+                user_id=str(row["user_id"] or "anonymous"),
+            )
+            promoted += 1
+        return promoted
+
     conn = _connect_app_db()
     try:
         ensure_learning_tables(conn)
@@ -269,6 +306,25 @@ async def _feedback_promotion_loop() -> None:
         except Exception:
             logger.exception("Failed to promote positive feedback examples")
         await asyncio.sleep(24 * 60 * 60)
+
+
+def _purge_audit_log_sync() -> int:
+    """Delete audit_log rows older than `AUDIT_RETENTION_DAYS`. Returns row count."""
+    days = max(int(settings.AUDIT_RETENTION_DAYS or 0), 0)
+    return _ops_store().purge_audit_log(days)
+
+
+async def _audit_retention_loop() -> None:
+    while True:
+        try:
+            removed = await asyncio.to_thread(_purge_audit_log_sync)
+            if removed:
+                logger.info("Purged %s audit_log rows older than %s days", removed, settings.AUDIT_RETENTION_DAYS)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Audit log retention purge failed")
+        await asyncio.sleep(max(int(settings.AUDIT_RETENTION_INTERVAL_SECONDS or 1), 60))
 
 
 def _rate_limit_key(req: QueryRequest, client_host: str | None) -> str:
@@ -619,7 +675,173 @@ def _build_direct_query_response(
             "explanation": decision.reason,
             "options": decision.suggested_questions[:3],
         },
+        response_type="direct",
     )
+
+
+def _build_rag_query_response(
+    req: QueryRequest,
+    decision: RequestIntentDecision,
+    hits: list[dict[str, Any]],
+    latency_ms: int,
+    query_id: str,
+    access_context: dict[str, Any] | None = None,
+) -> QueryResponse:
+    """Build a `document_lookup` response that surfaces RAG hits as the answer.
+
+    Phase 2 carve-out: this is *retrieval-only* — no LLM synthesis or hybrid
+    SQL+RAG fusion (T3.21 stays in Phase 3). Frontend renders citations from
+    `rag_hits` directly; `direct_response` carries the human summary.
+    """
+    if hits:
+        head = hits[0]
+        title = head.get("title", "")
+        page = head.get("page")
+        section = head.get("section") or ""
+        loc = f"trang {page}" if page else section
+        message = (
+            f"Đã tìm thấy {len(hits)} đoạn tài liệu liên quan, dẫn đầu là "
+            f"'{title}' ({loc}). Bấm vào trích dẫn bên dưới để mở nguồn."
+        )
+    else:
+        message = (
+            "Chưa tìm thấy đoạn tài liệu nào khớp trong kho RAG hiện tại. "
+            "Bạn có thể thử lại với từ khóa cụ thể hơn (số hợp đồng, tên quy chế)."
+        )
+    insight = InsightResponse(
+        summary=message,
+        trends=[],
+        anomalies=[],
+        causes=[],
+        actions=[],
+        confidence=decision.confidence,
+        data_sources=[h.get("title", "") for h in hits[:3]],
+    )
+    rag_hits = [RagSearchHit(**h) for h in hits]
+    return QueryResponse(
+        query_id=query_id,
+        question=req.question,
+        sql="",
+        columns=[],
+        column_labels={},
+        rows=[],
+        charts=[],
+        chart_config=None,
+        entity_resolutions=[],
+        cached=False,
+        latency_ms=latency_ms,
+        insight=insight,
+        query_mode="document_lookup",
+        planner=None,
+        observability=None,
+        debug_metadata=None,
+        request_intent=decision,
+        direct_response=message,
+        unit_metadata={},
+        user_id=str((access_context or {}).get("user_id") or ""),
+        user_role=str((access_context or {}).get("role") or ""),
+        decision={
+            "mode": "auto",
+            "confidence": decision.confidence,
+            "explanation": "Routed to RAG document store (Phase 2 retrieval-only).",
+            "options": [],
+        },
+        rag_hits=rag_hits,
+        response_type="rag",
+    )
+
+
+async def _handle_document_lookup(
+    *,
+    req: QueryRequest,
+    request_intent: RequestIntentDecision,
+    start: float,
+    trace_id: str,
+    query_id: str,
+    access_context: dict[str, Any] | None,
+) -> QueryResponse:
+    """Phase 2 RAG branch — retrieval-only, no LLM synthesis or SQL+RAG fusion."""
+    department = ""
+    scoped_projects: list[str] = []
+    if isinstance(access_context, dict):
+        department = str(access_context.get("department") or "").strip()
+        policy = access_context.get("policy") if isinstance(access_context.get("policy"), dict) else {}
+        if isinstance(policy, dict):
+            scoped_projects = [str(v) for v in (policy.get("project") or [])]
+
+    # B3: thread previous RAG doc ids to bias follow-ups like
+    # "trong hợp đồng đó, điều 5 nói gì?" toward the prior document set.
+    last_rag_ids: list[str] = []
+    try:
+        last_rag_ids = list(session_context_store.get_last_rag_doc_ids(req.session_id) or [])
+    except Exception:
+        last_rag_ids = []
+
+    hits = await asyncio.to_thread(
+        search_documents,
+        req.question,
+        top_k=settings.RAG_TOP_K,
+        doc_types=[],
+        department=department,
+        project_ids=scoped_projects,
+    )
+    # If a follow-up has prior RAG doc ids and the new search didn't hit any of
+    # them, fall back to those documents (Phase 2 carve-out: chunk-level RBAC
+    # is Phase 3; we trust that prior hits already passed the access filter).
+    if last_rag_ids and not any(h.get("doc_id") in last_rag_ids for h in hits):
+        prior = await asyncio.to_thread(
+            search_documents,
+            req.question,
+            top_k=settings.RAG_TOP_K,
+            doc_types=[],
+            department=department,
+            project_ids=scoped_projects,
+            threshold=0.0,
+        )
+        hits = [h for h in prior if h.get("doc_id") in last_rag_ids][: settings.RAG_TOP_K] or hits
+
+    if hits:
+        hits = await asyncio.to_thread(rag_rerank, req.question, hits)
+
+    latency = int((time.time() - start) * 1000)
+    observability = finalize_trace(trace_id, total_latency_ms=latency)
+    response = _build_rag_query_response(req, request_intent, hits, latency, query_id, access_context)
+    response.observability = ObservabilitySummary(**observability) if isinstance(observability, dict) else observability
+
+    # Persist RAG context for follow-ups (CTO-compliant: store doc/chunk IDs only,
+    # never raw chunk content).
+    try:
+        session_context_store.record_rag_turn(
+            session_id=req.session_id,
+            question=req.question,
+            doc_ids=[h.get("doc_id", "") for h in hits if h.get("doc_id")],
+            chunk_ids=[h.get("chunk_id", "") for h in hits if h.get("chunk_id")],
+        )
+    except Exception:
+        logger.exception("Failed to record RAG turn in conversation store")
+
+    _append_query_log(
+        req,
+        [],
+        latency,
+        False,
+        query_id=query_id,
+        query_mode="document_lookup",
+        observability=observability,
+        request_intent=request_intent,
+    )
+    _append_audit_log(
+        query_id=query_id,
+        access_context=access_context,
+        session_id=req.session_id,
+        question=req.question,
+        sql="",
+        tables_used=[h.get("doc_id", "") for h in hits[:5]],
+        row_count=len(hits),
+        duration_ms=latency,
+        status="success",
+    )
+    return response
 
 
 async def _run_pipeline_with_access(
@@ -661,9 +883,20 @@ def _read_recent_logs(limit: int) -> list[dict]:
     return items
 
 
+def _get_cost_summary_sync() -> dict[str, Any]:
+    """D2: PM dashboard cost rollup, sourced from audit_log (D1 schema).
+
+    Returns total cost / per-query cost / cost-by-tier for today and last 7d,
+    plus decision-mode and cache-layer counts. All aggregations use
+    SQLite-portable date math so demo/dev SQLite path works the same way.
+    """
+    return _ops_store().cost_summary()
+
+
 def _build_logs_summary(items: list[dict]) -> LogsSummary:
     if not items:
-        return LogsSummary(**_get_feedback_summary_sync())
+        merged = {**_get_feedback_summary_sync(), **_get_cost_summary_sync()}
+        return LogsSummary(**merged)
 
     latencies = [int(item.get("latency_ms", 0) or 0) for item in items]
     sorted_latencies = sorted(latencies)
@@ -699,6 +932,8 @@ def _build_logs_summary(items: list[dict]) -> LogsSummary:
 
     feedback_summary = _get_feedback_summary_sync()
 
+    cost_summary = _get_cost_summary_sync()
+
     return LogsSummary(
         total_queries=len(items),
         avg_latency_ms=round(mean(latencies), 2),
@@ -710,54 +945,56 @@ def _build_logs_summary(items: list[dict]) -> LogsSummary:
         llm_query_ratio=round(llm_queries / max(len(items), 1), 4),
         top_failure_patterns=top_failure_patterns,
         **feedback_summary,
+        **cost_summary,
     )
 
 
 def _get_feedback_summary_sync() -> dict[str, int | float]:
-    try:
-        conn = _connect_app_db()
-    except Exception:
-        return {
-            "feedback_total": 0,
-            "feedback_positive": 0,
-            "feedback_negative": 0,
-            "feedback_positive_rate": 0.0,
-        }
-
-    try:
-        cur = conn.execute(
-            """
-            SELECT
-                COUNT(1) AS total,
-                SUM(CASE WHEN rating = 'up' THEN 1 ELSE 0 END) AS positive,
-                SUM(CASE WHEN rating = 'down' THEN 1 ELSE 0 END) AS negative
-            FROM feedback
-            """
-        )
-        row = cur.fetchone()
-        total = int(row["total"] or 0) if row else 0
-        positive = int(row["positive"] or 0) if row else 0
-        negative = int(row["negative"] or 0) if row else 0
-        return {
-            "feedback_total": total,
-            "feedback_positive": positive,
-            "feedback_negative": negative,
-            "feedback_positive_rate": round(positive / max(total, 1), 4),
-        }
-    except sqlite3.Error:
-        return {
-            "feedback_total": 0,
-            "feedback_positive": 0,
-            "feedback_negative": 0,
-            "feedback_positive_rate": 0.0,
-        }
-    finally:
-        conn.close()
+    return _ops_store().feedback_summary()
 
 
 def _find_query_log_entry(query_id: str) -> dict[str, Any]:
+    """Look up a prior query by id.
+
+    P2/D3 fast path: read straight from `audit_log` (has `idx_audit_query_id`
+    UNIQUE-ish index from D1), avoiding the O(n) JSONL scan that previously
+    re-read the entire trace file. Falls back to the JSONL scan only if the
+    audit row is missing — e.g. when feedback arrives for a query that was
+    direct-routed (greeting/out_of_scope) before audit_log was added.
+    """
+    qid = str(query_id or "").strip()
+    if not qid:
+        return {}
+    row = _ops_store().find_audit_log(qid)
+
+    if row:
+        # `session_hash` field is what callers expect (legacy JSONL shape);
+        # session_id from audit_log is the canonical session identifier.
+        return {
+            "query_id": row["query_id"],
+            "session_id": row["session_id"],
+            "session_hash": row["session_id"],
+            "question": row["question"],
+            "sql": row["sql"],
+            "tables_used": row["tables_used"],
+            "row_count": row["row_count"],
+            "latency_ms": row["duration_ms"],
+            "duration_ms": row["duration_ms"],
+            "connector": row["connector"],
+            "status": row["status"],
+            "error": row["error"],
+            "decision_mode": row["decision_mode"],
+            "llm_tier": row["llm_tier"],
+            "prompt_tokens": row["prompt_tokens"],
+            "completion_tokens": row["completion_tokens"],
+            "estimated_cost_usd": row["estimated_cost_usd"],
+            "cache_layer": row["cache_layer"],
+            "created_at": row["created_at"],
+        }
+
+    # Fallback: legacy JSONL scan (covers entries written before audit_log existed).
     for item in _read_recent_logs(500):
-        if str(item.get("query_id", "")).strip() == query_id:
+        if str(item.get("query_id", "")).strip() == qid:
             return item
     return {}
 
@@ -767,36 +1004,41 @@ def _save_feedback_sync(req: FeedbackRequest, request: Request) -> FeedbackRespo
     log_item = _find_query_log_entry(query_id)
     session_hash = str(log_item.get("session_hash") or "")
     user_id = str(request.headers.get(settings.AUTH_USER_HEADER) or settings.DEFAULT_USER_ID).strip() or "anonymous"
-    conn = _connect_app_db()
-    try:
-        conn.execute(
-            """
-            INSERT INTO feedback (query_id, session_id, question, sql, rating, reason, user_id, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                query_id,
-                session_hash,
-                str(log_item.get("question") or ""),
-                str(log_item.get("sql") or ""),
-                req.rating,
-                req.reason,
-                user_id,
-                datetime.utcnow().isoformat() + "Z",
-            ),
-        )
-        if req.rating == "up" and settings.ENABLE_FEWSHOT_RETRIEVAL:
-            promote_feedback_example(
-                conn,
+    _ops_store().save_feedback(
+        {
+            "query_id": query_id,
+            "session_id": session_hash,
+            "question": str(log_item.get("question") or ""),
+            "sql": str(log_item.get("sql") or ""),
+            "rating": req.rating,
+            "reason": req.reason,
+            "user_id": user_id,
+            "created_at": utcnow_iso(),
+        }
+    )
+    if req.rating == "up" and settings.ENABLE_FEWSHOT_RETRIEVAL:
+        if str(settings.LEARNING_STORE or "").strip().lower() == "postgres":
+            promote_feedback_example_postgres(
                 query_id=query_id,
                 question=str(log_item.get("question") or ""),
                 sql=str(log_item.get("sql") or ""),
                 tables_used=json.dumps(log_item.get("tables_used") or [], ensure_ascii=False),
                 user_id=user_id,
             )
-        conn.commit()
-    finally:
-        conn.close()
+        else:
+            conn = _connect_app_db()
+            try:
+                promote_feedback_example(
+                    conn,
+                    query_id=query_id,
+                    question=str(log_item.get("question") or ""),
+                    sql=str(log_item.get("sql") or ""),
+                    tables_used=json.dumps(log_item.get("tables_used") or [], ensure_ascii=False),
+                    user_id=user_id,
+                )
+                conn.commit()
+            finally:
+                conn.close()
     return FeedbackResponse(ok=True, query_id=query_id, rating=req.rating)
 
 @app.on_event("startup")
@@ -805,11 +1047,23 @@ async def startup_event():
     settings.validate_required_settings()
     await init_db(DB_PATH)
     await asyncio.to_thread(_ensure_pilot_tables)
+    if str(settings.LEARNING_STORE or "").strip().lower() == "postgres":
+        await asyncio.to_thread(ensure_postgres_learning_tables)
+    if settings.ENABLE_RAG:
+        await asyncio.to_thread(ensure_document_tables)
     await mdm_resolver.load_from_db(DB_PATH)
     if settings.ENABLE_FEWSHOT_RETRIEVAL:
         await asyncio.to_thread(_promote_recent_feedback_sync)
         _BACKGROUND_TASKS.append(asyncio.create_task(_feedback_promotion_loop()))
+    if int(settings.AUDIT_RETENTION_DAYS or 0) > 0:
+        _BACKGROUND_TASKS.append(asyncio.create_task(_audit_retention_loop()))
     logger.info("Backend initialized and ready")
+
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    from postgres_pool import close_all_pools
+    await asyncio.to_thread(close_all_pools)
 
 @app.get("/api/health")
 async def health():
@@ -827,6 +1081,7 @@ async def ops_summary():
         "data_connector": settings.DATA_CONNECTOR,
         "connector_ok": connector_ok,
         "conversation_store": settings.CONVERSATION_STORE,
+        "operations_store": operations_store_type(),
         "redis_configured": bool(str(settings.REDIS_URL or "").strip()),
     }
 
@@ -886,6 +1141,7 @@ async def get_logs(limit: int = 30):
 @app.post("/api/feedback", response_model=FeedbackResponse)
 async def submit_feedback(req: FeedbackRequest, request: Request):
     try:
+        _verify_api_key(request)
         await asyncio.to_thread(_ensure_feedback_tables)
         return await asyncio.to_thread(_save_feedback_sync, req, request)
     except Exception:
@@ -904,6 +1160,25 @@ async def run_evals_endpoint():
         logger.exception("Failed to run eval suites")
         raise HTTPException(status_code=500, detail="Could not run eval suites")
 
+
+@app.post("/api/rag/search", response_model=RagSearchResponse)
+async def rag_search(req: RagSearchRequest, request: Request):
+    if not settings.ENABLE_RAG:
+        raise HTTPException(status_code=503, detail="RAG is not enabled")
+    access_context = await _build_access_context(request)
+    department = req.department or str(access_context.get("department") or "")
+    policy = access_context.get("policy") if isinstance(access_context, dict) else {}
+    scoped_projects = req.project_ids or (policy or {}).get("project", [])
+    hits = await asyncio.to_thread(
+        search_documents,
+        req.question,
+        top_k=req.top_k,
+        doc_types=req.doc_types,
+        department=department,
+        project_ids=scoped_projects,
+    )
+    return RagSearchResponse(question=req.question, hits=hits)
+
 @app.post("/api/query", response_model=QueryResponse)
 async def query(req: QueryRequest, request: Request):
     _check_rate_limit(req, request.client.host if request.client else None)
@@ -914,6 +1189,16 @@ async def query(req: QueryRequest, request: Request):
     trace_token = activate_trace(trace_id)
     try:
         request_intent = classify_request_intent(req.question)
+        if request_intent.request_intent == "document_lookup":
+            response = await _handle_document_lookup(
+                req=req,
+                request_intent=request_intent,
+                start=start,
+                trace_id=trace_id,
+                query_id=query_id,
+                access_context=access_context,
+            )
+            return response
         if request_intent.request_intent != "analytics_query":
             message = build_direct_response(request_intent)
             latency = int((time.time() - start) * 1000)
@@ -1030,6 +1315,13 @@ async def query(req: QueryRequest, request: Request):
             row_count=len(res.get("rows", []) or []),
             duration_ms=latency,
             status="success",
+            observability=observability,
+            decision=getattr(response, "decision", None),
+            cache_layer=("cache" if res.get("from_cache") else (
+                "semantic_cache" if res.get("semantic_sql_cache_hit") else (
+                    "fewshot" if res.get("few_shot_examples_used") else ""
+                )
+            )),
         )
         _emit_runtime_alerts(
             correction_attempts=int(res.get("correction_attempts", 0) or 0),
@@ -1105,6 +1397,18 @@ async def query_stream(req: QueryRequest, request: Request):
         try:
             request_intent = classify_request_intent(req.question)
             yield _sse_envelope("request_intent", {"request_intent": request_intent.model_dump()})
+            if request_intent.request_intent == "document_lookup":
+                response = await _handle_document_lookup(
+                    req=req,
+                    request_intent=request_intent,
+                    start=start,
+                    trace_id=trace_id,
+                    query_id=query_id,
+                    access_context=access_context,
+                )
+                yield _sse_envelope("message", {"message": response.direct_response or ""})
+                yield _sse_envelope("done", {"response": response.model_dump()})
+                return
             if request_intent.request_intent != "analytics_query":
                 message = build_direct_response(request_intent)
                 yield _sse_envelope("message", {"message": message})
@@ -1235,6 +1539,13 @@ async def query_stream(req: QueryRequest, request: Request):
                 row_count=len(res.get("rows", []) or []),
                 duration_ms=latency,
                 status="success",
+                observability=observability,
+                decision=res.get("decision"),
+                cache_layer=("cache" if res.get("from_cache") else (
+                    "semantic_cache" if res.get("semantic_sql_cache_hit") else (
+                        "fewshot" if res.get("few_shot_examples_used") else ""
+                    )
+                )),
             )
             _emit_runtime_alerts(
                 correction_attempts=int(res.get("correction_attempts", 0) or 0),
@@ -1385,7 +1696,7 @@ def _get_session_sync(session_id: str) -> ChatSessionDetail | None:
 def _upsert_session_sync(req: ChatSessionUpsertRequest) -> ChatSessionDetail:
     conn = _connect_sessions_db()
     try:
-        now = datetime.utcnow().isoformat() + "Z"
+        now = utcnow_iso()
         messages_json = json.dumps(req.messages, ensure_ascii=False)
         message_count = len(req.messages)
 
@@ -1422,7 +1733,7 @@ def _upsert_session_sync(req: ChatSessionUpsertRequest) -> ChatSessionDetail:
 def _rename_session_sync(session_id: str, title: str) -> ChatSessionSummary | None:
     conn = _connect_sessions_db()
     try:
-        now = datetime.utcnow().isoformat() + "Z"
+        now = utcnow_iso()
         cur = conn.execute(
             "UPDATE chat_sessions SET title = ?, updated_at = ? WHERE id = ?",
             (title, now, session_id),

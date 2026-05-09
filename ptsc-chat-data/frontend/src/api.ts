@@ -1,14 +1,60 @@
 import { QueryResponse, ActionItem, QueryStreamEvent, LogsResponse, EvalRunResult, ChatSessionSummary, ChatSessionDetail, Message, FeedbackRating } from './types';
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8010/api').replace(/\/$/, '');
+const CONFIGURED_API_BASE = String(import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '');
 const DEFAULT_STREAM_TIMEOUT_MS = 90_000;
+
+function unique(values: string[]): string[] {
+  return Array.from(new Set(values.filter(Boolean)));
+}
+
+function apiBaseCandidates(): string[] {
+  const candidates: string[] = ['/api'];
+  if (CONFIGURED_API_BASE) candidates.push(CONFIGURED_API_BASE);
+
+  if (typeof window !== 'undefined' && window.location) {
+    const protocol = window.location.protocol || 'http:';
+    const hostname = window.location.hostname || '127.0.0.1';
+    candidates.push(`${protocol}//${hostname}:8010/api`);
+
+    if (hostname === 'localhost') candidates.push(`${protocol}//127.0.0.1:8010/api`);
+    if (hostname === '127.0.0.1') candidates.push(`${protocol}//localhost:8010/api`);
+  }
+
+  candidates.push('http://127.0.0.1:8010/api');
+  candidates.push('http://localhost:8010/api');
+  return unique(candidates.map((item) => item.replace(/\/$/, '')));
+}
+
+function connectionError(lastError?: unknown): Error {
+  const detail = lastError instanceof Error && lastError.message ? ` (${lastError.message})` : '';
+  return new Error(`Không thể kết nối tới máy chủ API. Đã thử: ${apiBaseCandidates().join(', ')}${detail}`);
+}
+
+async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  let lastError: unknown = null;
+
+  for (const base of apiBaseCandidates()) {
+    try {
+      return await fetch(`${base}${normalizedPath}`, init);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  throw connectionError(lastError);
+}
 
 function pilotHeaders(): Record<string, string> {
   const headers: Record<string, string> = {};
   const user = String(import.meta.env.VITE_PTSC_USER || '').trim();
   const role = String(import.meta.env.VITE_PTSC_ROLE || '').trim();
+  const department = String(import.meta.env.VITE_PTSC_DEPARTMENT || '').trim();
+  const key = String(import.meta.env.VITE_PTSC_KEY || '').trim();
+  if (key) headers['X-PTSC-Key'] = key;
   if (user) headers['X-PTSC-User'] = user;
   if (role) headers['X-PTSC-Role'] = role;
+  if (department) headers['X-PTSC-Department'] = department;
   return headers;
 }
 
@@ -34,13 +80,13 @@ async function parseErrorMessage(res: Response): Promise<string> {
 export async function askQuestion(question: string, sessionId: string): Promise<QueryResponse> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}/query`, {
+    res = await apiFetch('/query', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
       body: JSON.stringify({ question, session_id: sessionId })
     });
-  } catch {
-    throw new Error('Không thể kết nối tới máy chủ. Vui lòng thử lại.');
+  } catch (error) {
+    throw error instanceof Error ? error : connectionError(error);
   }
 
   if (!res.ok) {
@@ -68,7 +114,7 @@ export async function askQuestionStream(
 
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}/query/stream`, {
+    res = await apiFetch('/query/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
       body: JSON.stringify({ question, session_id: sessionId }),
@@ -79,7 +125,7 @@ export async function askQuestionStream(
     if (error instanceof DOMException && error.name === 'AbortError') {
       throw new Error(`Truy vấn quá thời gian chờ (${Math.round(timeoutMs / 1000)}s). Vui lòng thử lại.`);
     }
-    throw new Error('Không thể kết nối tới máy chủ. Vui lòng thử lại.');
+    throw error instanceof Error ? error : connectionError(error);
   }
 
   if (!res.ok) {
@@ -148,7 +194,7 @@ export async function askQuestionStream(
 
 export async function getSuggestions(): Promise<string[]> {
   try {
-    const res = await fetch(`${API_BASE}/suggestions`);
+    const res = await apiFetch('/suggestions', { headers: pilotHeaders() });
     if (!res.ok) return [];
     const data = await res.json();
     return data.suggestions || [];
@@ -158,9 +204,9 @@ export async function getSuggestions(): Promise<string[]> {
 }
 
 export async function createTask(action: ActionItem): Promise<{task_id: string, message: string}> {
-  const res = await fetch(`${API_BASE}/tasks`, {
+  const res = await apiFetch('/tasks', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
     body: JSON.stringify({ action })
   });
   if (!res.ok) throw new Error('Could not create task');
@@ -168,7 +214,7 @@ export async function createTask(action: ActionItem): Promise<{task_id: string, 
 }
 
 export async function getLogs(limit = 30): Promise<LogsResponse> {
-  const res = await fetch(`${API_BASE}/logs?limit=${encodeURIComponent(String(limit))}`);
+  const res = await apiFetch(`/logs?limit=${encodeURIComponent(String(limit))}`, { headers: pilotHeaders() });
   if (!res.ok) {
     throw new Error(await parseErrorMessage(res));
   }
@@ -176,9 +222,9 @@ export async function getLogs(limit = 30): Promise<LogsResponse> {
 }
 
 export async function runEvals(): Promise<EvalRunResult> {
-  const res = await fetch(`${API_BASE}/evals/run`, {
+  const res = await apiFetch('/evals/run', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
   });
   if (!res.ok) {
     throw new Error(await parseErrorMessage(res));
@@ -187,7 +233,7 @@ export async function runEvals(): Promise<EvalRunResult> {
 }
 
 export async function submitFeedback(queryId: string, rating: FeedbackRating, reason?: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/feedback`, {
+  const res = await apiFetch('/feedback', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
     body: JSON.stringify({ query_id: queryId, rating, reason }),
@@ -199,7 +245,7 @@ export async function submitFeedback(queryId: string, rating: FeedbackRating, re
 
 export async function listSessions(): Promise<ChatSessionSummary[]> {
   try {
-    const res = await fetch(`${API_BASE}/sessions`);
+    const res = await apiFetch('/sessions', { headers: pilotHeaders() });
     if (!res.ok) return [];
     const data = await res.json();
     return data.sessions || [];
@@ -209,7 +255,7 @@ export async function listSessions(): Promise<ChatSessionSummary[]> {
 }
 
 export async function getSession(id: string): Promise<ChatSessionDetail> {
-  const res = await fetch(`${API_BASE}/sessions/${encodeURIComponent(id)}`);
+  const res = await apiFetch(`/sessions/${encodeURIComponent(id)}`, { headers: pilotHeaders() });
   if (!res.ok) throw new Error(await parseErrorMessage(res));
   return res.json();
 }
@@ -220,9 +266,9 @@ export async function saveSession(payload: {
   first_question?: string;
   messages: Message[];
 }): Promise<ChatSessionDetail> {
-  const res = await fetch(`${API_BASE}/sessions`, {
+  const res = await apiFetch('/sessions', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
     body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(await parseErrorMessage(res));
@@ -230,9 +276,9 @@ export async function saveSession(payload: {
 }
 
 export async function renameSessionApi(id: string, title: string): Promise<ChatSessionSummary> {
-  const res = await fetch(`${API_BASE}/sessions/${encodeURIComponent(id)}`, {
+  const res = await apiFetch(`/sessions/${encodeURIComponent(id)}`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
     body: JSON.stringify({ title }),
   });
   if (!res.ok) throw new Error(await parseErrorMessage(res));
@@ -240,8 +286,9 @@ export async function renameSessionApi(id: string, title: string): Promise<ChatS
 }
 
 export async function deleteSessionApi(id: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/sessions/${encodeURIComponent(id)}`, {
+  const res = await apiFetch(`/sessions/${encodeURIComponent(id)}`, {
     method: 'DELETE',
+    headers: pilotHeaders(),
   });
   if (!res.ok && res.status !== 204) throw new Error(await parseErrorMessage(res));
 }

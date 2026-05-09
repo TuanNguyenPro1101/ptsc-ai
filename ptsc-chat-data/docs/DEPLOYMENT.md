@@ -62,6 +62,69 @@ Manual checks after script:
 
 SQLite is demo-only; pilots and production should use a managed DB or a controlled read-only replica. The `mock_data.init_db` seed path is a no-op when the DB file already exists, so promoting a real DB simply means pointing `DB_PATH` at it.
 
+## Pilot Infra With Docker
+
+For Phase 2 prep on a local machine with Docker Desktop:
+
+```bash
+cd ptsc-chat-data
+docker compose up -d redis postgres
+docker compose ps
+```
+
+This starts:
+
+- Redis on `localhost:6379` for `CONVERSATION_STORE=redis`
+- Postgres 16 + pgvector on `localhost:5432` for `LEARNING_STORE=postgres`
+- The same Postgres service can also be used to smoke-test `DATA_CONNECTOR=postgres` before the real F&A mart exists.
+
+Pilot learning-store settings:
+
+```env
+DATA_CONNECTOR=postgres
+DATABASE_URL=postgresql://ptsc:ptsc@localhost:5432/ptsc_ai
+CONVERSATION_STORE=redis
+REDIS_URL=redis://localhost:6379/0
+OPERATIONS_STORE=postgres
+OPERATIONS_DATABASE_URL=postgresql://ptsc:ptsc@localhost:5432/ptsc_ai
+ENABLE_FEWSHOT_RETRIEVAL=true
+ENABLE_SEMANTIC_SQL_CACHE=true
+LEARNING_STORE=postgres
+LEARNING_DATABASE_URL=postgresql://ptsc:ptsc@localhost:5432/ptsc_ai
+```
+
+The pgvector tables are initialized from `infra/postgres/init/001_learning_store.sql`, F&A mart tables from `002_fna_schema.sql`, and pilot operational tables (`feedback`, `pilot_user_policy`, `audit_log`) from `003_audit_extensions.sql`. SQLite is now only the offline demo / isolated unit-test fallback; local pilot testing should use Postgres for data, learning, RAG, audit, feedback, and RBAC policy.
+
+Validate a pilot source before pointing the app at it:
+
+```bash
+.venv/bin/python scripts/validate_fna_source.py --connector sqlite --db-path ./ptsc_pilot_fna.db --contract excel
+.venv/bin/python scripts/validate_fna_source.py --connector postgres --database-url postgresql://ptsc:ptsc@localhost:5432/ptsc_ai --contract excel
+```
+
+Seed local Postgres with mock F&A data:
+
+```bash
+.venv/bin/python scripts/seed_postgres_fna.py --database-url postgresql://ptsc:ptsc@localhost:5432/ptsc_ai
+.venv/bin/python scripts/validate_fna_source.py --connector postgres --database-url postgresql://ptsc:ptsc@localhost:5432/ptsc_ai --contract mart
+```
+
+Ingest sample business documents for RAG:
+
+```bash
+.venv/bin/python scripts/ingest_rag_documents.py --source docs/sample-rag --database-url postgresql://ptsc:ptsc@localhost:5432/ptsc_ai
+.venv/bin/python scripts/search_rag.py "điều khoản bảo lãnh thực hiện hợp đồng PVN" --database-url postgresql://ptsc:ptsc@localhost:5432/ptsc_ai
+```
+
+Enable the API endpoint:
+
+```env
+ENABLE_RAG=true
+RAG_DATABASE_URL=postgresql://ptsc:ptsc@localhost:5432/ptsc_ai
+AUTH_ENABLED=true
+PTSC_API_KEY=<shared-local-secret>
+```
+
 ## Rollout Roadmap
 
 Phase 0 → Phase 3 plan, KPIs, owner gating decisions: [ptsc-rollout-roadmap.md](ptsc-rollout-roadmap.md).

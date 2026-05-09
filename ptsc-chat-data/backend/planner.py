@@ -10,14 +10,15 @@ from metric_registry import allowed_metric_names
 from schemas import QueryPlan
 
 
-PLANNER_SYSTEM_PROMPT = """You are a query planner/router for an analytics agent.
-Your role is to output a strict planning object only.
+PLANNER_SYSTEM_PROMPT = """You are a query planning and routing agent for PTSC's enterprise analytics platform.
+Output a structured planning object only. Do not include explanations or commentary.
+
 Rules:
-- Prefer deterministic strategy for simple ranking/comparison/trend questions.
-- Use llm strategy only when hard reasoning is required.
-- Keep dimensions and KPIs aligned with question intent.
-- If user asks causes, forecast, scenario, explain why/what next, or Vietnamese "tại sao/vì sao" -> complexity=hard and hard_reasoning=true.
-- Use one primary dimension when possible.
+1. Use the deterministic strategy for ranking, comparison, and trend questions with a clear primary dimension.
+2. Use the llm strategy only when the question requires multi-step reasoning, synthesis, or cross-dimensional analysis.
+3. Set complexity=hard and hard_reasoning=true when the question asks for root causes, forecasts, scenarios, risk assessment, or uses Vietnamese phrases such as "tại sao", "vì sao", "lý do", "dự báo", "kịch bản".
+4. Align dimensions and KPIs precisely with the stated intent of the question — do not substitute entity types.
+5. Prefer a single primary dimension unless the question explicitly requires a multi-dimensional breakdown.
 """
 
 INTENT_PATTERN = {
@@ -168,7 +169,11 @@ COMPILER_FIRST_INTENTS = {
 }
 
 VALID_DIMENSIONS = set(REGISTRY.dimension_to_entity_type.keys())
-ALLOWED_METRICS = allowed_metric_names()
+# Heuristic KPIs (`duration_vs_plan`, `project_value`) live outside the metric
+# registry — they are realized by special-case deterministic SQL builders
+# rather than the metric compiler. Union them in so `_sanitize_plan` does not
+# strip them out after `_detect_kpis` matched them.
+ALLOWED_METRICS = allowed_metric_names() | set(KPI_KEYWORDS.keys())
 
 ENTITY_TYPE_TO_DIMENSION = dict(REGISTRY.entity_type_to_dimension)
 
@@ -1061,6 +1066,63 @@ def _apply_refinement_followup_to_fallback(
     return _sanitize_plan(updated)
 
 
+def _apply_metric_followup_to_fallback(
+    question: str,
+    fallback: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+) -> QueryPlan:
+    if not conversation_context:
+        return fallback
+
+    search_text = _match_text(question)
+    mentioned_kpis = [
+        kpi_name for kpi_name, pattern in KPI_KEYWORDS.items() if pattern.search(search_text)
+    ]
+    if not mentioned_kpis:
+        return fallback
+
+    explicit_intents = {
+        intent for intent, pattern in INTENT_PATTERN.items() if pattern.search(search_text)
+    }
+    if explicit_intents:
+        return fallback
+
+    metric_followup = re.search(
+        r"\b(con|còn|xet|xét|theo|ve|về|thi sao|thì sao)\b",
+        search_text,
+        flags=re.IGNORECASE,
+    )
+    if not metric_followup:
+        return fallback
+
+    previous_plan_payload = conversation_context.get("previous_planner") if isinstance(conversation_context, dict) else {}
+    if not isinstance(previous_plan_payload, dict) or not previous_plan_payload:
+        return fallback
+
+    try:
+        previous_plan = QueryPlan.model_validate(previous_plan_payload)
+    except Exception:
+        return fallback
+
+    if previous_plan.intent not in SUPPORTED_INTENTS or previous_plan.intent == "generic":
+        return fallback
+
+    updated = previous_plan.model_copy(deep=True)
+    primary_metric = mentioned_kpis[0]
+    updated.kpis = mentioned_kpis[:3]
+    updated.ranking_metric = primary_metric
+    updated.query_mode = "ranking" if previous_plan.query_mode in {"ranking", "generic"} else previous_plan.query_mode
+    updated.strategy = "deterministic"
+    dimension = ENTITY_TYPE_TO_DIMENSION.get(previous_plan.intent)
+    if dimension:
+        updated.dimensions = [dimension]
+        requested = _normalize_fields([dimension, primary_metric, *mentioned_kpis])
+        updated.requested_fields = requested
+        updated.coverage_profile = requested
+    updated.rationale = f"{previous_plan.rationale}|metric-followup" if previous_plan.rationale else "metric-followup"
+    return _sanitize_plan(updated)
+
+
 def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPlan:
     if _should_use_demo_script_plan(question):
         if _is_demo_q1_top_profit(question):
@@ -1089,7 +1151,7 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
                     intent="customer",
                     query_mode="comparison",
                     strategy="deterministic",
-                    complexity="medium",
+                    complexity="hard",
                     detail_level="summary",
                     dimensions=["customer_name"],
                     kpis=["revenue", "profit", "margin", "project_value"],
@@ -1098,7 +1160,7 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
                     coverage_profile=["customer_name", "project_value", "revenue", "profit", "margin", "revenue_share_pct"],
                     time_grain="none",
                     limit=20,
-                    hard_reasoning=False,
+                    hard_reasoning=True,
                     rationale="heuristic-demo-q2",
                 )
             )
@@ -1169,7 +1231,7 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
                     intent="project",
                     query_mode="comparison",
                     strategy="deterministic",
-                    complexity="medium",
+                    complexity="hard",
                     detail_level="summary",
                     dimensions=["project_name"],
                     kpis=["revenue"],
@@ -1198,7 +1260,7 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
                     ],
                     time_grain="month",
                     limit=1,
-                    hard_reasoning=False,
+                    hard_reasoning=True,
                     rationale="heuristic-demo-q6",
                 )
             )
@@ -1400,6 +1462,7 @@ async def build_query_plan(
         elif (("giao ban" in normalized_question or "gio ban" in compact_question or "meeting" in normalized_question) and ("ban tai chinh" in normalized_question or "ban ti chnh" in compact_question or "finance" in normalized_question)):
             fallback = heuristic_plan("Neu hom nay la ngay hop giao ban cuoi thang, cau hoi nao ban giam doc thuong hoi ban tai chinh nhat - va cau tra loi hien tai la gi?")
     fallback = _apply_refinement_followup_to_fallback(question, fallback, conversation_context)
+    fallback = _apply_metric_followup_to_fallback(question, fallback, conversation_context)
     fallback = _apply_resolved_reference_to_fallback(fallback, conversation_context)
     heuristic_confidence = _heuristic_confidence(fallback, question)
 
@@ -1639,20 +1702,31 @@ def _build_project_ranking_sql(
     conversation_context: dict[str, Any] | None,
     limit: int,
 ) -> str:
-    """Q1: Project ranking with margin, planned_progress, and temporal period support."""
+    """Q1: Project ranking with margin, planned_progress, and temporal period support.
+
+    `project_value` is a heuristic metric sourced from `dim_contract.contract_value`
+    rolled up per project, so it requires a CTE join when the user asks
+    "dự án nào có giá trị cao nhất".
+    """
     raw_metric = (plan.kpis[0] if plan.kpis else None) or plan.ranking_metric or "profit"
     metric_exprs: dict[str, str] = {
         "profit": "ROUND(SUM(f.revenue - f.cost), 2)",
         "revenue": "ROUND(SUM(f.revenue), 2)",
         "margin": "ROUND(SUM(f.revenue - f.cost) / NULLIF(SUM(f.revenue), 0), 4)",
         "cost": "ROUND(SUM(f.cost), 2)",
+        "project_value": "ROUND(MAX(COALESCE(pcv.project_value, 0)), 2)",
     }
     metric_alias = raw_metric if raw_metric in metric_exprs else "profit"
+    needs_project_value = (
+        metric_alias == "project_value"
+        or "project_value" in (plan.kpis or [])
+        or plan.ranking_metric == "project_value"
+    )
 
     seen: set[str] = {"project_name"}
     select_items: list[str] = ["p.project_name AS project_name"]
 
-    for col, expr in [
+    base_columns: list[tuple[str, str]] = [
         (metric_alias, metric_exprs[metric_alias]),
         ("revenue", "ROUND(SUM(f.revenue), 2)"),
         ("profit", "ROUND(SUM(f.revenue - f.cost), 2)"),
@@ -1660,7 +1734,11 @@ def _build_project_ranking_sql(
         ("planned_progress", "ROUND(MAX(p.planned_progress), 4)"),
         ("actual_progress_avg", "ROUND(AVG(f.actual_progress), 4)"),
         ("progress_gap", "ROUND(MAX(p.planned_progress) - AVG(f.actual_progress), 4)"),
-    ]:
+    ]
+    if needs_project_value:
+        base_columns.append(("project_value", metric_exprs["project_value"]))
+
+    for col, expr in base_columns:
         if col not in seen:
             select_items.append(f"{expr} AS {col}")
             seen.add(col)
@@ -1675,11 +1753,22 @@ def _build_project_ranking_sql(
             "MAX(CAST(((CAST(strftime('%m', f.date) AS INTEGER) - 1) / 3 + 1) AS TEXT)) AS period"
         )
 
-    sql = (
+    sql_prefix = (
+        "WITH project_cv AS ("
+        "SELECT project_id, SUM(contract_value) AS project_value "
+        "FROM dim_contract GROUP BY project_id) "
+        if needs_project_value
+        else ""
+    )
+    sql_body = (
         f"SELECT {', '.join(select_items)} "
         "FROM fact_project_finance f "
         "JOIN dim_project p ON p.project_id = f.project_id"
     )
+    if needs_project_value:
+        sql_body += " LEFT JOIN project_cv pcv ON pcv.project_id = p.project_id"
+
+    sql = sql_prefix + sql_body
     sql = _apply_where_clause(
         sql,
         _build_followup_where_clause(
@@ -1687,7 +1776,7 @@ def _build_project_ranking_sql(
             {"project_name": "p.project_name", "project_id": "p.project_id"},
         ),
     )
-    order_col = metric_alias if metric_alias in {"profit", "revenue", "margin", "cost"} else "profit"
+    order_col = metric_alias if metric_alias in metric_exprs else "profit"
     return f"{sql} GROUP BY p.project_name, p.planned_progress ORDER BY {order_col} DESC LIMIT {limit}"
 
 

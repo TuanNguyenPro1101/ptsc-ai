@@ -215,6 +215,54 @@ export function LogsView({ currentData }: { currentData?: QueryResponse }) {
         </section>
       )}
 
+      {/* P1/D2: LLM cost panel (sourced from audit_log) */}
+      <section className="rounded border border-slate-200 bg-white p-4" data-testid="llm-cost-panel">
+        <h3 className="text-xs font-bold uppercase tracking-wide text-slate-600">Chi phí LLM</h3>
+        <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div>
+            <p className="text-[11px] uppercase tracking-wide text-slate-500">Hôm nay</p>
+            <p className="mt-1 text-lg font-semibold text-slate-800">
+              {formatUsd(logs?.summary.cost_total_usd_today ?? 0)}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] uppercase tracking-wide text-slate-500">7 ngày qua</p>
+            <p className="mt-1 text-lg font-semibold text-slate-800">
+              {formatUsd(logs?.summary.cost_total_usd_7d ?? 0)}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] uppercase tracking-wide text-slate-500">Mỗi truy vấn (hôm nay)</p>
+            <p className="mt-1 text-lg font-semibold text-slate-800">
+              {formatUsd(logs?.summary.cost_per_query_today ?? 0)}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] uppercase tracking-wide text-slate-500">Cache layer phổ biến</p>
+            <p className="mt-1 text-sm font-semibold text-slate-800">
+              {(() => {
+                const counts = logs?.summary.cache_layer_counts ?? {};
+                const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+                return top ? `${top[0]} (${top[1]})` : '—';
+              })()}
+            </p>
+          </div>
+        </div>
+        {logs?.summary.cost_by_tier_7d && Object.keys(logs.summary.cost_by_tier_7d).length > 0 && (
+          <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
+            {Object.entries(logs.summary.cost_by_tier_7d).map(([tier, cost]) => (
+              <span
+                key={tier}
+                className="rounded border border-slate-200 bg-slate-50 px-2 py-1 text-slate-700"
+                title={`Tổng chi phí 7 ngày của tier ${tier}`}
+              >
+                {tier}: {formatUsd(cost)}
+              </span>
+            ))}
+          </div>
+        )}
+      </section>
+
       <section className="rounded border border-slate-200 bg-white p-4">
         <h3 className="text-xs font-bold uppercase tracking-wide text-slate-600">Current Query Stage Metrics</h3>
         {stageMetrics.length > 0 ? (

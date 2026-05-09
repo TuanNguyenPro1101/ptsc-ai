@@ -13,9 +13,15 @@ export function TaskCard({ action }: { action: ActionItem }) {
   };
 
   const priorityLabels = {
-    high: 'Ưu tiên cao',
-    medium: 'Trung bình',
+    high: 'Cao',
+    medium: 'TB',
     low: 'Thấp',
+  };
+
+  const categoryLabels = {
+    task: 'Theo dõi',
+    alert: 'Cảnh báo',
+    report: 'Báo cáo',
   };
 
   const handleCreate = async () => {
@@ -37,8 +43,11 @@ export function TaskCard({ action }: { action: ActionItem }) {
         >
           {priorityLabels[action.priority]}
         </span>
-        <span className="text-[10px] text-slate-400 uppercase">
-          {action.type === 'report' ? 'Report' : action.target_id || action.type}
+        <span
+          className="max-w-[96px] truncate text-[10px] font-semibold uppercase tracking-wide text-slate-400"
+          title={action.target_id || categoryLabels[action.type]}
+        >
+          {categoryLabels[action.type]}
         </span>
       </div>
 

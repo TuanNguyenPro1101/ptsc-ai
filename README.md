@@ -123,8 +123,12 @@ Set these in `ptsc-chat-data/.env` (see [ptsc-chat-data/.env.example](ptsc-chat-
 - `CACHE_DIR`
 - `CACHE_TTL_SECONDS`
 - `DB_PATH`
+- `DATA_CONNECTOR` (`sqlite` | `duckdb` | `postgres`)
+- `DATABASE_URL`
 - `LOG_FILE`
 - `TRACE_LOG_FILE`
+- `LEARNING_STORE` (`sqlite` | `postgres`)
+- `LEARNING_DATABASE_URL`
 
 **Server**
 

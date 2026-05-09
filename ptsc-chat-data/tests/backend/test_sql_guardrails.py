@@ -100,6 +100,16 @@ def test_duckdb_connector_executes_native_duckdb_file(tmp_path: Path) -> None:
     assert rows == [{"project_id": "P1", "revenue": 100.0}]
 
 
+def test_postgres_connector_adapts_sqlite_date_functions() -> None:
+    from data_connector import PostgreSQLConnector
+
+    sql = "SELECT strftime('%Y-%m', f.date) AS period, IFNULL(SUM(revenue), 0) AS revenue FROM fact_project_finance f GROUP BY period"
+    adapted = PostgreSQLConnector._adapt_sql(sql)
+
+    assert "to_char((f.date)::date, 'YYYY-MM')" in adapted
+    assert "COALESCE(SUM(revenue), 0)" in adapted
+
+
 def test_decision_metadata_auto_with_explain_for_medium_confidence() -> None:
     plan = QueryPlan(
         intent="project",

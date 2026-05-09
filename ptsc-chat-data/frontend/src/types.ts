@@ -194,6 +194,14 @@ export interface LogsSummary {
   feedback_positive?: number;
   feedback_negative?: number;
   feedback_positive_rate?: number;
+  // P1/D2 cost rollup (sourced from audit_log, served by /api/logs).
+  cost_total_usd_today?: number;
+  cost_total_usd_7d?: number;
+  cost_per_query_today?: number;
+  cost_by_tier_today?: Record<string, number>;
+  cost_by_tier_7d?: Record<string, number>;
+  decision_mode_counts?: Record<string, number>;
+  cache_layer_counts?: Record<string, number>;
 }
 
 export interface DecisionLayerMetadata {
@@ -233,6 +241,23 @@ export interface QueryResponse {
   user_role?: string;
   rbac_filters_applied?: Array<Record<string, any>>;
   decision?: DecisionLayerMetadata;
+  rag_hits?: RagSearchHit[];
+  response_type?: "analytics" | "rag" | "direct";
+}
+
+export interface RagSearchHit {
+  doc_id: string;
+  chunk_id: string;
+  title: string;
+  doc_type: string;
+  source_path: string;
+  doc_date?: string | null;
+  page?: number | null;
+  section?: string;
+  content: string;
+  score: number;
+  text_score?: number;
+  citation: string;
 }
 
 export type FeedbackRating = "up" | "down";

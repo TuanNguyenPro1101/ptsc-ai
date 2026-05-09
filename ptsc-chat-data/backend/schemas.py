@@ -47,11 +47,45 @@ class ChartSelection(BaseModel):
 
 
 class RequestIntentDecision(BaseModel):
-    request_intent: Literal["analytics_query", "greeting_or_help", "out_of_scope"]
+    request_intent: Literal[
+        "analytics_query",
+        "mixed_sql_rag_unsupported",
+        "document_lookup",
+        "greeting_or_help",
+        "out_of_scope",
+    ]
     confidence: float = 1.0
     reason: str = ""
     blocked: bool = False
     suggested_questions: list[str] = Field(default_factory=list)
+
+
+class RagSearchRequest(BaseModel):
+    question: str = Field(..., min_length=1, max_length=2000)
+    doc_types: list[str] = Field(default_factory=list)
+    department: str = ""
+    project_ids: list[str] = Field(default_factory=list)
+    top_k: int = Field(default=5, ge=1, le=20)
+
+
+class RagSearchHit(BaseModel):
+    doc_id: str
+    chunk_id: str
+    title: str
+    doc_type: str
+    source_path: str
+    doc_date: Optional[str] = None
+    page: Optional[int] = None
+    section: str = ""
+    content: str
+    score: float
+    text_score: float = 0.0
+    citation: str
+
+
+class RagSearchResponse(BaseModel):
+    question: str
+    hits: list[RagSearchHit]
 
 
 class MetricUnit(BaseModel):
@@ -177,6 +211,15 @@ class LogsSummary(BaseModel):
     feedback_positive: int = 0
     feedback_negative: int = 0
     feedback_positive_rate: float = 0.0
+    # P1/D2: LLM cost rollup served straight from `audit_log` (D1 added the
+    # cost columns so PM can track budget without having to mine JSONL traces).
+    cost_total_usd_today: float = 0.0
+    cost_total_usd_7d: float = 0.0
+    cost_per_query_today: float = 0.0
+    cost_by_tier_today: dict[str, float] = Field(default_factory=dict)
+    cost_by_tier_7d: dict[str, float] = Field(default_factory=dict)
+    decision_mode_counts: dict[str, int] = Field(default_factory=dict)
+    cache_layer_counts: dict[str, int] = Field(default_factory=dict)
 
 
 class LogsResponse(BaseModel):
@@ -287,6 +330,8 @@ class QueryResponse(BaseModel):
     user_role: str = ""
     rbac_filters_applied: list[dict[str, Any]] = Field(default_factory=list)
     decision: Optional[DecisionLayerMetadata] = None
+    rag_hits: list[RagSearchHit] = Field(default_factory=list)
+    response_type: Literal["analytics", "rag", "direct"] = "analytics"
 
 
 class StreamEnvelope(BaseModel):

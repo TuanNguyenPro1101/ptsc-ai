@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import sqlite3
 import time
 from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -126,10 +129,147 @@ class DuckDBConnector:
             conn.close()
 
 
+@dataclass
+class PostgreSQLConnector:
+    database_url: str
+
+    def _connection(self):
+        from postgres_pool import acquire
+        return acquire(self.database_url)
+
+    @staticmethod
+    def _adapt_sql(sql: str) -> str:
+        adapted = str(sql or "")
+        adapted = re.sub(
+            r"strftime\(\s*'%Y-%m'\s*,\s*MAX\(\s*([a-zA-Z_][a-zA-Z0-9_.]*)\s*\)\s*\)",
+            r"to_char(MAX(\1)::date, 'YYYY-MM')",
+            adapted,
+            flags=re.IGNORECASE,
+        )
+        adapted = re.sub(
+            r"strftime\(\s*'(%Y-%m|%Y|%m)'\s*,\s*([a-zA-Z_][a-zA-Z0-9_.]*)\s*\)",
+            lambda match: (
+                "to_char(("
+                + match.group(2).strip()
+                + ")::date, '"
+                + {"%Y-%m": "YYYY-MM", "%Y": "YYYY", "%m": "MM"}[match.group(1)]
+                + "')"
+            ),
+            adapted,
+            flags=re.IGNORECASE,
+        )
+        adapted = re.sub(
+            r"date\(\s*([^,()]+?)\s*,\s*'start of month'\s*,\s*'-(\d+) months'\s*\)",
+            lambda match: f"(date_trunc('month', {match.group(1).strip()}::date) - interval '{match.group(2)} months')::date",
+            adapted,
+            flags=re.IGNORECASE,
+        )
+        adapted = re.sub(
+            r"date\(\s*([^,()]+?)\s*\)",
+            lambda match: f"({match.group(1).strip()})::date",
+            adapted,
+            flags=re.IGNORECASE,
+        )
+        adapted = re.sub(
+            r"GROUP_CONCAT\(\s*DISTINCT\s+([^)]+?)\s*\)",
+            lambda match: f"STRING_AGG(DISTINCT {match.group(1).strip()}::text, ', ')",
+            adapted,
+            flags=re.IGNORECASE,
+        )
+        adapted = re.sub(
+            r"GROUP_CONCAT\(\s*([^,()]+?)\s*,\s*'([^']*)'\s*\)",
+            lambda match: f"STRING_AGG({match.group(1).strip()}::text, '{match.group(2)}')",
+            adapted,
+            flags=re.IGNORECASE,
+        )
+        adapted = re.sub(
+            r"GROUP_CONCAT\(\s*([^)]+?)\s*\)",
+            lambda match: f"STRING_AGG({match.group(1).strip()}::text, ', ')",
+            adapted,
+            flags=re.IGNORECASE,
+        )
+        adapted = adapted.replace("ROUND(MIN(mar.revenue, feb.revenue * 0.92), 2)", "ROUND(LEAST(mar.revenue, feb.revenue * 0.92), 2)")
+        adapted = adapted.replace("MAX(mar.active_contracts, feb.active_contracts)", "GREATEST(mar.active_contracts, feb.active_contracts)")
+        adapted = adapted.replace(
+            "julianday(MAX(f.date)) - julianday(MIN(f.date))",
+            "(MAX(f.date)::date - MIN(f.date)::date)",
+        )
+        adapted = adapted.replace(
+            "julianday(MAX(date)) - julianday(MIN(date))",
+            "(MAX(date)::date - MIN(date)::date)",
+        )
+        adapted = adapted.replace(
+            "HAVING unpaid_pct > 30",
+            "HAVING ROUND((SUM(ct.contract_value) - SUM(COALESCE(b.billed_total, 0))) / NULLIF(SUM(ct.contract_value), 0) * 100, 2) > 30",
+        )
+        adapted = re.sub(r"\bIFNULL\s*\(", "COALESCE(", adapted, flags=re.IGNORECASE)
+        return adapted
+
+    async def execute(self, sql: str) -> tuple[list[dict[str, Any]], list[str]]:
+        return await asyncio.to_thread(self._execute_sync, sql)
+
+    def _execute_sync(self, sql: str) -> tuple[list[dict[str, Any]], list[str]]:
+        adapted_sql = self._adapt_sql(sql)
+        with self._connection() as conn:
+            with conn.cursor() as cursor:
+                try:
+                    cursor.execute(adapted_sql)
+                except Exception as exc:
+                    raise RuntimeError(str(exc)) from exc
+                columns = [col.name for col in (cursor.description or [])]
+                fetched = cursor.fetchmany(settings.MAX_RESULT_ROWS + 1)
+                rows = [
+                    {key: self._json_safe_value(value) for key, value in dict(row).items()}
+                    for row in fetched[: settings.MAX_RESULT_ROWS]
+                ]
+                return rows, columns
+
+    @staticmethod
+    def _json_safe_value(value: Any) -> Any:
+        if isinstance(value, Decimal):
+            if value == value.to_integral_value():
+                return int(value)
+            return float(value)
+        if isinstance(value, (date, datetime)):
+            return value.isoformat()
+        return value
+
+    async def get_schema(self) -> dict[str, list[str]]:
+        return await asyncio.to_thread(self._get_schema_sync)
+
+    def _get_schema_sync(self) -> dict[str, list[str]]:
+        with self._connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT table_name, column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                ORDER BY table_name, ordinal_position
+                """
+            ).fetchall()
+        schema: dict[str, list[str]] = {}
+        for row in rows:
+            schema.setdefault(str(row["table_name"]), []).append(str(row["column_name"]))
+        return schema
+
+    async def test_connection(self) -> bool:
+        return await asyncio.to_thread(self._test_connection_sync)
+
+    def _test_connection_sync(self) -> bool:
+        with self._connection() as conn:
+            row = conn.execute("SELECT 1 AS ok").fetchone()
+            return bool(row and row["ok"] == 1)
+
+
 def build_data_connector(db_path: str, connector_type: str | None = None) -> DataConnector:
     normalized = str(connector_type or settings.DATA_CONNECTOR or "sqlite").strip().lower()
     if normalized == "sqlite":
         return SQLiteConnector(db_path=db_path)
     if normalized == "duckdb":
         return DuckDBConnector(db_path=db_path)
-    raise RuntimeError("DATA_CONNECTOR must be one of: sqlite, duckdb")
+    if normalized == "postgres":
+        database_url = str(settings.DATABASE_URL or db_path or "").strip()
+        if not database_url:
+            raise RuntimeError("DATA_CONNECTOR=postgres requires DATABASE_URL")
+        return PostgreSQLConnector(database_url=database_url)
+    raise RuntimeError("DATA_CONNECTOR must be one of: sqlite, duckdb, postgres")

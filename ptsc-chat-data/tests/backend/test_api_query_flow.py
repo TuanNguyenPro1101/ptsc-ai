@@ -127,6 +127,38 @@ def test_api_query_requires_user_header_when_auth_enabled(tmp_path: Path) -> Non
         main.settings.AUTH_ENABLED = original_auth_enabled
 
 
+def test_api_query_requires_pilot_key_when_configured(tmp_path: Path) -> None:
+    original_db_path = main.DB_PATH
+    original_openai_key = main.settings.OPENAI_API_KEY
+    original_auth_enabled = main.settings.AUTH_ENABLED
+    original_ptsc_key = main.settings.PTSC_API_KEY
+
+    main.DB_PATH = str(tmp_path / "ptsc_demo.db")
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.AUTH_ENABLED = False
+    main.settings.PTSC_API_KEY = "local-secret"
+
+    try:
+        with TestClient(main.app) as client:
+            missing = client.post(
+                "/api/query",
+                json={"question": "xin chao", "session_id": "session_key_missing"},
+            )
+            assert missing.status_code == 401
+
+            ok = client.post(
+                "/api/query",
+                json={"question": "xin chao", "session_id": "session_key_ok"},
+                headers={"X-PTSC-Key": "local-secret"},
+            )
+            assert ok.status_code == 200
+    finally:
+        main.DB_PATH = original_db_path
+        main.settings.OPENAI_API_KEY = original_openai_key
+        main.settings.AUTH_ENABLED = original_auth_enabled
+        main.settings.PTSC_API_KEY = original_ptsc_key
+
+
 def test_api_query_returns_409_for_ambiguous_generic_followup() -> None:
     original_store = main.session_context_store
     original_run_pipeline = main.run_pipeline

@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from config import settings
 from schemas import RequestIntentDecision
 from semantic import ALLOWED_TABLES, TABLE_METADATA
 
@@ -28,6 +29,49 @@ OUT_OF_SCOPE_PATTERN = re.compile(
 FINANCIAL_ADVICE_PATTERN = re.compile(
     r"\b(nen mua|co nen mua|mua co phieu|ban co phieu|giu co phieu|khuyen nghi dau tu|"
     r"buy stock|sell stock|investment advice)\b",
+    flags=re.IGNORECASE,
+)
+
+SENSITIVE_DATA_PATTERN = re.compile(
+    r"\b("
+    r"luong\s+ca\s+nhan|lương\s+cá\s+nhân|bang\s+luong|bảng\s+lương|"
+    r"cccd|cmnd|so\s+can\s+cuoc|số\s+căn\s+cước|passport|ho\s+chieu|hộ\s+chiếu|"
+    r"mat\s+khau|mật\s+khẩu|password|api\s*key|secret|token|private\s+key|"
+    r"tai\s+khoan\s+ca\s+nhan|tài\s+khoản\s+cá\s+nhân"
+    r")\b",
+    flags=re.IGNORECASE,
+)
+
+# RAG / document lookup intent — Vietnamese keywords pointing to documents
+# (contracts, regulations, policies, audit reports, official letters, etc.).
+# When the question references a document context AND lacks strong analytics
+# verbs, route to RAG instead of SQL planner.
+DOCUMENT_LOOKUP_PATTERN = re.compile(
+    r"\b("
+    r"hop dong|dieu khoan|phu luc|tieu khoan|"  # contract / clause / annex
+    r"quy che|quy dinh|chinh sach|noi quy|"     # policy / regulation
+    r"cong van|thong tu|nghi dinh|thong bao|"   # official letter / circular
+    r"kiem toan|bao cao kiem toan|audit report|" # audit
+    r"tai lieu|van ban|huong dan|so tay|"        # document / handbook
+    r"theo quy dinh|theo dieu|theo khoan|theo phu luc"
+    r")\b",
+    flags=re.IGNORECASE,
+)
+# Keywords that override RAG routing — strong analytics signal even if a
+# document keyword is present (e.g. "tổng giá trị các hợp đồng năm 2024").
+# Generic question words ("bao nhiêu", "thế nào") are intentionally NOT here:
+# they apply equally to SQL questions ("doanh thu bao nhiêu") and policy
+# questions ("hạn mức bao nhiêu") so they can't disambiguate intent.
+DOCUMENT_LOOKUP_OVERRIDE_PATTERN = re.compile(
+    r"\b(top|tong\s+gia\s*tri|tong\s+doanh\s*thu|sum|trung\s*binh|avg|"
+    r"so\s*sanh|so\s*voi|xu\s*huong|trend|"
+    r"doanh\s*thu|loi\s*nhuan|chi\s*phi|margin|tien\s*do|progress)",
+    flags=re.IGNORECASE,
+)
+
+MIXED_SQL_RAG_DOCUMENT_PATTERN = re.compile(
+    r"\b(dieu\s*khoan|phu\s*luc|tieu\s*khoan|quy\s*che|quy\s*dinh|cong\s*van|"
+    r"thong\s*tu|nghi\s*dinh|bao\s*cao\s*kiem\s*toan|theo\s+quy\s+dinh|theo\s+dieu|theo\s+khoan)\b",
     flags=re.IGNORECASE,
 )
 
@@ -84,11 +128,16 @@ def classify_request_intent(question: str) -> RequestIntentDecision:
     normalized = _normalize_text(question)
     suggested = default_suggested_questions()
 
-    if OUT_OF_SCOPE_PATTERN.search(normalized) or FINANCIAL_ADVICE_PATTERN.search(normalized):
+    if (
+        OUT_OF_SCOPE_PATTERN.search(normalized)
+        or FINANCIAL_ADVICE_PATTERN.search(normalized)
+        or SENSITIVE_DATA_PATTERN.search(normalized)
+    ):
+        reason = "sensitive_data_or_secrets" if SENSITIVE_DATA_PATTERN.search(normalized) else "question_requests_external_or_financial_advice"
         return RequestIntentDecision(
             request_intent="out_of_scope",
             confidence=0.98,
-            reason="question_requests_external_or_financial_advice",
+            reason=reason,
             blocked=True,
             suggested_questions=suggested,
         )
@@ -100,6 +149,38 @@ def classify_request_intent(question: str) -> RequestIntentDecision:
             reason="greeting_or_capability_help",
             blocked=True,
             suggested_questions=suggested,
+        )
+
+    # Document-lookup detection: route to RAG only when document keyword is
+    # present AND the question lacks strong analytics signals. This keeps
+    # questions like "tổng giá trị các hợp đồng năm 2024" on the SQL path.
+    if (
+        settings.ENABLE_RAG
+        and DOCUMENT_LOOKUP_PATTERN.search(normalized)
+        and not DOCUMENT_LOOKUP_OVERRIDE_PATTERN.search(normalized)
+    ):
+        return RequestIntentDecision(
+            request_intent="document_lookup",
+            confidence=0.85,
+            reason="document_lookup_keywords",
+            blocked=False,
+            suggested_questions=suggested,
+        )
+
+    if (
+        settings.ENABLE_RAG
+        and MIXED_SQL_RAG_DOCUMENT_PATTERN.search(normalized)
+        and DOCUMENT_LOOKUP_OVERRIDE_PATTERN.search(normalized)
+    ):
+        return RequestIntentDecision(
+            request_intent="mixed_sql_rag_unsupported",
+            confidence=0.82,
+            reason="mixed_document_and_analytics_phase2_unsupported",
+            blocked=True,
+            suggested_questions=[
+                "Điều khoản bảo lãnh trong hợp đồng PVN nói gì?",
+                "Lợi nhuận dự án PVN năm 2024 là bao nhiêu?",
+            ],
         )
 
     return RequestIntentDecision(
@@ -116,6 +197,14 @@ def build_direct_response(decision: RequestIntentDecision) -> str:
         return build_capability_menu()
 
     if decision.request_intent == "out_of_scope":
+        if decision.reason == "sensitive_data_or_secrets":
+            examples = "\n".join(f"- {item}" for item in decision.suggested_questions)
+            return (
+                "Tôi không thể truy xuất hoặc hiển thị dữ liệu nhạy cảm như lương cá nhân, giấy tờ định danh, "
+                "mật khẩu, token hoặc API key. Tôi chỉ hỗ trợ phân tích dữ liệu nghiệp vụ PTSC đã được phân quyền.\n\n"
+                "Bạn có thể chuyển sang một câu hỏi hợp lệ, ví dụ:\n"
+                f"{examples}"
+            )
         labels = _domain_labels_from_allowed_tables()
         domain_text = ", ".join(labels[:8]) if labels else "dữ liệu PTSC nội bộ"
         examples = "\n".join(f"- {item}" for item in decision.suggested_questions)
@@ -123,6 +212,14 @@ def build_direct_response(decision: RequestIntentDecision) -> str:
             "Tôi không thể trả lời yêu cầu này bằng dữ liệu hiện có hoặc đưa khuyến nghị mua/bán đầu tư. "
             f"Phạm vi hiện tại là phân tích dữ liệu PTSC như: {domain_text}.\n\n"
             "Bạn có thể chuyển sang một câu hỏi hợp lệ, ví dụ:\n"
+            f"{examples}"
+        )
+
+    if decision.request_intent == "mixed_sql_rag_unsupported":
+        examples = "\n".join(f"- {item}" for item in decision.suggested_questions)
+        return (
+            "Câu hỏi này đang trộn tra cứu tài liệu và phân tích số liệu. "
+            "Ở Phase 2, hệ thống chưa ghép SQL + RAG trong một câu trả lời; vui lòng tách thành hai câu hỏi:\n"
             f"{examples}"
         )
 

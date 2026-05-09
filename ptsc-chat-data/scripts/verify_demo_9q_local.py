@@ -1,9 +1,24 @@
+"""Demo V4 9-question verification (E2 parametrized).
+
+Usage:
+    python scripts/verify_demo_9q_local.py                           # SQLite (default)
+    python scripts/verify_demo_9q_local.py --connector sqlite        # explicit
+    python scripts/verify_demo_9q_local.py --connector postgres \\
+        --database-url postgresql://ptsc:ptsc@localhost:5432/ptsc_ai
+
+The Postgres path requires `seed_postgres_fna.py` to have run first. Output
+file is suffixed with the connector so CI can upload both as separate
+artifacts.
+"""
+
+import argparse
 import asyncio
 import json
 import sqlite3
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -13,10 +28,10 @@ if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
 from backend.conversation_store import build_conversation_state_store
+from backend.data_connector import build_data_connector
 from backend.planner import build_deterministic_sql, build_query_plan
 from backend.sql_engine import _apply_compiler_temporal_filter
-
-OUT_FILE = Path("docs/demo-9q-local-verify.json")
+from postgres_pool import close_all_pools
 
 SCREENS = [
     [
@@ -89,9 +104,32 @@ def _quality_gate(q_num: int, rows: list, cols: list[str], planner: dict, sql: s
     return True, ""
 
 
-async def run() -> dict:
-    conn = sqlite3.connect("ptsc_demo.db")
-    conn.row_factory = sqlite3.Row
+async def _execute(connector_type: str, conn_or_pg: Any, sql: str) -> tuple[list[dict], list[str]]:
+    """Execute SQL on the chosen backend, returning rows + column names."""
+    if connector_type == "sqlite":
+        cursor = conn_or_pg.execute(sql)
+        rows = [dict(r) for r in cursor.fetchall()]
+        cols = list(rows[0].keys()) if rows else [desc[0] for desc in (cursor.description or [])]
+        return rows, cols
+    # Postgres path: reuse the application's DataConnector (auto-adapts SQLite
+    # dialect strftime/IFNULL into Postgres-compatible expressions).
+    rows, cols = await conn_or_pg.execute(sql)
+    return rows, list(cols)
+
+
+async def run(args: argparse.Namespace) -> dict:
+    if args.connector == "postgres":
+        from backend.config import settings
+        if args.database_url:
+            settings.DATABASE_URL = args.database_url
+        settings.DATA_CONNECTOR = "postgres"
+        if not settings.DATABASE_URL:
+            raise SystemExit("--connector postgres requires --database-url or DATABASE_URL env")
+        conn_or_pg = build_data_connector(settings.DATABASE_URL, connector_type="postgres")
+    else:
+        conn_or_pg = sqlite3.connect(args.db_path or "ptsc_demo.db")
+        conn_or_pg.row_factory = sqlite3.Row
+
     store = build_conversation_state_store(store_type="in_memory", session_ttl_seconds=3600)
     results: list[dict] = []
 
@@ -112,9 +150,7 @@ async def run() -> dict:
             err = ""
             try:
                 if sql:
-                    cursor = conn.execute(sql)
-                    rows = [dict(r) for r in cursor.fetchall()]
-                    cols = list(rows[0].keys()) if rows else [desc[0] for desc in (cursor.description or [])]
+                    rows, cols = await _execute(args.connector, conn_or_pg, sql)
             except Exception as exc:
                 err = str(exc)
 
@@ -151,9 +187,11 @@ async def run() -> dict:
                 }
             )
 
-    conn.close()
+    if args.connector == "sqlite":
+        conn_or_pg.close()
     return {
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "connector": args.connector,
         "all_ok": all(r["ok"] for r in results),
         "passed": sum(1 for r in results if r["ok"]),
         "total": len(results),
@@ -161,10 +199,30 @@ async def run() -> dict:
     }
 
 
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Verify Demo V4 9-question script against SQLite or Postgres.")
+    parser.add_argument("--connector", choices=["sqlite", "postgres"], default="sqlite")
+    parser.add_argument("--db-path", default="ptsc_demo.db", help="SQLite DB path (ignored for --connector=postgres).")
+    parser.add_argument("--database-url", default="", help="Postgres URL (overrides DATABASE_URL env). Required for --connector=postgres.")
+    parser.add_argument(
+        "--out",
+        default=None,
+        help="JSON report path. Defaults to docs/demo-9q-local-verify-<connector>.json (sqlite path also writes the legacy unsuffixed file).",
+    )
+    return parser.parse_args()
+
+
 if __name__ == "__main__":
-    report = asyncio.run(run())
-    OUT_FILE.parent.mkdir(parents=True, exist_ok=True)
-    OUT_FILE.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    args = _parse_args()
+    report = asyncio.run(run(args))
+
+    out_path = Path(args.out) if args.out else Path(f"docs/demo-9q-local-verify-{args.connector}.json")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    if args.connector == "sqlite" and not args.out:
+        # Preserve legacy filename so existing CI / docs references keep working.
+        legacy = Path("docs/demo-9q-local-verify.json")
+        legacy.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 
     for item in report["results"]:
         status = "PASS" if item["ok"] else "FAIL"
@@ -176,4 +234,9 @@ if __name__ == "__main__":
         )
 
     print()
-    print(json.dumps({"all_ok": report["all_ok"], "passed": report["passed"], "total": report["total"]}, ensure_ascii=False))
+    print(json.dumps(
+        {"connector": args.connector, "all_ok": report["all_ok"], "passed": report["passed"], "total": report["total"]},
+        ensure_ascii=False,
+    ))
+    close_all_pools()
+    raise SystemExit(0 if report["all_ok"] else 1)

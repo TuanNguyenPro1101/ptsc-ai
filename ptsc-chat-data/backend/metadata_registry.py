@@ -176,6 +176,7 @@ class MetadataRegistry:
         }
 
         self.source_patterns = self._build_source_patterns()
+        self.strong_source_patterns = self._build_strong_source_patterns()
         self.target_patterns = self._build_target_patterns()
 
         self.relationship_edges = self._build_relationship_edges()
@@ -321,6 +322,26 @@ class MetadataRegistry:
             )
         return out
 
+    def _build_strong_source_patterns(self) -> dict[str, re.Pattern[str]]:
+        """Patterns that *require* an explicit determiner ('các/những/nhóm/...')
+        before the alias. Used as a higher-precedence pass in
+        `detect_source_entity_type` so that a question like
+        'nhân sự nào phụ trách các gói công việc này' resolves to
+        `work_package` instead of `employee`.
+        """
+        suffix = r"(này|đó|trên|kể\s*trên|vừa\s*(nêu|nhắc|nói|phân\s*tích|phan\s*tich)|vừa\s*rồi|above|these|those|this\s*group)"
+        out: dict[str, re.Pattern[str]] = {}
+        for spec in self.entities:
+            aliases = [re.escape(alias) for alias in spec.all_aliases if alias.strip()]
+            if not aliases:
+                continue
+            alias_expr = "|".join(sorted(aliases, key=len, reverse=True))
+            out[spec.entity_type] = re.compile(
+                rf"(các|những|nhóm|list|danh\s*sách).*(?:{alias_expr}).*{suffix}",
+                flags=re.IGNORECASE,
+            )
+        return out
+
     def _build_target_patterns(self) -> dict[str, re.Pattern[str]]:
         out: dict[str, re.Pattern[str]] = {}
         for spec in self.entities:
@@ -388,6 +409,15 @@ class MetadataRegistry:
 
     def detect_source_entity_type(self, question: str) -> str | None:
         text = (question or "").strip()
+        # Pass 1: explicit-determiner phrasing ("các/những/nhóm + alias + này/đó/...")
+        # is a stronger signal than a bare alias-with-suffix match because it
+        # explicitly references the prior result group. Resolves ambiguity in
+        # questions where multiple entity aliases co-occur, e.g.
+        # "nhân sự nào phụ trách các gói công việc này".
+        for entity_type, pattern in self.strong_source_patterns.items():
+            if pattern.search(text):
+                return entity_type
+        # Pass 2: weaker pattern (alias + suffix without explicit determiner).
         for entity_type, pattern in self.source_patterns.items():
             if pattern.search(text):
                 return entity_type

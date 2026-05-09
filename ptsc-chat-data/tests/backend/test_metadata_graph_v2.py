@@ -181,9 +181,11 @@ def test_business_unit_detail_with_kpi_prefers_metric_compiler() -> None:
     lower_sql = sql.lower()
     assert "from fact_project_finance" in lower_sql
     assert "join dim_project" in lower_sql
-    assert "join dim_business_unit" in lower_sql
+    assert "from dim_business_unit bu" in lower_sql
     assert "from dim_business_unit e" not in lower_sql
-    assert "order by revenue desc" in lower_sql
+    # canonical Q7 template pre-aggregates billing per project (CLAUDE.md rule)
+    assert "with proj_billing as" in lower_sql
+    assert "as revenue" in lower_sql and "as profit" in lower_sql and "as margin" in lower_sql
 
 
 def test_business_unit_detail_without_kpi_falls_back_to_entity_detail() -> None:
@@ -207,8 +209,10 @@ def test_business_unit_detail_without_kpi_falls_back_to_entity_detail() -> None:
     sql = build_deterministic_sql(plan, conversation_context=None)
     assert sql is not None
     lower_sql = sql.lower()
+    # business_unit/breakdown always routes to canonical Q7 comparison template
+    # (no entity-detail fallback after the Phase 2 planner consolidation)
     assert "from fact_project_finance" in lower_sql
-    assert "join dim_business_unit" in lower_sql
+    assert "from dim_business_unit bu" in lower_sql
     assert "as revenue" in lower_sql
 
 

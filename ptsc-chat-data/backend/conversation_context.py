@@ -22,7 +22,8 @@ REFINEMENT_MARKERS = re.compile(
     r"(năm|nam|quý|quy|tháng|thang)\s*nay|hiện\s*tại|mới\s*nhất|"
     r"latest\s*(year|quarter|month)|current\s*(year|quarter|month)|"
     r"just\s*top\s*\d+|only\s*top\s*\d+|only\s*\d+|"
-    r"top\s*\d+\s*(thôi|nha|nhé)|lấy\s*top\s*\d+\s*thôi)",
+    r"top\s*\d+\s*(thôi|nha|nhé)|lấy\s*top\s*\d+\s*thôi|"
+    r"còn\s+(xét\s+)?theo|còn\s+về|thì\s+sao|thi\s+sao)",
     flags=re.IGNORECASE,
 )
 
@@ -57,6 +58,10 @@ class SessionContextStore:
         self._root_anchor: dict[str, dict[str, Any]] = {}
         self._current_focus: dict[str, dict[str, Any]] = {}
         self._last_access: dict[str, float] = {}
+        # B3: per-session RAG breadcrumb (doc/chunk IDs only — no raw content,
+        # CTO-compliant). Used to bias follow-up RAG queries toward the
+        # documents the user already saw.
+        self._rag_state: dict[str, dict[str, list[str]]] = {}
         self._max_rows = max_rows
         self._max_values = max_values
         self._max_sessions = max(1, int(max_sessions))
@@ -648,6 +653,41 @@ class SessionContextStore:
                     self._root_anchor[session_id] = self._scope_from_entity_set(anchor_set)
             elif session_id not in self._root_anchor:
                 self._root_anchor[session_id] = self._scope_from_entity_set(entity_sets[0])
+
+    # ---------------- B3: RAG conversation threading ----------------
+
+    def record_rag_turn(
+        self,
+        *,
+        session_id: str,
+        question: str,
+        doc_ids: list[str],
+        chunk_ids: list[str],
+    ) -> None:
+        """Persist the RAG breadcrumb for a session — IDs only, no raw content."""
+        sid = str(session_id or "").strip()
+        if not sid:
+            return
+        unique_docs = [d for d in dict.fromkeys(doc_ids) if d]
+        unique_chunks = [c for c in dict.fromkeys(chunk_ids) if c]
+        self._rag_state[sid] = {
+            "doc_ids": unique_docs[:10],
+            "chunk_ids": unique_chunks[:20],
+        }
+
+    def get_last_rag_doc_ids(self, session_id: str) -> list[str]:
+        sid = str(session_id or "").strip()
+        if not sid:
+            return []
+        state = self._rag_state.get(sid) or {}
+        return list(state.get("doc_ids") or [])
+
+    def get_last_rag_chunk_ids(self, session_id: str) -> list[str]:
+        sid = str(session_id or "").strip()
+        if not sid:
+            return []
+        state = self._rag_state.get(sid) or {}
+        return list(state.get("chunk_ids") or [])
 
     def get_followup_context(self, session_id: str, question: str) -> dict[str, Any] | None:
         if not session_id:

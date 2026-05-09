@@ -1,0 +1,450 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Any
+
+from config import settings
+from observability import utcnow, utcnow_iso
+
+
+def operations_database_url() -> str:
+    return str(settings.OPERATIONS_DATABASE_URL or settings.LEARNING_DATABASE_URL or settings.DATABASE_URL or "").strip()
+
+
+def operations_store_type() -> str:
+    return str(settings.OPERATIONS_STORE or "sqlite").strip().lower()
+
+
+def _sqlite_connect(db_path: str) -> sqlite3.Connection:
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _postgres_connect():
+    from postgres_pool import acquire
+
+    url = operations_database_url()
+    if not url:
+        raise RuntimeError("OPERATIONS_STORE=postgres requires OPERATIONS_DATABASE_URL, LEARNING_DATABASE_URL, or DATABASE_URL")
+    return acquire(url)
+
+
+def _row_to_dict(row: Any) -> dict[str, Any]:
+    return dict(row) if row is not None else {}
+
+
+@dataclass
+class OperationalStore:
+    db_path: str
+
+    @property
+    def is_postgres(self) -> bool:
+        return operations_store_type() == "postgres"
+
+    def ensure_tables(self) -> None:
+        if self.is_postgres:
+            self._ensure_postgres_tables()
+        else:
+            self._ensure_sqlite_tables()
+
+    def _ensure_sqlite_tables(self) -> None:
+        conn = _sqlite_connect(self.db_path)
+        try:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS feedback (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    query_id TEXT NOT NULL,
+                    session_id TEXT NOT NULL,
+                    question TEXT NOT NULL DEFAULT '',
+                    sql TEXT NOT NULL DEFAULT '',
+                    rating TEXT NOT NULL CHECK (rating IN ('up', 'down')),
+                    reason TEXT,
+                    user_id TEXT NOT NULL DEFAULT 'anonymous',
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_query_id ON feedback(query_id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_created_at ON feedback(created_at)")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS pilot_user_policy (
+                    user_id TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    scope_type TEXT NOT NULL CHECK (scope_type IN ('business_unit', 'customer', 'project')),
+                    scope_value TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (user_id, scope_type, scope_value)
+                )
+                """
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_policy_user ON pilot_user_policy(user_id)")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS audit_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    query_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    user_role TEXT NOT NULL,
+                    session_id TEXT NOT NULL,
+                    question TEXT NOT NULL DEFAULT '',
+                    sql TEXT NOT NULL DEFAULT '',
+                    tables_used TEXT NOT NULL DEFAULT '[]',
+                    row_count INTEGER NOT NULL DEFAULT 0,
+                    duration_ms INTEGER NOT NULL DEFAULT 0,
+                    connector TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL,
+                    error TEXT,
+                    decision_mode TEXT NOT NULL DEFAULT '',
+                    llm_tier TEXT NOT NULL DEFAULT '',
+                    prompt_tokens INTEGER NOT NULL DEFAULT 0,
+                    completion_tokens INTEGER NOT NULL DEFAULT 0,
+                    estimated_cost_usd REAL NOT NULL DEFAULT 0.0,
+                    cache_layer TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_query_id ON audit_log(query_id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_user_created ON audit_log(user_id, created_at)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_created_at ON audit_log(created_at)")
+            conn.commit()
+        finally:
+            conn.close()
+
+    def _ensure_postgres_tables(self) -> None:
+        with _postgres_connect() as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS feedback (
+                    id BIGSERIAL PRIMARY KEY,
+                    query_id TEXT NOT NULL,
+                    session_id TEXT NOT NULL,
+                    question TEXT NOT NULL DEFAULT '',
+                    sql TEXT NOT NULL DEFAULT '',
+                    rating TEXT NOT NULL CHECK (rating IN ('up', 'down')),
+                    reason TEXT,
+                    user_id TEXT NOT NULL DEFAULT 'anonymous',
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                )
+                """
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_query_id ON feedback(query_id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_created_at ON feedback(created_at)")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS pilot_user_policy (
+                    user_id TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    scope_type TEXT NOT NULL CHECK (scope_type IN ('business_unit', 'customer', 'project')),
+                    scope_value TEXT NOT NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    PRIMARY KEY (user_id, scope_type, scope_value)
+                )
+                """
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_policy_user ON pilot_user_policy(user_id)")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS audit_log (
+                    id BIGSERIAL PRIMARY KEY,
+                    query_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    user_role TEXT NOT NULL,
+                    session_id TEXT NOT NULL,
+                    question TEXT NOT NULL DEFAULT '',
+                    sql TEXT NOT NULL DEFAULT '',
+                    tables_used TEXT NOT NULL DEFAULT '[]',
+                    row_count INTEGER NOT NULL DEFAULT 0,
+                    duration_ms INTEGER NOT NULL DEFAULT 0,
+                    connector TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL,
+                    error TEXT,
+                    decision_mode TEXT NOT NULL DEFAULT '',
+                    llm_tier TEXT NOT NULL DEFAULT '',
+                    prompt_tokens INTEGER NOT NULL DEFAULT 0,
+                    completion_tokens INTEGER NOT NULL DEFAULT 0,
+                    estimated_cost_usd NUMERIC NOT NULL DEFAULT 0.0,
+                    cache_layer TEXT NOT NULL DEFAULT '',
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                )
+                """
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_query_id ON audit_log(query_id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_user_created ON audit_log(user_id, created_at)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_created_at ON audit_log(created_at)")
+
+    def get_user_policy(self, user_id: str, role: str) -> dict[str, list[str]]:
+        if role == "Admin" or not settings.RBAC_ENABLED:
+            return {}
+        if self.is_postgres:
+            with _postgres_connect() as conn:
+                rows = conn.execute(
+                    "SELECT scope_type, scope_value FROM pilot_user_policy WHERE user_id = %s",
+                    (user_id,),
+                ).fetchall()
+        else:
+            conn = _sqlite_connect(self.db_path)
+            try:
+                rows = conn.execute(
+                    "SELECT scope_type, scope_value FROM pilot_user_policy WHERE user_id = ?",
+                    (user_id,),
+                ).fetchall()
+            finally:
+                conn.close()
+        policy: dict[str, list[str]] = {}
+        for row in rows:
+            policy.setdefault(str(row["scope_type"]), []).append(str(row["scope_value"]))
+        return policy
+
+    def append_audit_log(self, row: dict[str, Any]) -> None:
+        payload = {
+            "query_id": row.get("query_id", ""),
+            "user_id": row.get("user_id", "anonymous"),
+            "user_role": row.get("user_role", ""),
+            "session_id": row.get("session_id", ""),
+            "question": row.get("question", ""),
+            "sql": row.get("sql", ""),
+            "tables_used": json.dumps(row.get("tables_used") or [], ensure_ascii=False),
+            "row_count": int(row.get("row_count") or 0),
+            "duration_ms": int(row.get("duration_ms") or 0),
+            "connector": row.get("connector", ""),
+            "status": row.get("status", ""),
+            "error": row.get("error"),
+            "decision_mode": row.get("decision_mode", ""),
+            "llm_tier": row.get("llm_tier", ""),
+            "prompt_tokens": int(row.get("prompt_tokens") or 0),
+            "completion_tokens": int(row.get("completion_tokens") or 0),
+            "estimated_cost_usd": float(row.get("estimated_cost_usd") or 0.0),
+            "cache_layer": row.get("cache_layer", ""),
+            "created_at": row.get("created_at") or utcnow_iso(),
+        }
+        values = tuple(payload.values())
+        columns = ", ".join(payload.keys())
+        if self.is_postgres:
+            placeholders = ", ".join(["%s"] * len(payload))
+            with _postgres_connect() as conn:
+                conn.execute(f"INSERT INTO audit_log ({columns}) VALUES ({placeholders})", values)
+        else:
+            placeholders = ", ".join(["?"] * len(payload))
+            conn = _sqlite_connect(self.db_path)
+            try:
+                conn.execute(f"INSERT INTO audit_log ({columns}) VALUES ({placeholders})", values)
+                conn.commit()
+            finally:
+                conn.close()
+
+    def find_audit_log(self, query_id: str) -> dict[str, Any]:
+        qid = str(query_id or "").strip()
+        if not qid:
+            return {}
+        sql = """
+            SELECT query_id, session_id, question, sql, tables_used, row_count,
+                   duration_ms, connector, status, error,
+                   decision_mode, llm_tier, prompt_tokens, completion_tokens,
+                   estimated_cost_usd, cache_layer, created_at
+            FROM audit_log WHERE query_id = {placeholder} ORDER BY id DESC LIMIT 1
+        """
+        if self.is_postgres:
+            with _postgres_connect() as conn:
+                row = conn.execute(sql.format(placeholder="%s"), (qid,)).fetchone()
+        else:
+            conn = _sqlite_connect(self.db_path)
+            try:
+                row = conn.execute(sql.format(placeholder="?"), (qid,)).fetchone()
+            finally:
+                conn.close()
+        return _row_to_dict(row)
+
+    def save_feedback(self, row: dict[str, Any]) -> None:
+        payload = {
+            "query_id": row.get("query_id", ""),
+            "session_id": row.get("session_id", ""),
+            "question": row.get("question", ""),
+            "sql": row.get("sql", ""),
+            "rating": row.get("rating", ""),
+            "reason": row.get("reason"),
+            "user_id": row.get("user_id", "anonymous"),
+            "created_at": row.get("created_at") or utcnow_iso(),
+        }
+        values = tuple(payload.values())
+        columns = ", ".join(payload.keys())
+        if self.is_postgres:
+            placeholders = ", ".join(["%s"] * len(payload))
+            with _postgres_connect() as conn:
+                conn.execute(f"INSERT INTO feedback ({columns}) VALUES ({placeholders})", values)
+        else:
+            placeholders = ", ".join(["?"] * len(payload))
+            conn = _sqlite_connect(self.db_path)
+            try:
+                conn.execute(f"INSERT INTO feedback ({columns}) VALUES ({placeholders})", values)
+                conn.commit()
+            finally:
+                conn.close()
+
+    def feedback_summary(self) -> dict[str, int | float]:
+        empty = {"feedback_total": 0, "feedback_positive": 0, "feedback_negative": 0, "feedback_positive_rate": 0.0}
+        try:
+            if self.is_postgres:
+                with _postgres_connect() as conn:
+                    row = conn.execute(
+                        """
+                        SELECT COUNT(1) AS total,
+                               SUM(CASE WHEN rating = 'up' THEN 1 ELSE 0 END) AS positive,
+                               SUM(CASE WHEN rating = 'down' THEN 1 ELSE 0 END) AS negative
+                        FROM feedback
+                        """
+                    ).fetchone()
+            else:
+                conn = _sqlite_connect(self.db_path)
+                try:
+                    row = conn.execute(
+                        """
+                        SELECT COUNT(1) AS total,
+                               SUM(CASE WHEN rating = 'up' THEN 1 ELSE 0 END) AS positive,
+                               SUM(CASE WHEN rating = 'down' THEN 1 ELSE 0 END) AS negative
+                        FROM feedback
+                        """
+                    ).fetchone()
+                finally:
+                    conn.close()
+        except Exception:
+            return empty
+        total = int(row["total"] or 0) if row else 0
+        positive = int(row["positive"] or 0) if row else 0
+        negative = int(row["negative"] or 0) if row else 0
+        return {
+            "feedback_total": total,
+            "feedback_positive": positive,
+            "feedback_negative": negative,
+            "feedback_positive_rate": round(positive / max(total, 1), 4),
+        }
+
+    def cost_summary(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "cost_total_usd_today": 0.0,
+            "cost_total_usd_7d": 0.0,
+            "cost_per_query_today": 0.0,
+            "cost_by_tier_today": {},
+            "cost_by_tier_7d": {},
+            "decision_mode_counts": {},
+            "cache_layer_counts": {},
+        }
+        now = utcnow()
+        today_cutoff = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat() + "Z"
+        seven_day_cutoff = (now - timedelta(days=7)).isoformat() + "Z"
+        try:
+            if self.is_postgres:
+                return self._cost_summary_postgres(out, today_cutoff, seven_day_cutoff)
+            return self._cost_summary_sqlite(out, today_cutoff, seven_day_cutoff)
+        except Exception:
+            return out
+
+    def _cost_summary_sqlite(self, out: dict[str, Any], today_cutoff: str, seven_day_cutoff: str) -> dict[str, Any]:
+        conn = _sqlite_connect(self.db_path)
+        try:
+            today_row = conn.execute(
+                "SELECT COALESCE(SUM(estimated_cost_usd), 0) AS total_cost, COUNT(*) AS total_queries FROM audit_log WHERE created_at >= ?",
+                (today_cutoff,),
+            ).fetchone()
+            self._fill_cost_rows(out, conn, today_row, today_cutoff, seven_day_cutoff, "?")
+        finally:
+            conn.close()
+        return out
+
+    def _cost_summary_postgres(self, out: dict[str, Any], today_cutoff: str, seven_day_cutoff: str) -> dict[str, Any]:
+        with _postgres_connect() as conn:
+            today_row = conn.execute(
+                "SELECT COALESCE(SUM(estimated_cost_usd), 0) AS total_cost, COUNT(*) AS total_queries FROM audit_log WHERE created_at >= %s",
+                (today_cutoff,),
+            ).fetchone()
+            self._fill_cost_rows(out, conn, today_row, today_cutoff, seven_day_cutoff, "%s")
+        return out
+
+    def _fill_cost_rows(self, out: dict[str, Any], conn: Any, today_row: Any, today_cutoff: str, seven_day_cutoff: str, ph: str) -> None:
+        if today_row:
+            cost_today = float(today_row["total_cost"] or 0.0)
+            queries_today = int(today_row["total_queries"] or 0)
+            out["cost_total_usd_today"] = round(cost_today, 6)
+            out["cost_per_query_today"] = round(cost_today / queries_today, 8) if queries_today else 0.0
+
+        row = conn.execute(
+            f"SELECT COALESCE(SUM(estimated_cost_usd), 0) AS total_cost FROM audit_log WHERE created_at >= {ph}",
+            (seven_day_cutoff,),
+        ).fetchone()
+        if row:
+            out["cost_total_usd_7d"] = round(float(row["total_cost"] or 0.0), 6)
+
+        for key, cutoff in (("cost_by_tier_today", today_cutoff), ("cost_by_tier_7d", seven_day_cutoff)):
+            rows = conn.execute(
+                f"""
+                SELECT COALESCE(NULLIF(llm_tier, ''), 'untiered') AS tier,
+                       COALESCE(SUM(estimated_cost_usd), 0) AS cost
+                FROM audit_log WHERE created_at >= {ph}
+                GROUP BY tier
+                """,
+                (cutoff,),
+            ).fetchall()
+            out[key] = {row["tier"]: round(float(row["cost"] or 0.0), 6) for row in rows}
+
+        rows = conn.execute(
+            f"""
+            SELECT COALESCE(NULLIF(decision_mode, ''), 'unset') AS mode, COUNT(*) AS n
+            FROM audit_log WHERE created_at >= {ph}
+            GROUP BY mode
+            """,
+            (seven_day_cutoff,),
+        ).fetchall()
+        out["decision_mode_counts"] = {row["mode"]: int(row["n"]) for row in rows}
+
+        rows = conn.execute(
+            f"""
+            SELECT COALESCE(NULLIF(cache_layer, ''), 'none') AS layer, COUNT(*) AS n
+            FROM audit_log WHERE created_at >= {ph}
+            GROUP BY layer
+            """,
+            (seven_day_cutoff,),
+        ).fetchall()
+        out["cache_layer_counts"] = {row["layer"]: int(row["n"]) for row in rows}
+
+    def recent_positive_feedback(self, limit: int = 500) -> list[dict[str, Any]]:
+        query = """
+            SELECT f.query_id, f.question, f.sql, f.user_id
+            FROM feedback f
+            WHERE f.rating = 'up'
+              AND COALESCE(f.question, '') <> ''
+              AND COALESCE(f.sql, '') <> ''
+            ORDER BY f.id DESC
+            LIMIT {limit}
+        """
+        if self.is_postgres:
+            with _postgres_connect() as conn:
+                rows = conn.execute(query.format(limit="%s"), (int(limit),)).fetchall()
+        else:
+            conn = _sqlite_connect(self.db_path)
+            try:
+                rows = conn.execute(query.format(limit="?"), (int(limit),)).fetchall()
+            finally:
+                conn.close()
+        return [dict(row) for row in rows]
+
+    def purge_audit_log(self, days: int) -> int:
+        if days <= 0:
+            return 0
+        cutoff = (utcnow() - timedelta(days=days)).isoformat() + "Z"
+        if self.is_postgres:
+            with _postgres_connect() as conn:
+                cursor = conn.execute("DELETE FROM audit_log WHERE created_at < %s", (cutoff,))
+                return cursor.rowcount or 0
+        conn = _sqlite_connect(self.db_path)
+        try:
+            cursor = conn.execute("DELETE FROM audit_log WHERE created_at < ?", (cutoff,))
+            conn.commit()
+            return cursor.rowcount or 0
+        finally:
+            conn.close()

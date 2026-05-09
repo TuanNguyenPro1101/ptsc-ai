@@ -3,7 +3,15 @@ from metadata_registry import QUERY_COMPILER, REGISTRY
 from schemas import EntityResolution, QueryPlan
 from cache import get_query_cache, set_query_cache
 from data_connector import build_data_connector
-from learning_store import ensure_learning_tables, retrieve_few_shots
+from learning_store import (
+    ensure_learning_tables,
+    lookup_semantic_sql_cache_postgres,
+    lookup_semantic_sql_cache,
+    retrieve_few_shots_postgres,
+    retrieve_few_shots,
+    upsert_semantic_sql_cache_postgres,
+    upsert_semantic_sql_cache,
+)
 from llm import generate_sql
 from metric_registry import metric_prompt_catalog
 from semantic import KPI_DEFINITIONS, SCHEMA_DDL, SCHEMA_COLUMNS, ALLOWED_TABLES, field_labels
@@ -15,65 +23,64 @@ import re
 import json
 import os
 import time
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-SQL_SYSTEM_PROMPT = """Bạn là một chuyên gia phân tích dữ liệu và kỹ sư SQL làm việc cho PTSC.
-Nhiệm vụ: Chuyển đổi câu hỏi tiếng Việt thành câu lệnh SQL hợp lệ chạy trên SQLite.
+SQL_SYSTEM_PROMPT = """You are a senior SQL engineer and data analyst for PTSC's enterprise analytics platform.
+Task: Translate the Vietnamese business question into a single valid SQL SELECT statement for SQLite.
 
-Cấu trúc CSDL:
+Database schema:
 {schema}
 
-Các định nghĩa KPI (bắt buộc sử dụng đúng công thức này):
+KPI definitions (use these exact formulas — do not derive alternatives):
 {kpis}
 
-Quy tắc CỨNG:
-- CHỈ output một câu lệnh SQL SELECT duy nhất, không giải thích.
-- KHÔNG BAO GIỜ bịa ra cột hoặc bảng không có trong schema.
-- Luôn AS (alias) các cột aggregate bằng tên dễ hiểu (không dấu).
-- Sử dụng strftime('%Y-%m', date) khi gom nhóm theo tháng.
-- Thêm LIMIT nếu không có LIMIT, và LIMIT phải <= {max_rows}.
+Mandatory output rules:
+1. Output one SQL SELECT statement only. No explanations, no markdown.
+2. Never reference columns or tables that are not present in the schema.
+3. Alias all aggregate columns with clear, unaccented names.
+4. Use strftime('%Y-%m', date) when grouping by month.
+5. Always include LIMIT. LIMIT must not exceed {max_rows}.
 
-Quy tắc ánh xạ thực thể theo ý định câu hỏi:
-- Nếu câu hỏi hỏi về khách hàng (ví dụ: "top khách hàng", "khách hàng nào"), dimension chính PHẢI là dim_customer.customer_name.
-    Khi tính doanh thu theo khách hàng từ fact_project_finance, dùng đường join: fact_project_finance -> dim_project -> dim_contract -> dim_customer.
-- Nếu câu hỏi hỏi về dự án, dimension chính là dim_project.project_name.
-- Nếu câu hỏi hỏi về hợp đồng, dimension chính là dim_contract.contract_name.
-- Nếu câu hỏi hỏi về tài sản, dimension chính là dim_asset.asset_name (ưu tiên fact_asset_utilization cho KPI vận hành tài sản).
-- Nếu câu hỏi hỏi về nhà cung cấp, dimension chính là dim_vendor.vendor_name (ưu tiên fact_purchase_order cho KPI mua sắm).
-- Nếu câu hỏi hỏi về gói công việc, dimension chính là dim_work_package.work_package_name (ưu tiên fact_work_progress cho KPI tiến độ/EV/SPI).
-- KHÔNG thay thế dimension chính bằng dimension khác (ví dụ hỏi khách hàng nhưng trả project_name).
+Entity mapping — match the primary dimension to the question intent:
+- Customer questions ("top khách hàng", "khách hàng nào"): primary dimension = dim_customer.customer_name.
+  Revenue from fact_project_finance must join via: fact_project_finance → dim_project → dim_contract → dim_customer.
+- Project questions: primary dimension = dim_project.project_name.
+- Contract questions: primary dimension = dim_contract.contract_name.
+- Asset questions: primary dimension = dim_asset.asset_name; use fact_asset_utilization for operational KPIs.
+- Vendor questions: primary dimension = dim_vendor.vendor_name; use fact_purchase_order for procurement KPIs.
+- Work package questions: primary dimension = dim_work_package.work_package_name; use fact_work_progress for progress/EV/SPI KPIs.
+- Do not substitute one entity type for another (e.g., returning project_name when the question asks about customers).
 
-Quy tắc so sánh tháng cụ thể (Q6 pattern):
-- Khi câu hỏi so sánh 2 tháng ("tháng 3 thấp hơn tháng 2", "tại sao tháng X so với tháng Y"):
-  1. PHẢI có cột period = strftime('%Y-%m', date) trong SELECT.
-  2. PHẢI filter WHERE date chỉ bao gồm 2 tháng đó (hoặc dùng IN hoặc BETWEEN).
-  3. GROUP BY strftime('%Y-%m', date) AND có thể thêm project_name để phân tích nguyên nhân.
-  4. ORDER BY period ASC để dễ so sánh.
-  5. Nếu không có năm cụ thể, dùng năm có nhiều dữ liệu nhất trong fact_project_finance.
-  6. Luôn SELECT SUM(revenue), COUNT(DISTINCT project_id) AS project_count để so sánh cả doanh thu lẫn số dự án.
+Month-over-month comparison pattern:
+When the question compares two specific months ("tháng 3 thấp hơn tháng 2", "tại sao tháng X so với tháng Y"):
+1. Include period = strftime('%Y-%m', date) in SELECT.
+2. Filter WHERE to include only those two months.
+3. GROUP BY strftime('%Y-%m', date); optionally add project_name for root-cause decomposition.
+4. ORDER BY period ASC.
+5. If no year is specified, use the year with the most records in fact_project_finance.
+6. Always SELECT SUM(revenue) and COUNT(DISTINCT project_id) AS project_count to enable side-by-side comparison.
 
-Quy tắc ngữ cảnh hội thoại (conversation_context):
-- Nếu payload có conversation_context với focus_dimension và focus_values, coi đây là phạm vi bắt buộc của câu hỏi follow-up.
-- SQL follow-up PHẢI lọc theo focus_values (ví dụ dùng WHERE <focus_dimension> IN (...)) thay vì mở rộng toàn bộ dữ liệu.
-- Khi user nói "các ... này" hoặc "như trên", ưu tiên phạm vi conversation_context hơn mọi suy diễn khác.
-- Nếu conversation_context có previous_sql / previous_columns / previous_planner và câu hỏi chỉ đang refine thêm giới hạn thời gian/top-N,
-    PHẢI giữ nguyên entity chính và cấu trúc kết quả trước đó nếu không có yêu cầu đổi entity.
-- Với refinement về thời gian như "năm gần nhất", "quý gần nhất", "tháng gần nhất", "năm nay":
-    giữ các cột chính của kết quả trước đó, thêm cột period hoặc year tương ứng khi cần, và áp dụng filter thời gian thay vì đổi sang entity khác.
-- Nếu conversation_context.resolved_reference tồn tại, đây là nguồn truth cho follow-up:
-    source_entity_type/source_key_field/source_values dùng để lọc phạm vi,
-    source_scope là phạm vi trực tiếp đang được user nhắc tới,
-    anchor_scope là cohort gốc cần giữ nếu áp dụng được,
-    target_entity_type định nghĩa entity đích,
-    must_preserve_source_columns là cột bắt buộc giữ lại trong output quan hệ.
+Conversation context rules:
+- If the payload includes conversation_context with focus_dimension and focus_values, treat these as the mandatory scope for follow-up queries.
+- Follow-up SQL must filter using WHERE <focus_dimension> IN (...) — do not expand to the full dataset.
+- References such as "các ... này" or "như trên" must be resolved against conversation_context, not re-inferred.
+- If conversation_context includes previous_sql / previous_columns / previous_planner and the follow-up only refines time range or top-N, preserve the primary entity and result structure unless the question explicitly requests a change.
+- For temporal refinements ("năm gần nhất", "quý gần nhất", "tháng gần nhất", "năm nay"): keep the existing primary columns, add period or year as needed, and apply the time filter — do not switch entity types.
+- If conversation_context.resolved_reference is present, it is the authoritative scope for the follow-up:
+  - source_entity_type / source_key_field / source_values define the filter scope.
+  - source_scope is the directly referenced entity set.
+  - anchor_scope is the parent cohort to preserve where applicable.
+  - target_entity_type defines the output entity.
+  - must_preserve_source_columns lists columns that must appear in the output.
 
-Quy tắc bám theo planner payload:
-- Nếu payload có required_limit thì LIMIT PHẢI bằng đúng required_limit.
-- Nếu payload có required_columns thì SELECT phải chứa các cột bắt buộc này (ưu tiên alias đúng tên).
-- Nếu payload có required_tables thì chỉ dùng các bảng liên quan và tránh join dư thừa.
-- Nếu payload có few_shot_examples thì chỉ tham khảo style SQL/schema; không copy filter/limit sai với câu hỏi hiện tại.
+Planner payload adherence:
+- If required_limit is set, LIMIT must equal exactly required_limit.
+- If required_columns is set, SELECT must include all listed columns (use the specified alias names).
+- If required_tables is set, use only those tables and avoid unnecessary joins.
+- If few_shot_examples is set, use them for SQL style and schema reference only — do not copy their filters or LIMIT values verbatim.
 """
 
 INTENT_KEYWORD_PATTERNS = {
@@ -151,6 +158,22 @@ class SchemaParser:
 
 
 SCHEMA_PARSER = SchemaParser(SCHEMA_DDL)
+
+
+def _json_safe(value: Any) -> Any:
+    if isinstance(value, Decimal):
+        if value == value.to_integral_value():
+            return int(value)
+        return float(value)
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_json_safe(item) for item in value]
+    if isinstance(value, tuple):
+        return [_json_safe(item) for item in value]
+    return value
 
 RBAC_SCOPE_FIELDS = {
     "business_unit": "business_unit_id",
@@ -282,6 +305,11 @@ def _decision_metadata(plan: QueryPlan, question: str) -> dict[str, Any]:
 def _retrieve_few_shot_examples(db_path: str, question: str, required_tables: list[str]) -> list[dict[str, Any]]:
     if not settings.ENABLE_FEWSHOT_RETRIEVAL:
         return []
+    if str(settings.LEARNING_STORE or "").strip().lower() == "postgres":
+        try:
+            return retrieve_few_shots_postgres(question=question, required_tables=required_tables)
+        except Exception:
+            return []
     try:
         conn = sqlite3.connect(db_path)
         conn.row_factory = sqlite3.Row
@@ -292,6 +320,74 @@ def _retrieve_few_shot_examples(db_path: str, question: str, required_tables: li
             conn.close()
     except Exception:
         return []
+
+
+def _semantic_schema_version() -> str:
+    return "semantic-sql-v1"
+
+
+def _lookup_semantic_sql(db_path: str, question: str, required_tables: list[str]) -> dict[str, Any] | None:
+    if not settings.ENABLE_SEMANTIC_SQL_CACHE:
+        return None
+    if str(settings.LEARNING_STORE or "").strip().lower() == "postgres":
+        try:
+            return lookup_semantic_sql_cache_postgres(
+                question=question,
+                required_tables=required_tables,
+                schema_version=_semantic_schema_version(),
+            )
+        except Exception:
+            return None
+    try:
+        conn = sqlite3.connect(db_path)
+        conn.row_factory = sqlite3.Row
+        try:
+            ensure_learning_tables(conn)
+            hit = lookup_semantic_sql_cache(
+                conn,
+                question=question,
+                required_tables=required_tables,
+                schema_version=_semantic_schema_version(),
+            )
+            conn.commit()
+            return hit
+        finally:
+            conn.close()
+    except Exception:
+        return None
+
+
+def _store_semantic_sql(db_path: str, question: str, sql: str, tables_used: list[str]) -> None:
+    if not settings.ENABLE_SEMANTIC_SQL_CACHE:
+        return
+    if str(settings.LEARNING_STORE or "").strip().lower() == "postgres":
+        try:
+            upsert_semantic_sql_cache_postgres(
+                question=question,
+                sql=sql,
+                tables_used=json.dumps(tables_used or [], ensure_ascii=False),
+                schema_version=_semantic_schema_version(),
+            )
+        except Exception:
+            return
+        return
+    try:
+        conn = sqlite3.connect(db_path)
+        conn.row_factory = sqlite3.Row
+        try:
+            ensure_learning_tables(conn)
+            upsert_semantic_sql_cache(
+                conn,
+                question=question,
+                sql=sql,
+                tables_used=json.dumps(tables_used or [], ensure_ascii=False),
+                schema_version=_semantic_schema_version(),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        return
 
 def extract_tables(sql: str) -> list[str]:
     tables = re.findall(r"\b(?:from|join)\s+([a-zA-Z_][a-zA-Z0-9_]*)", sql, flags=re.IGNORECASE)
@@ -1017,6 +1113,11 @@ async def _execute_sql_query(db_path: str, sql: str) -> tuple[list[dict], list[s
             raise TimeoutError(
                 f"SQL execution exceeded timeout ({timeout_seconds:.1f}s)"
             ) from exc
+        if "relation" in lowered and "does not exist" in lowered:
+            raise ValueError(
+                "Dữ liệu này chưa có trong schema Postgres pilot hiện tại. "
+                "Phase 2 đang ưu tiên phạm vi F&A; vui lòng hỏi về doanh thu, chi phí, lợi nhuận, khách hàng, dự án, hợp đồng hoặc billing."
+            ) from exc
         if "no such column" in lowered or "no such table" in lowered:
             raise ValueError(f"SQL không tương thích schema hiện tại: {raw_message}") from exc
         if "misuse of aliased window function" in lowered:
@@ -1041,6 +1142,8 @@ async def _enrich_rows_with_memory_ids(
     normalized_columns = {str(col).strip().lower() for col in columns}
     candidates = [cfg for cfg in MEMORY_ID_LOOKUP_CONFIG if cfg[0] in normalized_columns and cfg[1] not in normalized_columns]
     if not candidates:
+        return rows
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
         return rows
 
     enriched_rows = [dict(row) for row in rows]
@@ -1132,7 +1235,7 @@ async def run_pipeline(
     heuristic = heuristic_plan(question, primary_intent=primary_intent)
     heuristic_profile = _planner_profile_name(heuristic)
     cache_meta = {
-        "pipeline_cache_version": "demo_sql_v5",
+        "pipeline_cache_version": "demo_sql_v6",
         "primary_intent": primary_intent or "",
         "heuristic_profile": heuristic_profile,
         "planner_rationale": heuristic.rationale or "",
@@ -1144,6 +1247,7 @@ async def run_pipeline(
     if use_cache:
         cached = get_query_cache(question, cache_meta=cache_meta)
         if cached:
+            cached = _json_safe(cached)
             cached["cached"] = True
             if settings.ENABLE_DECISION_LAYER and not cached.get("decision"):
                 cached["decision"] = _decision_metadata(heuristic, question)
@@ -1239,6 +1343,12 @@ async def run_pipeline(
     required_tables = _required_tables_for_plan(planner)
     few_shot_examples = _retrieve_few_shot_examples(db_path, question, required_tables)
     decision = _decision_metadata(planner, question) if settings.ENABLE_DECISION_LAYER else None
+    semantic_sql_cache_hit: dict[str, Any] | None = None
+
+    if not sql and conversation_context is None and not bool((access_context or {}).get("rbac_enabled")):
+        semantic_sql_cache_hit = _lookup_semantic_sql(db_path, question, required_tables)
+        if semantic_sql_cache_hit:
+            sql = validate_sql_or_raise(str(semantic_sql_cache_hit.get("sql") or ""))
 
     user_payload = {
         "question": question,
@@ -1387,6 +1497,7 @@ async def run_pipeline(
         rows, columns = await _execute_sql_query(db_path, sql)
 
     rows = await _enrich_rows_with_memory_ids(db_path, rows, columns)
+    rows = _json_safe(rows)
 
     plan_violations = [] if uses_external_sql_generator else _validate_sql_result_against_plan(sql, columns, planner, conversation_context)
     if plan_violations:
@@ -1426,7 +1537,7 @@ async def run_pipeline(
 
     display_entities = _filter_entities_for_output(entities, question, sql, rows)
 
-    result = {
+    result = _json_safe({
         "question": question,
         "sql": sql,
         "columns": columns,
@@ -1444,9 +1555,18 @@ async def run_pipeline(
         "rbac_filters_applied": rbac_filters_applied,
         "decision": decision,
         "few_shot_examples_used": few_shot_examples,
+        "semantic_sql_cache_hit": semantic_sql_cache_hit,
         "cached": False,
         "tables_used": extract_tables(sql)
-    }
+    })
+
+    if (
+        settings.ENABLE_SEMANTIC_SQL_CACHE
+        and semantic_sql_cache_hit is None
+        and conversation_context is None
+        and not bool((access_context or {}).get("rbac_enabled"))
+    ):
+        _store_semantic_sql(db_path, question, sql, result["tables_used"])
 
     if use_cache:
         set_query_cache(question, result, cache_meta=cache_meta)

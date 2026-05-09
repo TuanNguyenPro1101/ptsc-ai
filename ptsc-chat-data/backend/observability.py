@@ -15,6 +15,16 @@ from schemas import ObservabilitySummary, StageMetric
 TRACE_ID = contextvars.ContextVar("ptsc_trace_id", default="")
 logger = logging.getLogger(__name__)
 
+
+def utcnow() -> datetime:
+    """Timezone-aware UTC `datetime` (drop-in replacement for `datetime.utcnow()`)."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def utcnow_iso() -> str:
+    """`utcnow().isoformat() + 'Z'` to preserve the existing on-wire timestamp format."""
+    return utcnow().isoformat() + "Z"
+
 MODEL_PRICING_PER_1M: dict[str, dict[str, float]] = {
     "gpt-5.4-mini-2026-03-17": {"input": 0.75, "cached_input": 0.075, "output": 4.5},
     "gpt-5.4-nano-2026-03-17": {"input": 0.2, "cached_input": 0.02, "output": 1.25},

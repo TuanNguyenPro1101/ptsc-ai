@@ -1,0 +1,2 @@
+contract_id,contract_name,project_id,customer_id,contract_type,contract_value,signed_date,status,contract_currency
+CTR-01,Binh Minh EPC,PRJ-01,CUS-01,EPC,1000000000,2024-01-01,Active,VND

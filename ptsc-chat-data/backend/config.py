@@ -11,6 +11,12 @@ class Settings(BaseSettings):
     LOG_FILE: str = "query_log.jsonl"
     DB_PATH: str = "./ptsc_demo.db"
     DATA_CONNECTOR: str = "sqlite"
+    DATABASE_URL: str = ""
+    POSTGRES_POOL_MIN: int = 2
+    POSTGRES_POOL_MAX: int = 20
+    POSTGRES_POOL_TIMEOUT_SECONDS: float = 30.0
+    AUDIT_RETENTION_DAYS: int = 90
+    AUDIT_RETENTION_INTERVAL_SECONDS: int = 24 * 60 * 60
     BACKEND_PORT: int = 8010
     FRONTEND_PORT: int = 5173
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000"
@@ -34,11 +40,16 @@ class Settings(BaseSettings):
     RATE_LIMIT_WINDOW_SECONDS: int = 60
     RATE_LIMIT_MAX_REQUESTS: int = 30
     AUTH_ENABLED: bool = False
+    PTSC_API_KEY: str = ""
+    PTSC_API_KEY_HEADER: str = "X-PTSC-Key"
     DEFAULT_USER_ID: str = "anonymous"
     DEFAULT_USER_ROLE: str = "Finance Viewer"
     AUTH_USER_HEADER: str = "X-PTSC-User"
     AUTH_ROLE_HEADER: str = "X-PTSC-Role"
+    AUTH_DEPARTMENT_HEADER: str = "X-PTSC-Department"
     RBAC_ENABLED: bool = False
+    OPERATIONS_STORE: str = "sqlite"
+    OPERATIONS_DATABASE_URL: str = ""
     ENABLE_DECISION_LAYER: bool = True
     DECISION_AUTO_CONFIDENCE: float = 0.8
     DECISION_CLARIFY_CONFIDENCE: float = 0.5
@@ -46,6 +57,21 @@ class Settings(BaseSettings):
     FEWSHOT_TOP_K: int = 3
     ENABLE_SEMANTIC_SQL_CACHE: bool = False
     SEMANTIC_CACHE_SIMILARITY_THRESHOLD: float = 0.86
+    LEARNING_STORE: str = "sqlite"
+    LEARNING_DATABASE_URL: str = ""
+    ENABLE_RAG: bool = False
+    RAG_DATABASE_URL: str = ""
+    RAG_TOP_K: int = 12
+    RAG_SIMILARITY_THRESHOLD: float = 0.15
+    # Embedding backend for RAG. One of:
+    #   - "local-hash-v1"           : 256-dim deterministic hash; offline, weak Vietnamese recall.
+    #   - "text-embedding-3-small"  : 1536-dim OpenAI; strong recall, sends text to OpenAI.
+    #   - "multilingual-e5-base"    : 768-dim local sentence-transformers; offline fallback.
+    RAG_EMBEDDING_MODEL: str = "text-embedding-3-small"
+    RAG_EMBEDDING_BATCH_SIZE: int = 64
+    RAG_RERANKER_ENABLED: bool = True
+    RAG_RERANKER_MODEL: str = "gpt-5.4-nano-2026-03-17"
+    RAG_RERANKER_TOP_N: int = 3
     INTENT_MODEL: str = "gpt-5.4-nano-2026-03-17"
     SQL_MODEL: str = "gpt-5.4-mini-2026-03-17"
     REASONING_MODEL: str = "gpt-5.4-mini-2026-03-17"
@@ -78,8 +104,11 @@ class Settings(BaseSettings):
             raise ValueError("TRACE_STORE must be one of: in_memory, jsonl")
 
         data_connector = str(self.DATA_CONNECTOR or "").strip().lower()
-        if data_connector not in {"sqlite", "duckdb"}:
-            raise ValueError("DATA_CONNECTOR must be one of: sqlite, duckdb")
+        if data_connector not in {"sqlite", "duckdb", "postgres"}:
+            raise ValueError("DATA_CONNECTOR must be one of: sqlite, duckdb, postgres")
+
+        if data_connector == "postgres" and not str(self.DATABASE_URL or "").strip():
+            raise ValueError("DATA_CONNECTOR=postgres requires DATABASE_URL to be set")
 
         if conversation_store == "redis" and not str(self.REDIS_URL or "").strip():
             raise ValueError("CONVERSATION_STORE=redis requires REDIS_URL to be set")
@@ -105,11 +134,40 @@ class Settings(BaseSettings):
         if self.AUTH_ENABLED and not str(self.AUTH_USER_HEADER or "").strip():
             raise ValueError("AUTH_ENABLED requires AUTH_USER_HEADER to be set")
 
+        if self.AUTH_ENABLED and self.PRODUCTION_MODE and not str(self.PTSC_API_KEY or "").strip():
+            raise ValueError("PRODUCTION_MODE with AUTH_ENABLED requires PTSC_API_KEY")
+
+        operations_store = str(self.OPERATIONS_STORE or "").strip().lower()
+        if operations_store not in {"sqlite", "postgres"}:
+            raise ValueError("OPERATIONS_STORE must be one of: sqlite, postgres")
+
+        if operations_store == "postgres":
+            operations_database_url = str(
+                self.OPERATIONS_DATABASE_URL or self.LEARNING_DATABASE_URL or self.DATABASE_URL or ""
+            ).strip()
+            if not operations_database_url:
+                raise ValueError("OPERATIONS_STORE=postgres requires OPERATIONS_DATABASE_URL, LEARNING_DATABASE_URL, or DATABASE_URL")
+
         if not (0 <= self.DECISION_CLARIFY_CONFIDENCE <= self.DECISION_AUTO_CONFIDENCE <= 1):
             raise ValueError("Decision confidence thresholds must satisfy 0 <= clarify <= auto <= 1")
 
         if self.FEWSHOT_TOP_K < 0:
             raise ValueError("FEWSHOT_TOP_K must be >= 0")
+
+        learning_store = str(self.LEARNING_STORE or "").strip().lower()
+        if learning_store not in {"sqlite", "postgres"}:
+            raise ValueError("LEARNING_STORE must be one of: sqlite, postgres")
+
+        if learning_store == "postgres" and not str(self.LEARNING_DATABASE_URL or "").strip():
+            raise ValueError("LEARNING_STORE=postgres requires LEARNING_DATABASE_URL to be set")
+
+        if self.ENABLE_RAG:
+            rag_database_url = str(self.RAG_DATABASE_URL or self.LEARNING_DATABASE_URL or self.DATABASE_URL or "").strip()
+            if not rag_database_url:
+                raise ValueError("ENABLE_RAG=true requires RAG_DATABASE_URL, LEARNING_DATABASE_URL, or DATABASE_URL")
+
+        if self.RAG_TOP_K <= 0:
+            raise ValueError("RAG_TOP_K must be greater than 0")
 
         if self.PRODUCTION_MODE:
             localhost_origins = [
@@ -129,7 +187,7 @@ class Settings(BaseSettings):
                 raise ValueError("PRODUCTION_MODE requires TRACE_STORE=jsonl")
 
             db_path = str(self.DB_PATH or "").strip().lower()
-            if db_path in {":memory:", "file::memory:"}:
+            if data_connector != "postgres" and db_path in {":memory:", "file::memory:"}:
                 raise ValueError("PRODUCTION_MODE requires DB_PATH to be a persistent file path")
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
