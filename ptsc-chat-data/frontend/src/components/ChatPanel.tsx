@@ -49,18 +49,18 @@ export function ChatPanel({
   return (
     <div className="flex flex-col h-full bg-white relative">
       <div className="flex-none p-4 border-b border-slate-100 flex items-center justify-between bg-[var(--accent-navy)] text-white">
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center min-w-0">
           <img
-            src="/logo-ptsc.jpg"
-            alt="PTSC logo"
-            className="h-8 w-24 rounded bg-white object-contain px-1 py-0.5 shadow-sm"
+            src="/logo-orca.jpg"
+            alt="ORCA logo"
+            className="mr-3 h-10 w-10 rounded-full bg-white object-cover p-0.5 shadow-sm"
           />
           <div className="min-w-0">
-            <h1 className="inline-flex items-center rounded bg-[#FBBF24] px-2 py-[1px] text-[12px] font-extrabold uppercase tracking-[0.14em] text-slate-900 shadow-sm">
+            <h1 className="inline-flex items-center rounded bg-[#FBBF24] px-2.5 py-[2px] text-[14px] font-extrabold uppercase tracking-[0.12em] leading-tight text-slate-900 shadow-sm">
               ORCA
             </h1>
-            <p className="mt-0.5 text-[10px] font-medium tracking-wide text-slate-200 truncate">
-              Executive Analytics
+            <p className="mt-0.5 text-[12px] font-medium tracking-[0.06em] text-slate-200 truncate">
+              Analytics & Insights
             </p>
           </div>
         </div>
@@ -111,10 +111,6 @@ export function ChatPanel({
           <SuggestionChips suggestions={suggestions} onSelect={onSendMessage} />
         </div>
         <InputBar onSend={onSendMessage} disabled={messages[messages.length - 1]?.isLoading} />
-        <div className="mt-2 flex justify-between items-center px-1">
-          <span className="text-[10px] text-slate-400 font-medium italic">Shift+Enter để xuống dòng</span>
-          <span className="text-[10px] text-slate-400">v4.0.0</span>
-        </div>
       </div>
     </div>
   );

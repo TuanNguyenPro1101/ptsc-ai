@@ -24,7 +24,7 @@ export function InputBar({ onSend, disabled }: { onSend: (val: string) => void, 
       <textarea
         id="ptsc-chat-input"
         ref={textRef}
-        rows={1}
+        rows={2}
         value={val}
         onChange={e => setVal(e.target.value)}
         onKeyDown={e => {
@@ -36,7 +36,7 @@ export function InputBar({ onSend, disabled }: { onSend: (val: string) => void, 
         placeholder="Hỏi về dự án, hợp đồng hoặc KPI..."
         disabled={disabled}
         aria-label="Ô nhập câu hỏi phân tích dữ liệu"
-        className="w-full bg-slate-50 border border-slate-200 rounded-lg py-2.5 pl-4 pr-12 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-200 focus:border-cyan-400 resize-none disabled:opacity-60 transition-colors"
+        className="w-full min-h-[52px] bg-slate-50 border border-slate-200 rounded-lg py-3 pl-4 pr-12 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-200 focus:border-cyan-400 resize-none disabled:opacity-60 transition-colors"
       />
       <button 
         type="button"

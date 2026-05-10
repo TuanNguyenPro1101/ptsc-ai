@@ -236,7 +236,7 @@ export function MessageBubble({
         {!message.isLoading && !message.error && (
           <div className={`mt-1 flex items-center gap-2 ${isUser ? 'self-end' : 'self-start'}`}>
           <span className={`text-[10px] text-slate-400 ${isUser ? 'mr-1' : 'ml-1'}`}>
-            {isUser ? '' : 'PTSC Intelligence • '}
+            {isUser ? '' : 'ORCA Intelligence • '}
             {formattedTime}
           </span>
             {showFeedback && (

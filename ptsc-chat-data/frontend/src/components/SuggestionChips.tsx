@@ -13,7 +13,10 @@ export function SuggestionChips({ suggestions, onSelect }: { suggestions: string
             aria-label={`Gửi gợi ý: ${text}`}
             className="text-xs px-3 py-1.5 bg-white border border-slate-200 rounded-full hover:border-cyan-400 hover:bg-cyan-50 text-slate-600 transition-colors text-left break-words min-w-0"
           >
-            {text}
+            <span className="inline-flex items-center gap-1.5">
+              <span aria-hidden="true">✨</span>
+              <span>{text}</span>
+            </span>
           </button>
         ))}
       </div>
