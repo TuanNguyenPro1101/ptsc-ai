@@ -480,27 +480,41 @@ def _build_debug_metadata(followup_context: dict[str, Any] | None, sql: str) -> 
     }
 
 
+_ENTITY_TYPE_VI: dict[str, str] = {
+    "project": "nhóm dự án",
+    "contract": "nhóm hợp đồng",
+    "customer": "nhóm khách hàng",
+    "asset": "nhóm tài sản",
+    "vendor": "nhà cung cấp",
+    "work_package": "gói công việc",
+    "employee": "nhân sự",
+    "business_unit": "đơn vị kinh doanh",
+    "service_type": "loại dịch vụ",
+}
+
+
+def _entity_vi_label(entity_type: str) -> str:
+    return _ENTITY_TYPE_VI.get(entity_type.strip().lower(), entity_type)
+
+
 def _clarification_prompt_from_ambiguity(ambiguity: dict[str, Any]) -> str:
     candidates = ambiguity.get("candidates") or []
-    labels = []
-    for item in candidates[:3]:
-        entity_type = str(item.get("entity_type", "")).strip()
-        if entity_type:
-            labels.append(entity_type)
+    labels = [_entity_vi_label(str(item.get("entity_type", "")).strip()) for item in candidates[:3] if item.get("entity_type")]
     if labels:
         joined = ", ".join(labels)
-        return f"Cụm tham chiếu chưa đủ rõ. Bạn muốn nói tới nhóm nào: {joined}?"
-    return "Cụm tham chiếu chưa đủ rõ. Bạn có thể nói rõ bạn muốn theo nhóm dự án, khách hàng hay hợp đồng không?"
+        return f"Câu hỏi chưa đủ rõ — hệ thống tìm thấy nhiều nhóm liên quan. Bạn muốn phân tích theo: {joined}?"
+    return "Câu hỏi chưa đủ rõ. Bạn muốn xem theo nhóm dự án, khách hàng hay hợp đồng?"
+
 
 def _clarification_detail_from_ambiguity(ambiguity: dict[str, Any]) -> dict[str, Any]:
     options: list[dict[str, Any]] = []
     for idx, item in enumerate((ambiguity.get("candidates") or [])[:3]):
         entity_type = str(item.get("entity_type", "")).strip()
-        label = entity_type or str(item.get("label", "")).strip() or f"option_{idx + 1}"
+        vi_label = _entity_vi_label(entity_type) if entity_type else f"Lựa chọn {idx + 1}"
         options.append(
             {
                 "id": str(item.get("entity_set_id") or entity_type or idx + 1),
-                "label": label,
+                "label": vi_label,
                 "entity_type": entity_type or None,
                 "confidence": float(item.get("confidence", 0.0) or 0.0),
             }

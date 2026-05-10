@@ -447,12 +447,16 @@ export function useChat() {
     setMessages(prev => [...prev, userMsg, assistMsg]);
 
     let currentData = buildSeedResponse(text.trim());
+    let pendingClarifyOptions: Array<{ id: string; label: string; entity_type?: string }> | undefined;
 
     try {
       let streamed = false;
 
       const streamedFinal = await askQuestionStream(text, sessionId, (event) => {
         if (event.event === 'error') {
+          if (Array.isArray(event.data.options) && event.data.options.length > 0) {
+            pendingClarifyOptions = event.data.options;
+          }
           return;
         }
         streamed = true;
@@ -508,7 +512,9 @@ export function useChat() {
         return;
       }
       setMessages(prev => prev.map(m =>
-        m.id === assistMsgId ? { ...m, isLoading: false, error: getErrorMessage(error), content: "Có lỗi xảy ra khi xử lý yêu cầu." } : m
+        m.id === assistMsgId
+          ? { ...m, isLoading: false, error: getErrorMessage(error), content: "Có lỗi xảy ra khi xử lý yêu cầu.", clarifyOptions: pendingClarifyOptions }
+          : m
       ));
     } finally {
       if (ENABLE_REQUEST_DEDUP) {
@@ -593,7 +599,9 @@ export function useChat() {
     (messageId: string, option: string) => {
       const target = messagesRef.current.find(m => m.id === messageId && m.requestText);
       if (!target?.requestText) return;
-      const clarified = `${target.requestText} (${option})`;
+      // Resend original question prefixed with the chosen scope so the backend
+      // has a natural-language signal to resolve the reference unambiguously.
+      const clarified = `${option}: ${target.requestText}`;
       sendMessage(clarified).catch(console.error);
     },
     [],

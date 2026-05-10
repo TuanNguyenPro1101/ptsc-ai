@@ -78,12 +78,18 @@ function LoadingStepper({ stage }: { stage: StreamStage }) {
   );
 }
 
-function clarificationOptions(error?: string): string[] {
-  const text = String(error || '');
-  const marker = text.includes(':') ? text.split(':').pop() || '' : '';
-  return marker
+function clarificationOptions(message: Message): string[] {
+  if (Array.isArray(message.clarifyOptions) && message.clarifyOptions.length > 0) {
+    return message.clarifyOptions.map((o) => o.label).filter(Boolean).slice(0, 3);
+  }
+  // Fallback: parse Vietnamese entity labels from error string (legacy path).
+  const text = String(message.error || '');
+  const colonIdx = text.lastIndexOf(':');
+  if (colonIdx === -1) return [];
+  return text
+    .slice(colonIdx + 1)
     .split(',')
-    .map((item) => item.trim())
+    .map((item) => item.trim().replace(/\?$/, ''))
     .filter(Boolean)
     .slice(0, 3);
 }
@@ -158,7 +164,7 @@ export function MessageBubble({
   };
 
   const showFeedback = !isUser && !message.isLoading && !message.error && Boolean(message.data?.query_id);
-  const clarifyOptions = useMemo(() => clarificationOptions(message.error), [message.error]);
+  const clarifyOptions = useMemo(() => clarificationOptions(message), [message.error, message.clarifyOptions]);
 
   return (
     <div className={`flex w-full ${isUser ? 'justify-end' : 'justify-start'}`}>

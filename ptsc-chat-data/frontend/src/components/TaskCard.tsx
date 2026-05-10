@@ -14,7 +14,7 @@ export function TaskCard({ action }: { action: ActionItem }) {
 
   const priorityLabels = {
     high: 'Cao',
-    medium: 'TB',
+    medium: 'Trung bình',
     low: 'Thấp',
   };
 

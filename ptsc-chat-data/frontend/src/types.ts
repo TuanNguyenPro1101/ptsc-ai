@@ -271,6 +271,12 @@ export type QueryStreamEvent =
   | { event: "done"; data: { response: QueryResponse } }
   | { event: "error"; data: { status_code?: number; detail: string; options?: Array<{ id: string; label: string; entity_type?: string; confidence?: number }> } };
 
+export interface ClarifyOption {
+  id: string;
+  label: string;
+  entity_type?: string;
+}
+
 export interface Message {
   id: string;
   role: "user" | "assistant";
@@ -278,6 +284,7 @@ export interface Message {
   isLoading?: boolean;
   data?: QueryResponse;
   error?: string;
+  clarifyOptions?: ClarifyOption[];
   requestText?: string;
   createdAt: string;
 }

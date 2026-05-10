@@ -2,6 +2,22 @@
 
 Chat-to-data analytics for PTSC (oil & gas). Vietnamese question → planned intent → guarded SQL on SQLite → rows + chart configs + narrative insight. Runtime is in [ptsc-chat-data/](ptsc-chat-data/).
 
+## Coding Principles
+
+These four rules apply to every task in this repo. They bias toward caution over speed — for trivial one-liners, use judgment.
+
+**1. Think Before Coding — don't assume, surface tradeoffs**
+Before implementing anything non-trivial: state assumptions explicitly. If multiple interpretations exist, present them — don't pick silently. If something is unclear, stop and ask. This codebase has many cascade points (prompt versions, SQL allowlist, cache keys, DB schema) where a wrong assumption buries itself for sessions.
+
+**2. Simplicity First — minimum code that solves the problem**
+No features beyond what was asked. No abstractions for single-use code. No error handling for impossible scenarios. If 50 lines suffice, don't write 200. Ask: "would a senior engineer call this overcomplicated?" If yes, simplify.
+
+**3. Surgical Changes — touch only what you must, clean up only your own mess**
+Don't improve adjacent code, comments, or formatting. Don't refactor things that aren't broken. Match existing style even if you'd do it differently. If you notice unrelated dead code, mention it — don't delete it. Every changed line should trace directly to the request. This is especially important here: a stray edit to `semantic.py`, `cache.py`, or any LLM prompt file has silent correctness impact.
+
+**4. Goal-Driven Execution — define success criteria, loop until verified**
+Transform tasks into verifiable goals: "fix the bug" → "write a test that reproduces it, then make it pass." For multi-step tasks, state a brief plan with a verify step for each. The demo scripts (`verify_demo_9q_local.py`) are the gold standard — pass those before calling a task done.
+
 ## Tech Stack
 
 FastAPI · Python 3.10+ · aiosqlite · OpenAI SDK · Redis (optional, prod) · React 18 · Vite · TypeScript · Tailwind · Recharts · pytest · vitest
