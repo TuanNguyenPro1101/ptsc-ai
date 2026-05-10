@@ -1332,9 +1332,10 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
     if _should_use_demo_script_plan(question) and (_is_demo_q6_causal(question) or _is_demo_q8_board_report(question) or _is_demo_q9_meta_oracle(question)):
         hard_reasoning = False
     kpis = _detect_kpis(question, intent=intent)
+    explicit_kpis = list(kpis)
     if query_mode == "risk":
         risk_metric = RISK_METRIC_BY_ENTITY.get(intent)
-        if risk_metric:
+        if risk_metric and not explicit_kpis:
             if risk_metric not in kpis:
                 kpis = [risk_metric, *kpis]
             kpis = kpis[:3]
@@ -1351,7 +1352,10 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
     strategy = "deterministic" if (not hard_reasoning and query_mode in {"ranking", "comparison", "trend", "risk", "breakdown", "generic"}) else "llm"
     requested_fields = _build_requested_fields(intent, detail_level, kpis)
     coverage_profile = _build_coverage_profile(intent, detail_level, kpis)
-    ranking_metric = (RISK_METRIC_BY_ENTITY.get(intent) if query_mode == "risk" else None) or (kpis[0] if kpis else "revenue")
+    ranking_metric = (
+        (RISK_METRIC_BY_ENTITY.get(intent) if (query_mode == "risk" and not explicit_kpis) else None)
+        or (kpis[0] if kpis else "revenue")
+    )
     if customer_billing_risk:
         requested_fields = ["customer_name", "total_contract_value", "total_billed", "billing_gap", "unpaid_pct"]
         coverage_profile = requested_fields
@@ -2496,6 +2500,41 @@ def build_deterministic_sql(
         )
 
         bucket_expr = _time_bucket("b.billing_date", plan.time_grain)
+
+        if bucket_expr and plan.query_mode == "trend":
+            period_metric_expr = (
+                "ROUND(SUM(b.billed_value) / NULLIF(MAX(ct.contract_value), 0), 4)"
+                if metric == "contract_progress"
+                else "ROUND(MAX(ct.contract_value) - SUM(b.billed_value), 2)"
+            )
+            period_order = (
+                "contract_progress ASC, billing_gap DESC"
+                if metric == "contract_progress"
+                else "billing_gap DESC"
+            )
+            ranked_sql = (
+                "WITH contract_period AS ("
+                f"SELECT {bucket_expr} AS period, "
+                f"{dimension_expr} AS {dimension or 'contract_name'}, "
+                f"{period_metric_expr} AS {metric}, "
+                "ROUND(MAX(ct.contract_value) - SUM(b.billed_value), 2) AS billing_gap "
+                f"{from_sql} "
+            )
+            ranked_sql = _apply_where_clause(ranked_sql, _build_followup_where_clause(conversation_context, alias_map))
+            ranked_sql += (
+                f" GROUP BY {bucket_expr}, {dimension_expr}"
+                "), ranked AS ("
+                "SELECT *, ROW_NUMBER() OVER (PARTITION BY period ORDER BY "
+                f"{period_order}) AS rn "
+                "FROM contract_period"
+                ") "
+                f"SELECT period, {dimension or 'contract_name'}, {metric}, billing_gap "
+                "FROM ranked "
+                "WHERE rn = 1 "
+                "ORDER BY period ASC "
+                f"LIMIT {limit}"
+            )
+            return ranked_sql
 
         select_list = [
             f"{dimension_expr} AS {dimension or 'contract_name'}",

@@ -27,6 +27,8 @@ cd ptsc-chat-data
 pytest tests/backend -q                    # backend
 cd frontend && npm run test:run            # frontend
 python scripts/verify_demo_9q_local.py     # V4 demo (9q)
+python scripts/verify_regression_15q.py    # quality gate regression (15q)
+python scripts/pre_demo_quality_gate.py --base-url http://127.0.0.1:8010
 python scripts/run_demo_15q.py             # legacy demo (15q)
 python scripts/production_smoke.py --base-url http://127.0.0.1:8010
 ```

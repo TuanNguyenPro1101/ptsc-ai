@@ -85,6 +85,15 @@ def test_heuristic_plan_routes_risk_metric_by_entity() -> None:
     assert plan.kpis[0] == "contract_risk_score"
 
 
+def test_heuristic_plan_prefers_direct_billing_metric_over_proxy_risk_score() -> None:
+    plan = heuristic_plan("hợp đồng nào có tiến độ billing chậm nhất", primary_intent="contract")
+
+    assert plan.query_mode == "risk"
+    assert "contract_progress" in plan.kpis
+    assert plan.kpis[0] == "contract_progress"
+    assert plan.ranking_metric == "contract_progress"
+
+
 def test_build_query_plan_skips_llm_for_deterministic_customer_top5() -> None:
     original_generate_structured_output = planner_module.generate_structured_output
 

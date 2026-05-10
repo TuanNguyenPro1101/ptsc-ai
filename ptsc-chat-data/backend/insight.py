@@ -4,7 +4,14 @@ from schemas import InsightResponse, ChartConfig, ChartSelection, ActionItem
 from semantic import field_label, field_labels
 from config import settings
 from cache import get_named_cache, set_named_cache
-from units import format_value_for_column, metric_family_for_column
+from units import (
+  CURRENCY_COLUMNS,
+  RATIO_COLUMNS,
+  build_unit_metadata,
+  format_value_for_column,
+  metric_family_for_column,
+)
+from metric_registry import allowed_metric_names
 import json
 import re
 from typing import Any
@@ -21,6 +28,17 @@ Yêu cầu bắt buộc:
 6. Nếu payload có billing thấp, nêu nguyên nhân cụ thể và biện pháp đề xuất.
 7. Mỗi ActionItem phải có priority (high/medium/low) và type (task/alert/report).
 8. Nếu computed_metrics.top_item_share_percent có trong payload, summary phải nêu rõ nhóm dẫn đầu và tỷ trọng % giá trị tương ứng.
+9. Tuân thủ tuyệt đối unit_metadata cho mọi con số trong câu trả lời:
+   - `currency_vnd`: hiển thị đúng số gốc với dấu phân tách hàng nghìn, ví dụ `275585930.83` -> `275,585,930.83`; không thêm `%`, không tự ý đổi sang triệu/tỷ nếu payload không yêu cầu.
+   - `ratio`: nếu raw_value ở dạng thập phân 0-1 thì đổi sang phần trăm và thêm `%`, ví dụ `0.215` -> `21.5%`; nếu giá trị đã ở dạng phần trăm thì giữ nguyên thang đo và thêm `%`.
+   - `count`: hiển thị như số đếm, không thêm đơn vị tiền và không thêm `%`.
+10. Không biến đổi mã định danh hoặc chuỗi có số bên trong như `HD 10000`, mã dự án, mã khách hàng, năm.
+11. Trước khi kết thúc, tự kiểm tra im lặng rằng mọi con số trong câu trả lời khớp với unit_metadata và field_labels.
+
+Few-shot định dạng đơn vị:
+- Sai: "Doanh thu đạt 275585930.83". Đúng: "Doanh thu đạt 275,585,930.83".
+- Sai: "Biên lợi nhuận là 0.215". Đúng: "Biên lợi nhuận là 21.5%".
+- Sai: "Hợp đồng HD 10000...". Đúng: "Hợp đồng HD 10000..." (giữ nguyên mã).
 
 Cấu trúc JSON đầu ra:
 {
@@ -65,6 +83,7 @@ Cấu trúc JSON đầu ra:
 
 DEFAULT_CHART_COLORS = ["#1E3A5F", "#F59E0B", "#3B82F6", "#22C55E", "#EF4444"]
 ALLOWED_CHART_TYPES = {"line", "bar", "pie", "combo", "area"}
+DECLARED_METRIC_NAMES = {str(name).strip().lower() for name in allowed_metric_names()}
 
 COMPLEX_ANALYSIS_PATTERN = re.compile(
   r"(nguyen\s*nhan|nguyên\s*nhân|tai\s*sao|tại\s*sao|vi\s*sao|vì\s*sao|du\s*bao|dự\s*báo|kich\s*ban|kịch\s*bản|"
@@ -72,7 +91,7 @@ COMPLEX_ANALYSIS_PATTERN = re.compile(
   flags=re.IGNORECASE,
 )
 
-INSIGHT_PROMPT_VERSION = "insight-v3-enterprise"
+INSIGHT_PROMPT_VERSION = "insight-v5-unit-contract"
 CHART_PROMPT_VERSION = "charts-v3-enterprise"
 
 INSIGHT_EVIDENCE_APPEND = """
@@ -149,6 +168,123 @@ def _sanitize_unit_text(text: str, rows: list[dict[str, Any]], columns: list[str
   return output
 
 
+def _format_plain_currency(value: float) -> str:
+  return f"{value:,.2f}"
+
+
+def _format_plain_decimal(value: float, max_decimals: int = 2) -> str:
+  text = f"{value:,.{max_decimals}f}"
+  return text.rstrip("0").rstrip(".")
+
+
+def _format_plain_percent(value: float) -> str:
+  percent_value = value if abs(value) > 1.5 else value * 100
+  return f"{_format_plain_decimal(percent_value, 2)}%"
+
+
+def _raw_number_variants(value: float) -> list[str]:
+  variants: set[str] = set()
+  precision_range = range(0, 1) if float(value).is_integer() else range(1, 5)
+  for precision in precision_range:
+    fixed = f"{value:.{precision}f}"
+    variants.add(fixed)
+    trimmed = fixed.rstrip("0").rstrip(".")
+    # Avoid ultra-short rounded integer variants from non-integer decimals
+    # (e.g. 0.9604 -> "1"), which can match prefixes of nearby currencies.
+    if trimmed and not (
+      abs(value) > 0
+      and float(value) != float(trimmed)
+      and re.fullmatch(r"-?\d+", trimmed)
+    ) and not (trimmed in {"0", "-0"} and abs(value) > 0):
+      variants.add(trimmed)
+  variants.add(str(value))
+  variants.add(repr(float(value)))
+  return sorted((item for item in variants if item), key=len, reverse=True)
+
+
+def _replace_exact_numeric_mentions(text: str, raw_value: float, replacement: str, *, consume_percent: bool = False) -> str:
+  output = str(text or "")
+  for variant in _raw_number_variants(raw_value):
+    if "," in variant:
+      continue
+    suffix = r"(?:\s*%)?" if consume_percent else r"(?!\s*%)"
+    # Do not match inside larger numeric tokens (e.g. matching a fragment inside
+    # "10.2514"), while still allowing normal punctuation after the number.
+    pattern = rf"(?<![0-9.]){re.escape(variant)}{suffix}(?![0-9])"
+    output = re.sub(pattern, replacement, output)
+  return output
+
+
+def _has_declared_metric_unit(metric_key: str) -> bool:
+  normalized = str(metric_key or "").strip().lower()
+  if not normalized:
+    return False
+  if normalized in DECLARED_METRIC_NAMES:
+    return True
+  if normalized in CURRENCY_COLUMNS or normalized in RATIO_COLUMNS:
+    return True
+  if normalized.endswith("_count") or normalized.startswith("count_"):
+    return True
+  if normalized in {"active_contracts", "active_contracts_feb", "active_contracts_mar"}:
+    return True
+  return False
+
+
+def _format_raw_numeric_text(text: str, rows: list[dict[str, Any]], columns: list[str]) -> str:
+  output = str(text or "")
+  if not output:
+    return output
+
+  seen: set[tuple[str, float]] = set()
+  for column in columns:
+    family = metric_family_for_column(column)
+    if family not in {"currency_vnd", "ratio"}:
+      continue
+    for row in rows[:50]:
+      value = _coerce_number(row.get(column))
+      if value is None:
+        continue
+      marker = (family, round(float(value), 6))
+      if marker in seen:
+        continue
+      seen.add(marker)
+      if family == "currency_vnd":
+        output = _replace_exact_numeric_mentions(output, value, _format_plain_currency(value))
+      elif family == "ratio":
+        output = _replace_exact_numeric_mentions(output, value, _format_plain_percent(value), consume_percent=True)
+
+  # LLMs sometimes mention computed currency deltas/ranges that are not present
+  # as columns in the row payload. Format only large ungrouped numerals so IDs,
+  # years, and customer suffixes remain untouched.
+  def _format_large_match(match: re.Match[str]) -> str:
+    raw = match.group(0)
+    prefix_match = re.search(r"([A-Za-z][A-Za-z0-9_-]{0,12})\s+$", match.string[: match.start()])
+    if prefix_match:
+      prefix = prefix_match.group(1)
+      if prefix.isupper() or prefix.lower() in {"hd", "cust", "cus", "prj", "proj", "contract"}:
+        return raw
+    window_start = max(0, match.start() - 48)
+    window_end = min(len(match.string), match.end() + 48)
+    context = match.string[window_start:window_end].lower()
+    if not re.search(
+      r"(doanh\s*thu|chi\s*phí|lợi\s*nhuận|billing|công\s*nợ|giá\s*trị|chênh\s*lệch|thấp\s*hơn|cao\s*hơn|từ|đến|dao\s*động)",
+      context,
+      flags=re.IGNORECASE,
+    ):
+      return raw
+    try:
+      value = float(raw)
+    except ValueError:
+      return raw
+    if abs(value) < 10_000:
+      return raw
+    decimals = len(raw.split(".", 1)[1]) if "." in raw else 0
+    precision = min(max(decimals, 0), 2)
+    return f"{value:,.{precision}f}"
+
+  return re.sub(r"(?<![A-Za-z0-9_,.-])-?\d{5,}(?:\.\d+)?(?![A-Za-z0-9_])", _format_large_match, output)
+
+
 def _sanitize_insight_text_payload(
   payload: dict[str, Any],
   labels_map: dict[str, str],
@@ -162,13 +298,21 @@ def _sanitize_insight_text_payload(
 
   for key in ("summary",):
     if isinstance(payload.get(key), str):
-      payload[key] = _sanitize_unit_text(_replace_technical_field_names(payload[key], labels_map), rows, columns)
+      payload[key] = _format_raw_numeric_text(
+        _sanitize_unit_text(_replace_technical_field_names(payload[key], labels_map), rows, columns),
+        rows,
+        columns,
+      )
 
   for key in ("trends", "anomalies", "causes"):
     items = payload.get(key)
     if isinstance(items, list):
       payload[key] = [
-        _sanitize_unit_text(_replace_technical_field_names(item, labels_map), rows, columns) if isinstance(item, str) else item
+        _format_raw_numeric_text(
+          _sanitize_unit_text(_replace_technical_field_names(item, labels_map), rows, columns),
+          rows,
+          columns,
+        ) if isinstance(item, str) else item
         for item in items
       ]
 
@@ -176,7 +320,11 @@ def _sanitize_insight_text_payload(
   if isinstance(actions, list):
     for action in actions:
       if isinstance(action, dict) and isinstance(action.get("title"), str):
-        action["title"] = _sanitize_unit_text(_replace_technical_field_names(action["title"], labels_map), rows, columns)
+        action["title"] = _format_raw_numeric_text(
+          _sanitize_unit_text(_replace_technical_field_names(action["title"], labels_map), rows, columns),
+          rows,
+          columns,
+        )
 
   return payload
 
@@ -252,6 +400,79 @@ def _build_evidence_facts(question: str, rows: list[dict[str, Any]], columns: li
       if rv:
         facts.append(f"Muc do rui ro ({field_label(rc)}) dao dong {_format_value_for_column(rc, min(rv))} den {_format_value_for_column(rc, max(rv))}.")
   return facts[:8]
+
+
+def _unit_render_rule(family: str) -> str:
+  normalized = str(family or "").strip().lower()
+  if normalized == "currency_vnd":
+    return "Giữ nguyên số gốc, thêm dấu phân tách hàng nghìn, không thêm % và không tự đổi sang triệu/tỷ."
+  if normalized == "ratio":
+    return "Nếu raw_value ở dạng 0-1 thì nhân 100 và thêm %; nếu đã ở thang phần trăm thì giữ nguyên và thêm %."
+  return "Hiển thị như số đếm, không thêm đơn vị tiền và không thêm %."
+
+
+def _build_prompt_unit_metadata(
+  rows: list[dict[str, Any]],
+  columns: list[str],
+  labels_map: dict[str, str],
+) -> dict[str, dict[str, Any]]:
+  metadata = build_unit_metadata(rows, columns)
+  prompt_metadata: dict[str, dict[str, Any]] = {}
+  for column, unit in metadata.items():
+    prompt_metadata[column] = {
+      "label": labels_map.get(column, field_label(column)),
+      "family": unit.family,
+      "raw_example": unit.raw_value,
+      "display_example": unit.display_value,
+      "unit": unit.unit,
+      "scale": unit.scale,
+      "precision": unit.precision,
+      "render_rule": _unit_render_rule(unit.family),
+    }
+  return prompt_metadata
+
+
+def _build_insight_user_payload(
+  *,
+  question: str,
+  sql: str,
+  rows: list[dict[str, Any]],
+  tables: list[str],
+  labels_map: dict[str, str],
+  force_mode: str,
+  computed_metrics: dict[str, Any],
+  evidence_facts: list[str],
+) -> dict[str, Any]:
+  columns = list(rows[0].keys()) if rows else []
+  return {
+    "question": question,
+    "sql": sql,
+    "field_labels": labels_map,
+    "unit_metadata": _build_prompt_unit_metadata(rows, columns, labels_map),
+    "result_sample": rows[: min(25, len(rows))],
+    "computed_metrics": computed_metrics,
+    "evidence_facts": evidence_facts,
+    "tables": tables,
+    "force_mode": force_mode,
+  }
+
+
+def _build_fallback_insight_prompt(
+  *,
+  question: str,
+  sql: str,
+  rows: list[dict[str, Any]],
+  labels_map: dict[str, str],
+) -> str:
+  columns = list(rows[0].keys()) if rows else []
+  unit_metadata = _build_prompt_unit_metadata(rows, columns, labels_map)
+  return (
+    f"CÂU HỎI: {question}\n\n"
+    f"FIELD_LABELS: {json.dumps(labels_map, ensure_ascii=False)}\n\n"
+    f"UNIT_METADATA: {json.dumps(unit_metadata, ensure_ascii=False)}\n\n"
+    f"SQL SỬ DỤNG: {sql}\n\n"
+    f"KẾT QUẢ: {json.dumps(rows[:10], ensure_ascii=False)}"
+  )
 
 
 def _select_generation_mode(
@@ -466,17 +687,42 @@ def _sanitize_chart(
     ):
       y_keys.append(key_str)
 
+  y_keys = [key for key in y_keys if _has_declared_metric_unit(key)]
+
   if not y_keys:
     fallback = [col for col in numeric_cols if col != x_key]
     if fallback:
       y_keys = [fallback[0]]
 
+  y_keys = [key for key in y_keys if _has_declared_metric_unit(key)]
+
   if chart_type == "pie":
     y_keys = y_keys[:1]
-  elif chart_type == "combo":
-    y_keys = y_keys[:2]
   else:
     y_keys = y_keys[:3]
+
+  families_in_order: list[str] = []
+  for key in y_keys:
+    family = metric_family_for_column(key)
+    if family not in families_in_order:
+      families_in_order.append(family)
+
+  if chart_type in {"bar", "line", "area"} and len(families_in_order) > 1:
+    chart_type = "combo"
+    combo_keys: list[str] = []
+    seen_families: set[str] = set()
+    for key in y_keys:
+      family = metric_family_for_column(key)
+      if family in seen_families:
+        continue
+      seen_families.add(family)
+      combo_keys.append(key)
+      if len(combo_keys) >= 2:
+        break
+    y_keys = combo_keys
+
+  if chart_type == "combo":
+    y_keys = y_keys[:2]
 
   if not y_keys:
     return None
@@ -519,7 +765,11 @@ def _fallback_chart_configs(
   if not rows or not columns:
     return []
 
-  numeric_cols = _numeric_columns(rows, columns)
+  numeric_cols = [
+    col
+    for col in _numeric_columns(rows, columns)
+    if _has_declared_metric_unit(col)
+  ]
   if not numeric_cols:
     return []
 
@@ -890,7 +1140,8 @@ async def generate_insight_payload(question: str, sql: str, rows: list[dict], ta
     cached = get_named_cache("insight", cache_key)
     if isinstance(cached, dict):
       try:
-        return InsightResponse(**cached)
+        sanitized_cached = _sanitize_insight_text_payload(cached, labels_map, rows, columns)
+        return InsightResponse(**sanitized_cached)
       except Exception:
         pass
 
@@ -930,16 +1181,16 @@ async def generate_insight_payload(question: str, sql: str, rows: list[dict], ta
           }
     evidence_facts = _build_evidence_facts(question, rows, columns)
 
-    user_payload = {
-      "question": question,
-      "sql": sql,
-      "field_labels": labels_map,
-      "result_sample": rows[: min(25, len(rows))],
-      "computed_metrics": computed_metrics,
-      "evidence_facts": evidence_facts,
-      "tables": tables,
-      "force_mode": force_mode,
-    }
+    user_payload = _build_insight_user_payload(
+      question=question,
+      sql=sql,
+      rows=rows,
+      tables=tables,
+      labels_map=labels_map,
+      force_mode=force_mode,
+      computed_metrics=computed_metrics,
+      evidence_facts=evidence_facts,
+    )
 
     try:
       insight = await generate_structured_output(
@@ -953,11 +1204,11 @@ async def generate_insight_payload(question: str, sql: str, rows: list[dict], ta
       )
       payload = insight.model_dump()
     except Exception:
-      fallback_prompt = (
-        f"CÂU HỎI: {question}\n\n"
-        f"FIELD_LABELS: {json.dumps(labels_map, ensure_ascii=False)}\n\n"
-        f"SQL SỬ DỤNG: {sql}\n\n"
-        f"KẾT QUẢ: {json.dumps(rows[:10], ensure_ascii=False)}"
+      fallback_prompt = _build_fallback_insight_prompt(
+        question=question,
+        sql=sql,
+        rows=rows,
+        labels_map=labels_map,
       )
       fallback_force_mode = force_mode if settings.production_upgrades_enabled or settings.ENABLE_INSIGHT_FALLBACK_FORCE_MODE else None
       payload = await llm_generate_insight(

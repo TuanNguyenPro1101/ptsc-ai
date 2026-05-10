@@ -9,6 +9,7 @@ import hashlib
 import logging
 import uuid
 import inspect
+import re
 from datetime import datetime, timedelta
 from statistics import mean
 from typing import Any
@@ -32,6 +33,7 @@ from schemas import (
     RagSearchRequest,
     RagSearchResponse,
     TaskRequest,
+    ActionItem,
     InsightResponse,
     ChartConfig,
     RequestIntentDecision,
@@ -53,7 +55,7 @@ from rag_reranker import rerank as rag_rerank
 from sql_engine import run_pipeline
 from semantic import field_labels
 from request_intent import build_direct_response, classify_request_intent
-from units import build_unit_metadata
+from units import build_unit_metadata, metric_family_for_column
 from conversation_store import build_conversation_state_store
 from insight import (
     _fallback_chart_configs,
@@ -550,6 +552,7 @@ def _append_query_log(
     sql_generation_attempts: int = 0,
     observability: dict | None = None,
     request_intent: RequestIntentDecision | dict | None = None,
+    postprocess_quality: dict[str, Any] | None = None,
 ) -> None:
     reasons = [str(item).strip().lower() for item in (correction_reasons or []) if str(item).strip()]
     planner_llm_calls = _count_planner_llm_calls(observability)
@@ -579,9 +582,127 @@ def _append_query_log(
         "sql_timeout": sql_timeout,
         "request_intent": request_intent.model_dump() if hasattr(request_intent, "model_dump") else request_intent,
         "observability": observability,
+        "postprocess_quality": postprocess_quality or {},
     }
     with open(settings.LOG_FILE, "a", encoding="utf-8") as f:
         f.write(json.dumps(log_entry, ensure_ascii=False) + "\n")
+
+
+def _collect_insight_text(insight: InsightResponse | None) -> str:
+    if not isinstance(insight, InsightResponse):
+        return ""
+    parts: list[str] = [str(insight.summary or "")]
+    parts.extend(str(item or "") for item in (insight.trends or []))
+    parts.extend(str(item or "") for item in (insight.anomalies or []))
+    parts.extend(str(item or "") for item in (insight.causes or []))
+    for action in insight.actions or []:
+        if getattr(action, "title", None):
+            parts.append(str(action.title))
+    return " ".join(part for part in parts if part).strip()
+
+
+def _build_missing_data_insight(data_gap: dict[str, Any] | None) -> InsightResponse:
+    gap = data_gap or {}
+    requested_metric = str(gap.get("requested_metric") or "").strip()
+    missing_fields = [str(item).strip() for item in (gap.get("missing_fields") or []) if str(item).strip()]
+    available_metrics = [str(item).strip() for item in (gap.get("available_metrics") or []) if str(item).strip()]
+    suggestions = [str(item).strip() for item in (gap.get("suggested_questions") or []) if str(item).strip()]
+
+    labels = field_labels([requested_metric, *available_metrics]) if requested_metric or available_metrics else {}
+    requested_label = labels.get(requested_metric, requested_metric or "chỉ số yêu cầu")
+    available_labels = [labels.get(metric, metric) for metric in available_metrics]
+
+    missing_summary = (
+        f"Không đủ dữ liệu phù hợp để trả lời chính xác theo chỉ số '{requested_label}'."
+        if requested_label
+        else "Không đủ dữ liệu phù hợp để trả lời chính xác câu hỏi này."
+    )
+    detail = (
+        f"Thiếu các trường bắt buộc: {', '.join(missing_fields)}."
+        if missing_fields
+        else "Thiếu một số trường bắt buộc trong payload hiện tại."
+    )
+    available_text = (
+        f"Dữ liệu hiện có gần nhất: {', '.join(available_labels[:5])}."
+        if available_labels
+        else "Dữ liệu hiện có chưa có chỉ số tương đương rõ ràng."
+    )
+
+    actions = [
+        ActionItem(
+            title=suggestion,
+            type="task",
+            priority="medium",
+        )
+        for suggestion in suggestions[:3]
+    ]
+
+    return InsightResponse(
+        summary=missing_summary,
+        trends=[detail, available_text],
+        anomalies=[],
+        causes=["Hệ thống đã dừng suy diễn proxy để tránh trả lời lệch intent metric."],
+        actions=actions,
+        confidence=0.8,
+        data_sources=[],
+    )
+
+
+def _compute_postprocess_quality(
+    *,
+    insight: InsightResponse | None,
+    charts: list[ChartConfig] | None,
+    request_intent: RequestIntentDecision | None,
+    data_gap: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    text = _collect_insight_text(insight)
+    lowered = text.lower()
+    is_analytics = not request_intent or request_intent.request_intent == "analytics_query"
+    has_placeholder = lowered in {"đang phân tích dữ liệu...", "dang phan tich du lieu..."}
+    has_malformed_number = bool(re.search(r"(\d+\.\d+%[,\.]\d)|(%\d{3,})", text))
+    has_missing_data_guard = bool(re.search(r"chưa thể|không đủ|không có dữ liệu|không thể trả lời", lowered))
+
+    mixed_unit_single_axis = 0
+    for chart in charts or []:
+        if chart.type not in {"bar", "line", "area"}:
+            continue
+        families = {metric_family_for_column(key) for key in (chart.y_keys or [])}
+        if len(families) > 1:
+            mixed_unit_single_axis += 1
+
+    critical_failures = []
+    if is_analytics and has_placeholder:
+        critical_failures.append("insight_placeholder")
+    if has_malformed_number:
+        critical_failures.append("malformed_number")
+    if mixed_unit_single_axis > 0:
+        critical_failures.append("mixed_unit_single_axis")
+    if data_gap:
+        critical_failures.append("missing_data_controlled_fallback")
+
+    return {
+        "is_analytics": is_analytics,
+        "has_placeholder_insight": has_placeholder,
+        "has_malformed_number": has_malformed_number,
+        "has_missing_data_guard": has_missing_data_guard,
+        "mixed_unit_single_axis_count": mixed_unit_single_axis,
+        "has_data_gap": bool(data_gap),
+        "requested_metric": (data_gap or {}).get("requested_metric", ""),
+        "critical_failures": critical_failures,
+    }
+
+
+def _has_renderable_insight(insight: InsightResponse | None) -> bool:
+    if not isinstance(insight, InsightResponse):
+        return False
+    summary = str(insight.summary or "").strip()
+    if not summary:
+        return False
+    lowered = summary.lower()
+    return lowered not in {
+        "đang phân tích dữ liệu...",
+        "dang phan tich du lieu...",
+    }
 
 
 async def _resolve_postprocess_results(
@@ -605,9 +726,10 @@ async def _resolve_postprocess_results(
                 timeout=timeout,
             )
             if isinstance(generated, InsightResponse):
-                return generated
+                return generated if _has_renderable_insight(generated) else fallback_insight
             if isinstance(generated, dict):
-                return InsightResponse(**generated)
+                candidate = InsightResponse(**generated)
+                return candidate if _has_renderable_insight(candidate) else fallback_insight
             return fallback_insight
         except Exception:
             logger.exception("Insight postprocess failed; falling back to deterministic insight")
@@ -636,6 +758,8 @@ async def _resolve_postprocess_results(
             record_stage_latency("charts", int((time.perf_counter() - started) * 1000))
 
     insight, charts = await asyncio.gather(_resolve_insight(), _resolve_charts())
+    if not _has_renderable_insight(insight):
+        insight = fallback_insight
     return insight, charts
 
 
@@ -1264,6 +1388,10 @@ async def query(req: QueryRequest, request: Request):
             columns=res["columns"],
             tables_used=res.get("tables_used", []),
         )
+        data_gap = res.get("data_gap") if isinstance(res.get("data_gap"), dict) else None
+        if data_gap:
+            insight = _build_missing_data_insight(data_gap)
+            charts = []
 
         latency = int((time.time() - start) * 1000)
         observability = finalize_trace(trace_id, total_latency_ms=latency)
@@ -1318,6 +1446,12 @@ async def query(req: QueryRequest, request: Request):
             sql_generation_attempts=int(res.get("sql_generation_attempts", 0) or 0),
             observability=observability,
             request_intent=request_intent,
+            postprocess_quality=_compute_postprocess_quality(
+                insight=insight,
+                charts=charts,
+                request_intent=request_intent,
+                data_gap=data_gap,
+            ),
         )
         _append_audit_log(
             query_id=query_id,
@@ -1439,6 +1573,11 @@ async def query_stream(req: QueryRequest, request: Request):
                     query_mode=request_intent.request_intent,
                     observability=observability,
                     request_intent=request_intent,
+                    postprocess_quality=_compute_postprocess_quality(
+                        insight=response.insight,
+                        charts=response.charts,
+                        request_intent=request_intent,
+                    ),
                 )
                 _append_audit_log(
                     query_id=query_id,
@@ -1517,6 +1656,10 @@ async def query_stream(req: QueryRequest, request: Request):
                 columns=res["columns"],
                 tables_used=res.get("tables_used", []),
             )
+            data_gap = res.get("data_gap") if isinstance(res.get("data_gap"), dict) else None
+            if data_gap:
+                insight = _build_missing_data_insight(data_gap)
+                charts = []
 
             yield _sse_envelope("insight", {"insight": insight.model_dump()})
             chart_payload = {
@@ -1542,6 +1685,12 @@ async def query_stream(req: QueryRequest, request: Request):
                 sql_generation_attempts=int(res.get("sql_generation_attempts", 0) or 0),
                 observability=observability,
                 request_intent=request_intent,
+                postprocess_quality=_compute_postprocess_quality(
+                    insight=insight,
+                    charts=charts,
+                    request_intent=request_intent,
+                    data_gap=data_gap,
+                ),
             )
             _append_audit_log(
                 query_id=query_id,

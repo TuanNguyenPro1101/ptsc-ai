@@ -6,7 +6,7 @@ from typing import Any
 from config import settings
 
 cache = diskcache.Cache(settings.CACHE_DIR)
-CACHE_KEY_VERSION = "sql-v13-postgres-context-hard-reasoning"
+CACHE_KEY_VERSION = "sql-v14-ratio-format-fix"
 
 def _normalize_cache_meta(cache_meta: dict[str, Any] | None) -> str:
     if not cache_meta:

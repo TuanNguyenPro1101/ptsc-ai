@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildContextualSuggestions } from './useChat';
+import type { QueryResponse } from '../types';
+import { buildContextualSuggestions, normalizeCompletedResponse } from './useChat';
 
 describe('buildContextualSuggestions', () => {
   it('returns exactly 3 base suggestions when no question context', () => {
@@ -34,5 +35,33 @@ describe('buildContextualSuggestions', () => {
     expect(result).toHaveLength(3);
     expect(new Set(result).size).toBe(3);
     expect(result.some((item) => item.includes('...'))).toBe(false);
+  });
+
+  it('replaces placeholder insight before a completed response is rendered', () => {
+    const response: QueryResponse = {
+      question: 'So sánh doanh thu',
+      sql: 'SELECT business_unit_name, revenue FROM fact_project_finance',
+      columns: ['business_unit_name', 'revenue'],
+      rows: [{ business_unit_name: 'BU A', revenue: 100 }],
+      charts: [],
+      chart_config: undefined,
+      insight: {
+        summary: 'Đang phân tích dữ liệu...',
+        trends: [],
+        anomalies: [],
+        causes: [],
+        actions: [],
+        confidence: 0,
+        data_sources: [],
+      },
+      entity_resolutions: [],
+      cached: false,
+      latency_ms: 10,
+    };
+
+    const normalized = normalizeCompletedResponse(response);
+
+    expect(normalized.insight.summary).toContain('chưa hoàn tất');
+    expect(normalized.insight.summary).not.toBe('Đang phân tích dữ liệu...');
   });
 });

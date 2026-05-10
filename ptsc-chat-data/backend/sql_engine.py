@@ -943,6 +943,50 @@ def _metric_alias_candidates(metric: str) -> set[str]:
     return mapping.get(metric, {metric})
 
 
+def _payload_has_metric(metric: str, normalized_columns: set[str]) -> bool:
+    aliases = _metric_alias_candidates(metric)
+    if any(alias in normalized_columns for alias in aliases):
+        return True
+    # Time-sliced/delta demo and comparison payloads often expose a metric as
+    # revenue_feb/revenue_mar/revenue_drop instead of a bare "revenue" column.
+    return any(
+        column.startswith(f"{alias}_") or column.endswith(f"_{alias}")
+        for alias in aliases
+        for column in normalized_columns
+    )
+
+
+def _collect_available_metric_candidates(columns: list[str]) -> list[str]:
+    known_metrics = set(REGISTRY.metric_by_name.keys())
+    available = [col.strip().lower() for col in columns if isinstance(col, str) and col.strip().lower() in known_metrics]
+    return sorted(set(available))
+
+
+def _build_missing_data_profile(plan: QueryPlan, columns: list[str], violations: list[str]) -> dict[str, Any] | None:
+    metric = (plan.ranking_metric or (plan.kpis[0] if plan.kpis else "")).strip().lower()
+    metric_alias_violations = [v for v in violations if "Thiếu metric" in v]
+    if not metric_alias_violations or not metric:
+        return None
+
+    available_metrics = _collect_available_metric_candidates(columns)
+    suggestions: list[str] = []
+    if available_metrics:
+        labels = field_labels(available_metrics)
+        for metric_name in available_metrics[:3]:
+            suggestions.append(f"Bạn có thể hỏi theo chỉ số '{labels.get(metric_name, metric_name)}'.")
+    suggestions.append("Bạn có thể chỉ rõ kỳ thời gian hoặc thực thể cụ thể để hệ thống đối chiếu dữ liệu phù hợp hơn.")
+
+    return {
+        "mode": "missing_data",
+        "requested_metric": metric,
+        "missing_fields": sorted(_metric_alias_candidates(metric)),
+        "available_fields": sorted({str(col).strip().lower() for col in columns if isinstance(col, str) and str(col).strip()}),
+        "available_metrics": available_metrics,
+        "suggested_questions": suggestions,
+        "violations": violations,
+    }
+
+
 def _required_tables_for_plan(plan: QueryPlan) -> list[str]:
     tables: set[str] = set()
     intent = plan.intent
@@ -1062,10 +1106,8 @@ def _validate_sql_result_against_plan(
 
     metric = (plan.ranking_metric or (plan.kpis[0] if plan.kpis else "")).strip().lower()
     if not is_relationship_lookup and metric and plan.intent != "generic" and not strict_detail_mode:
-        aliases = _metric_alias_candidates(metric)
-        if not any(alias in normalized_columns for alias in aliases):
-            if metric not in sql_lower:
-                violations.append(f"Thiếu metric alias cho '{metric}'")
+        if not _payload_has_metric(metric, normalized_columns):
+            violations.append(f"Thiếu metric trong payload cho '{metric}'")
 
     if plan.query_mode in {"ranking", "trend", "comparison", "risk"} and not order_clause:
         violations.append("Thiếu ORDER BY cho truy vấn xếp hạng/so sánh/xu hướng/rủi ro")
@@ -1499,6 +1541,7 @@ async def run_pipeline(
     rows = await _enrich_rows_with_memory_ids(db_path, rows, columns)
     rows = _json_safe(rows)
 
+    data_gap: dict[str, Any] | None = None
     plan_violations = [] if uses_external_sql_generator else _validate_sql_result_against_plan(sql, columns, planner, conversation_context)
     if plan_violations:
         plan_violation_history.extend(plan_violations)
@@ -1531,9 +1574,12 @@ async def run_pipeline(
         residual_violations = _validate_sql_result_against_plan(sql, columns, planner, conversation_context)
         if residual_violations:
             plan_violation_history.extend(residual_violations)
-            raise ValueError(
-                f"Planner profile '{planner_profile}' chưa đáp ứng: {'; '.join(residual_violations)}"
-            )
+            data_gap = _build_missing_data_profile(planner, columns, residual_violations)
+            if not data_gap:
+                raise ValueError(
+                    f"Planner profile '{planner_profile}' chưa đáp ứng: {'; '.join(residual_violations)}"
+                )
+            correction_reasons.append("missing_data_controlled_fallback")
 
     display_entities = _filter_entities_for_output(entities, question, sql, rows)
 
@@ -1547,6 +1593,7 @@ async def run_pipeline(
         "planner": planner.model_dump(),
         "planner_profile": planner_profile,
         "plan_violations": list(dict.fromkeys(plan_violation_history)),
+        "data_gap": data_gap,
         "correction_attempted": correction_attempts > 0,
         "correction_attempts": correction_attempts,
         "correction_reasons": correction_reasons,

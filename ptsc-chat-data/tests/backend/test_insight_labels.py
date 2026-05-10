@@ -1,4 +1,5 @@
 import sys
+import re
 from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
@@ -57,6 +58,76 @@ def test_sanitize_chart_replaces_technical_names_in_title_and_description() -> N
     assert "billing_gap" not in chart.title
     assert "contract_name" not in chart.description
     assert "billing_gap" not in chart.description
+
+
+def test_sanitize_chart_promotes_mixed_unit_bar_to_combo() -> None:
+    rows = [
+        {"project_name": "Dự án A", "margin": 0.2047, "revenue": 51_059_650.11},
+        {"project_name": "Dự án B", "margin": 0.2628, "revenue": 40_791_155.03},
+    ]
+    labels_map = field_labels(["project_name", "margin", "revenue"])
+
+    chart = insight._sanitize_chart(
+        {
+            "type": "bar",
+            "x_key": "project_name",
+            "y_keys": ["margin", "revenue"],
+            "title": "So sánh margin và revenue",
+            "description": "Biểu đồ margin theo revenue",
+            "colors": ["#1E3A5F", "#F59E0B"],
+        },
+        columns=["project_name", "margin", "revenue"],
+        numeric_cols=["margin", "revenue"],
+        rows=rows,
+        labels_map=labels_map,
+    )
+
+    assert chart is not None
+    assert chart.type == "combo"
+    assert chart.y_keys == ["margin", "revenue"]
+
+
+def test_sanitize_chart_rejects_unknown_metric_unit_series() -> None:
+    rows = [
+        {"project_name": "Dự án A", "mystery_metric": 123.0},
+        {"project_name": "Dự án B", "mystery_metric": 95.0},
+    ]
+    labels_map = field_labels(["project_name", "mystery_metric"])
+
+    chart = insight._sanitize_chart(
+        {
+            "type": "bar",
+            "x_key": "project_name",
+            "y_keys": ["mystery_metric"],
+            "title": "Metric không rõ unit",
+            "description": "Không nên render",
+            "colors": ["#1E3A5F"],
+        },
+        columns=["project_name", "mystery_metric"],
+        numeric_cols=["mystery_metric"],
+        rows=rows,
+        labels_map=labels_map,
+    )
+
+    assert chart is None
+
+
+def test_fallback_charts_keep_known_ratio_metrics() -> None:
+    rows = [
+        {"project_name": "Dự án A", "margin": 0.2047, "revenue_share_pct": 5.89},
+        {"project_name": "Dự án B", "margin": 0.2628, "revenue_share_pct": 4.23},
+    ]
+    labels_map = field_labels(["project_name", "margin", "revenue_share_pct"])
+
+    charts = insight._fallback_chart_configs(
+        question="so sánh biên lợi nhuận và tỷ trọng doanh thu",
+        rows=rows,
+        columns=["project_name", "margin", "revenue_share_pct"],
+        labels_map=labels_map,
+    )
+
+    assert charts
+    assert any("margin" in chart.y_keys or "revenue_share_pct" in chart.y_keys for chart in charts)
 
 
 def test_insight_text_payload_replaces_technical_names() -> None:
@@ -143,3 +214,69 @@ def test_field_labels_stay_consistent_with_metadata_for_named_dimensions() -> No
     assert labels_map["vendor_name"] == FIELD_METADATA["vendor_name"]["label"]
     assert labels_map["asset_name"] == FIELD_METADATA["asset_name"]["label"]
     assert labels_map["contract_progress"] == FIELD_METADATA["contract_progress"]["label"]
+
+
+def test_ratio_sanitize_does_not_corrupt_decimal_numbers() -> None:
+    rows = [
+        {
+            "project_name": "Thi công Lô B 24",
+            "planned_progress": 0.5642,
+            "actual_progress_avg": 0.3128,
+            "progress_gap": 0.2514,
+        }
+    ]
+    columns = ["project_name", "planned_progress", "actual_progress_avg", "progress_gap"]
+    labels_map = field_labels(columns)
+    payload = {
+        "summary": (
+            "Thi công Lô B 24 lệch tiến độ với progress_gap 0.2514 khi "
+            "planned_progress 0.5642 và actual_progress_avg 0.3128."
+        ),
+        "trends": ["progress_gap dao động từ 0.0077 đến 0.2514"],
+        "anomalies": [],
+        "causes": [],
+        "actions": [{"title": "Theo dõi progress_gap 0.2514", "type": "task", "priority": "high"}],
+        "confidence": 0.8,
+        "data_sources": ["fact_project_finance"],
+    }
+
+    sanitized = insight._sanitize_insight_text_payload(payload, labels_map, rows, columns)
+    text = " ".join(
+        [
+            sanitized["summary"],
+            *sanitized["trends"],
+            *(item.get("title", "") for item in sanitized["actions"]),
+        ]
+    )
+
+    assert "25.14%" in text
+    assert "56.42%" in text
+    assert "31.28%" in text
+    assert re.search(r"0\.\d+%", text) is None
+    assert re.search(r"%\.\d", text) is None
+
+
+def test_ratio_sanitize_is_idempotent() -> None:
+    rows = [
+        {
+            "project_name": "Thi công Lô B 24",
+            "planned_progress": 0.5642,
+            "actual_progress_avg": 0.3128,
+            "progress_gap": 0.2514,
+        }
+    ]
+    columns = ["project_name", "planned_progress", "actual_progress_avg", "progress_gap"]
+    labels_map = field_labels(columns)
+    payload = {
+        "summary": "progress_gap 0.2514; planned_progress 0.5642; actual_progress_avg 0.3128",
+        "trends": ["progress_gap 0.2514"],
+        "anomalies": [],
+        "causes": [],
+        "actions": [{"title": "Kiểm tra progress_gap 0.2514", "type": "task", "priority": "high"}],
+        "confidence": 0.8,
+        "data_sources": ["fact_project_finance"],
+    }
+
+    once = insight._sanitize_insight_text_payload(payload, labels_map, rows, columns)
+    twice = insight._sanitize_insight_text_payload(once, labels_map, rows, columns)
+    assert once == twice

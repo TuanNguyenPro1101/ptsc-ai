@@ -21,6 +21,7 @@ from sql_engine import (
     _apply_row_level_filters,
     _sql_matches_followup_context,
     _sql_matches_intent,
+    _validate_sql_result_against_plan,
     validate_sql_or_raise,
 )
 from metric_registry import allowed_metric_names, metric_prompt_catalog
@@ -352,6 +353,32 @@ def test_sql_matches_followup_context_requires_source_and_anchor_scope() -> None
 
     assert _sql_matches_followup_context(sql_ok, context) is True
     assert _sql_matches_followup_context(sql_bad, context) is False
+
+
+def test_validate_sql_result_requires_metric_in_payload_columns() -> None:
+    plan = QueryPlan(
+        intent="contract",
+        query_mode="risk",
+        strategy="deterministic",
+        complexity="low",
+        dimensions=["contract_name"],
+        kpis=["contract_progress"],
+        ranking_metric="contract_progress",
+    )
+    sql = (
+        "SELECT c.contract_name, c.contract_value - IFNULL(SUM(b.billed_value), 0) AS billing_gap "
+        "FROM dim_contract c LEFT JOIN fact_contract_billing b ON c.contract_id = b.contract_id "
+        "GROUP BY c.contract_id ORDER BY billing_gap DESC LIMIT 20"
+    )
+
+    violations = _validate_sql_result_against_plan(
+        sql,
+        columns=["contract_name", "billing_gap"],
+        plan=plan,
+        conversation_context=None,
+    )
+
+    assert any("Thiếu metric trong payload" in item for item in violations)
 
 
 def test_sql_matches_followup_context_rejects_partial_value_match_for_small_scope() -> None:

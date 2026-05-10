@@ -1,4 +1,11 @@
+import os as _os
+from pathlib import Path as _Path
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_ENV_FILE = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", ".env")
+_BASE_DIR = _Path(__file__).resolve().parent.parent  # ptsc-chat-data/
+
 
 class Settings(BaseSettings):
     OPENAI_API_KEY: str = ""
@@ -190,6 +197,16 @@ class Settings(BaseSettings):
             if data_connector != "postgres" and db_path in {":memory:", "file::memory:"}:
                 raise ValueError("PRODUCTION_MODE requires DB_PATH to be a persistent file path")
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    @model_validator(mode="after")
+    def _resolve_relative_paths(self) -> "Settings":
+        """Resolve cwd-relative paths to absolute, anchored at project root."""
+        _path_fields = ("DB_PATH", "CACHE_DIR", "LOG_FILE", "LLM_LOG_FILE", "TRACE_LOG_FILE")
+        for field in _path_fields:
+            val = getattr(self, field, "")
+            if val and not _Path(val).is_absolute() and not val.startswith("file:"):
+                object.__setattr__(self, field, str(_BASE_DIR / val))
+        return self
+
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore")
 
 settings = Settings()

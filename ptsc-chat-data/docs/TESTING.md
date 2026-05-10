@@ -46,6 +46,8 @@ In [ptsc-chat-data/scripts/](../scripts/). All require backend running on the co
 |---|---|
 | `run_demo_15q.py` | Original 15-question demo run |
 | `verify_demo_9q_local.py` | V4 demo: 9-question local verification (currently passing — see `demo-results/demo-9q-local-verify.json`) |
+| `verify_regression_15q.py` | 15-question regression gate for postprocess quality (placeholder insight / malformed percent / mixed-unit chart guard) |
+| `pre_demo_quality_gate.py` | Runs backend guardrail tests + demo 9q + regression 15q (+ optional smoke) as a pre-demo gate |
 | `production_smoke.py` | 4 core scenarios + stream order + follow-up scope retention |
 
 Example:
@@ -53,6 +55,8 @@ Example:
 ```bash
 cd ptsc-chat-data
 python scripts/verify_demo_9q_local.py
+python scripts/verify_regression_15q.py
+python scripts/pre_demo_quality_gate.py --base-url http://127.0.0.1:8010
 python scripts/production_smoke.py --base-url http://127.0.0.1:8010
 ```
 

@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { useChat } from './hooks/useChat';
 import { ChatPanel } from './components/ChatPanel';
-import { Activity, Database, Gauge, Sparkles } from 'lucide-react';
+import { Activity, Database, Sparkles } from 'lucide-react';
 
 const ResultPanel = lazy(async () => {
   const mod = await import('./components/ResultPanel');
@@ -56,12 +56,12 @@ export default function App() {
           ) : (
             <div className="flex-1 flex items-center justify-center p-8">
               <div className="text-center max-w-2xl w-full orca-card p-8">
-                <div className="mx-auto h-16 w-16 bg-cyan-50 text-cyan-700 rounded-xl flex items-center justify-center mb-5 border border-cyan-100">
-                  <Gauge className="h-8 w-8" />
+                <div className="mx-auto mb-5 flex items-center justify-center">
+                  <img src="/logo-orca.jpg" alt="ORCA" className="h-20 w-20 rounded-full object-cover" />
                 </div>
                 <h3 className="text-lg font-bold text-slate-900">ORCA Intelligence | Analytics & Insights</h3>
                 <p className="mt-2 text-sm text-slate-600 leading-relaxed">
-                  Chọn một truy vấn mẫu hoặc đặt câu hỏi tự nhiên để bắt đầu phân tích dữ liệu, kiểm tra SQL và theo dõi logs vận hành.
+                    Chọn một truy vấn mẫu hoặc mô tả nhu cầu phân tích để ORCA xử lý cho bạn.
                 </p>
                 <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-3 text-left">
                   {[

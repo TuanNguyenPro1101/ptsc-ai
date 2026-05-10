@@ -25,6 +25,7 @@ const DEFAULT_SUGGESTIONS = [
 ];
 
 const ENABLE_REQUEST_DEDUP = String(import.meta.env.VITE_ENABLE_REQUEST_DEDUP || '').toLowerCase() === 'true';
+const EMPTY_INSIGHT_SUMMARY = 'Đang phân tích dữ liệu...';
 
 function createSessionId(): string {
   return crypto.randomUUID().replace(/-/g, '').slice(0, 24);
@@ -238,6 +239,42 @@ export function buildContextualSuggestions(question: string, baseSuggestions: st
   );
 }
 
+function buildEmptyInsight(): InsightResponse {
+  return {
+    summary: EMPTY_INSIGHT_SUMMARY,
+    trends: [],
+    anomalies: [],
+    causes: [],
+    actions: [],
+    confidence: 0,
+    data_sources: [],
+  };
+}
+
+function hasRenderableInsight(data: QueryResponse): boolean {
+  const summary = String(data.insight?.summary || '').trim();
+  return Boolean(summary && summary !== EMPTY_INSIGHT_SUMMARY);
+}
+
+function hasUsablePartialResponse(data: QueryResponse): boolean {
+  return Boolean(data.sql || data.columns.length || data.rows.length || data.entity_resolutions.length);
+}
+
+export function normalizeCompletedResponse(data: QueryResponse): QueryResponse {
+  if (!hasUsablePartialResponse(data) || hasRenderableInsight(data) || data.direct_response) {
+    return data;
+  }
+
+  return {
+    ...data,
+    insight: {
+      ...(data.insight || buildEmptyInsight()),
+      summary: 'Đã có bảng dữ liệu, nhưng phần phân tích diễn giải chưa hoàn tất.',
+      confidence: data.insight?.confidence || 0.55,
+    },
+  };
+}
+
 export function useChat() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [baseSuggestions, setBaseSuggestions] = useState<string[]>(DEFAULT_SUGGESTIONS);
@@ -320,15 +357,7 @@ export function useChat() {
     return 'Có lỗi xảy ra khi xử lý yêu cầu.';
   };
 
-  const emptyInsight: InsightResponse = {
-    summary: 'Đang phân tích dữ liệu...',
-    trends: [],
-    anomalies: [],
-    causes: [],
-    actions: [],
-    confidence: 0,
-    data_sources: [],
-  };
+  const emptyInsight: InsightResponse = buildEmptyInsight();
 
   const buildSeedResponse = (question: string): QueryResponse => ({
     query_id: '',
@@ -346,8 +375,16 @@ export function useChat() {
     query_mode: 'generic',
   });
 
-  const hasPartialResponse = (data: QueryResponse): boolean =>
-    Boolean(data.sql || data.columns.length || data.rows.length || data.entity_resolutions.length);
+  const updateMessageSnapshot = (messageId: string, updater: (message: Message) => Message): Message[] => {
+    const nextMessages = messagesRef.current.map(message => (
+      message.id === messageId ? updater(message) : message
+    ));
+    messagesRef.current = nextMessages;
+    setMessages(nextMessages);
+    return nextMessages;
+  };
+
+  const hasPartialResponse = (data: QueryResponse): boolean => hasUsablePartialResponse(data);
 
   const finalizePartialResponse = (data: QueryResponse, error: unknown): QueryResponse => {
     const message = getErrorMessage(error).toLowerCase();
@@ -416,7 +453,7 @@ export function useChat() {
     }
 
     if (event.event === 'done') {
-      return event.data.response;
+      return normalizeCompletedResponse(event.data.response);
     }
 
     return base;
@@ -444,7 +481,9 @@ export function useChat() {
       sessionTitleRef.current = generatedTitle;
     }
 
-    setMessages(prev => [...prev, userMsg, assistMsg]);
+    const initialMessages = [...messagesRef.current, userMsg, assistMsg];
+    messagesRef.current = initialMessages;
+    setMessages(initialMessages);
 
     let currentData = buildSeedResponse(text.trim());
     let pendingClarifyOptions: Array<{ id: string; label: string; entity_type?: string }> | undefined;
@@ -480,35 +519,36 @@ export function useChat() {
         ));
       });
 
-      setMessages(prev => prev.map(m =>
-        m.id === assistMsgId
-          ? { ...m, isLoading: false, data: streamedFinal, content: streamedFinal.direct_response || 'Đã phân tích xong dữ liệu.' }
-          : m
-      ));
+      const normalizedFinal = normalizeCompletedResponse(streamedFinal);
+      let messagesToPersist = updateMessageSnapshot(assistMsgId, message => ({
+        ...message,
+        isLoading: false,
+        data: normalizedFinal,
+        content: normalizedFinal.direct_response || 'Đã phân tích xong dữ liệu.',
+      }));
 
       if (!streamed) {
-        const fallback = await askQuestion(text, sessionId);
-        setMessages(prev => prev.map(m =>
-          m.id === assistMsgId ? { ...m, isLoading: false, data: fallback, content: 'Đã phân tích xong dữ liệu.' } : m
-        ));
+        const fallback = normalizeCompletedResponse(await askQuestion(text, sessionId));
+        messagesToPersist = updateMessageSnapshot(assistMsgId, message => ({
+          ...message,
+          isLoading: false,
+          data: fallback,
+          content: fallback.direct_response || 'Đã phân tích xong dữ liệu.',
+        }));
       }
 
-      await persistSession();
+      await persistSession(undefined, messagesToPersist);
     } catch (error: unknown) {
       if (hasPartialResponse(currentData)) {
         const partialData = finalizePartialResponse(currentData, error);
-        setMessages(prev => prev.map(m =>
-          m.id === assistMsgId
-            ? {
-                ...m,
-                isLoading: false,
-                error: undefined,
-                data: partialData,
-                content: 'Da co bang du lieu; phan phan tich nang cao chua hoan tat.',
-              }
-            : m
-        ));
-        await persistSession();
+        const messagesToPersist = updateMessageSnapshot(assistMsgId, message => ({
+          ...message,
+          isLoading: false,
+          error: undefined,
+          data: partialData,
+          content: 'Da co bang du lieu; phan phan tich nang cao chua hoan tat.',
+        }));
+        await persistSession(undefined, messagesToPersist);
         return;
       }
       setMessages(prev => prev.map(m =>
@@ -554,33 +594,36 @@ export function useChat() {
         ));
       });
 
-      setMessages(prev => prev.map(m =>
-        m.id === messageId ? { ...m, isLoading: false, data: streamedFinal, content: streamedFinal.direct_response || 'Đã phân tích xong dữ liệu.' } : m
-      ));
-      await persistSession();
+      const normalizedFinal = normalizeCompletedResponse(streamedFinal);
+      const messagesToPersist = updateMessageSnapshot(messageId, message => ({
+        ...message,
+        isLoading: false,
+        data: normalizedFinal,
+        content: normalizedFinal.direct_response || 'Đã phân tích xong dữ liệu.',
+      }));
+      await persistSession(undefined, messagesToPersist);
     } catch (error: unknown) {
       if (hasPartialResponse(currentData)) {
         const partialData = finalizePartialResponse(currentData, error);
-        setMessages(prev => prev.map(m =>
-          m.id === messageId
-            ? {
-                ...m,
-                isLoading: false,
-                error: undefined,
-                data: partialData,
-                content: 'Da co bang du lieu; phan phan tich nang cao chua hoan tat.',
-              }
-            : m
-        ));
-        await persistSession();
+        const messagesToPersist = updateMessageSnapshot(messageId, message => ({
+          ...message,
+          isLoading: false,
+          error: undefined,
+          data: partialData,
+          content: 'Da co bang du lieu; phan phan tich nang cao chua hoan tat.',
+        }));
+        await persistSession(undefined, messagesToPersist);
         return;
       }
       try {
-        const data = await askQuestion(target.requestText, sessionId);
-        setMessages(prev => prev.map(m =>
-          m.id === messageId ? { ...m, isLoading: false, data, content: 'Đã phân tích xong dữ liệu.' } : m
-        ));
-        await persistSession();
+        const data = normalizeCompletedResponse(await askQuestion(target.requestText, sessionId));
+        const messagesToPersist = updateMessageSnapshot(messageId, message => ({
+          ...message,
+          isLoading: false,
+          data,
+          content: data.direct_response || 'Đã phân tích xong dữ liệu.',
+        }));
+        await persistSession(undefined, messagesToPersist);
       } catch (innerError: unknown) {
         setMessages(prev => prev.map(m =>
           m.id === messageId

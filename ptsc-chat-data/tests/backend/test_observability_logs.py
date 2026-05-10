@@ -8,6 +8,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import main
+from schemas import QueryRequest
 from observability import activate_trace, begin_trace, finalize_trace, record_llm_usage, record_stage_latency, reset_trace
 
 
@@ -110,6 +111,35 @@ def test_logs_endpoint_returns_summary_and_latest_eval(tmp_path: Path) -> None:
     assert response.summary.top_failure_patterns
     assert response.summary.avg_tokens == 250.0
     assert response.latest_eval is not None
+
+
+def test_append_query_log_includes_postprocess_quality(tmp_path: Path) -> None:
+    log_path = tmp_path / "query_log.jsonl"
+    original_log_file = main.settings.LOG_FILE
+    main.settings.LOG_FILE = str(log_path)
+
+    try:
+        main._append_query_log(
+            QueryRequest(question="test observability", session_id="session-test"),
+            ["dim_contract"],
+            123,
+            False,
+            query_id="q-test",
+            postprocess_quality={
+                "has_placeholder_insight": False,
+                "has_malformed_number": False,
+                "mixed_unit_single_axis_count": 0,
+                "critical_failures": [],
+            },
+        )
+    finally:
+        main.settings.LOG_FILE = original_log_file
+
+    lines = [line for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(lines) == 1
+    payload = json.loads(lines[0])
+    assert payload["postprocess_quality"]["mixed_unit_single_axis_count"] == 0
+    assert payload["postprocess_quality"]["critical_failures"] == []
 
 
 def test_run_evals_endpoint_uses_runner() -> None:

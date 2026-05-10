@@ -189,6 +189,7 @@ def test_demo_screens_2_and_3_sql_shapes(tmp_path: Path) -> None:
         assert len(q6_result["rows"]) == 1
         assert q6_result["rows"][0]["revenue_drop"] < 0
         assert q6_result["rows"][0]["active_contracts_mar"] >= q6_result["rows"][0]["active_contracts_feb"]
+        assert q6_result.get("sql_generation_attempts", 0) == 0
 
         q7_result = _run(sql_engine.run_pipeline(q7, db_path))
         assert q7_result["planner"]["rationale"] == "heuristic-demo-q7"

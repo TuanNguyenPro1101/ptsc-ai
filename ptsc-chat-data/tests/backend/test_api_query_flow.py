@@ -334,3 +334,141 @@ def test_api_query_rate_limit_blocks_second_request() -> None:
         main.settings.RATE_LIMIT_WINDOW_SECONDS = original_rate_limit_window
         main.settings.RATE_LIMIT_MAX_REQUESTS = original_rate_limit_max
         main._RATE_LIMIT_EVENTS.clear()
+
+
+def test_api_query_falls_back_when_generated_insight_is_blank(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "ptsc_demo.db")
+
+    async def fake_run_pipeline(_question: str, _db_path: str, conversation_context=None):
+        return {
+            "question": "Top 5 dự án theo doanh thu",
+            "sql": "SELECT project_name, revenue FROM fact_project_finance LIMIT 5",
+            "columns": ["project_name", "revenue"],
+            "rows": [{"project_name": "A", "revenue": 51_000_000}],
+            "entity_resolutions": [],
+            "cached": False,
+            "tables_used": ["fact_project_finance", "dim_project"],
+            "query_mode": "ranking",
+            "planner": {},
+        }
+
+    async def fake_insight(_question: str, _sql: str, _rows: list[dict], tables: list[str]):
+        return {
+            "summary": "",
+            "trends": [],
+            "anomalies": [],
+            "causes": [],
+            "actions": [],
+            "confidence": 0.9,
+            "data_sources": tables,
+        }
+
+    async def fake_charts(_question: str, _sql: str, _rows: list[dict], _columns: list[str], _tables: list[str]):
+        return []
+
+    original_run_pipeline = main.run_pipeline
+    original_insight = main.generate_insight_payload
+    original_charts = main.generate_chart_configs
+    original_db_path = main.DB_PATH
+    original_openai_key = main.settings.OPENAI_API_KEY
+    original_auth_enabled = main.settings.AUTH_ENABLED
+
+    main.run_pipeline = fake_run_pipeline
+    main.generate_insight_payload = fake_insight
+    main.generate_chart_configs = fake_charts
+    main.DB_PATH = db_path
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.AUTH_ENABLED = False
+
+    try:
+        with TestClient(main.app) as client:
+            response = client.post(
+                "/api/query",
+                json={"question": "Top 5 dự án theo doanh thu", "session_id": "session_blank_insight"},
+            )
+            assert response.status_code == 200
+            payload = response.json()
+            assert payload["rows"]
+            assert payload["insight"]["summary"].strip()
+            assert payload["insight"]["summary"] != "Đang phân tích dữ liệu..."
+    finally:
+        main.run_pipeline = original_run_pipeline
+        main.generate_insight_payload = original_insight
+        main.generate_chart_configs = original_charts
+        main.DB_PATH = original_db_path
+        main.settings.OPENAI_API_KEY = original_openai_key
+        main.settings.AUTH_ENABLED = original_auth_enabled
+
+
+def test_api_query_returns_controlled_missing_data_response(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "ptsc_demo.db")
+
+    async def fake_run_pipeline(_question: str, _db_path: str, conversation_context=None):
+        return {
+            "question": "Hợp đồng nào có tiến độ billing chậm nhất",
+            "sql": "SELECT contract_name, billing_gap FROM dim_contract LIMIT 5",
+            "columns": ["contract_name", "billing_gap"],
+            "rows": [{"contract_name": "HD-01", "billing_gap": 1000}],
+            "entity_resolutions": [],
+            "cached": False,
+            "tables_used": ["dim_contract", "fact_contract_billing"],
+            "query_mode": "risk",
+            "planner": {"intent": "contract", "query_mode": "risk"},
+            "data_gap": {
+                "mode": "missing_data",
+                "requested_metric": "contract_progress",
+                "missing_fields": ["contract_progress"],
+                "available_fields": ["contract_name", "billing_gap"],
+                "available_metrics": ["billing_gap"],
+                "suggested_questions": ["Bạn có thể hỏi theo chỉ số 'Công nợ còn lại (Billing Gap)'."],
+                "violations": ["Thiếu metric trong payload cho 'contract_progress'"],
+            },
+        }
+
+    async def fake_insight(_question: str, _sql: str, _rows: list[dict], tables: list[str]):
+        return {
+            "summary": "Đang phân tích dữ liệu...",
+            "trends": [],
+            "anomalies": [],
+            "causes": [],
+            "actions": [],
+            "confidence": 0.2,
+            "data_sources": tables,
+        }
+
+    async def fake_charts(_question: str, _sql: str, _rows: list[dict], _columns: list[str], _tables: list[str]):
+        return [{"type": "bar", "x_key": "contract_name", "y_keys": ["billing_gap"], "title": "t", "description": "d", "colors": ["#1E3A5F"]}]
+
+    original_run_pipeline = main.run_pipeline
+    original_insight = main.generate_insight_payload
+    original_charts = main.generate_chart_configs
+    original_db_path = main.DB_PATH
+    original_openai_key = main.settings.OPENAI_API_KEY
+    original_auth_enabled = main.settings.AUTH_ENABLED
+
+    main.run_pipeline = fake_run_pipeline
+    main.generate_insight_payload = fake_insight
+    main.generate_chart_configs = fake_charts
+    main.DB_PATH = db_path
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.AUTH_ENABLED = False
+
+    try:
+        with TestClient(main.app) as client:
+            response = client.post(
+                "/api/query",
+                json={"question": "Hợp đồng nào có tiến độ billing chậm nhất", "session_id": "session_missing_data"},
+            )
+            assert response.status_code == 200
+            payload = response.json()
+            assert payload["rows"]
+            assert payload["charts"] == []
+            assert "Không đủ dữ liệu phù hợp" in payload["insight"]["summary"]
+            assert "dừng suy diễn proxy" in " ".join(payload["insight"].get("causes", []))
+    finally:
+        main.run_pipeline = original_run_pipeline
+        main.generate_insight_payload = original_insight
+        main.generate_chart_configs = original_charts
+        main.DB_PATH = original_db_path
+        main.settings.OPENAI_API_KEY = original_openai_key
+        main.settings.AUTH_ENABLED = original_auth_enabled

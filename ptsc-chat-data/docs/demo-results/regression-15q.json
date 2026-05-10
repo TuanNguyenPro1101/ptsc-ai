@@ -1,0 +1,135 @@
+{
+  "timestamp": "2026-05-10 19:41:22",
+  "base_url": "http://127.0.0.1:8010",
+  "passed": 15,
+  "total": 15,
+  "all_ok": true,
+  "quality_gate": {
+    "min_pass": 12,
+    "max_critical_failures": 0,
+    "critical_failures": 0,
+    "gate_passed": true
+  },
+  "results": [
+    {
+      "id": 1,
+      "question": "Top 5 dự án có lợi nhuận cao nhất quý 1 năm 2024, kèm biên lợi nhuận và so sánh với kế hoạch",
+      "status_code": 200,
+      "ok": true,
+      "latency_ms": 26,
+      "issues": []
+    },
+    {
+      "id": 2,
+      "question": "Các dự án này đang phục vụ khách hàng nào? Khách hàng nào đang chiếm tỷ trọng doanh thu lớn nhất?",
+      "status_code": 200,
+      "ok": true,
+      "latency_ms": 734,
+      "issues": []
+    },
+    {
+      "id": 3,
+      "question": "Trong số các khách hàng vừa nêu, ai đang có công nợ billing chậm hoặc chưa thanh toán trên 30%?",
+      "status_code": 200,
+      "ok": true,
+      "latency_ms": 238,
+      "issues": []
+    },
+    {
+      "id": 4,
+      "question": "Dự án nào có chi phí tăng đột biến trên 20% so với tháng trước trong 6 tháng qua?",
+      "status_code": 200,
+      "ok": true,
+      "latency_ms": 10,
+      "issues": []
+    },
+    {
+      "id": 5,
+      "question": "Dự án nào đang trễ tiến độ trên 15% nhưng vẫn được billing bình thường?",
+      "status_code": 200,
+      "ok": true,
+      "latency_ms": 15,
+      "issues": []
+    },
+    {
+      "id": 6,
+      "question": "Tại sao doanh thu tháng 3 thấp hơn tháng 2 trong khi số lượng hợp đồng active không giảm?",
+      "status_code": 200,
+      "ok": true,
+      "latency_ms": 4,
+      "issues": []
+    },
+    {
+      "id": 7,
+      "question": "So sánh hiệu quả tài chính của Offshore, Onshore và Marine theo biên lợi nhuận và tốc độ thu hồi công nợ trong 2024",
+      "status_code": 200,
+      "ok": true,
+      "latency_ms": 9,
+      "issues": []
+    },
+    {
+      "id": 8,
+      "question": "Tạo báo cáo tóm tắt tình hình tài chính tháng này gồm doanh thu, chi phí, lợi nhuận, top 3 dự án nổi bật và 3 rủi ro",
+      "status_code": 200,
+      "ok": true,
+      "latency_ms": 5,
+      "issues": []
+    },
+    {
+      "id": 9,
+      "question": "Nếu hôm nay là họp giao ban cuối tháng, ban giám đốc thường hỏi tài chính gì nhất và câu trả lời hiện tại là gì?",
+      "status_code": 200,
+      "ok": true,
+      "latency_ms": 3,
+      "issues": []
+    },
+    {
+      "id": 10,
+      "question": "Hợp đồng nào có tiến độ billing chậm nhất hiện tại?",
+      "status_code": 200,
+      "ok": true,
+      "latency_ms": 3,
+      "issues": []
+    },
+    {
+      "id": 11,
+      "question": "Khách hàng nào có tỷ lệ công nợ quá hạn cao nhất?",
+      "status_code": 200,
+      "ok": true,
+      "latency_ms": 12,
+      "issues": []
+    },
+    {
+      "id": 12,
+      "question": "Top hợp đồng có billing gap lớn nhất quý gần nhất",
+      "status_code": 200,
+      "ok": true,
+      "latency_ms": 3,
+      "issues": []
+    },
+    {
+      "id": 13,
+      "question": "Xu hướng doanh thu theo tháng 6 tháng gần nhất",
+      "status_code": 200,
+      "ok": true,
+      "latency_ms": 3,
+      "issues": []
+    },
+    {
+      "id": 14,
+      "question": "Dự án nào có risk score cao nhất và nguyên nhân chính?",
+      "status_code": 200,
+      "ok": true,
+      "latency_ms": 2,
+      "issues": []
+    },
+    {
+      "id": 15,
+      "question": "So sánh billed value và contract value theo từng đơn vị kinh doanh",
+      "status_code": 200,
+      "ok": true,
+      "latency_ms": 5,
+      "issues": []
+    }
+  ]
+}
