@@ -54,7 +54,7 @@ from document_store import ensure_document_tables, search_documents
 from rag_reranker import rerank as rag_rerank
 from sql_engine import run_pipeline
 from semantic import field_labels
-from request_intent import build_direct_response, classify_request_intent
+from request_intent import build_direct_response, classify_request_intent, default_suggested_questions
 from units import build_unit_metadata, metric_family_for_column
 from conversation_store import build_conversation_state_store
 from insight import (
@@ -102,6 +102,14 @@ _RATE_LIMIT_EVENTS: dict[str, deque[float]] = defaultdict(deque)
 _ALERT_STATE: dict[str, int] = {"consecutive_schema_validation_failures": 0}
 FINANCE_ROLES = {"Finance Viewer", "Finance Analyst", "Admin"}
 _BACKGROUND_TASKS: list[asyncio.Task] = []
+MEANINGFUL_SUGGESTION_PATTERN = re.compile(
+    r"\b(top|doanh\s*thu|lợi\s*nhuận|chi\s*phí|biên\s*lợi\s*nhuận|dự\s*án|hợp\s*đồng|khách\s*hàng|billing|tiến\s*độ|công\s*nợ|so\s*sánh|xu\s*hướng|rủi\s*ro|phân\s*rã|theo\s*tháng|theo\s*quý|theo\s*năm)\b",
+    flags=re.IGNORECASE,
+)
+NOISY_SUGGESTION_PATTERN = re.compile(
+    r"^(ok|oke|yes|no|uh|um|hi|hello|xin\s*chào|chào|test|123+|\.{2,}|[-_ ]+)$",
+    flags=re.IGNORECASE,
+)
 
 
 def _ops_store() -> OperationalStore:
@@ -110,6 +118,58 @@ def _ops_store() -> OperationalStore:
 
 def _new_query_id() -> str:
     return uuid.uuid4().hex
+
+
+def _normalize_suggestion_text(text: str) -> str:
+    return re.sub(r"\s+", " ", str(text or "").strip())
+
+
+def _is_meaningful_query_suggestion(text: str) -> bool:
+    normalized = _normalize_suggestion_text(text)
+    if not normalized:
+        return False
+    lowered = normalized.lower()
+    if len(normalized) < 12 or len(normalized) > 140:
+        return False
+    if NOISY_SUGGESTION_PATTERN.fullmatch(lowered):
+        return False
+    if lowered.endswith((":", "-", "/", ",")):
+        return False
+    if len(lowered.split()) < 3 and not re.search(r"top\s*\d+", lowered):
+        return False
+    if classify_request_intent(normalized).request_intent != "analytics_query":
+        return False
+    return bool(MEANINGFUL_SUGGESTION_PATTERN.search(lowered))
+
+
+def _sanitize_query_suggestions(candidates: list[str], fallback: list[str] | None = None) -> list[str]:
+    fallback_items = fallback or default_suggested_questions()[:3]
+    out: list[str] = []
+    seen: set[str] = set()
+
+    for raw in candidates:
+        normalized = _normalize_suggestion_text(raw)
+        key = normalized.lower()
+        if not _is_meaningful_query_suggestion(normalized):
+            continue
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(normalized)
+        if len(out) == 3:
+            return out
+
+    for raw in fallback_items:
+        normalized = _normalize_suggestion_text(raw)
+        key = normalized.lower()
+        if not normalized or key in seen:
+            continue
+        seen.add(key)
+        out.append(normalized)
+        if len(out) == 3:
+            break
+
+    return out[:3]
 
 
 def _connect_app_db() -> sqlite3.Connection:
@@ -666,7 +726,10 @@ def _compute_postprocess_quality(
     for chart in charts or []:
         if chart.type not in {"bar", "line", "area"}:
             continue
-        families = {metric_family_for_column(key) for key in (chart.y_keys or [])}
+        families = {
+            ("percent" if metric_family_for_column(key) in {"ratio", "percentage"} else metric_family_for_column(key))
+            for key in (chart.y_keys or [])
+        }
         if len(families) > 1:
             mixed_unit_single_axis += 1
 
@@ -1241,17 +1304,12 @@ async def suggestions():
                         pass
                 sorted_qs = sorted(freq.items(), key=lambda x: x[1], reverse=True)
                 if sorted_qs:
-                    return {"suggestions": [k for k, v in sorted_qs[:3]]}
+                    learned = [k for k, v in sorted_qs]
+                    return {"suggestions": _sanitize_query_suggestions(learned)}
         except Exception:
             pass
 
-    return {
-        "suggestions": [
-            "Top 5 khách hàng theo doanh thu hiện tại",
-            "Top 5 dự án có lợi nhuận cao nhất",
-            "Hợp đồng nào có tiến độ billing chậm?"
-        ]
-    }
+    return {"suggestions": _sanitize_query_suggestions([])}
 
 
 @app.get("/api/logs", response_model=LogsResponse)

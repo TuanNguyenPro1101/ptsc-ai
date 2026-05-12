@@ -41,12 +41,15 @@ export interface RequestIntentDecision {
 }
 
 export interface MetricUnit {
-  family: "currency_vnd" | "ratio" | "count";
+  family: "currency_vnd" | "ratio" | "percentage" | "count" | "identifier" | "text";
   raw_value?: number | null;
+  raw_text?: string | null;
   display_value: string;
+  raw_display_value: string;
   unit: string;
   scale: number;
   precision: number;
+  already_scaled?: boolean;
 }
 
 export interface QueryPlan {

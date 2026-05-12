@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { QueryResponse } from '../types';
-import { buildContextualSuggestions, normalizeCompletedResponse } from './useChat';
+import { buildContextualSuggestions, isMeaningfulSuggestion, normalizeCompletedResponse, sanitizeSuggestionList } from './useChat';
 
 describe('buildContextualSuggestions', () => {
   it('returns exactly 3 base suggestions when no question context', () => {
     const result = buildContextualSuggestions('', ['A', 'B', 'C']);
     expect(result).toHaveLength(3);
-    expect(result).toEqual(['A', 'B', 'C']);
+    expect(result).toEqual([
+      'Top 5 khách hàng theo doanh thu hiện tại',
+      'Top 5 dự án có lợi nhuận cao nhất',
+      'Hợp đồng nào có tiến độ billing chậm?',
+    ]);
   });
 
   it('generates customer-focused follow-up suggestions', () => {
@@ -35,6 +39,22 @@ describe('buildContextualSuggestions', () => {
     expect(result).toHaveLength(3);
     expect(new Set(result).size).toBe(3);
     expect(result.some((item) => item.includes('...'))).toBe(false);
+  });
+
+  it('filters out meaningless suggestion chips and backfills with defaults', () => {
+    const result = sanitizeSuggestionList(['ok', '123', 'test', 'Khách hàng nào có doanh thu cao nhất?', 'Khách hàng nào có doanh thu cao nhất?']);
+    expect(result).toHaveLength(3);
+    expect(result[0]).toBe('Khách hàng nào có doanh thu cao nhất?');
+    expect(result).toContain('Top 5 khách hàng theo doanh thu hiện tại');
+    expect(result).not.toContain('ok');
+    expect(result).not.toContain('123');
+  });
+
+  it('recognizes low-signal suggestion text as invalid', () => {
+    expect(isMeaningfulSuggestion('ok')).toBe(false);
+    expect(isMeaningfulSuggestion('...')).toBe(false);
+    expect(isMeaningfulSuggestion('Khách hàng')).toBe(false);
+    expect(isMeaningfulSuggestion('Khách hàng nào có doanh thu cao nhất?')).toBe(true);
   });
 
   it('replaces placeholder insight before a completed response is rendered', () => {

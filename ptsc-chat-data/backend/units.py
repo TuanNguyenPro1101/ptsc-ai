@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
 
 from schemas import MetricUnit
 
 
-MetricFamily = Literal["currency_vnd", "ratio", "count"]
+MetricFamily = Literal["currency_vnd", "ratio", "percentage", "count", "identifier", "text"]
 
 
 CURRENCY_COLUMNS = {
@@ -43,17 +44,56 @@ RATIO_COLUMNS = {
     "percent_complete",
 }
 
+PERCENTAGE_COLUMNS = {
+    "revenue_share_pct",
+    "unpaid_pct",
+    "percent_complete",
+}
 
-def metric_family_for_column(column: str) -> MetricFamily:
+IDENTIFIER_COLUMN_TOKENS = ("_id", "_code")
+IDENTIFIER_VALUE_PATTERN = re.compile(r"^(?:[A-Z]{2,}(?:[-_/][A-Z0-9]+)*\d{1,}|[A-Z]{2,}\s+\d{3,})$")
+
+
+def _trim_trailing_zeroes(text: str) -> str:
+    if "." not in text:
+        return text
+    return text.rstrip("0").rstrip(".")
+
+
+def _format_raw_number(value: float, precision: int) -> str:
+    if precision <= 0:
+        return f"{int(round(value)):,}"
+    return _trim_trailing_zeroes(f"{value:,.{precision}f}")
+
+
+def _looks_like_identifier(column: str, value: Any) -> bool:
     normalized = str(column or "").strip().lower()
+    if normalized.endswith(IDENTIFIER_COLUMN_TOKENS):
+        return True
+    if not isinstance(value, str):
+        return False
+    sample = value.strip()
+    if not sample:
+        return False
+    return bool(IDENTIFIER_VALUE_PATTERN.fullmatch(sample))
+
+
+def metric_family_for_column(column: str, sample: Any = None) -> MetricFamily:
+    normalized = str(column or "").strip().lower()
+    if _looks_like_identifier(normalized, sample):
+        return "identifier"
+    if normalized in PERCENTAGE_COLUMNS or normalized.endswith("_pct") or normalized.endswith("_percent"):
+        return "percentage"
     if normalized in CURRENCY_COLUMNS or any(
         token in normalized for token in ("revenue", "cost", "profit", "value", "billed", "billing_gap", "exposure")
     ):
         return "currency_vnd"
     if normalized in RATIO_COLUMNS or any(
-        token in normalized for token in ("margin", "progress", "rate", "ratio", "share", "pct", "percent", "spi")
+        token in normalized for token in ("margin", "progress", "rate", "ratio", "share", "spi")
     ):
         return "ratio"
+    if isinstance(sample, str):
+        return "text"
     return "count"
 
 
@@ -83,40 +123,62 @@ def build_metric_unit(column: str, value: Any) -> MetricUnit:
     else:
         numeric = None
 
-    family = metric_family_for_column(column)
+    family = metric_family_for_column(column, value)
     if numeric is None:
-        return MetricUnit(family=family, raw_value=None, display_value=str(value or ""), unit="", scale=1.0)
+        text = str(value or "").strip()
+        return MetricUnit(
+            family=family,
+            raw_value=None,
+            raw_text=text or None,
+            display_value=text,
+            raw_display_value=text,
+            unit="",
+            scale=1.0,
+            precision=0,
+            already_scaled=family == "percentage",
+        )
 
     if family == "currency_vnd":
         scale, unit, precision = _currency_scale(abs(numeric))
         return MetricUnit(
             family=family,
             raw_value=numeric,
+            raw_text=None,
             display_value=f"{_format_number(numeric / scale, precision)} {unit}",
+            raw_display_value=_format_raw_number(numeric, 2),
             unit=unit,
             scale=scale,
             precision=precision,
+            already_scaled=False,
         )
 
-    if family == "ratio":
-        percent_value = numeric if abs(numeric) > 1.5 else numeric * 100
+    if family in {"ratio", "percentage"}:
+        already_scaled = family == "percentage" or abs(numeric) > 1.5
+        percent_value = numeric if already_scaled else numeric * 100
+        raw_display = f"{_format_raw_number(percent_value, 2)}%"
         return MetricUnit(
             family=family,
             raw_value=numeric,
+            raw_text=None,
             display_value=f"{_format_number(percent_value, 2)}%",
+            raw_display_value=raw_display,
             unit="%",
-            scale=0.01 if abs(numeric) <= 1.5 else 1.0,
+            scale=1.0 if already_scaled else 0.01,
             precision=2,
+            already_scaled=already_scaled,
         )
 
     precision = 0 if float(numeric).is_integer() else 2
     return MetricUnit(
         family=family,
         raw_value=numeric,
+        raw_text=None,
         display_value=_format_number(numeric, precision),
+        raw_display_value=_format_raw_number(numeric, precision),
         unit="",
         scale=1.0,
         precision=precision,
+        already_scaled=False,
     )
 
 
@@ -126,7 +188,11 @@ def build_unit_metadata(rows: list[dict[str, Any]], columns: list[str]) -> dict[
         sample = None
         for row in rows:
             value = row.get(column)
-            if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if value is None or isinstance(value, bool):
+                continue
+            if isinstance(value, str) and not value.strip():
+                continue
+            if isinstance(value, (int, float, str)) and not isinstance(value, bool):
                 sample = value
                 break
         if sample is not None:

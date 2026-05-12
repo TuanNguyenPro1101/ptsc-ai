@@ -1276,8 +1276,9 @@ async def run_pipeline(
     primary_intent = _detect_primary_dimension_intent(question)
     heuristic = heuristic_plan(question, primary_intent=primary_intent)
     heuristic_profile = _planner_profile_name(heuristic)
+    uses_external_sql_generator = getattr(generate_sql, "__module__", "") != "llm"
     cache_meta = {
-        "pipeline_cache_version": "demo_sql_v6",
+        "pipeline_cache_version": "demo_sql_v7",
         "primary_intent": primary_intent or "",
         "heuristic_profile": heuristic_profile,
         "planner_rationale": heuristic.rationale or "",
@@ -1285,7 +1286,11 @@ async def run_pipeline(
     }
 
     # Step 1: Cache
-    use_cache = conversation_context is None and not bool((access_context or {}).get("rbac_enabled"))
+    use_cache = (
+        conversation_context is None
+        and not bool((access_context or {}).get("rbac_enabled"))
+        and not uses_external_sql_generator
+    )
     if use_cache:
         cached = get_query_cache(question, cache_meta=cache_meta)
         if cached:
@@ -1355,8 +1360,6 @@ async def run_pipeline(
     rbac_filters_applied: list[dict[str, Any]] = []
     correction_attempts = 0
     sql_generation_attempts = 0
-    uses_external_sql_generator = getattr(generate_sql, "__module__", "") != "llm"
-
     # Keep compatibility with monkeypatched tests that expect sql_engine.generate_sql to be used.
     if uses_external_sql_generator:
         planner = planner.model_copy(deep=True)

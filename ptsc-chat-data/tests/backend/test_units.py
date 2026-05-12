@@ -17,15 +17,24 @@ def test_unit_metadata_covers_currency_ratio_and_count() -> None:
             "revenue": 50_490_000,
             "progress_gap": 0.15,
             "project_count": 7,
+            "contract_id": "CT-001",
+            "revenue_share_pct": 5.89,
         }
     ]
-    metadata = build_unit_metadata(rows, ["revenue", "progress_gap", "project_count"])
+    metadata = build_unit_metadata(rows, ["revenue", "progress_gap", "project_count", "contract_id", "revenue_share_pct"])
 
     assert metadata["revenue"].family == "currency_vnd"
     assert metadata["revenue"].display_value == "50,49 triệu đồng"
+    assert metadata["revenue"].raw_display_value == "50,490,000"
     assert metadata["progress_gap"].family == "ratio"
     assert metadata["progress_gap"].display_value == "15,00%"
+    assert metadata["progress_gap"].raw_display_value == "15%"
     assert metadata["project_count"].family == "count"
+    assert metadata["contract_id"].family == "identifier"
+    assert metadata["contract_id"].raw_text == "CT-001"
+    assert metadata["revenue_share_pct"].family == "percentage"
+    assert metadata["revenue_share_pct"].display_value == "5,89%"
+    assert metadata["revenue_share_pct"].already_scaled is True
 
 
 def test_insight_sanitizer_rewrites_wrong_currency_unit() -> None:
@@ -75,6 +84,31 @@ def test_insight_sanitizer_formats_raw_currency_and_ratio_text() -> None:
     assert "21.68%" in sanitized["causes"][0]
     assert "18.49%" in sanitized["causes"][0]
     assert "17,589,971.34" in sanitized["causes"][0]
+
+
+def test_insight_sanitizer_formats_localized_ratio_and_currency_text() -> None:
+    rows = [
+        {"customer_name": "PTSC Marine 8", "revenue": 275_585_930.83, "margin": 0.1849},
+    ]
+    payload = {
+        "summary": "PTSC Marine 8 đạt 275.585.930,83 và biên lợi nhuận 0,1849.",
+        "trends": [],
+        "anomalies": [],
+        "causes": [],
+        "actions": [],
+    }
+
+    sanitized = _sanitize_insight_text_payload(
+        payload,
+        {"customer_name": "khách hàng", "revenue": "doanh thu", "margin": "biên lợi nhuận"},
+        rows,
+        ["customer_name", "revenue", "margin"],
+    )
+
+    assert "275,585,930.83" in sanitized["summary"]
+    assert "18.49%" in sanitized["summary"]
+    assert "275.585.930,83" not in sanitized["summary"]
+    assert "0,1849" not in sanitized["summary"]
 
 
 def test_insight_sanitizer_does_not_inject_ratio_into_currency_prefix() -> None:
@@ -148,17 +182,22 @@ def test_insight_prompt_unit_metadata_guides_numeric_rendering() -> None:
         force_mode="standard",
         computed_metrics={},
         evidence_facts=[],
+        typed_facts=insight._build_typed_facts(rows, columns, labels_map),
+        derived_facts=[],
     )
 
     unit_metadata = payload["unit_metadata"]
     assert unit_metadata["revenue"]["family"] == "currency_vnd"
     assert unit_metadata["revenue"]["display_example"] == "275,59 triệu đồng"
+    assert unit_metadata["revenue"]["raw_display_example"] == "275,585,930.83"
     assert "không thêm %" in unit_metadata["revenue"]["render_rule"]
     assert unit_metadata["margin"]["family"] == "ratio"
     assert unit_metadata["margin"]["display_example"] == "21,50%"
+    assert unit_metadata["margin"]["raw_display_example"] == "21.5%"
     assert "nhân 100 và thêm %" in unit_metadata["margin"]["render_rule"]
     assert unit_metadata["project_count"]["family"] == "count"
     assert unit_metadata["project_count"]["display_example"] == "7"
+    assert payload["typed_facts"]
 
 
 def test_fallback_insight_prompt_includes_unit_metadata_examples() -> None:
@@ -170,9 +209,123 @@ def test_fallback_insight_prompt_includes_unit_metadata_examples() -> None:
         sql="SELECT contract_name, billing_gap, margin FROM demo",
         rows=rows,
         labels_map=labels_map,
+        typed_facts=insight._build_typed_facts(rows, ["contract_name", "billing_gap", "margin"], labels_map),
+        derived_facts=insight._build_derived_facts(
+            "vì sao hợp đồng này chậm thanh toán",
+            rows,
+            ["contract_name", "billing_gap", "margin"],
+            labels_map,
+            {},
+        ),
     )
 
     assert "UNIT_METADATA:" in prompt
+    assert "TYPED_FACTS:" in prompt
+    assert "DERIVED_FACTS:" in prompt
     assert "17,59 triệu đồng" in prompt
     assert "18,49%" in prompt
     assert "HD 10000" in prompt
+
+
+def test_insight_payload_includes_derived_facts_for_pair_comparison() -> None:
+    rows = [
+        {"customer_name": "PTSC Marine 8", "revenue": 275_585_930.83, "margin": 0.1849},
+        {"customer_name": "PTSC Marine 28", "revenue": 265_598_045.04, "margin": 0.215},
+        {"customer_name": "PVEP 15", "revenue": 257_995_959.49, "margin": 0.2168},
+    ]
+    columns = ["customer_name", "revenue", "margin"]
+    labels_map = field_labels(columns)
+    computed_metrics = {"top_item_name": "PTSC Marine 8", "top_item_share_percent": 5.89}
+    derived_facts = insight._build_derived_facts("tốp khách hàng theo doanh thu", rows, columns, labels_map, computed_metrics)
+
+    comparison_fact = next(fact for fact in derived_facts if fact["fact_type"] == "pair_comparison")
+    share_fact = next(fact for fact in derived_facts if fact["fact_type"] == "share")
+
+    assert comparison_fact["left_subject"] == "PTSC Marine 8"
+    assert comparison_fact["right_subject"] == "PTSC Marine 28"
+    assert comparison_fact["delta_display"] == "9,987,885.79"
+    assert comparison_fact["delta_pct_display"] == "3.76%"
+    assert share_fact["display_value"] == "5.89%"
+
+
+def test_insight_linter_appends_verified_comparison_delta() -> None:
+    payload = {
+        "summary": "PTSC Marine 8 cao hơn PTSC Marine 28 10000000 về doanh thu.",
+        "trends": [],
+        "anomalies": [],
+        "causes": [],
+        "actions": [],
+    }
+    derived_facts = [
+        {
+            "fact_type": "pair_comparison",
+            "metric_family": "currency_vnd",
+            "left_subject": "PTSC Marine 8",
+            "right_subject": "PTSC Marine 28",
+            "delta_raw": 9_987_885.79,
+            "delta_display": "9,987,885.79",
+            "delta_pct_raw": 3.76,
+            "delta_pct_display": "3.76%",
+        }
+    ]
+
+    linted = insight._lint_insight_text_payload(payload, typed_facts=[], derived_facts=derived_facts)
+
+    assert "9,987,885.79" in linted["summary"]
+    assert "10,000,000" not in linted["summary"]
+    assert "Chênh lệch xác nhận" not in linted["summary"]
+
+
+def test_insight_linter_preserves_period_tokens_when_replacing_delta() -> None:
+    payload = {
+        "summary": "",
+        "trends": [],
+        "anomalies": [
+            "Tháng 2024-02 cao hơn tháng 2024-01 là 1,347,128.81.",
+        ],
+        "causes": [],
+        "actions": [],
+    }
+    derived_facts = [
+        {
+            "fact_type": "period_delta",
+            "metric_family": "currency_vnd",
+            "left_subject": "2024-02",
+            "right_subject": "2024-01",
+            "delta_raw": 4_592_021.08,
+            "delta_display": "4,592,021.08",
+            "delta_pct_raw": 12.4,
+            "delta_pct_display": "12.40%",
+        }
+    ]
+
+    linted = insight._lint_insight_text_payload(payload, typed_facts=[], derived_facts=derived_facts)
+    anomaly_text = " ".join(linted["anomalies"])
+
+    assert "2024-01" in anomaly_text
+    assert "2024-02" in anomaly_text
+    assert "4,592,021.08-01" not in anomaly_text
+    assert "4,592,021.08" in anomaly_text
+
+
+def test_insight_sanitizer_scrubs_sql_style_snake_case_tokens() -> None:
+    rows = [{"project_name": "PRJ-043", "actual_progress_avg": 0.9853, "planned_progress": 0.92}]
+    payload = {
+        "summary": "PRJ-043 đạt 98.53% (AVG actual_progress) so với planned_progress 0.92.",
+        "trends": [],
+        "anomalies": [],
+        "causes": [],
+        "actions": [],
+    }
+
+    sanitized = _sanitize_insight_text_payload(
+        payload,
+        {"project_name": "dự án", "actual_progress_avg": "tiến độ thực tế trung bình", "planned_progress": "tiến độ kế hoạch"},
+        rows,
+        ["project_name", "actual_progress_avg", "planned_progress"],
+    )
+
+    assert "actual_progress" not in sanitized["summary"]
+    assert "planned_progress" not in sanitized["summary"]
+    assert "trung bình tiến độ thực tế" in sanitized["summary"] or "tiến độ thực tế" in sanitized["summary"]
+    assert "92%" in sanitized["summary"]

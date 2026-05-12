@@ -76,25 +76,40 @@ function contextLabel(intent: ReturnType<typeof detectIntent>): string {
   return 'nhóm đang phân tích';
 }
 
-function uniqueSuggestions(candidates: string[], fallback: string[]): string[] {
+const NOISY_SUGGESTION_PATTERN = /^(ok|oke|yes|no|uh|um|hi|hello|xin\s*chào|chào|test|123+|\.{2,}|[-_ ]+)$/i;
+const MEANINGFUL_SUGGESTION_PATTERN = /\b(top|doanh\s*thu|lợi\s*nhuận|chi\s*phí|biên\s*lợi\s*nhuận|dự\s*án|hợp\s*đồng|khách\s*hàng|billing|tiến\s*độ|công\s*nợ|so\s*sánh|xu\s*hướng|rủi\s*ro|phân\s*rã|theo\s*tháng|theo\s*quý|theo\s*năm)\b/i;
+
+function normalizeSuggestion(text: string): string {
+  return String(text || '').trim().replace(/\s+/g, ' ');
+}
+
+export function isMeaningfulSuggestion(text: string): boolean {
+  const normalized = normalizeSuggestion(text);
+  if (!normalized) return false;
+  if (normalized.length < 12 || normalized.length > 140) return false;
+  if (NOISY_SUGGESTION_PATTERN.test(normalized)) return false;
+  if (/[,:;/\-]$/.test(normalized)) return false;
+  if (normalized.split(' ').length < 3 && !/top\s*\d+/i.test(normalized)) return false;
+  return MEANINGFUL_SUGGESTION_PATTERN.test(normalized);
+}
+
+export function sanitizeSuggestionList(candidates: string[], fallback: string[] = DEFAULT_SUGGESTIONS): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
 
   for (const raw of candidates) {
-    const text = raw.trim();
-    if (!text) continue;
+    const text = normalizeSuggestion(raw);
     const key = text.toLowerCase();
-    if (seen.has(key)) continue;
+    if (!isMeaningfulSuggestion(text) || seen.has(key)) continue;
     seen.add(key);
     out.push(text);
     if (out.length === 3) return out;
   }
 
   for (const raw of fallback) {
-    const text = raw.trim();
-    if (!text) continue;
+    const text = normalizeSuggestion(raw);
     const key = text.toLowerCase();
-    if (seen.has(key)) continue;
+    if (!text || seen.has(key)) continue;
     seen.add(key);
     out.push(text);
     if (out.length === 3) break;
@@ -103,13 +118,17 @@ function uniqueSuggestions(candidates: string[], fallback: string[]): string[] {
   return out.slice(0, 3);
 }
 
+function uniqueSuggestions(candidates: string[], fallback: string[]): string[] {
+  return sanitizeSuggestionList(candidates, fallback);
+}
+
 export function buildContextualSuggestions(question: string, baseSuggestions: string[]): string[] {
-  const normalizedBase = baseSuggestions.filter(Boolean).slice(0, 3);
+  const normalizedBase = sanitizeSuggestionList(baseSuggestions, DEFAULT_SUGGESTIONS);
   const fallbackBase = normalizedBase.length === 3 ? normalizedBase : DEFAULT_SUGGESTIONS;
 
   const trimmedQuestion = question.trim();
   if (!trimmedQuestion) {
-    return fallbackBase;
+    return sanitizeSuggestionList(fallbackBase, DEFAULT_SUGGESTIONS);
   }
 
   const intent = detectIntent(trimmedQuestion);
@@ -338,7 +357,7 @@ export function useChat() {
   useEffect(() => {
     getSuggestions()
       .then((apiSuggestions) => {
-        const reduced = apiSuggestions.slice(0, 3);
+        const reduced = sanitizeSuggestionList(apiSuggestions, DEFAULT_SUGGESTIONS);
         if (reduced.length === 3) {
           setBaseSuggestions(reduced);
         }
@@ -347,7 +366,7 @@ export function useChat() {
   }, []);
 
   useEffect(() => {
-    setSuggestions(buildContextualSuggestions(lastUserQuestion, baseSuggestions));
+    setSuggestions(sanitizeSuggestionList(buildContextualSuggestions(lastUserQuestion, baseSuggestions), DEFAULT_SUGGESTIONS));
   }, [lastUserQuestion, baseSuggestions]);
 
   const getErrorMessage = (error: unknown): string => {

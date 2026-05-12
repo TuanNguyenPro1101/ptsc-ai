@@ -289,7 +289,7 @@ class MetadataRegistry:
                 aliases_en=["contract"],
                 default_detail_fields=["contract_id", "contract_name", "project_id", "customer_id", "service_type_id", "contract_type", "contract_value", "signed_date", "status"],
                 memory_fields=["contract_id", "contract_name"],
-                dimension_fields=["contract_id", "contract_name"],
+                dimension_fields=["contract_id", "contract_name", "contract_type"],
                 searchable_fields=["contract_name", "contract_type", "status"],
                 canonical_sort_field="contract_name",
             ),

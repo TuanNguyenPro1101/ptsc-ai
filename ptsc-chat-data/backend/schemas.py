@@ -89,12 +89,15 @@ class RagSearchResponse(BaseModel):
 
 
 class MetricUnit(BaseModel):
-    family: Literal["currency_vnd", "ratio", "count"]
+    family: Literal["currency_vnd", "ratio", "percentage", "count", "identifier", "text"]
     raw_value: Optional[float] = None
+    raw_text: Optional[str] = None
     display_value: str = ""
+    raw_display_value: str = ""
     unit: str = ""
     scale: float = 1.0
     precision: int = 2
+    already_scaled: bool = False
 
 
 class QueryPlan(BaseModel):

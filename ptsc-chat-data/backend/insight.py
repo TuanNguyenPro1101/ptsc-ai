@@ -31,13 +31,17 @@ Yêu cầu bắt buộc:
 9. Tuân thủ tuyệt đối unit_metadata cho mọi con số trong câu trả lời:
    - `currency_vnd`: hiển thị đúng số gốc với dấu phân tách hàng nghìn, ví dụ `275585930.83` -> `275,585,930.83`; không thêm `%`, không tự ý đổi sang triệu/tỷ nếu payload không yêu cầu.
    - `ratio`: nếu raw_value ở dạng thập phân 0-1 thì đổi sang phần trăm và thêm `%`, ví dụ `0.215` -> `21.5%`; nếu giá trị đã ở dạng phần trăm thì giữ nguyên thang đo và thêm `%`.
+   - `percentage`: luôn hiểu là giá trị đã ở thang phần trăm; chỉ thêm `%`, không nhân thêm 100.
    - `count`: hiển thị như số đếm, không thêm đơn vị tiền và không thêm `%`.
+   - `identifier`: giữ nguyên chuỗi gốc, không thêm dấu phân tách hàng nghìn, không diễn giải như tiền hay %.
 10. Không biến đổi mã định danh hoặc chuỗi có số bên trong như `HD 10000`, mã dự án, mã khách hàng, năm.
 11. Trước khi kết thúc, tự kiểm tra im lặng rằng mọi con số trong câu trả lời khớp với unit_metadata và field_labels.
+12. Ưu tiên dùng `typed_facts` và `derived_facts` thay vì tự tính lại số từ `result_sample`. Khi đã có `display_value` trong facts, dùng đúng `display_value`.
 
 Few-shot định dạng đơn vị:
 - Sai: "Doanh thu đạt 275585930.83". Đúng: "Doanh thu đạt 275,585,930.83".
 - Sai: "Biên lợi nhuận là 0.215". Đúng: "Biên lợi nhuận là 21.5%".
+- Sai: "Tỷ trọng doanh thu là 589%". Đúng: "Tỷ trọng doanh thu là 5.89%".
 - Sai: "Hợp đồng HD 10000...". Đúng: "Hợp đồng HD 10000..." (giữ nguyên mã).
 
 Cấu trúc JSON đầu ra:
@@ -91,7 +95,7 @@ COMPLEX_ANALYSIS_PATTERN = re.compile(
   flags=re.IGNORECASE,
 )
 
-INSIGHT_PROMPT_VERSION = "insight-v5-unit-contract"
+INSIGHT_PROMPT_VERSION = "insight-v6-derived-facts-linter"
 CHART_PROMPT_VERSION = "charts-v3-enterprise"
 
 INSIGHT_EVIDENCE_APPEND = """
@@ -126,7 +130,53 @@ def _replace_technical_field_names(text: str, labels_map: dict[str, str]) -> str
       continue
     pattern = rf"(?<![A-Za-z0-9_]){re.escape(key)}(?![A-Za-z0-9_])"
     normalized = re.sub(pattern, label, normalized, flags=re.IGNORECASE)
+  normalized = _replace_unknown_field_tokens(normalized)
   return normalized
+
+
+FIELD_TOKEN_ALIASES = {
+  "actual_progress": "tiến độ thực tế",
+  "planned_progress": "tiến độ kế hoạch",
+  "billing_gap": "giá trị chưa thanh toán",
+  "contract_progress": "tiến độ hợp đồng",
+  "project_progress": "tiến độ dự án",
+  "revenue_share_pct": "tỷ trọng doanh thu",
+}
+
+
+def _replace_unknown_field_tokens(text: str) -> str:
+  normalized = str(text or "")
+  if not normalized:
+    return normalized
+
+  def _replace_sql_wrapper(match: re.Match[str]) -> str:
+    fn = str(match.group(1) or "").strip().lower()
+    raw_token = str(match.group(2) or "").strip().lower()
+    base_label = FIELD_TOKEN_ALIASES.get(raw_token, field_label(raw_token))
+    agg_label = {
+      "avg": "trung bình",
+      "sum": "tổng",
+      "min": "thấp nhất",
+      "max": "cao nhất",
+      "count": "số lượng",
+    }.get(fn, fn.upper())
+    return f"{agg_label} {base_label}".strip()
+
+  normalized = re.sub(
+    r"\b(AVG|SUM|MIN|MAX|COUNT)\s*\(?\s*([a-z][a-z0-9_]+)\s*\)?",
+    _replace_sql_wrapper,
+    normalized,
+    flags=re.IGNORECASE,
+  )
+
+  def _replace_field_token(match: re.Match[str]) -> str:
+    raw_token = str(match.group(0) or "").strip().lower()
+    if raw_token.endswith("_id") or raw_token.endswith("_code"):
+      return match.group(0)
+    label = FIELD_TOKEN_ALIASES.get(raw_token, field_label(raw_token))
+    return label if label and label != raw_token else match.group(0)
+
+  return re.sub(r"\b[a-z][a-z0-9]+(?:_[a-z0-9]+)+\b", _replace_field_token, normalized)
 
 
 def _number_pattern(value: float) -> str:
@@ -182,12 +232,27 @@ def _format_plain_percent(value: float) -> str:
   return f"{_format_plain_decimal(percent_value, 2)}%"
 
 
+def _format_plain_percentage(value: float) -> str:
+  return f"{_format_plain_decimal(value, 2)}%"
+
+
 def _raw_number_variants(value: float) -> list[str]:
   variants: set[str] = set()
+
+  def _add_localized_pair(text: str) -> None:
+    if not text:
+      return
+    variants.add(text)
+    if "," not in text:
+      variants.add(text.replace(".", ","))
+    if "." in text or "," in text:
+      localized = text.replace(",", "_").replace(".", ",").replace("_", ".")
+      variants.add(localized)
+
   precision_range = range(0, 1) if float(value).is_integer() else range(1, 5)
   for precision in precision_range:
     fixed = f"{value:.{precision}f}"
-    variants.add(fixed)
+    _add_localized_pair(fixed)
     trimmed = fixed.rstrip("0").rstrip(".")
     # Avoid ultra-short rounded integer variants from non-integer decimals
     # (e.g. 0.9604 -> "1"), which can match prefixes of nearby currencies.
@@ -196,17 +261,25 @@ def _raw_number_variants(value: float) -> list[str]:
       and float(value) != float(trimmed)
       and re.fullmatch(r"-?\d+", trimmed)
     ) and not (trimmed in {"0", "-0"} and abs(value) > 0):
-      variants.add(trimmed)
-  variants.add(str(value))
-  variants.add(repr(float(value)))
+      _add_localized_pair(trimmed)
+    grouped = f"{value:,.{precision}f}"
+    _add_localized_pair(grouped)
+    grouped_trimmed = grouped.rstrip("0").rstrip(".")
+    grouped_trimmed = grouped_trimmed.rstrip(",") if grouped_trimmed.endswith(",") else grouped_trimmed
+    if grouped_trimmed and not (
+      abs(value) > 0
+      and re.fullmatch(r"-?\d+", grouped_trimmed.replace(",", ""))
+      and float(value) != float(grouped_trimmed.replace(",", ""))
+    ):
+      _add_localized_pair(grouped_trimmed)
+  _add_localized_pair(str(value))
+  _add_localized_pair(repr(float(value)))
   return sorted((item for item in variants if item), key=len, reverse=True)
 
 
 def _replace_exact_numeric_mentions(text: str, raw_value: float, replacement: str, *, consume_percent: bool = False) -> str:
   output = str(text or "")
   for variant in _raw_number_variants(raw_value):
-    if "," in variant:
-      continue
     suffix = r"(?:\s*%)?" if consume_percent else r"(?!\s*%)"
     # Do not match inside larger numeric tokens (e.g. matching a fragment inside
     # "10.2514"), while still allowing normal punctuation after the number.
@@ -238,7 +311,7 @@ def _format_raw_numeric_text(text: str, rows: list[dict[str, Any]], columns: lis
   seen: set[tuple[str, float]] = set()
   for column in columns:
     family = metric_family_for_column(column)
-    if family not in {"currency_vnd", "ratio"}:
+    if family not in {"currency_vnd", "ratio", "percentage"}:
       continue
     for row in rows[:50]:
       value = _coerce_number(row.get(column))
@@ -252,6 +325,8 @@ def _format_raw_numeric_text(text: str, rows: list[dict[str, Any]], columns: lis
         output = _replace_exact_numeric_mentions(output, value, _format_plain_currency(value))
       elif family == "ratio":
         output = _replace_exact_numeric_mentions(output, value, _format_plain_percent(value), consume_percent=True)
+      elif family == "percentage":
+        output = _replace_exact_numeric_mentions(output, value, _format_plain_percentage(value), consume_percent=True)
 
   # LLMs sometimes mention computed currency deltas/ranges that are not present
   # as columns in the row payload. Format only large ungrouped numerals so IDs,
@@ -408,6 +483,12 @@ def _unit_render_rule(family: str) -> str:
     return "Giữ nguyên số gốc, thêm dấu phân tách hàng nghìn, không thêm % và không tự đổi sang triệu/tỷ."
   if normalized == "ratio":
     return "Nếu raw_value ở dạng 0-1 thì nhân 100 và thêm %; nếu đã ở thang phần trăm thì giữ nguyên và thêm %."
+  if normalized == "percentage":
+    return "Giữ nguyên thang phần trăm và thêm %; không nhân thêm 100."
+  if normalized == "identifier":
+    return "Giữ nguyên chuỗi gốc, không format như số tiền, %, hay số đếm."
+  if normalized == "text":
+    return "Giữ nguyên văn bản gốc."
   return "Hiển thị như số đếm, không thêm đơn vị tiền và không thêm %."
 
 
@@ -423,13 +504,372 @@ def _build_prompt_unit_metadata(
       "label": labels_map.get(column, field_label(column)),
       "family": unit.family,
       "raw_example": unit.raw_value,
+      "raw_text_example": unit.raw_text,
       "display_example": unit.display_value,
+      "raw_display_example": unit.raw_display_value,
       "unit": unit.unit,
       "scale": unit.scale,
       "precision": unit.precision,
+      "already_scaled": unit.already_scaled,
       "render_rule": _unit_render_rule(unit.family),
     }
   return prompt_metadata
+
+
+def _fact_display_value(column: str, value: Any) -> str:
+  return build_unit_metadata([{column: value}], [column])[column].raw_display_value
+
+
+def _build_typed_facts(
+  rows: list[dict[str, Any]],
+  columns: list[str],
+  labels_map: dict[str, str],
+) -> list[dict[str, Any]]:
+  if not rows or not columns:
+    return []
+
+  numeric_cols = _numeric_columns(rows, columns)
+  dimension_column = _pick_dimension_column(columns, rows, numeric_cols)
+  prioritized_metrics: list[str] = []
+  primary_metric = _pick_primary_metric(numeric_cols)
+  if primary_metric:
+    prioritized_metrics.append(primary_metric)
+  prioritized_metrics.extend(col for col in numeric_cols if col not in prioritized_metrics)
+  prioritized_metrics = prioritized_metrics[:3]
+
+  facts: list[dict[str, Any]] = []
+  for row_rank, row in enumerate(rows[:5], start=1):
+    subject_value = str(row.get(dimension_column, "")).strip() or f"Dòng {row_rank}"
+    for metric in prioritized_metrics:
+      raw_value = _coerce_number(row.get(metric))
+      if raw_value is None:
+        continue
+      fact_display = _fact_display_value(metric, raw_value)
+      facts.append(
+        {
+          "fact_type": "row_metric",
+          "row_rank": row_rank,
+          "subject_column": dimension_column,
+          "subject_label": labels_map.get(dimension_column, field_label(dimension_column)),
+          "subject_value": subject_value,
+          "metric_column": metric,
+          "metric_label": labels_map.get(metric, field_label(metric)),
+          "metric_family": metric_family_for_column(metric),
+          "raw_value": raw_value,
+          "display_value": fact_display,
+        }
+      )
+  return facts[:15]
+
+
+def _build_derived_facts(
+  question: str,
+  rows: list[dict[str, Any]],
+  columns: list[str],
+  labels_map: dict[str, str],
+  computed_metrics: dict[str, Any],
+) -> list[dict[str, Any]]:
+  if not rows or not columns:
+    return []
+
+  numeric_cols = _numeric_columns(rows, columns)
+  metric_column = _pick_primary_metric(numeric_cols)
+  dimension_column = _pick_dimension_column(columns, rows, numeric_cols)
+  if not metric_column or not dimension_column:
+    return []
+
+  points: list[tuple[str, float]] = []
+  for row in rows:
+    value = _coerce_number(row.get(metric_column))
+    name = str(row.get(dimension_column, "")).strip()
+    if value is None or not name:
+      continue
+    points.append((name, value))
+
+  if not points:
+    return []
+
+  facts: list[dict[str, Any]] = []
+  sorted_points = sorted(points, key=lambda item: item[1], reverse=True)
+  top_name, top_value = sorted_points[0]
+  low_name, low_value = sorted_points[-1]
+  metric_label = labels_map.get(metric_column, field_label(metric_column))
+  metric_family = metric_family_for_column(metric_column)
+
+  facts.append(
+    {
+      "fact_type": "range",
+      "metric_column": metric_column,
+      "metric_label": metric_label,
+      "metric_family": metric_family,
+      "max_subject": top_name,
+      "max_value_raw": top_value,
+      "max_value_display": _fact_display_value(metric_column, top_value),
+      "min_subject": low_name,
+      "min_value_raw": low_value,
+      "min_value_display": _fact_display_value(metric_column, low_value),
+    }
+  )
+
+  if len(sorted_points) >= 2:
+    runner_name, runner_value = sorted_points[1]
+    delta_value = top_value - runner_value
+    pct_delta = (delta_value / abs(runner_value) * 100.0) if runner_value else 0.0
+    facts.append(
+      {
+        "fact_type": "pair_comparison",
+        "metric_column": metric_column,
+        "metric_label": metric_label,
+        "metric_family": metric_family,
+        "left_subject": top_name,
+        "right_subject": runner_name,
+        "delta_raw": delta_value,
+        "delta_display": _fact_display_value(metric_column, delta_value),
+        "delta_pct_raw": pct_delta,
+        "delta_pct_display": _format_plain_percentage(pct_delta),
+      }
+    )
+
+  if len(sorted_points) >= 2 and top_name != low_name:
+    spread_value = top_value - low_value
+    spread_pct = (spread_value / abs(low_value) * 100.0) if low_value else 0.0
+    facts.append(
+      {
+        "fact_type": "pair_comparison",
+        "metric_column": metric_column,
+        "metric_label": metric_label,
+        "metric_family": metric_family,
+        "left_subject": top_name,
+        "right_subject": low_name,
+        "delta_raw": spread_value,
+        "delta_display": _fact_display_value(metric_column, spread_value),
+        "delta_pct_raw": spread_pct,
+        "delta_pct_display": _format_plain_percentage(spread_pct),
+      }
+    )
+
+  top_share = _coerce_number(computed_metrics.get("top_item_share_percent"))
+  if top_share is not None:
+    facts.append(
+      {
+        "fact_type": "share",
+        "subject": str(computed_metrics.get("top_item_name", "")).strip() or top_name,
+        "metric_column": metric_column,
+        "metric_label": metric_label,
+        "metric_family": "percentage",
+        "raw_value": top_share,
+        "display_value": _format_plain_percentage(top_share),
+      }
+    )
+
+  if {"revenue_feb", "revenue_mar"}.issubset(set(columns)):
+    first_row = rows[0]
+    revenue_feb = _coerce_number(first_row.get("revenue_feb"))
+    revenue_mar = _coerce_number(first_row.get("revenue_mar"))
+    if revenue_feb is not None and revenue_mar is not None:
+      delta = revenue_mar - revenue_feb
+      delta_pct = ((delta / abs(revenue_feb)) * 100.0) if revenue_feb else 0.0
+      facts.append(
+        {
+          "fact_type": "period_delta",
+          "metric_column": "revenue",
+          "metric_label": labels_map.get("revenue", field_label("revenue")),
+          "metric_family": "currency_vnd",
+          "left_subject": "tháng 3",
+          "right_subject": "tháng 2",
+          "delta_raw": delta,
+          "delta_display": _fact_display_value("revenue", delta),
+          "delta_pct_raw": delta_pct,
+          "delta_pct_display": _format_plain_percentage(delta_pct),
+        }
+      )
+
+  return facts[:8]
+
+
+def _build_fact_numeric_catalog(
+  typed_facts: list[dict[str, Any]],
+  derived_facts: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+  catalog: list[dict[str, Any]] = []
+  seen: set[tuple[str, float, str]] = set()
+
+  def _append_fact(family: str, raw_value: Any, display_value: Any) -> None:
+    numeric = _coerce_number(raw_value)
+    text = str(display_value or "").strip()
+    if numeric is None or not text:
+      return
+    key = (family, round(float(numeric), 6), text)
+    if key in seen:
+      return
+    seen.add(key)
+    catalog.append({"family": family, "raw_value": numeric, "display_value": text})
+
+  for fact in typed_facts:
+    _append_fact(str(fact.get("metric_family", "")), fact.get("raw_value"), fact.get("display_value"))
+
+  for fact in derived_facts:
+    fact_type = str(fact.get("fact_type", "")).strip().lower()
+    if fact_type == "pair_comparison" or fact_type == "period_delta":
+      _append_fact(str(fact.get("metric_family", "")), fact.get("delta_raw"), fact.get("delta_display"))
+      _append_fact("percentage", fact.get("delta_pct_raw"), fact.get("delta_pct_display"))
+    elif fact_type == "share":
+      _append_fact("percentage", fact.get("raw_value"), fact.get("display_value"))
+    elif fact_type == "range":
+      _append_fact(str(fact.get("metric_family", "")), fact.get("max_value_raw"), fact.get("max_value_display"))
+      _append_fact(str(fact.get("metric_family", "")), fact.get("min_value_raw"), fact.get("min_value_display"))
+
+  return catalog
+
+
+def _lint_numeric_fact_mentions(text: str, fact_catalog: list[dict[str, Any]]) -> str:
+  output = str(text or "")
+  if not output:
+    return output
+  for fact in fact_catalog:
+    family = str(fact.get("family", "")).strip().lower()
+    raw_value = _coerce_number(fact.get("raw_value"))
+    display_value = str(fact.get("display_value", "")).strip()
+    if raw_value is None or not display_value:
+      continue
+    if family == "currency_vnd":
+      output = _replace_exact_numeric_mentions(output, raw_value, display_value)
+    elif family == "ratio":
+      output = _replace_exact_numeric_mentions(output, raw_value, display_value, consume_percent=True)
+    elif family == "percentage":
+      output = _replace_exact_numeric_mentions(output, raw_value, display_value, consume_percent=True)
+    elif family == "count":
+      output = _replace_exact_numeric_mentions(output, raw_value, display_value)
+  return output
+
+
+COMPARISON_SIGNAL_PATTERN = re.compile(
+  r"(cao\s+hơn|thấp\s+hơn|chênh\s*lệch|nhiều\s+hơn|ít\s+hơn|vượt|kém)",
+  flags=re.IGNORECASE,
+)
+
+
+def _parse_localized_number_token(token: str) -> float | None:
+  raw = str(token or "").strip()
+  if not raw:
+    return None
+  normalized = raw.replace("%", "").replace(" ", "")
+  if "," in normalized and "." in normalized:
+    if normalized.rfind(",") > normalized.rfind("."):
+      normalized = normalized.replace(".", "").replace(",", ".")
+    else:
+      normalized = normalized.replace(",", "")
+  elif "," in normalized:
+    parts = normalized.split(",")
+    if len(parts) > 2 or (len(parts) == 2 and len(parts[1]) == 3 and parts[0].isdigit()):
+      normalized = normalized.replace(",", "")
+    else:
+      normalized = normalized.replace(",", ".")
+  try:
+    return float(normalized)
+  except ValueError:
+    return None
+
+
+def _replace_comparison_number(
+  sentence: str,
+  *,
+  metric_family: str,
+  replacement: str,
+) -> str:
+  output = str(sentence or "")
+  if not output:
+    return output
+
+  number_pattern = re.compile(
+    r"(?<![A-Za-z0-9_.-])-?\d(?:[\d.,]*\d)?%?(?![A-Za-z0-9_.-])"
+  )
+  matches = list(number_pattern.finditer(output))
+  if not matches:
+    return output
+
+  for match in reversed(matches):
+    token = match.group(0)
+    numeric = _parse_localized_number_token(token)
+    if numeric is None:
+      continue
+    family = str(metric_family or "").strip().lower()
+    if family == "currency_vnd" and abs(numeric) < 1000:
+      continue
+    if family in {"ratio", "percentage"} and abs(numeric) > 1000:
+      continue
+    if family in {"count", "identifier", "text"}:
+      continue
+    return f"{output[:match.start()]}{replacement}{output[match.end():]}"
+
+  return output
+
+
+def _lint_comparison_claims(text: str, derived_facts: list[dict[str, Any]]) -> str:
+  output = str(text or "")
+  if not output:
+    return output
+
+  sentences = re.split(r"(?<=[.!?])\s+", output)
+  corrected: list[str] = []
+  for sentence in sentences:
+    revised = sentence
+    lowered_sentence = sentence.lower()
+    for fact in derived_facts:
+      if str(fact.get("fact_type", "")).strip().lower() not in {"pair_comparison", "period_delta"}:
+        continue
+      left_subject = str(fact.get("left_subject", "")).strip()
+      right_subject = str(fact.get("right_subject", "")).strip()
+      delta_display = str(fact.get("delta_display", "")).strip()
+      if not left_subject or not right_subject or not delta_display:
+        continue
+      if left_subject.lower() not in lowered_sentence or right_subject.lower() not in lowered_sentence:
+        continue
+      if not COMPARISON_SIGNAL_PATTERN.search(sentence):
+        continue
+      raw_delta = _coerce_number(fact.get("delta_raw"))
+      raw_delta_text = str(raw_delta) if raw_delta is not None else ""
+      if delta_display in sentence or (raw_delta_text and raw_delta_text in sentence):
+        continue
+      revised = _replace_comparison_number(
+        revised,
+        metric_family=str(fact.get("metric_family", "")),
+        replacement=delta_display,
+      )
+      break
+    corrected.append(revised)
+  return " ".join(part for part in corrected if part is not None).strip()
+
+
+def _lint_insight_text_payload(
+  payload: dict[str, Any],
+  *,
+  typed_facts: list[dict[str, Any]],
+  derived_facts: list[dict[str, Any]],
+) -> dict[str, Any]:
+  if not isinstance(payload, dict):
+    return payload
+
+  fact_catalog = _build_fact_numeric_catalog(typed_facts, derived_facts)
+
+  def _lint_text(value: str) -> str:
+    return _lint_comparison_claims(_lint_numeric_fact_mentions(value, fact_catalog), derived_facts)
+
+  if isinstance(payload.get("summary"), str):
+    payload["summary"] = _lint_text(payload["summary"])
+
+  for key in ("trends", "anomalies", "causes"):
+    items = payload.get(key)
+    if isinstance(items, list):
+      payload[key] = [_lint_text(item) if isinstance(item, str) else item for item in items]
+
+  actions = payload.get("actions")
+  if isinstance(actions, list):
+    for action in actions:
+      if isinstance(action, dict) and isinstance(action.get("title"), str):
+        action["title"] = _lint_text(action["title"])
+
+  return payload
 
 
 def _build_insight_user_payload(
@@ -442,6 +882,8 @@ def _build_insight_user_payload(
   force_mode: str,
   computed_metrics: dict[str, Any],
   evidence_facts: list[str],
+  typed_facts: list[dict[str, Any]],
+  derived_facts: list[dict[str, Any]],
 ) -> dict[str, Any]:
   columns = list(rows[0].keys()) if rows else []
   return {
@@ -449,6 +891,8 @@ def _build_insight_user_payload(
     "sql": sql,
     "field_labels": labels_map,
     "unit_metadata": _build_prompt_unit_metadata(rows, columns, labels_map),
+    "typed_facts": typed_facts,
+    "derived_facts": derived_facts,
     "result_sample": rows[: min(25, len(rows))],
     "computed_metrics": computed_metrics,
     "evidence_facts": evidence_facts,
@@ -463,6 +907,8 @@ def _build_fallback_insight_prompt(
   sql: str,
   rows: list[dict[str, Any]],
   labels_map: dict[str, str],
+  typed_facts: list[dict[str, Any]],
+  derived_facts: list[dict[str, Any]],
 ) -> str:
   columns = list(rows[0].keys()) if rows else []
   unit_metadata = _build_prompt_unit_metadata(rows, columns, labels_map)
@@ -470,6 +916,8 @@ def _build_fallback_insight_prompt(
     f"CÂU HỎI: {question}\n\n"
     f"FIELD_LABELS: {json.dumps(labels_map, ensure_ascii=False)}\n\n"
     f"UNIT_METADATA: {json.dumps(unit_metadata, ensure_ascii=False)}\n\n"
+    f"TYPED_FACTS: {json.dumps(typed_facts, ensure_ascii=False)}\n\n"
+    f"DERIVED_FACTS: {json.dumps(derived_facts, ensure_ascii=False)}\n\n"
     f"SQL SỬ DỤNG: {sql}\n\n"
     f"KẾT QUẢ: {json.dumps(rows[:10], ensure_ascii=False)}"
   )
@@ -519,6 +967,11 @@ def _is_ratio_column(column: str) -> bool:
 
 def _format_value_for_column(column: str, value: Any) -> str:
   return format_value_for_column(column, value)
+
+
+def _axis_family_for_metric(column: str) -> str:
+  family = metric_family_for_column(column)
+  return "percent" if family in {"ratio", "percentage"} else family
 
 
 def _pick_dimension_column(columns: list[str], rows: list[dict[str, Any]], numeric_cols: list[str]) -> str:
@@ -703,7 +1156,7 @@ def _sanitize_chart(
 
   families_in_order: list[str] = []
   for key in y_keys:
-    family = metric_family_for_column(key)
+    family = _axis_family_for_metric(key)
     if family not in families_in_order:
       families_in_order.append(family)
 
@@ -1137,14 +1590,6 @@ async def generate_insight_payload(question: str, sql: str, rows: list[dict], ta
       force_mode=force_mode,
       prompt_version=INSIGHT_PROMPT_VERSION,
     )
-    cached = get_named_cache("insight", cache_key)
-    if isinstance(cached, dict):
-      try:
-        sanitized_cached = _sanitize_insight_text_payload(cached, labels_map, rows, columns)
-        return InsightResponse(**sanitized_cached)
-      except Exception:
-        pass
-
     computed_metrics: dict[str, Any] = {}
     if rows and columns:
       numeric_cols = _numeric_columns(rows, columns)
@@ -1180,6 +1625,21 @@ async def generate_insight_payload(question: str, sql: str, rows: list[dict], ta
             "top_item_share_percent": round(share_percent, 2),
           }
     evidence_facts = _build_evidence_facts(question, rows, columns)
+    typed_facts = _build_typed_facts(rows, columns, labels_map)
+    derived_facts = _build_derived_facts(question, rows, columns, labels_map, computed_metrics)
+
+    cached = get_named_cache("insight", cache_key)
+    if isinstance(cached, dict):
+      try:
+        sanitized_cached = _sanitize_insight_text_payload(cached, labels_map, rows, columns)
+        linted_cached = _lint_insight_text_payload(
+          sanitized_cached,
+          typed_facts=typed_facts,
+          derived_facts=derived_facts,
+        )
+        return InsightResponse(**linted_cached)
+      except Exception:
+        pass
 
     user_payload = _build_insight_user_payload(
       question=question,
@@ -1190,6 +1650,8 @@ async def generate_insight_payload(question: str, sql: str, rows: list[dict], ta
       force_mode=force_mode,
       computed_metrics=computed_metrics,
       evidence_facts=evidence_facts,
+      typed_facts=typed_facts,
+      derived_facts=derived_facts,
     )
 
     try:
@@ -1209,6 +1671,8 @@ async def generate_insight_payload(question: str, sql: str, rows: list[dict], ta
         sql=sql,
         rows=rows,
         labels_map=labels_map,
+        typed_facts=typed_facts,
+        derived_facts=derived_facts,
       )
       fallback_force_mode = force_mode if settings.production_upgrades_enabled or settings.ENABLE_INSIGHT_FALLBACK_FORCE_MODE else None
       payload = await llm_generate_insight(
@@ -1218,6 +1682,11 @@ async def generate_insight_payload(question: str, sql: str, rows: list[dict], ta
       )
 
     payload = _sanitize_insight_text_payload(payload, labels_map, rows, columns)
+    payload = _lint_insight_text_payload(
+      payload,
+      typed_facts=typed_facts,
+      derived_facts=derived_facts,
+    )
 
     if "actions" not in payload:
       payload["actions"] = []

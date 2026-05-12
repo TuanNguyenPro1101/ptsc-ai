@@ -91,7 +91,7 @@ KPI_KEYWORDS = {
         flags=re.IGNORECASE,
     ),
     "total_man_days": re.compile(r"(man\s*days?|ngay\s*cong|ngày\s*công|nhan\s*cong|nhân\s*công)", flags=re.IGNORECASE),
-    "asset_utilization_rate": re.compile(r"(asset\s*utilization|hieu\s*suat\s*tai\s*san|hiệu\s*suất\s*tài\s*sản|ty\s*le\s*su\s*dung\s*tai\s*san|tỷ\s*lệ\s*sử\s*dụng\s*tài\s*sản)", flags=re.IGNORECASE),
+    "asset_utilization_rate": re.compile(r"(asset\s*utilization|utilization|hieu\s*suat\s*tai\s*san|hiệu\s*suất\s*tài\s*sản|ty\s*le\s*su\s*dung\s*tai\s*san|tỷ\s*lệ\s*sử\s*dụng\s*tài\s*sản|su\s*dung\s*tai\s*san|sử\s*dụng\s*tài\s*sản)", flags=re.IGNORECASE),
     "asset_downtime_hours": re.compile(r"(downtime|gio\s*dung\s*may|giờ\s*dừng\s*máy)", flags=re.IGNORECASE),
     "fx_impact_5pct": re.compile(r"(ty\s*gia|tỷ\s*giá|usd|ngoai\s*te|ngoại\s*tệ|fx|exchange\s*rate)", flags=re.IGNORECASE),
     "contract_risk_score": re.compile(r"(rui\s*ro\s*hop\s*dong|rủi\s*ro\s*hợp\s*đồng|contract\s*risk)", flags=re.IGNORECASE),
@@ -173,7 +173,7 @@ VALID_DIMENSIONS = set(REGISTRY.dimension_to_entity_type.keys())
 # registry — they are realized by special-case deterministic SQL builders
 # rather than the metric compiler. Union them in so `_sanitize_plan` does not
 # strip them out after `_detect_kpis` matched them.
-ALLOWED_METRICS = allowed_metric_names() | set(KPI_KEYWORDS.keys())
+ALLOWED_METRICS = allowed_metric_names() | set(KPI_KEYWORDS.keys()) | {"contract_count"}
 
 ENTITY_TYPE_TO_DIMENSION = dict(REGISTRY.entity_type_to_dimension)
 
@@ -701,6 +701,45 @@ def _detect_limit(question: str) -> int:
     return 20
 
 
+def _is_ascending_rank_question(question: str) -> bool:
+    return bool(
+        re.search(
+            r"(thap\s*nhat|thấp\s*nhất|it\s*nhat|ít\s*nhất|nho\s*nhat|nhỏ\s*nhất|lowest|min(?:imum)?)",
+            _match_text(question),
+            flags=re.IGNORECASE,
+        )
+    )
+
+
+def _rank_direction_for_plan(plan: QueryPlan) -> str:
+    rationale = str(getattr(plan, "rationale", "") or "").lower()
+    return "ASC" if "rank_asc" in rationale else "DESC"
+
+
+def _apply_rank_direction_to_order(sql: str, plan: QueryPlan) -> str:
+    if _rank_direction_for_plan(plan) != "ASC":
+        return sql
+    return re.sub(
+        r"(ORDER\s+BY\s+[A-Za-z_][\w.]*)(?:\s+DESC)?(\s+LIMIT\s+\d+)",
+        r"\1 ASC\2",
+        sql,
+        count=1,
+        flags=re.IGNORECASE,
+    )
+
+
+def _with_rank_direction_rationale(base: str, question: str) -> str:
+    return f"{base}|rank_asc" if _is_ascending_rank_question(question) else base
+
+
+def _is_contract_type_count_question(question: str) -> bool:
+    search_text = _match_text(question)
+    has_count = re.search(r"(bao\s*nhieu|bao\s*nhiêu|so\s*luong|số\s*lượng|count)", search_text, flags=re.IGNORECASE)
+    has_contract = re.search(r"(hop\s*dong|hợp\s*đồng|contract)", search_text, flags=re.IGNORECASE)
+    has_type = re.search(r"(theo\s*tung\s*loai|theo\s*từng\s*loại|theo\s*loai|theo\s*loại|loai|loại|type)", search_text, flags=re.IGNORECASE)
+    return bool(has_count and has_contract and has_type)
+
+
 def _default_kpi_for_intent(intent: str) -> str:
     normalized_intent = str(intent or "").strip().lower()
     return DEFAULT_KPI_BY_INTENT.get(normalized_intent, DEFAULT_KPI_BY_INTENT["generic"])
@@ -822,7 +861,8 @@ def _resolve_deterministic_profile(intent: str, query_mode: str, detail_level: s
 def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
     dimensions = [d for d in plan.dimensions if d in VALID_DIMENSIONS]
     kpis = [k for k in plan.kpis if k in ALLOWED_METRICS]
-    preserve_explicit_profile = str(plan.rationale or "").strip().lower().startswith("heuristic-demo-")
+    rationale_text = str(plan.rationale or "").strip().lower()
+    preserve_explicit_profile = rationale_text.startswith("heuristic-demo-") or "contract_type_count" in rationale_text
 
     intent = plan.intent if plan.intent in SUPPORTED_INTENTS else "generic"
     query_mode = plan.query_mode if plan.query_mode in {"ranking", "comparison", "trend", "risk", "breakdown", "generic"} else "generic"
@@ -862,7 +902,7 @@ def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
             should_apply_profile_dimensions = not (
                 intent in COMPILER_FIRST_INTENTS and bool(kpis)
             ) and (profile_intent == intent)
-            if profile_dimensions and should_apply_profile_dimensions:
+            if profile_dimensions and should_apply_profile_dimensions and not preserve_explicit_profile:
                 dimensions = profile_dimensions
 
             profile_requested = _normalize_fields(profile.get("requested_fields", []))
@@ -1333,6 +1373,26 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
         hard_reasoning = False
     kpis = _detect_kpis(question, intent=intent)
     explicit_kpis = list(kpis)
+
+    if _is_contract_type_count_question(question):
+        return _sanitize_plan(
+            QueryPlan(
+                intent="contract",
+                query_mode="breakdown",
+                strategy="deterministic",
+                complexity="low",
+                detail_level="summary",
+                dimensions=["contract_type"],
+                kpis=["contract_count"],
+                ranking_metric="contract_count",
+                requested_fields=["contract_type", "contract_count"],
+                coverage_profile=["contract_type", "contract_count"],
+                time_grain="none",
+                limit=_detect_limit(question),
+                hard_reasoning=False,
+                rationale="heuristic-planner|contract_type_count",
+            )
+        )
     if query_mode == "risk":
         risk_metric = RISK_METRIC_BY_ENTITY.get(intent)
         if risk_metric and not explicit_kpis:
@@ -1376,7 +1436,7 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
             time_grain=_detect_time_grain(question),
             limit=_detect_limit(question),
             hard_reasoning=hard_reasoning,
-            rationale="heuristic-planner",
+            rationale=_with_rank_direction_rationale("heuristic-planner", question),
         )
     )
 
@@ -2138,6 +2198,33 @@ def build_deterministic_sql(
     if plan.intent == "business_unit" and plan.query_mode in {"comparison", "breakdown", "ranking"}:
         return _build_business_unit_comparison_sql(plan, conversation_context, limit)
 
+    if (
+        plan.intent == "contract"
+        and dimension == "contract_type"
+        and (metric == "contract_count" or plan.ranking_metric == "contract_count")
+    ):
+        contract_type_expr = "COALESCE(NULLIF(TRIM(ct.contract_type), ''), 'Không xác định')"
+        sql = (
+            f"SELECT {contract_type_expr} AS contract_type, "
+            "COUNT(DISTINCT ct.contract_id) AS contract_count "
+            "FROM dim_contract ct"
+        )
+        sql = _apply_where_clause(
+            sql,
+            _build_followup_where_clause(
+                conversation_context,
+                {
+                    "contract_id": "ct.contract_id",
+                    "contract_name": "ct.contract_name",
+                    "contract_type": "ct.contract_type",
+                    "project_id": "ct.project_id",
+                    "customer_id": "ct.customer_id",
+                    "service_type_id": "ct.service_type_id",
+                },
+            ),
+        )
+        return f"{sql} GROUP BY {contract_type_expr} ORDER BY contract_count DESC LIMIT {limit}"
+
     if plan.intent in COMPILER_FIRST_INTENTS:
         fallback_metric = DEFAULT_METRIC_BY_INTENT.get(plan.intent, DEFAULT_METRIC_BY_INTENT["generic"])
         ranking_metric = str(plan.ranking_metric or "").strip().lower()
@@ -2157,7 +2244,7 @@ def build_deterministic_sql(
                 order_metric=selected_order_metric,
             )
             if compiled_sql:
-                return compiled_sql
+                return _apply_rank_direction_to_order(compiled_sql, plan)
 
         detail_sql = _build_entity_detail_sql(
             plan.intent,

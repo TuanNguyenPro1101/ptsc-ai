@@ -71,6 +71,20 @@ def test_classify_vietnamese_rag_fixture(question: str, expected: str, _note: st
     )
 
 
+def test_contract_billing_gap_question_stays_on_analytics_path() -> None:
+    decision = classify_request_intent("hợp đồng nào có billing gap cao nhất")
+
+    assert decision.request_intent == "analytics_query"
+
+
+def test_low_signal_gibberish_gets_friendly_direct_response() -> None:
+    decision = classify_request_intent("abcxyz")
+
+    assert decision.request_intent == "greeting_or_help"
+    assert decision.blocked is True
+    assert decision.reason == "low_signal_or_unsupported_question"
+
+
 # ---------------------------------------------------------------------------
 # Document type inference + chunk splitting against the real Vietnamese corpus
 # ---------------------------------------------------------------------------

@@ -38,8 +38,8 @@ function formatWithUnit(value: number, unit?: MetricUnit): string {
     const scale = unit.scale || 1;
     return `${(value / scale).toLocaleString('vi-VN', { maximumFractionDigits: unit.precision ?? 2 })} ${unit.unit || 'đồng'}`;
   }
-  if (unit?.family === 'ratio') {
-    const percentValue = Math.abs(value) <= 1.5 ? value * 100 : value;
+  if (unit?.family === 'ratio' || unit?.family === 'percentage') {
+    const percentValue = unit.family === 'percentage' || unit.already_scaled ? value : (Math.abs(value) <= 1.5 ? value * 100 : value);
     return `${percentValue.toLocaleString('vi-VN', { maximumFractionDigits: unit.precision ?? 2 })}%`;
   }
   return formatMetric(value);
@@ -184,7 +184,7 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
     if (profit.matchedCols.length > 0 || (revenue.matchedCols.length > 0 && cost.matchedCols.length > 0))
       items.push({ key: 'profit', label: 'Lợi nhuận', value: formatWithUnit(profitValue, data.unit_metadata?.[profit.matchedCols[0]] || data.unit_metadata?.[revenue.matchedCols[0]]), tone: 'text-cyan-700 bg-cyan-50 border-cyan-100' });
     if (margin.matchedCols.length > 0 || items.length >= 3)
-      items.push({ key: 'margin', label: 'Biên lợi nhuận', value: formatWithUnit(marginValue, data.unit_metadata?.[margin.matchedCols[0]] || { family: 'ratio', display_value: '', unit: '%', scale: 0.01, precision: 2 }), tone: 'text-sky-700 bg-sky-50 border-sky-100' });
+      items.push({ key: 'margin', label: 'Biên lợi nhuận', value: formatWithUnit(marginValue, data.unit_metadata?.[margin.matchedCols[0]] || { family: 'ratio', display_value: '', raw_display_value: '', unit: '%', scale: 0.01, precision: 2 }), tone: 'text-sky-700 bg-sky-50 border-sky-100' });
 
     return items.length > 0 ? items : null;
   }, [data.columns, data.rows, data.query_mode, data.planner?.query_mode, data.unit_metadata]);

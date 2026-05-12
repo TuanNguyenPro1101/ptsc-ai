@@ -34,8 +34,8 @@ export function TableView({
         const suffix = unit.unit || 'đồng';
         return `${formatNumber(val / scale, unit.precision ?? 2)} ${suffix}`;
       }
-      if (unit?.family === 'ratio') {
-        const percentValue = Math.abs(val) <= 1.5 ? val * 100 : val;
+      if (unit?.family === 'ratio' || unit?.family === 'percentage') {
+        const percentValue = unit.family === 'percentage' || unit.already_scaled ? val : (Math.abs(val) <= 1.5 ? val * 100 : val);
         return `${formatNumber(percentValue, unit.precision ?? 2)}%`;
       }
       if (val % 1 !== 0) return val.toLocaleString('vi-VN', { minimumFractionDigits: 2, maximumFractionDigits: 4 });

@@ -36,7 +36,7 @@ export function ChartView({
 
   const metricKind = (field: string): MetricKind => {
     const family = unitMetadata?.[field]?.family;
-    if (family === 'ratio') return 'ratio';
+    if (family === 'ratio' || family === 'percentage') return 'ratio';
     if (family === 'currency_vnd') return 'currency';
     if (family === 'count') return 'count';
     const normalized = String(field || '').toLowerCase();
@@ -64,7 +64,7 @@ export function ChartView({
     const kind = metricKind(field);
     if (kind === 'ratio') {
       const ratioMax = maxAbsValue(field);
-      const percentValue = ratioMax <= 1.5 ? value * 100 : value;
+      const percentValue = unit?.family === 'percentage' || unit?.already_scaled ? value : (ratioMax <= 1.5 ? value * 100 : value);
       return `${percentValue.toLocaleString('vi-VN', { maximumFractionDigits: 1 })}%`;
     }
     if (kind === 'days') {
@@ -92,8 +92,8 @@ export function ChartView({
       const scale = unit.scale || 1;
       return `${(value / scale).toLocaleString('vi-VN', { maximumFractionDigits: unit.precision ?? 2 })} ${unit.unit || 'đồng'}`;
     }
-    if (unit?.family === 'ratio') {
-      const percentValue = Math.abs(value) <= 1.5 ? value * 100 : value;
+    if (unit?.family === 'ratio' || unit?.family === 'percentage') {
+      const percentValue = unit.family === 'percentage' || unit.already_scaled ? value : (Math.abs(value) <= 1.5 ? value * 100 : value);
       return `${percentValue.toLocaleString('vi-VN', { maximumFractionDigits: unit.precision ?? 2 })}%`;
     }
     const normalized = name.toLowerCase();

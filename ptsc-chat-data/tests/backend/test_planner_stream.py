@@ -422,6 +422,37 @@ def test_build_deterministic_sql_for_asset_detail_uses_asset_entity_columns() ->
     assert "fact_project_finance" not in sql.lower()
 
 
+def test_asset_lowest_utilization_uses_asset_utilization_metric() -> None:
+    plan = heuristic_plan("tài sản có utilization thấp nhất", primary_intent=None)
+    sql = build_deterministic_sql(plan, conversation_context=None)
+
+    assert plan.intent == "asset"
+    assert plan.query_mode == "ranking"
+    assert plan.ranking_metric == "asset_utilization_rate"
+    assert "asset_utilization_rate" in plan.kpis
+    assert sql is not None
+    lower_sql = sql.lower()
+    assert "fact_asset_utilization" in lower_sql
+    assert "asset_utilization_rate" in lower_sql
+    assert "fact_project_finance" not in lower_sql
+    assert "order by asset_utilization_rate asc" in lower_sql
+
+
+def test_contract_count_by_type_builds_contract_type_breakdown_sql() -> None:
+    plan = heuristic_plan("có bao nhiêu hợp đồng theo từng loại", primary_intent=None)
+    sql = build_deterministic_sql(plan, conversation_context=None)
+
+    assert plan.intent == "contract"
+    assert plan.query_mode == "breakdown"
+    assert plan.dimensions == ["contract_type"]
+    assert plan.kpis == ["contract_count"]
+    assert sql is not None
+    lower_sql = sql.lower()
+    assert "from dim_contract" in lower_sql
+    assert "contract_type" in lower_sql
+    assert "count(distinct ct.contract_id) as contract_count" in lower_sql
+
+
 def test_build_deterministic_sql_for_employee_detail_uses_employee_entity_columns() -> None:
     plan = heuristic_plan("chi tiết danh sách nhân sự", primary_intent="employee")
     sql = build_deterministic_sql(plan, conversation_context=None)

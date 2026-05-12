@@ -15,8 +15,8 @@ GREETING_HELP_PATTERN = re.compile(
 
 ANALYTICS_PATTERN = re.compile(
     r"\b(top|doanh thu|loi nhuan|chi phi|bien loi nhuan|du an|hop dong|khach hang|billing|tien do|"
-    r"cong no|so sanh|xu huong|phan ra|rui ro|nhan su|nha thau|tai san|goi cong viec|kpi|"
-    r"revenue|profit|cost|project|contract|customer|vendor|asset|progress|risk)\b",
+    r"billing gap|cong no|so sanh|xu huong|phan ra|rui ro|nhan su|nha thau|tai san|goi cong viec|kpi|"
+    r"utilization|revenue|profit|cost|project|contract|customer|vendor|asset|progress|risk)\b",
     flags=re.IGNORECASE,
 )
 
@@ -65,7 +65,10 @@ DOCUMENT_LOOKUP_PATTERN = re.compile(
 DOCUMENT_LOOKUP_OVERRIDE_PATTERN = re.compile(
     r"\b(top|tong\s+gia\s*tri|tong\s+doanh\s*thu|sum|trung\s*binh|avg|"
     r"so\s*sanh|so\s*voi|xu\s*huong|trend|"
-    r"doanh\s*thu|loi\s*nhuan|chi\s*phi|margin|tien\s*do|progress)",
+    r"doanh\s*thu|loi\s*nhuan|chi\s*phi|margin|tien\s*do|progress|"
+    r"billing\s*gap|billing\s*cham|cham\s*billing|gia\s*tri\s*chua\s*thanh\s*toan|"
+    r"cao\s*nhat|thap\s*nhat|lon\s*nhat|xep\s*hang|"
+    r"bao\s*nhieu\s+hop\s*dong|so\s*luong\s+hop\s*dong|hop\s*dong.*theo.*loai)",
     flags=re.IGNORECASE,
 )
 
@@ -122,6 +125,28 @@ def default_suggested_questions() -> list[str]:
         "Hợp đồng nào có tiến độ billing chậm?",
         "Dự án nào đang trễ tiến độ nhưng billing vẫn cao?",
     ]
+
+
+def _is_low_signal_question(normalized: str) -> bool:
+    text = re.sub(r"\s+", " ", str(normalized or "").strip())
+    if not text:
+        return True
+    if (
+        GREETING_HELP_PATTERN.search(text)
+        or ANALYTICS_PATTERN.search(text)
+        or DOCUMENT_LOOKUP_PATTERN.search(text)
+        or OUT_OF_SCOPE_PATTERN.search(text)
+        or FINANCIAL_ADVICE_PATTERN.search(text)
+        or SENSITIVE_DATA_PATTERN.search(text)
+    ):
+        return False
+
+    tokens = text.split()
+    if len(tokens) <= 2:
+        return True
+    if len(tokens) <= 4 and re.fullmatch(r"[a-z0-9_\- ]+", text):
+        return True
+    return False
 
 
 def classify_request_intent(question: str) -> RequestIntentDecision:
@@ -181,6 +206,15 @@ def classify_request_intent(question: str) -> RequestIntentDecision:
                 "Điều khoản bảo lãnh trong hợp đồng PVN nói gì?",
                 "Lợi nhuận dự án PVN năm 2024 là bao nhiêu?",
             ],
+        )
+
+    if _is_low_signal_question(normalized):
+        return RequestIntentDecision(
+            request_intent="greeting_or_help",
+            confidence=0.72,
+            reason="low_signal_or_unsupported_question",
+            blocked=True,
+            suggested_questions=suggested,
         )
 
     return RequestIntentDecision(
