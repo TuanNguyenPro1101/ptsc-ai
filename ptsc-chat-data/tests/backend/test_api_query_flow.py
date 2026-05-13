@@ -1,6 +1,7 @@
 import sys
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
@@ -10,6 +11,35 @@ if str(BACKEND_DIR) not in sys.path:
 import main
 import sql_engine
 from conversation_context import SessionContextStore
+
+
+@pytest.fixture(autouse=True)
+def reset_demo_runtime_settings():
+    original_public_demo_mode = main.settings.PUBLIC_DEMO_MODE
+    original_block_admin = main.settings.PUBLIC_DEMO_BLOCK_ADMIN_ENDPOINTS
+    original_rate_limit_enabled = main.settings.RATE_LIMIT_ENABLED
+    original_rate_limit_window = main.settings.RATE_LIMIT_WINDOW_SECONDS
+    original_rate_limit_max = main.settings.RATE_LIMIT_MAX_REQUESTS
+    original_feedback_rate_limit_enabled = main.settings.FEEDBACK_RATE_LIMIT_ENABLED
+    original_feedback_rate_limit_window = main.settings.FEEDBACK_RATE_LIMIT_WINDOW_SECONDS
+    original_feedback_rate_limit_max = main.settings.FEEDBACK_RATE_LIMIT_MAX_REQUESTS
+
+    main.settings.PUBLIC_DEMO_MODE = False
+    main.settings.PUBLIC_DEMO_BLOCK_ADMIN_ENDPOINTS = True
+    main._RATE_LIMIT_EVENTS.clear()
+
+    try:
+        yield
+    finally:
+        main.settings.PUBLIC_DEMO_MODE = original_public_demo_mode
+        main.settings.PUBLIC_DEMO_BLOCK_ADMIN_ENDPOINTS = original_block_admin
+        main.settings.RATE_LIMIT_ENABLED = original_rate_limit_enabled
+        main.settings.RATE_LIMIT_WINDOW_SECONDS = original_rate_limit_window
+        main.settings.RATE_LIMIT_MAX_REQUESTS = original_rate_limit_max
+        main.settings.FEEDBACK_RATE_LIMIT_ENABLED = original_feedback_rate_limit_enabled
+        main.settings.FEEDBACK_RATE_LIMIT_WINDOW_SECONDS = original_feedback_rate_limit_window
+        main.settings.FEEDBACK_RATE_LIMIT_MAX_REQUESTS = original_feedback_rate_limit_max
+        main._RATE_LIMIT_EVENTS.clear()
 
 
 def test_api_query_returns_non_empty_rows_with_db_seed(tmp_path: Path) -> None:
@@ -339,6 +369,179 @@ def test_api_query_rate_limit_blocks_second_request() -> None:
         main._RATE_LIMIT_EVENTS.clear()
 
 
+def test_public_demo_quota_limits_requests_per_forwarded_ip(tmp_path: Path) -> None:
+    async def fake_run_pipeline(_question: str, _db_path: str, conversation_context=None):
+        return {
+            "question": "q",
+            "sql": "SELECT customer_name FROM dim_customer LIMIT 1",
+            "columns": ["customer_name"],
+            "rows": [{"customer_name": "A"}],
+            "entity_resolutions": [],
+            "cached": False,
+            "tables_used": ["dim_customer"],
+            "query_mode": "lookup",
+            "planner": {},
+        }
+
+    async def fake_insight(_question: str, _sql: str, _rows: list[dict], tables: list[str]):
+        return {
+            "summary": "ok",
+            "trends": [],
+            "anomalies": [],
+            "causes": [],
+            "actions": [],
+            "confidence": 0.9,
+            "data_sources": tables,
+        }
+
+    async def fake_charts(_question: str, _sql: str, _rows: list[dict], _columns: list[str], _tables: list[str]):
+        return []
+
+    original_run_pipeline = main.run_pipeline
+    original_insight = main.generate_insight_payload
+    original_charts = main.generate_chart_configs
+    original_db_path = main.DB_PATH
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_public_demo_mode = main.settings.PUBLIC_DEMO_MODE
+    original_public_demo_limit = main.settings.PUBLIC_DEMO_MAX_REQUESTS_PER_IP
+    original_rate_limit_enabled = main.settings.RATE_LIMIT_ENABLED
+    original_enable_rag = main.settings.ENABLE_RAG
+
+    main.run_pipeline = fake_run_pipeline
+    main.generate_insight_payload = fake_insight
+    main.generate_chart_configs = fake_charts
+    main.DB_PATH = str(tmp_path / "public_demo_quota.db")
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.PUBLIC_DEMO_MODE = True
+    main.settings.PUBLIC_DEMO_MAX_REQUESTS_PER_IP = 2
+    main.settings.RATE_LIMIT_ENABLED = False
+    main.settings.ENABLE_RAG = False
+
+    try:
+        with TestClient(main.app) as client:
+            headers = {"X-Forwarded-For": "198.51.100.7"}
+            first = client.post("/api/query", json={"question": "first", "session_id": "s1"}, headers=headers)
+            second = client.post("/api/query", json={"question": "second", "session_id": "s2"}, headers=headers)
+            blocked = client.post("/api/query", json={"question": "third", "session_id": "s3"}, headers=headers)
+            other_ip = client.post(
+                "/api/query",
+                json={"question": "fourth", "session_id": "s4"},
+                headers={"X-Forwarded-For": "198.51.100.8"},
+            )
+
+            assert first.status_code == 200
+            assert second.status_code == 200
+            assert blocked.status_code == 429
+            assert blocked.json().get("detail", "") == "Demo đang nhận nhiều yêu cầu. Vui lòng thử lại sau ít phút."
+            assert other_ip.status_code == 200
+    finally:
+        main.run_pipeline = original_run_pipeline
+        main.generate_insight_payload = original_insight
+        main.generate_chart_configs = original_charts
+        main.DB_PATH = original_db_path
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.PUBLIC_DEMO_MODE = original_public_demo_mode
+        main.settings.PUBLIC_DEMO_MAX_REQUESTS_PER_IP = original_public_demo_limit
+        main.settings.RATE_LIMIT_ENABLED = original_rate_limit_enabled
+        main.settings.ENABLE_RAG = original_enable_rag
+
+
+def test_public_demo_blocks_logs_and_evals_endpoints(tmp_path: Path) -> None:
+    original_db_path = main.DB_PATH
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_public_demo_mode = main.settings.PUBLIC_DEMO_MODE
+    original_block_admin = main.settings.PUBLIC_DEMO_BLOCK_ADMIN_ENDPOINTS
+    original_enable_rag = main.settings.ENABLE_RAG
+
+    main.DB_PATH = str(tmp_path / "ptsc_demo.db")
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.PUBLIC_DEMO_MODE = True
+    main.settings.PUBLIC_DEMO_BLOCK_ADMIN_ENDPOINTS = True
+    main.settings.ENABLE_RAG = False
+
+    try:
+        with TestClient(main.app) as client:
+            logs = client.get("/api/logs")
+            evals = client.post("/api/evals/run")
+
+            assert logs.status_code == 404
+            assert evals.status_code == 404
+    finally:
+        main.DB_PATH = original_db_path
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.PUBLIC_DEMO_MODE = original_public_demo_mode
+        main.settings.PUBLIC_DEMO_BLOCK_ADMIN_ENDPOINTS = original_block_admin
+        main.settings.ENABLE_RAG = original_enable_rag
+
+
+def test_public_demo_blocks_session_endpoints(tmp_path: Path) -> None:
+    original_db_path = main.DB_PATH
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_public_demo_mode = main.settings.PUBLIC_DEMO_MODE
+    original_block_admin = main.settings.PUBLIC_DEMO_BLOCK_ADMIN_ENDPOINTS
+
+    main.DB_PATH = str(tmp_path / "ptsc_demo.db")
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.PUBLIC_DEMO_MODE = True
+    main.settings.PUBLIC_DEMO_BLOCK_ADMIN_ENDPOINTS = True
+
+    try:
+        with TestClient(main.app) as client:
+            listing = client.get("/api/sessions")
+            create = client.post(
+                "/api/sessions",
+                json={"id": "demo", "title": "Demo", "messages": []},
+            )
+
+            assert listing.status_code == 404
+            assert create.status_code == 404
+    finally:
+        main.DB_PATH = original_db_path
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.PUBLIC_DEMO_MODE = original_public_demo_mode
+        main.settings.PUBLIC_DEMO_BLOCK_ADMIN_ENDPOINTS = original_block_admin
+
+
+def test_feedback_rate_limit_blocks_excess_submissions(tmp_path: Path) -> None:
+    original_db_path = main.DB_PATH
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_enabled = main.settings.FEEDBACK_RATE_LIMIT_ENABLED
+    original_window = main.settings.FEEDBACK_RATE_LIMIT_WINDOW_SECONDS
+    original_max = main.settings.FEEDBACK_RATE_LIMIT_MAX_REQUESTS
+
+    main.DB_PATH = str(tmp_path / "ptsc_feedback_rate_limit.db")
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.FEEDBACK_RATE_LIMIT_ENABLED = True
+    main.settings.FEEDBACK_RATE_LIMIT_WINDOW_SECONDS = 60
+    main.settings.FEEDBACK_RATE_LIMIT_MAX_REQUESTS = 1
+    main._RATE_LIMIT_EVENTS.clear()
+
+    try:
+        with TestClient(main.app) as client:
+            headers = {"X-Forwarded-For": "198.51.100.25"}
+            first = client.post(
+                "/api/feedback",
+                json={"query_id": "query-1", "rating": "up"},
+                headers=headers,
+            )
+            second = client.post(
+                "/api/feedback",
+                json={"query_id": "query-2", "rating": "down"},
+                headers=headers,
+            )
+
+            assert first.status_code == 200
+            assert second.status_code == 429
+            assert "Feedback rate limit exceeded" in second.json().get("detail", "")
+    finally:
+        main.DB_PATH = original_db_path
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.FEEDBACK_RATE_LIMIT_ENABLED = original_enabled
+        main.settings.FEEDBACK_RATE_LIMIT_WINDOW_SECONDS = original_window
+        main.settings.FEEDBACK_RATE_LIMIT_MAX_REQUESTS = original_max
+        main._RATE_LIMIT_EVENTS.clear()
+
+
 def test_api_query_falls_back_when_generated_insight_is_blank(tmp_path: Path) -> None:
     db_path = str(tmp_path / "ptsc_demo.db")
 
@@ -475,3 +678,244 @@ def test_api_query_returns_controlled_missing_data_response(tmp_path: Path) -> N
         main.DB_PATH = original_db_path
         main.settings.OPENAI_API_KEY = original_openai_key
         main.settings.AUTH_ENABLED = original_auth_enabled
+
+
+def test_public_demo_query_response_uses_sanitized_schema(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "ptsc_public_query.db")
+
+    async def fake_run_pipeline(_question: str, _db_path: str, conversation_context=None):
+        return {
+            "question": "Top 5 dự án theo doanh thu",
+            "sql": "SELECT project_name, revenue FROM fact_project_finance LIMIT 5",
+            "columns": ["project_name", "revenue"],
+            "rows": [{"project_name": "A", "revenue": 1000, "project_id": "PRJ-001"}],
+            "entity_resolutions": [{"raw_input": "A", "canonical": "A", "entity_type": "project", "confidence": 0.9, "resolution_method": "exact"}],
+            "cached": False,
+            "tables_used": ["fact_project_finance"],
+            "query_mode": "ranking",
+            "planner": {"intent": "project", "query_mode": "ranking", "strategy": "llm", "complexity": "low", "detail_level": "summary", "dimensions": [], "kpis": [], "time_grain": "none", "limit": 5, "hard_reasoning": False, "rationale": ""},
+            "decision": {"mode": "auto_with_explain", "confidence": 0.9, "explanation": "planner chose ranking", "options": []},
+            "rbac_filters_applied": [{"field": "department", "value": "finance"}],
+        }
+
+    async def fake_insight(_question: str, _sql: str, _rows: list[dict], tables: list[str]):
+        return {
+            "summary": "Dự án A có mã PRJ-001 đang dẫn đầu.",
+            "trends": [],
+            "anomalies": [],
+            "causes": [],
+            "actions": [{"title": "Rà soát PRJ-001", "type": "task", "priority": "medium", "target_id": "PRJ-001"}],
+            "confidence": 0.9,
+            "data_sources": tables,
+        }
+
+    async def fake_charts(_question: str, _sql: str, _rows: list[dict], _columns: list[str], _tables: list[str]):
+        return []
+
+    original_run_pipeline = main.run_pipeline
+    original_insight = main.generate_insight_payload
+    original_charts = main.generate_chart_configs
+    original_db_path = main.DB_PATH
+    original_openai_key = main.settings.OPENAI_API_KEY
+    original_auth_enabled = main.settings.AUTH_ENABLED
+    original_public_demo_mode = main.settings.PUBLIC_DEMO_MODE
+
+    main.run_pipeline = fake_run_pipeline
+    main.generate_insight_payload = fake_insight
+    main.generate_chart_configs = fake_charts
+    main.DB_PATH = db_path
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.AUTH_ENABLED = False
+    main.settings.PUBLIC_DEMO_MODE = True
+
+    try:
+        with TestClient(main.app) as client:
+            response = client.post(
+                "/api/query",
+                json={"question": "Top 5 dự án theo doanh thu", "session_id": "session_public_sanitized"},
+                headers={"X-Forwarded-For": "203.0.113.10"},
+            )
+            assert response.status_code == 200
+            payload = response.json()
+            assert payload["rows"] == [{"project_name": "A", "revenue": 1000}]
+            assert payload["query_mode"] == "ranking"
+            assert payload["insight"]["summary"] == "Dự án A có mã mã nội bộ đang dẫn đầu."
+            assert payload["insight"]["data_sources"] == []
+            assert payload["insight"]["actions"][0]["target_id"] is None
+            assert payload["insight"]["actions"][0]["title"] == "Rà soát mã nội bộ"
+            assert payload["request_intent"]["request_intent"] == "analytics_query"
+            assert payload["request_intent"]["reason"] == ""
+            for blocked_key in (
+                "sql",
+                "planner",
+                "observability",
+                "debug_metadata",
+                "unit_metadata",
+                "decision",
+                "entity_resolutions",
+                "user_id",
+                "user_role",
+                "rbac_filters_applied",
+            ):
+                assert blocked_key not in payload
+    finally:
+        main.run_pipeline = original_run_pipeline
+        main.generate_insight_payload = original_insight
+        main.generate_chart_configs = original_charts
+        main.DB_PATH = original_db_path
+        main.settings.OPENAI_API_KEY = original_openai_key
+        main.settings.AUTH_ENABLED = original_auth_enabled
+        main.settings.PUBLIC_DEMO_MODE = original_public_demo_mode
+
+
+def test_public_demo_stream_sanitizes_table_and_done_events(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "ptsc_public_stream.db")
+
+    async def fake_run_pipeline(_question: str, _db_path: str, conversation_context=None):
+        return {
+            "question": "Top 5 dự án theo doanh thu",
+            "sql": "SELECT project_name, revenue FROM fact_project_finance LIMIT 5",
+            "columns": ["project_name", "revenue"],
+            "rows": [{"project_name": "A", "revenue": 1000, "project_id": "PRJ-001"}],
+            "entity_resolutions": [],
+            "cached": False,
+            "tables_used": ["fact_project_finance"],
+            "query_mode": "ranking",
+            "planner": {"intent": "project", "query_mode": "ranking"},
+            "decision": {"mode": "auto", "confidence": 0.9, "explanation": "ranking", "options": []},
+        }
+
+    async def fake_insight(_question: str, _sql: str, _rows: list[dict], tables: list[str]):
+        return {
+            "summary": "Dự án A có mã PRJ-001 đang dẫn đầu.",
+            "trends": [],
+            "anomalies": [],
+            "causes": [],
+            "actions": [{"title": "Rà soát PRJ-001", "type": "task", "priority": "medium", "target_id": "PRJ-001"}],
+            "confidence": 0.9,
+            "data_sources": tables,
+        }
+
+    async def fake_charts(_question: str, _sql: str, _rows: list[dict], _columns: list[str], _tables: list[str]):
+        return []
+
+    original_run_pipeline = main.run_pipeline
+    original_insight = main.generate_insight_payload
+    original_charts = main.generate_chart_configs
+    original_db_path = main.DB_PATH
+    original_openai_key = main.settings.OPENAI_API_KEY
+    original_auth_enabled = main.settings.AUTH_ENABLED
+    original_public_demo_mode = main.settings.PUBLIC_DEMO_MODE
+
+    main.run_pipeline = fake_run_pipeline
+    main.generate_insight_payload = fake_insight
+    main.generate_chart_configs = fake_charts
+    main.DB_PATH = db_path
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.AUTH_ENABLED = False
+    main.settings.PUBLIC_DEMO_MODE = True
+
+    try:
+        with TestClient(main.app) as client:
+            response = client.post(
+                "/api/query/stream",
+                json={"question": "Top 5 dự án theo doanh thu", "session_id": "session_public_stream"},
+                headers={"X-Forwarded-For": "203.0.113.11"},
+            )
+            assert response.status_code == 200
+            events = []
+            for raw_line in response.text.splitlines():
+                if not raw_line.startswith("data: "):
+                    continue
+                events.append(main.json.loads(raw_line[6:]))
+
+            table_event = next(item for item in events if item["event"] == "table")
+            insight_event = next(item for item in events if item["event"] == "insight")
+            done_event = next(item for item in events if item["event"] == "done")
+
+            assert table_event["data"]["rows"] == [{"project_name": "A", "revenue": 1000}]
+            assert table_event["data"]["request_intent"]["reason"] == ""
+            assert insight_event["data"]["insight"]["data_sources"] == []
+            assert insight_event["data"]["insight"]["actions"][0]["target_id"] is None
+            assert done_event["data"]["response"]["request_intent"]["reason"] == ""
+            assert done_event["data"]["response"]["insight"]["data_sources"] == []
+            assert done_event["data"]["response"]["insight"]["actions"][0]["target_id"] is None
+            for blocked_key in ("sql", "planner", "observability", "debug_metadata", "unit_metadata", "decision", "entity_resolutions"):
+                assert blocked_key not in table_event["data"]
+                assert blocked_key not in done_event["data"]["response"]
+    finally:
+        main.run_pipeline = original_run_pipeline
+        main.generate_insight_payload = original_insight
+        main.generate_chart_configs = original_charts
+        main.DB_PATH = original_db_path
+        main.settings.OPENAI_API_KEY = original_openai_key
+        main.settings.AUTH_ENABLED = original_auth_enabled
+        main.settings.PUBLIC_DEMO_MODE = original_public_demo_mode
+
+
+def test_public_demo_errors_are_standardized() -> None:
+    original_openai_key = main.settings.OPENAI_API_KEY
+    original_auth_enabled = main.settings.AUTH_ENABLED
+    original_public_demo_mode = main.settings.PUBLIC_DEMO_MODE
+    original_rate_limit_enabled = main.settings.RATE_LIMIT_ENABLED
+    original_rate_limit_window = main.settings.RATE_LIMIT_WINDOW_SECONDS
+    original_rate_limit_max = main.settings.RATE_LIMIT_MAX_REQUESTS
+
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.AUTH_ENABLED = False
+    main.settings.PUBLIC_DEMO_MODE = True
+    main.settings.RATE_LIMIT_ENABLED = True
+    main.settings.RATE_LIMIT_WINDOW_SECONDS = 60
+    main.settings.RATE_LIMIT_MAX_REQUESTS = 1
+
+    try:
+        with TestClient(main.app) as client:
+            first = client.post(
+                "/api/query",
+                json={"question": "xin chao", "session_id": "public_error_1"},
+                headers={"X-Forwarded-For": "203.0.113.20"},
+            )
+            second = client.post(
+                "/api/query",
+                json={"question": "xin chao", "session_id": "public_error_2"},
+                headers={"X-Forwarded-For": "203.0.113.20"},
+            )
+            assert first.status_code == 200
+            assert second.status_code == 429
+            assert second.json()["detail"] == "Demo đang nhận nhiều yêu cầu. Vui lòng thử lại sau ít phút."
+    finally:
+        main.settings.OPENAI_API_KEY = original_openai_key
+        main.settings.AUTH_ENABLED = original_auth_enabled
+        main.settings.PUBLIC_DEMO_MODE = original_public_demo_mode
+        main.settings.RATE_LIMIT_ENABLED = original_rate_limit_enabled
+        main.settings.RATE_LIMIT_WINDOW_SECONDS = original_rate_limit_window
+        main.settings.RATE_LIMIT_MAX_REQUESTS = original_rate_limit_max
+
+
+def test_health_is_minimal() -> None:
+    original_openai_key = main.settings.OPENAI_API_KEY
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    try:
+        with TestClient(main.app) as client:
+            response = client.get("/api/health")
+            assert response.status_code == 200
+            assert response.json() == {"status": "ok"}
+    finally:
+        main.settings.OPENAI_API_KEY = original_openai_key
+
+
+def test_public_demo_blocks_tasks_endpoint() -> None:
+    original_openai_key = main.settings.OPENAI_API_KEY
+    original_public_demo_mode = main.settings.PUBLIC_DEMO_MODE
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.PUBLIC_DEMO_MODE = True
+    try:
+        with TestClient(main.app) as client:
+            response = client.post(
+                "/api/tasks",
+                json={"action": {"title": "x", "type": "task", "priority": "low"}},
+            )
+            assert response.status_code == 404
+    finally:
+        main.settings.OPENAI_API_KEY = original_openai_key
+        main.settings.PUBLIC_DEMO_MODE = original_public_demo_mode

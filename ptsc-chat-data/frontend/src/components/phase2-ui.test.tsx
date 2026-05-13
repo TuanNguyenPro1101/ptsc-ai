@@ -1,5 +1,4 @@
-import { describe, expect, it } from 'vitest';
-import { afterEach } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { ResultPanel } from './ResultPanel';
 import { ChatPanel } from './ChatPanel';
@@ -7,6 +6,7 @@ import { ChartView } from './ChartView';
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllEnvs();
 });
 
 const NOW = new Date().toISOString();
@@ -206,4 +206,5 @@ describe('Phase 2 UI fixes', () => {
     expect(screen.getByText('SQL & Logs')).toBeInTheDocument();
     expect(screen.getByText('Chưa có biểu đồ phù hợp để hiển thị cho kết quả hiện tại.')).toBeInTheDocument();
   });
+
 });

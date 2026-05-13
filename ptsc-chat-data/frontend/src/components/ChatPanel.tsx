@@ -39,6 +39,7 @@ export function ChatPanel({
 }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [showHistory, setShowHistory] = useState(false);
+  const historyEnabled = String(import.meta.env.VITE_PUBLIC_DEMO_MODE || '').trim().toLowerCase() !== 'true';
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -77,10 +78,15 @@ export function ChatPanel({
           title={sessionTitle}
           hasMessages={messages.length > 0}
           onRename={onRenameCurrentSession}
-          onShowHistory={() => setShowHistory((v) => !v)}
+          onShowHistory={() => {
+            if (historyEnabled) {
+              setShowHistory((v) => !v);
+            }
+          }}
           onNewChat={onNewChat}
+          historyEnabled={historyEnabled}
         />
-        {showHistory && (
+        {historyEnabled && showHistory && (
           <HistoryDropdown
             sessions={sessions}
             currentSessionId={currentSessionId}

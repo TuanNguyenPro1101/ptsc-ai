@@ -60,8 +60,11 @@ export function TableView({
 
   return (
     <div className="flex flex-col h-full bg-white relative">
-      <div className="flex-none p-3 border-b border-gray-200 flex justify-between items-center bg-gray-50">
-        <span className="text-xs font-medium text-gray-500 uppercase tracking-wider">Tổng cộng {rows.length} dòng</span>
+      <div className="flex-none p-3 border-b border-gray-200 flex flex-col gap-2 bg-gray-50 sm:flex-row sm:justify-between sm:items-center">
+        <div className="space-y-1">
+          <span className="block text-xs font-medium text-gray-500 uppercase tracking-wider">Tổng cộng {rows.length} dòng</span>
+          <span className="block text-[11px] text-gray-400 sm:hidden">Vuốt ngang để xem thêm cột</span>
+        </div>
         <button
           onClick={exportCsv}
           className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-gray-600 hover:text-gray-900 transition-colors"
@@ -76,7 +79,7 @@ export function TableView({
               {columns.map((col) => (
                 <th
                   key={col}
-                  className={`px-4 py-3 font-semibold whitespace-nowrap ${col === firstColumn ? 'sticky left-0 bg-gray-50 z-20 border-r border-gray-200' : ''} ${isNumericColumn(col) ? 'text-right' : ''}`}
+                  className={`px-3 py-3 sm:px-4 font-semibold whitespace-nowrap ${col === firstColumn ? 'sm:sticky sm:left-0 sm:bg-gray-50 sm:z-20 sm:border-r sm:border-gray-200' : ''} ${isNumericColumn(col) ? 'text-right' : ''}`}
                 >
                   {columnLabels?.[col] || col}
                 </th>
@@ -95,7 +98,7 @@ export function TableView({
                   return (
                     <td
                       key={col}
-                      className={`px-4 py-2.5 whitespace-nowrap ${col === firstColumn ? 'sticky left-0 bg-white border-r border-gray-100 z-10' : ''} ${numeric ? 'text-right orca-tabular' : 'text-left'} ${semantic}`}
+                      className={`px-3 py-2 sm:px-4 sm:py-2.5 whitespace-nowrap ${col === firstColumn ? 'sm:sticky sm:left-0 sm:bg-white sm:border-r sm:border-gray-100 sm:z-10' : ''} ${numeric ? 'text-right orca-tabular' : 'text-left'} ${semantic}`}
                     >
                       {formatValue(col, val)}
                     </td>
@@ -107,7 +110,7 @@ export function TableView({
         </table>
       </div>
       {totalPages > 1 && (
-        <div className="flex-none p-3 border-t border-gray-200 flex justify-between items-center bg-gray-50">
+        <div className="flex-none p-3 border-t border-gray-200 flex justify-between items-center gap-3 bg-gray-50">
           <span className="text-xs text-gray-500">Trang {page + 1} / {totalPages}</span>
           <div className="flex gap-2">
             <button disabled={page === 0} onClick={() => setPage(p => p - 1)} className="p-1 rounded bg-white border border-gray-200 disabled:opacity-50 hover:bg-gray-50"><ChevronLeft className="w-4 h-4 text-gray-600"/></button>

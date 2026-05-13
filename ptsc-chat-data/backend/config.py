@@ -46,6 +46,12 @@ class Settings(BaseSettings):
     RATE_LIMIT_ENABLED: bool = False
     RATE_LIMIT_WINDOW_SECONDS: int = 60
     RATE_LIMIT_MAX_REQUESTS: int = 30
+    FEEDBACK_RATE_LIMIT_ENABLED: bool = True
+    FEEDBACK_RATE_LIMIT_WINDOW_SECONDS: int = 600
+    FEEDBACK_RATE_LIMIT_MAX_REQUESTS: int = 30
+    PUBLIC_DEMO_MODE: bool = False
+    PUBLIC_DEMO_MAX_REQUESTS_PER_IP: int = 15
+    PUBLIC_DEMO_BLOCK_ADMIN_ENDPOINTS: bool = True
     AUTH_ENABLED: bool = False
     PTSC_API_KEY: str = ""
     PTSC_API_KEY_HEADER: str = "X-PTSC-Key"
@@ -137,6 +143,15 @@ class Settings(BaseSettings):
 
         if self.RATE_LIMIT_MAX_REQUESTS <= 0:
             raise ValueError("RATE_LIMIT_MAX_REQUESTS must be greater than 0")
+
+        if self.FEEDBACK_RATE_LIMIT_WINDOW_SECONDS <= 0:
+            raise ValueError("FEEDBACK_RATE_LIMIT_WINDOW_SECONDS must be greater than 0")
+
+        if self.FEEDBACK_RATE_LIMIT_MAX_REQUESTS <= 0:
+            raise ValueError("FEEDBACK_RATE_LIMIT_MAX_REQUESTS must be greater than 0")
+
+        if self.PUBLIC_DEMO_MAX_REQUESTS_PER_IP <= 0:
+            raise ValueError("PUBLIC_DEMO_MAX_REQUESTS_PER_IP must be greater than 0")
 
         if self.AUTH_ENABLED and not str(self.AUTH_USER_HEADER or "").strip():
             raise ValueError("AUTH_ENABLED requires AUTH_USER_HEADER to be set")

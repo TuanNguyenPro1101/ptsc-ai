@@ -223,14 +223,14 @@ export interface LogsResponse {
 export interface QueryResponse {
   query_id?: string;
   question: string;
-  sql: string;
+  sql?: string;
   columns: string[];
   column_labels?: Record<string, string>;
   rows: Record<string, any>[];
   charts: ChartConfig[];
   chart_config?: ChartConfig;
   insight: InsightResponse;
-  entity_resolutions: EntityResolution[];
+  entity_resolutions?: EntityResolution[];
   cached: boolean;
   latency_ms: number;
   query_mode?: string;

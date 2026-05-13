@@ -68,11 +68,6 @@ function HitItem({ hit, index }: { hit: RagSearchHit; index: number }) {
         <Quote className="inline h-3 w-3 text-slate-400 mr-1 -mt-0.5" />
         {hit.content.length > 380 ? `${hit.content.slice(0, 380)}…` : hit.content}
       </blockquote>
-      {hit.source_path && (
-        <div className="mt-2 text-[11px] text-slate-400 truncate" title={hit.source_path}>
-          {hit.source_path}
-        </div>
-      )}
     </li>
   );
 }
@@ -106,13 +101,9 @@ export function RagAnswerCard({ hits, summary }: RagAnswerCardProps) {
       )}
       <ul className="space-y-2">
         {hits.map((hit, index) => (
-          <HitItem key={hit.chunk_id || `${hit.doc_id}-${index}`} hit={hit} index={index} />
+          <HitItem key={hit.citation || `${hit.title}-${index}`} hit={hit} index={index} />
         ))}
       </ul>
-      <p className="text-[11px] text-slate-400 italic">
-        Phase 2: Hệ thống chỉ truy xuất đoạn liên quan, chưa tổng hợp câu trả lời tự động.
-        Hybrid SQL + tài liệu sẽ có ở Phase 3.
-      </p>
     </div>
   );
 }

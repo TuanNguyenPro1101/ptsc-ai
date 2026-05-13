@@ -1,7 +1,7 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useChat } from './hooks/useChat';
 import { ChatPanel } from './components/ChatPanel';
-import { Activity, Database, Sparkles } from 'lucide-react';
+import { Activity, Database, MessageSquare, Sparkles, X } from 'lucide-react';
 
 const ResultPanel = lazy(async () => {
   const mod = await import('./components/ResultPanel');
@@ -9,6 +9,7 @@ const ResultPanel = lazy(async () => {
 });
 
 export default function App() {
+  const [isMobileChatOpen, setIsMobileChatOpen] = useState(false);
   const {
     messages,
     suggestions,
@@ -27,10 +28,46 @@ export default function App() {
 
   const latestData = [...messages].reverse().find(m => m.role === 'assistant' && m.data)?.data;
 
+  useEffect(() => {
+    if (!isMobileChatOpen) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsMobileChatOpen(false);
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [isMobileChatOpen]);
+
   return (
     <div className="app-shell flex w-full h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] font-sans overflow-hidden print:h-auto print:overflow-visible print:bg-white flex-col">
-      <div className="flex-1 flex overflow-hidden lg:flex-row flex-col">
-        <aside className="lg:w-[400px] lg:min-w-[380px] lg:max-w-[420px] w-full lg:h-full h-[48vh] bg-white border-r border-slate-200 border-b lg:border-b-0 flex flex-col shadow-sm z-10 print:hidden">
+      <div className="relative flex-1 flex overflow-hidden lg:flex-row flex-col">
+        <button
+          type="button"
+          aria-label="Đóng lớp phủ chat"
+          aria-hidden={!isMobileChatOpen}
+          onClick={() => setIsMobileChatOpen(false)}
+          className={`fixed inset-0 z-30 bg-slate-950/35 transition-opacity lg:hidden ${
+            isMobileChatOpen ? 'opacity-100' : 'pointer-events-none opacity-0'
+          }`}
+        />
+
+        <aside
+          data-mobile-state={isMobileChatOpen ? 'open' : 'closed'}
+          className={`fixed inset-y-0 left-0 z-40 w-full max-w-[420px] bg-white border-r border-slate-200 shadow-xl transition-transform duration-200 ease-out lg:static lg:z-10 lg:w-[400px] lg:min-w-[380px] lg:max-w-[420px] lg:h-full lg:translate-x-0 lg:shadow-sm ${
+            isMobileChatOpen ? 'translate-x-0' : '-translate-x-full'
+          } print:hidden`}
+        >
+          <button
+            type="button"
+            onClick={() => setIsMobileChatOpen(false)}
+            aria-label="Đóng khung chat"
+            className="absolute top-3 right-3 z-20 inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-slate-700 shadow-sm transition-colors hover:bg-slate-50 lg:hidden"
+          >
+            <X className="h-4 w-4" />
+          </button>
           <ChatPanel
             messages={messages}
             suggestions={suggestions}
@@ -49,6 +86,27 @@ export default function App() {
         </aside>
 
         <main className="result-main flex-1 flex flex-col h-full bg-[var(--bg-canvas)] overflow-hidden relative print:h-auto print:overflow-visible print:bg-white">
+          <div className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3 lg:hidden">
+            <div className="min-w-0">
+              <p>
+                <span className="inline-flex items-center rounded bg-[#FBBF24] px-2.5 py-[2px] text-[14px] font-extrabold uppercase tracking-[0.12em] leading-tight text-slate-900 shadow-sm">
+                  ORCA
+                </span>
+              </p>
+              <p className="text-sm font-semibold text-slate-800 truncate">Analytics & Insights</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsMobileChatOpen(true)}
+              aria-label="Mở khung chat"
+              aria-expanded={isMobileChatOpen}
+              className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50"
+            >
+              <MessageSquare className="h-4 w-4" />
+              Chat
+            </button>
+          </div>
+
           {latestData ? (
             <Suspense fallback={<div className="p-6 text-sm text-slate-500">Đang tải bảng kết quả...</div>}>
               <ResultPanel data={latestData} />

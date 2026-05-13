@@ -30,10 +30,10 @@ describe('RagAnswerCard', () => {
     expect(screen.getByText(/Bảo lãnh thực hiện hợp đồng giá trị bằng 8%/)).toBeInTheDocument();
   });
 
-  it('renders Phase 2 carve-out note (no SQL+RAG fusion yet)', () => {
+  it('does not expose source path or roadmap note in the card', () => {
     render(<RagAnswerCard question="x" hits={[sampleHit]} />);
-    const matches = screen.getAllByText(/Phase 3/);
-    expect(matches.length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Phase 3/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/docs\/sample-rag/)).not.toBeInTheDocument();
   });
 
   it('shows empty-state copy when no hits returned', () => {
@@ -48,9 +48,9 @@ describe('RagAnswerCard', () => {
       content: 'A'.repeat(500),
     };
     render(<RagAnswerCard question="x" hits={[longHit]} />);
-    const blockquote = screen.getByText((_, node) =>
+    const blockquotes = screen.getAllByText((_, node) =>
       Boolean(node?.textContent?.endsWith('…'))
     );
-    expect(blockquote).toBeTruthy();
+    expect(blockquotes.length).toBeGreaterThan(0);
   });
 });

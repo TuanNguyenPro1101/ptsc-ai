@@ -337,6 +337,35 @@ class QueryResponse(BaseModel):
     response_type: Literal["analytics", "rag", "direct"] = "analytics"
 
 
+class PublicRagSearchHit(BaseModel):
+    title: str
+    doc_type: str
+    doc_date: Optional[str] = None
+    page: Optional[int] = None
+    section: str = ""
+    content: str
+    score: float
+    citation: str
+
+
+class PublicQueryResponse(BaseModel):
+    query_id: str = ""
+    question: str
+    columns: list[str]
+    column_labels: dict[str, str] = Field(default_factory=dict)
+    rows: list[dict[str, Any]]
+    charts: list[ChartConfig]
+    chart_config: Optional[ChartConfig] = None
+    insight: InsightResponse
+    cached: bool
+    latency_ms: int
+    query_mode: Optional[str] = None
+    request_intent: Optional[RequestIntentDecision] = None
+    direct_response: Optional[str] = None
+    rag_hits: list[PublicRagSearchHit] = Field(default_factory=list)
+    response_type: Literal["analytics", "rag", "direct"] = "analytics"
+
+
 class StreamEnvelope(BaseModel):
     event: Literal["request_intent", "message", "table", "insight", "charts", "done", "error"]
     data: dict[str, Any]

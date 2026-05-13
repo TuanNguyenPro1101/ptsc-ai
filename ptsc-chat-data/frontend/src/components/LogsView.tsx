@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { getLogs, runEvals } from '../api';
+import { getLogs, runEvals } from '../adminApi';
 import { EvalRunResult, LogsResponse, QueryResponse } from '../types';
 
 function formatUsd(value: number): string {

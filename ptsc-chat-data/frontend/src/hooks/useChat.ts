@@ -276,7 +276,7 @@ function hasRenderableInsight(data: QueryResponse): boolean {
 }
 
 function hasUsablePartialResponse(data: QueryResponse): boolean {
-  return Boolean(data.sql || data.columns.length || data.rows.length || data.entity_resolutions.length);
+  return Boolean(data.sql || data.columns.length || data.rows.length || (data.entity_resolutions?.length ?? 0));
 }
 
 export function normalizeCompletedResponse(data: QueryResponse): QueryResponse {

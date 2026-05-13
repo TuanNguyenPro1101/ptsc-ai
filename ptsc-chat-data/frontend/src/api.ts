@@ -1,7 +1,15 @@
-import { QueryResponse, ActionItem, QueryStreamEvent, LogsResponse, EvalRunResult, ChatSessionSummary, ChatSessionDetail, Message, FeedbackRating } from './types';
+import { QueryResponse, QueryStreamEvent, ChatSessionSummary, ChatSessionDetail, Message, FeedbackRating } from './types';
+import { PUBLIC_DEMO_MODE } from './publicDemo';
 
 const CONFIGURED_API_BASE = String(import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '');
 const DEFAULT_STREAM_TIMEOUT_MS = 90_000;
+const WINDOWS_1252_REVERSE_MAP = new Map<string, number>([
+  ['€', 0x80], ['‚', 0x82], ['ƒ', 0x83], ['„', 0x84], ['…', 0x85], ['†', 0x86], ['‡', 0x87],
+  ['ˆ', 0x88], ['‰', 0x89], ['Š', 0x8a], ['‹', 0x8b], ['Œ', 0x8c], ['Ž', 0x8e], ['‘', 0x91],
+  ['’', 0x92], ['“', 0x93], ['”', 0x94], ['•', 0x95], ['–', 0x96], ['—', 0x97], ['˜', 0x98],
+  ['™', 0x99], ['š', 0x9a], ['›', 0x9b], ['œ', 0x9c], ['ž', 0x9e], ['Ÿ', 0x9f],
+]);
+const MOJIBAKE_TOKEN_PATTERN = /(?:[ÃÂÄÅÆ]|áº|á»|â€|â€™|â€œ|â€)/;
 
 function unique(values: string[]): string[] {
   return Array.from(new Set(values.filter(Boolean)));
@@ -58,6 +66,92 @@ function pilotHeaders(): Record<string, string> {
   return headers;
 }
 
+function buildLocalSessionDetail(payload: {
+  id: string;
+  title: string;
+  first_question?: string;
+  messages: Message[];
+}): ChatSessionDetail {
+  const timestamp = new Date().toISOString();
+  return {
+    id: payload.id,
+    title: payload.title,
+    first_question: payload.first_question || null,
+    created_at: timestamp,
+    updated_at: timestamp,
+    message_count: payload.messages.length,
+    messages: payload.messages,
+  };
+}
+
+function encodeWindows1252Token(token: string): Uint8Array | null {
+  const bytes: number[] = [];
+
+  for (const ch of token) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code <= 0xff) {
+      bytes.push(code);
+      continue;
+    }
+    const mapped = WINDOWS_1252_REVERSE_MAP.get(ch);
+    if (mapped === undefined) {
+      return null;
+    }
+    bytes.push(mapped);
+  }
+
+  return Uint8Array.from(bytes);
+}
+
+function repairMojibakeToken(token: string): string {
+  let current = token;
+
+  for (let i = 0; i < 2; i += 1) {
+    if (!MOJIBAKE_TOKEN_PATTERN.test(current)) {
+      break;
+    }
+    const bytes = encodeWindows1252Token(current);
+    if (!bytes) {
+      break;
+    }
+    const decoded = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+    if (!decoded || decoded === current || decoded.includes('\uFFFD')) {
+      break;
+    }
+    current = decoded;
+  }
+
+  return current;
+}
+
+function repairMojibakeText(text: string): string {
+  if (!text || !MOJIBAKE_TOKEN_PATTERN.test(text)) {
+    return text;
+  }
+  return text.replace(/\S+/g, (token) => (
+    MOJIBAKE_TOKEN_PATTERN.test(token) ? repairMojibakeToken(token) : token
+  ));
+}
+
+function normalizeApiPayload<T>(value: T): T {
+  if (typeof value === 'string') {
+    return repairMojibakeText(value) as T;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => normalizeApiPayload(item)) as T;
+  }
+  if (!value || typeof value !== 'object') {
+    return value;
+  }
+
+  const normalizedEntries = Object.entries(value as Record<string, unknown>).map(([key, entry]) => [
+    key,
+    normalizeApiPayload(entry),
+  ]);
+
+  return Object.fromEntries(normalizedEntries) as T;
+}
+
 function getStreamTimeoutMs(): number {
   const value = Number(import.meta.env.VITE_STREAM_TIMEOUT_MS ?? DEFAULT_STREAM_TIMEOUT_MS);
   return Number.isFinite(value) && value > 0 ? value : DEFAULT_STREAM_TIMEOUT_MS;
@@ -93,7 +187,7 @@ export async function askQuestion(question: string, sessionId: string): Promise<
     throw new Error(await parseErrorMessage(res));
   }
 
-  return res.json();
+  return normalizeApiPayload(await res.json());
 }
 
 export async function askQuestionStream(
@@ -161,7 +255,7 @@ export async function askQuestionStream(
         if (!dataLine) continue;
 
         try {
-          const payload = JSON.parse(dataLine.slice(6)) as QueryStreamEvent;
+          const payload = normalizeApiPayload(JSON.parse(dataLine.slice(6)) as QueryStreamEvent);
           onEvent(payload);
 
           if (payload.event === 'error') {
@@ -189,7 +283,7 @@ export async function askQuestionStream(
   if (!finalResponse) {
     throw new Error('Không nhận được phản hồi hoàn tất từ máy chủ.');
   }
-  return finalResponse;
+  return normalizeApiPayload(finalResponse);
 }
 
 export async function getSuggestions(): Promise<string[]> {
@@ -201,35 +295,6 @@ export async function getSuggestions(): Promise<string[]> {
   } catch {
       return [];
   }
-}
-
-export async function createTask(action: ActionItem): Promise<{task_id: string, message: string}> {
-  const res = await apiFetch('/tasks', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
-    body: JSON.stringify({ action })
-  });
-  if (!res.ok) throw new Error('Could not create task');
-  return res.json();
-}
-
-export async function getLogs(limit = 30): Promise<LogsResponse> {
-  const res = await apiFetch(`/logs?limit=${encodeURIComponent(String(limit))}`, { headers: pilotHeaders() });
-  if (!res.ok) {
-    throw new Error(await parseErrorMessage(res));
-  }
-  return res.json();
-}
-
-export async function runEvals(): Promise<EvalRunResult> {
-  const res = await apiFetch('/evals/run', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
-  });
-  if (!res.ok) {
-    throw new Error(await parseErrorMessage(res));
-  }
-  return res.json();
 }
 
 export async function submitFeedback(queryId: string, rating: FeedbackRating, reason?: string): Promise<void> {
@@ -244,6 +309,9 @@ export async function submitFeedback(queryId: string, rating: FeedbackRating, re
 }
 
 export async function listSessions(): Promise<ChatSessionSummary[]> {
+  if (PUBLIC_DEMO_MODE) {
+    return [];
+  }
   try {
     const res = await apiFetch('/sessions', { headers: pilotHeaders() });
     if (!res.ok) return [];
@@ -255,6 +323,9 @@ export async function listSessions(): Promise<ChatSessionSummary[]> {
 }
 
 export async function getSession(id: string): Promise<ChatSessionDetail> {
+  if (PUBLIC_DEMO_MODE) {
+    throw new Error('Lịch sử chat không khả dụng trong bản demo công khai.');
+  }
   const res = await apiFetch(`/sessions/${encodeURIComponent(id)}`, { headers: pilotHeaders() });
   if (!res.ok) throw new Error(await parseErrorMessage(res));
   return res.json();
@@ -266,6 +337,9 @@ export async function saveSession(payload: {
   first_question?: string;
   messages: Message[];
 }): Promise<ChatSessionDetail> {
+  if (PUBLIC_DEMO_MODE) {
+    return buildLocalSessionDetail(payload);
+  }
   const res = await apiFetch('/sessions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
@@ -276,6 +350,17 @@ export async function saveSession(payload: {
 }
 
 export async function renameSessionApi(id: string, title: string): Promise<ChatSessionSummary> {
+  if (PUBLIC_DEMO_MODE) {
+    const timestamp = new Date().toISOString();
+    return {
+      id,
+      title,
+      first_question: null,
+      created_at: timestamp,
+      updated_at: timestamp,
+      message_count: 0,
+    };
+  }
   const res = await apiFetch(`/sessions/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
@@ -286,9 +371,14 @@ export async function renameSessionApi(id: string, title: string): Promise<ChatS
 }
 
 export async function deleteSessionApi(id: string): Promise<void> {
+  if (PUBLIC_DEMO_MODE) {
+    return;
+  }
   const res = await apiFetch(`/sessions/${encodeURIComponent(id)}`, {
     method: 'DELETE',
     headers: pilotHeaders(),
   });
   if (!res.ok && res.status !== 204) throw new Error(await parseErrorMessage(res));
 }
+
+export { apiFetch, parseErrorMessage, pilotHeaders };

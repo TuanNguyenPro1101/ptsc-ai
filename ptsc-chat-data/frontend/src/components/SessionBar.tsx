@@ -7,9 +7,10 @@ interface Props {
   onRename: (newTitle: string) => void;
   onShowHistory: () => void;
   onNewChat: () => void;
+  historyEnabled?: boolean;
 }
 
-export function SessionBar({ title, hasMessages, onRename, onShowHistory, onNewChat }: Props) {
+export function SessionBar({ title, hasMessages, onRename, onShowHistory, onNewChat, historyEnabled = true }: Props) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(title);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -98,15 +99,17 @@ export function SessionBar({ title, hasMessages, onRename, onShowHistory, onNewC
       </div>
 
       <div className="flex items-center gap-1 flex-none">
-        <button
-          type="button"
-          onClick={onShowHistory}
-          aria-label="Xem lịch sử chat"
-          title="Xem lịch sử chat"
-          className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-600 hover:bg-cyan-50 hover:text-cyan-700 transition-colors focus:outline-none focus:ring-2 focus:ring-cyan-200"
-        >
-          <History className="h-4 w-4" />
-        </button>
+        {historyEnabled && (
+          <button
+            type="button"
+            onClick={onShowHistory}
+            aria-label="Xem lịch sử chat"
+            title="Xem lịch sử chat"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-600 hover:bg-cyan-50 hover:text-cyan-700 transition-colors focus:outline-none focus:ring-2 focus:ring-cyan-200"
+          >
+            <History className="h-4 w-4" />
+          </button>
+        )}
         <button
           type="button"
           onClick={onNewChat}

@@ -113,6 +113,18 @@ class OperationalStore:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_query_id ON audit_log(query_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_user_created ON audit_log(user_id, created_at)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_created_at ON audit_log(created_at)")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS demo_ip_usage (
+                    client_ip TEXT PRIMARY KEY,
+                    request_count INTEGER NOT NULL DEFAULT 0,
+                    max_requests_override INTEGER,
+                    first_seen_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_demo_ip_usage_updated_at ON demo_ip_usage(updated_at)")
             conn.commit()
         finally:
             conn.close()
@@ -178,6 +190,18 @@ class OperationalStore:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_query_id ON audit_log(query_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_user_created ON audit_log(user_id, created_at)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_created_at ON audit_log(created_at)")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS demo_ip_usage (
+                    client_ip TEXT PRIMARY KEY,
+                    request_count INTEGER NOT NULL DEFAULT 0,
+                    max_requests_override INTEGER,
+                    first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                )
+                """
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_demo_ip_usage_updated_at ON demo_ip_usage(updated_at)")
 
     def get_user_policy(self, user_id: str, role: str) -> dict[str, list[str]]:
         if role == "Admin" or not settings.RBAC_ENABLED:
@@ -448,3 +472,226 @@ class OperationalStore:
             return cursor.rowcount or 0
         finally:
             conn.close()
+
+    def consume_demo_ip_quota(self, client_ip: str, default_limit: int) -> dict[str, Any]:
+        ip = str(client_ip or "").strip() or "unknown"
+        limit = max(int(default_limit), 1)
+        if self.is_postgres:
+            return self._consume_demo_ip_quota_postgres(ip, limit)
+        return self._consume_demo_ip_quota_sqlite(ip, limit)
+
+    def get_demo_ip_usage(self, client_ip: str, default_limit: int) -> dict[str, Any]:
+        ip = str(client_ip or "").strip() or "unknown"
+        limit = max(int(default_limit), 1)
+        if self.is_postgres:
+            with _postgres_connect() as conn:
+                row = conn.execute(
+                    """
+                    SELECT client_ip, request_count, max_requests_override, first_seen_at, updated_at
+                    FROM demo_ip_usage WHERE client_ip = %s
+                    """,
+                    (ip,),
+                ).fetchone()
+        else:
+            conn = _sqlite_connect(self.db_path)
+            try:
+                row = conn.execute(
+                    """
+                    SELECT client_ip, request_count, max_requests_override, first_seen_at, updated_at
+                    FROM demo_ip_usage WHERE client_ip = ?
+                    """,
+                    (ip,),
+                ).fetchone()
+            finally:
+                conn.close()
+
+        used = int(row["request_count"] or 0) if row else 0
+        effective_limit = int(row["max_requests_override"]) if row and row["max_requests_override"] is not None else limit
+        return {
+            "client_ip": ip,
+            "used": used,
+            "limit": max(effective_limit, 1),
+            "remaining": max(max(effective_limit, 1) - used, 0),
+            "first_seen_at": row["first_seen_at"] if row else None,
+            "updated_at": row["updated_at"] if row else None,
+        }
+
+    def set_demo_ip_override(self, client_ip: str, max_requests: int) -> dict[str, Any]:
+        ip = str(client_ip or "").strip() or "unknown"
+        override = max(int(max_requests), 1)
+        now = utcnow_iso()
+        if self.is_postgres:
+            with _postgres_connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO demo_ip_usage (client_ip, request_count, max_requests_override, first_seen_at, updated_at)
+                    VALUES (%s, 0, %s, %s, %s)
+                    ON CONFLICT (client_ip)
+                    DO UPDATE SET max_requests_override = EXCLUDED.max_requests_override, updated_at = EXCLUDED.updated_at
+                    """,
+                    (ip, override, now, now),
+                )
+        else:
+            conn = _sqlite_connect(self.db_path)
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO demo_ip_usage (client_ip, request_count, max_requests_override, first_seen_at, updated_at)
+                    VALUES (?, 0, ?, ?, ?)
+                    ON CONFLICT(client_ip)
+                    DO UPDATE SET max_requests_override = excluded.max_requests_override, updated_at = excluded.updated_at
+                    """,
+                    (ip, override, now, now),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        return self.get_demo_ip_usage(ip, override)
+
+    def reset_demo_ip_usage(self, client_ip: str) -> None:
+        ip = str(client_ip or "").strip() or "unknown"
+        if self.is_postgres:
+            with _postgres_connect() as conn:
+                conn.execute("DELETE FROM demo_ip_usage WHERE client_ip = %s", (ip,))
+            return
+        conn = _sqlite_connect(self.db_path)
+        try:
+            conn.execute("DELETE FROM demo_ip_usage WHERE client_ip = ?", (ip,))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def list_demo_ip_usage(self, limit: int = 20) -> list[dict[str, Any]]:
+        safe_limit = max(int(limit), 1)
+        if self.is_postgres:
+            with _postgres_connect() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT client_ip, request_count, max_requests_override, first_seen_at, updated_at
+                    FROM demo_ip_usage
+                    ORDER BY updated_at DESC
+                    LIMIT %s
+                    """,
+                    (safe_limit,),
+                ).fetchall()
+        else:
+            conn = _sqlite_connect(self.db_path)
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT client_ip, request_count, max_requests_override, first_seen_at, updated_at
+                    FROM demo_ip_usage
+                    ORDER BY updated_at DESC
+                    LIMIT ?
+                    """,
+                    (safe_limit,),
+                ).fetchall()
+            finally:
+                conn.close()
+        return [dict(row) for row in rows]
+
+    def _consume_demo_ip_quota_sqlite(self, client_ip: str, default_limit: int) -> dict[str, Any]:
+        now = utcnow_iso()
+        conn = _sqlite_connect(self.db_path)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                """
+                SELECT request_count, max_requests_override, first_seen_at, updated_at
+                FROM demo_ip_usage WHERE client_ip = ?
+                """,
+                (client_ip,),
+            ).fetchone()
+            used = int(row["request_count"] or 0) if row else 0
+            effective_limit = int(row["max_requests_override"]) if row and row["max_requests_override"] is not None else default_limit
+            effective_limit = max(effective_limit, 1)
+            if used >= effective_limit:
+                conn.rollback()
+                return {
+                    "allowed": False,
+                    "client_ip": client_ip,
+                    "used": used,
+                    "limit": effective_limit,
+                    "remaining": 0,
+                    "first_seen_at": row["first_seen_at"] if row else None,
+                    "updated_at": row["updated_at"] if row else None,
+                }
+
+            if row:
+                conn.execute(
+                    "UPDATE demo_ip_usage SET request_count = ?, updated_at = ? WHERE client_ip = ?",
+                    (used + 1, now, client_ip),
+                )
+                first_seen_at = row["first_seen_at"]
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO demo_ip_usage (client_ip, request_count, max_requests_override, first_seen_at, updated_at)
+                    VALUES (?, 1, NULL, ?, ?)
+                    """,
+                    (client_ip, now, now),
+                )
+                first_seen_at = now
+            conn.commit()
+            return {
+                "allowed": True,
+                "client_ip": client_ip,
+                "used": used + 1,
+                "limit": effective_limit,
+                "remaining": max(effective_limit - (used + 1), 0),
+                "first_seen_at": first_seen_at,
+                "updated_at": now,
+            }
+        finally:
+            conn.close()
+
+    def _consume_demo_ip_quota_postgres(self, client_ip: str, default_limit: int) -> dict[str, Any]:
+        now = utcnow_iso()
+        with _postgres_connect() as conn:
+            row = conn.execute(
+                """
+                SELECT request_count, max_requests_override, first_seen_at, updated_at
+                FROM demo_ip_usage
+                WHERE client_ip = %s
+                FOR UPDATE
+                """,
+                (client_ip,),
+            ).fetchone()
+            used = int(row["request_count"] or 0) if row else 0
+            effective_limit = int(row["max_requests_override"]) if row and row["max_requests_override"] is not None else default_limit
+            effective_limit = max(effective_limit, 1)
+            if used >= effective_limit:
+                return {
+                    "allowed": False,
+                    "client_ip": client_ip,
+                    "used": used,
+                    "limit": effective_limit,
+                    "remaining": 0,
+                    "first_seen_at": row["first_seen_at"] if row else None,
+                    "updated_at": row["updated_at"] if row else None,
+                }
+
+            if row:
+                conn.execute(
+                    "UPDATE demo_ip_usage SET request_count = %s, updated_at = %s WHERE client_ip = %s",
+                    (used + 1, now, client_ip),
+                )
+                first_seen_at = row["first_seen_at"]
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO demo_ip_usage (client_ip, request_count, max_requests_override, first_seen_at, updated_at)
+                    VALUES (%s, 1, NULL, %s, %s)
+                    """,
+                    (client_ip, now, now),
+                )
+                first_seen_at = now
+            return {
+                "allowed": True,
+                "client_ip": client_ip,
+                "used": used + 1,
+                "limit": effective_limit,
+                "remaining": max(effective_limit - (used + 1), 0),
+                "first_seen_at": first_seen_at,
+                "updated_at": now,
+            }

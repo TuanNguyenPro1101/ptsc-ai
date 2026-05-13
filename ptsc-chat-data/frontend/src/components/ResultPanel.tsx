@@ -1,9 +1,9 @@
 import { lazy, Suspense, useMemo, useState } from 'react';
-import { ChartConfig, MetricUnit, QueryResponse } from '../types';
-import { TaskCard } from './TaskCard';
+import { ActionItem, ChartConfig, MetricUnit, QueryResponse } from '../types';
 import { ActivitySquare, LayoutDashboard, Table as TableIcon } from 'lucide-react';
 import { ErrorBoundary } from './ErrorBoundary';
 import { RagAnswerCard } from './RagAnswerCard';
+import { PUBLIC_DEMO_MODE } from '../publicDemo';
 
 const InsightView = lazy(async () => {
   const mod = await import('./InsightView');
@@ -20,10 +20,25 @@ const ChartView = lazy(async () => {
   return { default: mod.ChartView };
 });
 
-const LogsView = lazy(async () => {
-  const mod = await import('./LogsView');
-  return { default: mod.LogsView };
-});
+const LogsView = PUBLIC_DEMO_MODE
+  ? null
+  : lazy(async () => {
+      const mod = await import('./LogsViewEntry');
+      return { default: mod.default };
+    });
+
+const InteractiveTaskCard = PUBLIC_DEMO_MODE
+  ? null
+  : lazy(async () => {
+      const mod = await import('./TaskCardEntry');
+      return { default: mod.default };
+    });
+
+type ResultTab = {
+  id: 'overview' | 'data' | 'logs';
+  label: string;
+  icon: JSX.Element;
+};
 
 function formatMetric(value: number): string {
   const absValue = Math.abs(value);
@@ -114,8 +129,45 @@ function buildFallbackChartDescription(
   return `Biểu đồ thể hiện ${yLabels.join(', ')} theo ${xLabel}. ${primaryLabel} dao động từ ${formatMetric(minPoint.y)} (${minPoint.x}) đến ${formatMetric(maxPoint.y)} (${maxPoint.x}); điểm cuối ${trendText} so với điểm đầu.`;
 }
 
+function ReadonlyActionCard({ action }: { action: ActionItem }) {
+  const priorityColors = {
+    high: 'text-red-600 bg-red-50 border-red-200',
+    medium: 'text-amber-600 bg-amber-50 border-amber-200',
+    low: 'text-slate-500 bg-slate-50 border-slate-200',
+  };
+
+  const priorityLabels = {
+    high: 'Cao',
+    medium: 'Trung bình',
+    low: 'Thấp',
+  };
+
+  const categoryLabels = {
+    task: 'Theo dõi',
+    alert: 'Cảnh báo',
+    report: 'Báo cáo',
+  };
+
+  return (
+    <div className="p-3 border border-slate-100 rounded-md bg-white">
+      <div className="flex justify-between items-start mb-1.5">
+        <span
+          className={`text-[10px] font-bold px-1.5 py-0.5 rounded border uppercase tracking-wide ${priorityColors[action.priority] || priorityColors.medium}`}
+        >
+          {priorityLabels[action.priority]}
+        </span>
+        <span className="max-w-[96px] truncate text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+          {categoryLabels[action.type]}
+        </span>
+      </div>
+      <p className="text-xs font-semibold text-slate-800 leading-snug">{action.title}</p>
+    </div>
+  );
+}
+
 export function ResultPanel({ data }: { data: QueryResponse }) {
   const [activeTab, setActiveTab] = useState<'overview' | 'data' | 'logs'>('overview');
+  const publicDemoMode = PUBLIC_DEMO_MODE;
   const handleExportPdf = () => {
     const printNow = () => {
       window.requestAnimationFrame(() => {
@@ -189,19 +241,19 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
     return items.length > 0 ? items : null;
   }, [data.columns, data.rows, data.query_mode, data.planner?.query_mode, data.unit_metadata]);
 
-  const tabs = [
+  const tabs: ResultTab[] = [
     { id: 'overview', label: 'Tổng quan', icon: <LayoutDashboard className="w-4 h-4" /> },
     { id: 'data', label: 'Dữ liệu', icon: <TableIcon className="w-4 h-4" /> },
-    { id: 'logs', label: 'SQL & Logs', icon: <ActivitySquare className="w-4 h-4" /> },
-  ] as const;
+    ...(publicDemoMode ? [] : ([{ id: 'logs', label: 'SQL & Logs', icon: <ActivitySquare className="w-4 h-4" /> }] as ResultTab[])),
+  ];
 
   // Phase 2 RAG branch: skip the analytics layout entirely (no rows/charts/KPIs)
   // and render the document-citation card directly. SQL+RAG fusion is Phase 3,
   // so we never mix the two surfaces here.
   if (data.response_type === 'rag') {
     return (
-      <div className="result-panel flex flex-col h-full bg-[#F1F3F5] w-full relative print:bg-white">
-        <div className="flex-1 p-6 space-y-4 overflow-y-auto">
+      <div className="result-panel flex flex-col h-full bg-[#F1F3F5] w-full relative min-w-0 print:bg-white">
+        <div className="flex-1 p-4 sm:p-6 space-y-4 overflow-y-auto">
           <RagAnswerCard
             question={data.question}
             hits={data.rag_hits || []}
@@ -213,15 +265,15 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
   }
 
   return (
-    <div className="result-panel flex flex-col h-full bg-[#F1F3F5] w-full relative print:h-auto print:bg-white print:overflow-visible">
+    <div className="result-panel flex flex-col h-full bg-[#F1F3F5] w-full relative min-w-0 print:h-auto print:bg-white print:overflow-visible">
       {/* Tabs Navigation */}
-      <nav className="flex bg-white border-b border-slate-200 px-4 sm:px-6 flex-none print:hidden gap-2">
+      <nav className="flex overflow-x-auto bg-white border-b border-slate-200 px-3 sm:px-6 flex-none print:hidden gap-2">
         {tabs.map(tab => (
           <button
             type="button"
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
-            className={`my-2 py-2.5 px-4 text-sm font-medium flex items-center gap-2 rounded-md transition-colors ${
+            className={`my-2 shrink-0 whitespace-nowrap py-2 px-3 sm:py-2.5 sm:px-4 text-sm font-medium flex items-center gap-2 rounded-md transition-colors ${
               activeTab === tab.id
                 ? 'bg-cyan-50 text-cyan-700 font-semibold border border-cyan-200'
                 : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100 border border-transparent'
@@ -233,13 +285,13 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
         ))}
       </nav>
 
-      <div className="result-panel-scroll flex-1 p-6 space-y-6 overflow-y-auto print:overflow-visible print:h-auto print:p-4">
+      <div className="result-panel-scroll flex-1 p-4 sm:p-6 space-y-4 sm:space-y-6 overflow-y-auto print:overflow-visible print:h-auto print:p-4">
         {activeTab === 'overview' && (
-          <div className="space-y-6">
+          <div className="space-y-4 sm:space-y-6">
             {kpiSummary && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
                 {kpiSummary.map((kpi) => (
-                  <div key={kpi.key} className={`rounded-lg border p-4 ${kpi.tone}`}>
+                  <div key={kpi.key} className={`rounded-lg border p-3.5 sm:p-4 ${kpi.tone}`}>
                     <p className="text-xs font-semibold uppercase tracking-wide opacity-80">{kpi.label}</p>
                     <p className="mt-2 text-lg font-bold leading-tight orca-tabular text-right">{kpi.value}</p>
                   </div>
@@ -247,7 +299,7 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
               </div>
             )}
 
-            <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 sm:gap-6">
               <div className="xl:col-span-2 flex flex-col h-full">
                 <ErrorBoundary area="insight">
                   <Suspense fallback={<div className="bg-white p-5 rounded-lg border border-slate-200 text-sm text-slate-500">Đang tải insight...</div>}>
@@ -257,16 +309,24 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
               </div>
               
               <div className="flex flex-col gap-4">
-                <div className="bg-white p-4 rounded-lg border border-slate-200 space-y-3 flex-1">
+                <div className="bg-white p-3.5 sm:p-4 rounded-lg border border-slate-200 space-y-3 flex-1">
                   <h2 className="text-sm font-bold text-slate-700 mb-1">Hành động đề xuất</h2>
                   {data.insight.actions && data.insight.actions.length > 0 ? (
-                    data.insight.actions.map((act, i) => <TaskCard key={i} action={act} />)
+                    data.insight.actions.map((act, i) => (
+                      publicDemoMode || !InteractiveTaskCard ? (
+                        <ReadonlyActionCard key={i} action={act} />
+                      ) : (
+                        <Suspense key={i} fallback={<ReadonlyActionCard action={act} />}>
+                          <InteractiveTaskCard action={act} />
+                        </Suspense>
+                      )
+                    ))
                   ) : (
                     <div className="text-sm text-slate-500">Không có đề xuất.</div>
                   )}
                 </div>
 
-                <div className="mt-auto p-4 bg-[var(--accent-navy)] text-white rounded-lg flex items-center justify-between">
+                <div className="mt-auto p-3.5 sm:p-4 bg-[var(--accent-navy)] text-white rounded-lg flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="space-y-0.5">
                     <p className="text-[10px] opacity-70 uppercase tracking-tighter">Trạng thái</p>
                     <p className="text-sm font-medium">
@@ -289,13 +349,13 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
               </div>
             </div>
 
-            <div className="space-y-4">
+            <div className="space-y-3 sm:space-y-4">
               <h2 className="text-sm font-bold text-slate-700">Biểu đồ phân tích</h2>
 
               {chartsToRender.length > 0 ? (
-                <div className="grid grid-cols-1 2xl:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 2xl:grid-cols-2 gap-3 sm:gap-4">
                   {chartsToRender.map((chart, idx) => (
-                    <article key={`${chart.title}-${idx}`} className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm print:shadow-none print:break-inside-avoid print:border-slate-300">
+                    <article key={`${chart.title}-${idx}`} className="bg-white rounded-lg border border-slate-200 p-3 sm:p-4 shadow-sm print:shadow-none print:break-inside-avoid print:border-slate-300">
                       <div className="mb-3">
                         <h3 className="text-sm font-semibold text-slate-800">{sanitizeDisplayText(chart.title || '', data.column_labels || {})}</h3>
                         <p className="mt-1 text-xs text-slate-500 leading-relaxed">
@@ -306,7 +366,7 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
                         </p>
                       </div>
 
-                      <div className="min-h-[320px] h-[320px]">
+                      <div className="min-h-[260px] h-[260px] sm:min-h-[320px] sm:h-[320px]">
                         <ErrorBoundary area="chart">
                           <Suspense fallback={<div className="h-full flex items-center justify-center text-gray-500">Đang tải biểu đồ...</div>}>
                             <ChartView config={chart} data={data.rows} columnLabels={data.column_labels} unitMetadata={data.unit_metadata} />
@@ -326,7 +386,7 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
         )}
 
         {activeTab === 'data' && (
-          <div className="h-full bg-white rounded-lg border border-slate-200 overflow-hidden shadow-sm flex flex-col min-h-[400px]">
+          <div className="h-full bg-white rounded-lg border border-slate-200 overflow-hidden shadow-sm flex flex-col min-h-[320px] sm:min-h-[400px]">
              <ErrorBoundary area="table">
                <Suspense fallback={<div className="p-8 text-center text-gray-500">Đang tải bảng dữ liệu...</div>}>
                  <TableView columns={data.columns} rows={data.rows} columnLabels={data.column_labels} unitMetadata={data.unit_metadata} />
@@ -335,7 +395,7 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
           </div>
         )}
 
-        {activeTab === 'logs' && (
+        {!publicDemoMode && activeTab === 'logs' && LogsView && (
           <ErrorBoundary area="logs">
             <Suspense fallback={<div className="bg-white p-5 rounded-lg border border-slate-200 text-sm text-slate-500">Đang tải logs...</div>}>
               <LogsView currentData={data} />

@@ -29,6 +29,8 @@ from schemas import (
     QueryLogEntry,
     QueryRequest,
     QueryResponse,
+    PublicQueryResponse,
+    PublicRagSearchHit,
     RagSearchHit,
     RagSearchRequest,
     RagSearchResponse,
@@ -232,6 +234,20 @@ async def _build_access_context(request: Request) -> dict[str, Any]:
     }
 
 
+def _extract_forwarded_ip(request: Request) -> str:
+    for header_name in ("cf-connecting-ip", "x-forwarded-for", "x-real-ip"):
+        raw_value = str(request.headers.get(header_name) or "").strip()
+        if not raw_value:
+            continue
+        if header_name == "x-forwarded-for":
+            raw_value = raw_value.split(",")[0].strip()
+        if raw_value:
+            return raw_value[:128]
+    if request.client and request.client.host:
+        return str(request.client.host).strip()[:128]
+    return "unknown"
+
+
 def _extract_observability_audit_fields(observability: Any) -> dict[str, Any]:
     """Pull token / cost / model-tier fields from an observability summary.
 
@@ -390,35 +406,89 @@ async def _audit_retention_loop() -> None:
 
 
 def _rate_limit_key(req: QueryRequest, client_host: str | None) -> str:
+    if settings.PUBLIC_DEMO_MODE:
+        return f"ip:{str(client_host or 'unknown').strip()}"
     session = str(req.session_id or "").strip()
     if session:
         return f"session:{session}"
     return f"ip:{str(client_host or 'unknown').strip()}"
 
 
+def _check_bucket_rate_limit(key: str, *, window_seconds: float, max_requests: int, detail: str) -> None:
+    now = time.time()
+    bucket = _RATE_LIMIT_EVENTS[key]
+
+    while bucket and (now - bucket[0]) > window_seconds:
+        bucket.popleft()
+
+    if len(bucket) >= max_requests:
+        raise HTTPException(status_code=429, detail=detail)
+
+    bucket.append(now)
+
+
 def _check_rate_limit(req: QueryRequest, client_host: str | None) -> None:
     if not settings.RATE_LIMIT_ENABLED:
         return
 
-    now = time.time()
     window = float(settings.RATE_LIMIT_WINDOW_SECONDS)
     max_requests = int(settings.RATE_LIMIT_MAX_REQUESTS)
     key = _rate_limit_key(req, client_host)
-    bucket = _RATE_LIMIT_EVENTS[key]
-
-    while bucket and (now - bucket[0]) > window:
-        bucket.popleft()
-
-    if len(bucket) >= max_requests:
-        raise HTTPException(
-            status_code=429,
-            detail=(
+    _check_bucket_rate_limit(
+        f"query:{key}",
+        window_seconds=window,
+        max_requests=max_requests,
+        detail=(
+            "Demo đang nhận nhiều yêu cầu. Vui lòng thử lại sau ít phút."
+            if settings.PUBLIC_DEMO_MODE
+            else (
                 f"Rate limit exceeded for {key}. "
                 f"Try again in ~{int(window)} seconds."
-            ),
-        )
+            )
+        ),
+    )
 
-    bucket.append(now)
+
+def _check_feedback_rate_limit(request: Request) -> None:
+    if not settings.FEEDBACK_RATE_LIMIT_ENABLED:
+        return
+
+    client_ip = _extract_forwarded_ip(request)
+    window = float(settings.FEEDBACK_RATE_LIMIT_WINDOW_SECONDS)
+    max_requests = int(settings.FEEDBACK_RATE_LIMIT_MAX_REQUESTS)
+    _check_bucket_rate_limit(
+        f"feedback:ip:{client_ip}",
+        window_seconds=window,
+        max_requests=max_requests,
+        detail=(
+            "Demo đang nhận nhiều yêu cầu. Vui lòng thử lại sau ít phút."
+            if settings.PUBLIC_DEMO_MODE
+            else (
+                f"Feedback rate limit exceeded for ip:{client_ip}. "
+                f"Try again in ~{int(window)} seconds."
+            )
+        ),
+    )
+
+
+def _enforce_public_demo_query_quota(request: Request) -> None:
+    if not settings.PUBLIC_DEMO_MODE:
+        return
+    usage = _ops_store().consume_demo_ip_quota(
+        _extract_forwarded_ip(request),
+        settings.PUBLIC_DEMO_MAX_REQUESTS_PER_IP,
+    )
+    if usage.get("allowed"):
+        return
+    raise HTTPException(
+        status_code=429,
+        detail="Demo đang nhận nhiều yêu cầu. Vui lòng thử lại sau ít phút.",
+    )
+
+
+def _reject_public_demo_admin_access() -> None:
+    if settings.PUBLIC_DEMO_MODE and settings.PUBLIC_DEMO_BLOCK_ADMIN_ENDPOINTS:
+        raise HTTPException(status_code=404, detail="Not found")
 
 
 def _count_planner_llm_calls(observability: dict | None) -> int:
@@ -582,6 +652,189 @@ def _clarification_detail_from_ambiguity(ambiguity: dict[str, Any]) -> dict[str,
             }
         )
     return {"detail": _clarification_prompt_from_ambiguity(ambiguity), "options": options}
+
+
+_PUBLIC_IDENTIFIER_PATTERN = re.compile(r"\b[A-Z]{2,6}-\d{2,}\b")
+
+
+def _is_public_internal_id_field(field_name: str) -> bool:
+    lowered = field_name.strip().lower()
+    return lowered == "id" or lowered.endswith("_id")
+
+
+def _mask_public_identifier_text(text: str) -> str:
+    if not text:
+        return text
+    return _PUBLIC_IDENTIFIER_PATTERN.sub("mã nội bộ", text)
+
+
+def _sanitize_public_record(row: dict[str, Any]) -> dict[str, Any]:
+    sanitized: dict[str, Any] = {}
+    for key, value in row.items():
+        normalized_key = str(key)
+        if _is_public_internal_id_field(normalized_key):
+            continue
+        if isinstance(value, str):
+            sanitized[normalized_key] = _mask_public_identifier_text(value)
+        else:
+            sanitized[normalized_key] = value
+    return sanitized
+
+
+def _sanitize_public_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        _sanitize_public_record(row)
+        for row in rows
+        if isinstance(row, dict)
+    ]
+
+
+def _sanitize_public_columns(columns: list[str]) -> list[str]:
+    return [column for column in columns if not _is_public_internal_id_field(str(column))]
+
+
+def _sanitize_public_column_labels(labels: dict[str, str]) -> dict[str, str]:
+    return {
+        key: value
+        for key, value in (labels or {}).items()
+        if not _is_public_internal_id_field(str(key))
+    }
+
+
+def _sanitize_public_insight(insight: InsightResponse) -> InsightResponse:
+    return InsightResponse(
+        summary=_mask_public_identifier_text(str(insight.summary or "")),
+        trends=[_mask_public_identifier_text(str(item or "")) for item in (insight.trends or []) if str(item or "").strip()],
+        anomalies=[_mask_public_identifier_text(str(item or "")) for item in (insight.anomalies or []) if str(item or "").strip()],
+        causes=[_mask_public_identifier_text(str(item or "")) for item in (insight.causes or []) if str(item or "").strip()],
+        actions=[
+            ActionItem(
+                title=_mask_public_identifier_text(str(action.title or "")),
+                type=action.type,
+                priority=action.priority,
+                target_id=None,
+            )
+            for action in (insight.actions or [])
+        ],
+        confidence=insight.confidence,
+        data_sources=[],
+    )
+
+
+def _sanitize_public_request_intent(decision: RequestIntentDecision | dict[str, Any] | None) -> RequestIntentDecision | None:
+    if decision is None:
+        return None
+    if isinstance(decision, RequestIntentDecision):
+        return RequestIntentDecision(
+            request_intent=decision.request_intent,
+            confidence=decision.confidence,
+            reason="",
+            blocked=decision.blocked,
+            suggested_questions=list(decision.suggested_questions[:3]),
+        )
+    if isinstance(decision, dict):
+        return RequestIntentDecision(
+            request_intent=str(decision.get("request_intent") or "analytics_query"),
+            confidence=float(decision.get("confidence") or 0.0),
+            reason="",
+            blocked=bool(decision.get("blocked")),
+            suggested_questions=[
+                str(item).strip()
+                for item in (decision.get("suggested_questions") or [])[:3]
+                if str(item).strip()
+            ],
+        )
+    return None
+
+
+def _sanitize_public_rag_hits(hits: list[Any] | None) -> list[PublicRagSearchHit]:
+    safe_hits: list[PublicRagSearchHit] = []
+    for item in hits or []:
+        if isinstance(item, RagSearchHit):
+            payload = item.model_dump()
+        elif isinstance(item, dict):
+            payload = item
+        else:
+            continue
+        safe_hits.append(
+            PublicRagSearchHit(
+                title=str(payload.get("title") or ""),
+                doc_type=str(payload.get("doc_type") or ""),
+                doc_date=payload.get("doc_date"),
+                page=payload.get("page"),
+                section=str(payload.get("section") or ""),
+                content=str(payload.get("content") or ""),
+                score=float(payload.get("score") or 0.0),
+                citation=str(payload.get("citation") or ""),
+            )
+        )
+    return safe_hits
+
+
+def _to_public_query_response(response: QueryResponse) -> PublicQueryResponse:
+    sanitized_columns = _sanitize_public_columns(response.columns)
+    sanitized_rows = _sanitize_public_rows(response.rows)
+    return PublicQueryResponse(
+        query_id=response.query_id,
+        question=_mask_public_identifier_text(response.question),
+        columns=sanitized_columns,
+        column_labels=_sanitize_public_column_labels(dict(response.column_labels or {})),
+        rows=sanitized_rows,
+        charts=list(response.charts),
+        chart_config=response.chart_config,
+        insight=_sanitize_public_insight(response.insight),
+        cached=bool(response.cached),
+        latency_ms=int(response.latency_ms),
+        query_mode=response.query_mode,
+        request_intent=_sanitize_public_request_intent(response.request_intent),
+        direct_response=_mask_public_identifier_text(response.direct_response or "") or None,
+        rag_hits=_sanitize_public_rag_hits(response.rag_hits),
+        response_type=response.response_type,
+    )
+
+
+def _serialize_query_response(response: QueryResponse) -> QueryResponse | PublicQueryResponse:
+    if not settings.PUBLIC_DEMO_MODE:
+        return response
+    return _to_public_query_response(response)
+
+
+def _public_error_payload(status_code: int, detail: str, options: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    if not settings.PUBLIC_DEMO_MODE:
+        payload = {"status_code": status_code, "detail": detail}
+        if options:
+            payload["options"] = options
+        return payload
+
+    if status_code == 409:
+        payload = {
+            "status_code": status_code,
+            "detail": "Câu hỏi chưa đủ rõ. Vui lòng chọn một hướng để tiếp tục.",
+        }
+        if options:
+            payload["options"] = options
+        return payload
+    if status_code == 429:
+        return {
+            "status_code": status_code,
+            "detail": "Demo đang nhận nhiều yêu cầu. Vui lòng thử lại sau ít phút.",
+        }
+    return {
+        "status_code": status_code,
+        "detail": "Không thể xử lý yêu cầu lúc này. Vui lòng thử lại sau.",
+    }
+
+
+def _public_http_exception(exc: HTTPException) -> HTTPException:
+    if not settings.PUBLIC_DEMO_MODE:
+        return exc
+    options: list[dict[str, Any]] | None = None
+    if isinstance(exc.detail, dict):
+        options = exc.detail.get("options") if isinstance(exc.detail.get("options"), list) else None
+    elif exc.status_code == 409:
+        options = None
+    payload = _public_error_payload(exc.status_code, str(exc.detail), options=options)
+    return HTTPException(status_code=exc.status_code, detail=payload)
 
 
 def _map_runtime_error(detail: str) -> tuple[int, str]:
@@ -1268,11 +1521,12 @@ async def shutdown_event():
 
 @app.get("/api/health")
 async def health():
-    return {"status": "ok", "message": "PTSC Data Engine running"}
+    return {"status": "ok"}
 
 
 @app.get("/api/ops/summary")
 async def ops_summary():
+    _reject_public_demo_admin_access()
     raw_items = _read_recent_logs(200)
     summary = _build_logs_summary(raw_items)
     connector = build_data_connector(DB_PATH)
@@ -1314,6 +1568,7 @@ async def suggestions():
 
 @app.get("/api/logs", response_model=LogsResponse)
 async def get_logs(limit: int = 30):
+    _reject_public_demo_admin_access()
     safe_limit = max(1, min(200, int(limit)))
     raw_items = _read_recent_logs(safe_limit)
     items: list[QueryLogEntry] = []
@@ -1338,8 +1593,11 @@ async def get_logs(limit: int = 30):
 async def submit_feedback(req: FeedbackRequest, request: Request):
     try:
         _verify_api_key(request)
+        _check_feedback_rate_limit(request)
         await asyncio.to_thread(_ensure_feedback_tables)
         return await asyncio.to_thread(_save_feedback_sync, req, request)
+    except HTTPException:
+        raise
     except Exception:
         logger.exception("Failed to save feedback")
         raise HTTPException(status_code=500, detail="Could not save feedback")
@@ -1347,6 +1605,7 @@ async def submit_feedback(req: FeedbackRequest, request: Request):
 
 @app.post("/api/evals/run")
 async def run_evals_endpoint():
+    _reject_public_demo_admin_access()
     try:
         return await run_all_evals(DB_PATH)
     except RuntimeError as e:
@@ -1375,9 +1634,11 @@ async def rag_search(req: RagSearchRequest, request: Request):
     )
     return RagSearchResponse(question=req.question, hits=hits)
 
-@app.post("/api/query", response_model=QueryResponse)
+@app.post("/api/query", response_model=QueryResponse | PublicQueryResponse)
 async def query(req: QueryRequest, request: Request):
-    _check_rate_limit(req, request.client.host if request.client else None)
+    client_ip = _extract_forwarded_ip(request)
+    _enforce_public_demo_query_quota(request)
+    _check_rate_limit(req, client_ip)
     query_id = _new_query_id()
     access_context = await _build_access_context(request)
     start = time.time()
@@ -1394,7 +1655,7 @@ async def query(req: QueryRequest, request: Request):
                 query_id=query_id,
                 access_context=access_context,
             )
-            return response
+            return _serialize_query_response(response)
         if request_intent.request_intent != "analytics_query":
             message = build_direct_response(request_intent)
             latency = int((time.time() - start) * 1000)
@@ -1422,7 +1683,7 @@ async def query(req: QueryRequest, request: Request):
                 duration_ms=latency,
                 status="success",
             )
-            return response
+            return _serialize_query_response(response)
 
         followup_context = session_context_store.get_followup_context(req.session_id, req.question)
         ambiguity = (followup_context or {}).get("ambiguity") or {}
@@ -1534,7 +1795,7 @@ async def query(req: QueryRequest, request: Request):
             correction_reasons=res.get("correction_reasons", []),
         )
 
-        return response
+        return _serialize_query_response(response)
     except ValueError as e:
         abort_trace(trace_id)
         _append_audit_log(
@@ -1549,10 +1810,10 @@ async def query(req: QueryRequest, request: Request):
             status="error",
             error=str(e),
         )
-        raise HTTPException(status_code=400, detail=str(e))
-    except HTTPException:
+        raise _public_http_exception(HTTPException(status_code=400, detail=str(e)))
+    except HTTPException as exc:
         abort_trace(trace_id)
-        raise
+        raise _public_http_exception(exc)
     except RuntimeError as e:
         abort_trace(trace_id)
         status_code, detail = _map_runtime_error(str(e))
@@ -1569,7 +1830,7 @@ async def query(req: QueryRequest, request: Request):
             status="error",
             error=str(e),
         )
-        raise HTTPException(status_code=status_code, detail=detail)
+        raise _public_http_exception(HTTPException(status_code=status_code, detail=detail))
     except Exception:
         abort_trace(trace_id)
         logger.exception("Unexpected error while handling query")
@@ -1585,14 +1846,16 @@ async def query(req: QueryRequest, request: Request):
             status="error",
             error="Internal server error",
         )
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise _public_http_exception(HTTPException(status_code=500, detail="Internal server error"))
     finally:
         reset_trace(trace_token)
 
 
 @app.post("/api/query/stream")
 async def query_stream(req: QueryRequest, request: Request):
-    _check_rate_limit(req, request.client.host if request.client else None)
+    client_ip = _extract_forwarded_ip(request)
+    _enforce_public_demo_query_quota(request)
+    _check_rate_limit(req, client_ip)
     query_id = _new_query_id()
     access_context = await _build_access_context(request)
 
@@ -1602,7 +1865,17 @@ async def query_stream(req: QueryRequest, request: Request):
         trace_token = activate_trace(trace_id)
         try:
             request_intent = classify_request_intent(req.question)
-            yield _sse_envelope("request_intent", {"request_intent": request_intent.model_dump()})
+            sanitized_request_intent = _sanitize_public_request_intent(request_intent)
+            yield _sse_envelope(
+                "request_intent",
+                {
+                    "request_intent": (
+                        sanitized_request_intent.model_dump()
+                        if settings.PUBLIC_DEMO_MODE and sanitized_request_intent
+                        else request_intent.model_dump()
+                    )
+                },
+            )
             if request_intent.request_intent == "document_lookup":
                 response = await _handle_document_lookup(
                     req=req,
@@ -1613,7 +1886,7 @@ async def query_stream(req: QueryRequest, request: Request):
                     access_context=access_context,
                 )
                 yield _sse_envelope("message", {"message": response.direct_response or ""})
-                yield _sse_envelope("done", {"response": response.model_dump()})
+                yield _sse_envelope("done", {"response": _serialize_query_response(response).model_dump()})
                 return
             if request_intent.request_intent != "analytics_query":
                 message = build_direct_response(request_intent)
@@ -1648,7 +1921,7 @@ async def query_stream(req: QueryRequest, request: Request):
                     duration_ms=latency,
                     status="success",
                 )
-                yield _sse_envelope("done", {"response": response.model_dump()})
+                yield _sse_envelope("done", {"response": _serialize_query_response(response).model_dump()})
                 return
 
             followup_context = session_context_store.get_followup_context(req.session_id, req.question)
@@ -1656,10 +1929,7 @@ async def query_stream(req: QueryRequest, request: Request):
             if isinstance(ambiguity, dict) and ambiguity.get("requires_clarification"):
                 yield _sse_envelope(
                     "error",
-                    {
-                        "status_code": 409,
-                        **_clarification_detail_from_ambiguity(ambiguity),
-                    },
+                    _public_error_payload(409, _clarification_prompt_from_ambiguity(ambiguity), options=_clarification_detail_from_ambiguity(ambiguity).get("options")),
                 )
                 return
 
@@ -1684,27 +1954,46 @@ async def query_stream(req: QueryRequest, request: Request):
                 planner=res.get("planner") or {},
             )
 
-            table_payload = {
-                "query_id": query_id,
-                "question": res["question"],
-                "sql": res["sql"],
-                "columns": res["columns"],
-                "column_labels": res.get("column_labels") or field_labels(res["columns"]),
-                "rows": res["rows"],
-                "entity_resolutions": res["entity_resolutions"],
-                "cached": res.get("cached", False),
-                "latency_ms": sql_stage_latency,
-                "query_mode": res.get("query_mode"),
-                "planner": res.get("planner"),
-                "debug_metadata": _build_debug_metadata(followup_context, res["sql"]),
-                "observability": get_trace_summary(trace_id, total_latency_ms=sql_stage_latency).model_dump(),
-                "request_intent": request_intent.model_dump(),
-                "unit_metadata": {key: unit.model_dump() for key, unit in build_unit_metadata(res["rows"], res["columns"]).items()},
-                "user_id": str(access_context.get("user_id") or ""),
-                "user_role": str(access_context.get("role") or ""),
-                "rbac_filters_applied": res.get("rbac_filters_applied", []),
-                "decision": res.get("decision"),
-            }
+            if settings.PUBLIC_DEMO_MODE:
+                table_payload = {
+                    "query_id": query_id,
+                    "question": _mask_public_identifier_text(res["question"]),
+                    "columns": _sanitize_public_columns(res["columns"]),
+                    "column_labels": _sanitize_public_column_labels(res.get("column_labels") or field_labels(res["columns"])),
+                    "rows": _sanitize_public_rows(res["rows"]),
+                    "cached": res.get("cached", False),
+                    "latency_ms": sql_stage_latency,
+                    "query_mode": res.get("query_mode"),
+                    "request_intent": sanitized_request_intent.model_dump() if sanitized_request_intent else request_intent.model_dump(),
+                    "response_type": "analytics",
+                }
+            else:
+                table_payload = {
+                    "query_id": query_id,
+                    "question": res["question"],
+                    "columns": res["columns"],
+                    "column_labels": res.get("column_labels") or field_labels(res["columns"]),
+                    "rows": res["rows"],
+                    "cached": res.get("cached", False),
+                    "latency_ms": sql_stage_latency,
+                    "query_mode": res.get("query_mode"),
+                    "request_intent": request_intent.model_dump(),
+                    "response_type": "analytics",
+                }
+                table_payload.update(
+                    {
+                        "sql": res["sql"],
+                        "entity_resolutions": res["entity_resolutions"],
+                        "planner": res.get("planner"),
+                        "debug_metadata": _build_debug_metadata(followup_context, res["sql"]),
+                        "observability": get_trace_summary(trace_id, total_latency_ms=sql_stage_latency).model_dump(),
+                        "unit_metadata": {key: unit.model_dump() for key, unit in build_unit_metadata(res["rows"], res["columns"]).items()},
+                        "user_id": str(access_context.get("user_id") or ""),
+                        "user_role": str(access_context.get("role") or ""),
+                        "rbac_filters_applied": res.get("rbac_filters_applied", []),
+                        "decision": res.get("decision"),
+                    }
+                )
             yield _sse_envelope("table", table_payload)
 
             insight, charts = await _resolve_postprocess_results(
@@ -1719,7 +2008,8 @@ async def query_stream(req: QueryRequest, request: Request):
                 insight = _build_missing_data_insight(data_gap)
                 charts = []
 
-            yield _sse_envelope("insight", {"insight": insight.model_dump()})
+            streamed_insight = _sanitize_public_insight(insight) if settings.PUBLIC_DEMO_MODE else insight
+            yield _sse_envelope("insight", {"insight": streamed_insight.model_dump()})
             chart_payload = {
                 "charts": [chart.model_dump() for chart in charts],
                 "chart_config": charts[0].model_dump() if charts else None,
@@ -1797,7 +2087,7 @@ async def query_stream(req: QueryRequest, request: Request):
                 rbac_filters_applied=res.get("rbac_filters_applied", []),
                 decision=res.get("decision"),
             )
-            yield _sse_envelope("done", {"response": done_response.model_dump()})
+            yield _sse_envelope("done", {"response": _serialize_query_response(done_response).model_dump()})
         except ValueError as e:
             abort_trace(trace_id)
             _append_audit_log(
@@ -1812,7 +2102,7 @@ async def query_stream(req: QueryRequest, request: Request):
                 status="error",
                 error=str(e),
             )
-            yield _sse_envelope("error", {"status_code": 400, "detail": str(e)})
+            yield _sse_envelope("error", _public_error_payload(400, str(e)))
         except RuntimeError as e:
             abort_trace(trace_id)
             status_code, detail = _map_runtime_error(str(e))
@@ -1829,7 +2119,7 @@ async def query_stream(req: QueryRequest, request: Request):
                 status="error",
                 error=str(e),
             )
-            yield _sse_envelope("error", {"status_code": status_code, "detail": detail})
+            yield _sse_envelope("error", _public_error_payload(status_code, detail))
         except Exception:
             abort_trace(trace_id)
             logger.exception("Unexpected error while streaming query")
@@ -1845,7 +2135,7 @@ async def query_stream(req: QueryRequest, request: Request):
                 status="error",
                 error="Internal server error",
             )
-            yield _sse_envelope("error", {"status_code": 500, "detail": "Internal server error"})
+            yield _sse_envelope("error", _public_error_payload(500, "Internal server error"))
         finally:
             reset_trace(trace_token)
 
@@ -1853,6 +2143,7 @@ async def query_stream(req: QueryRequest, request: Request):
 
 @app.post("/api/tasks")
 async def create_task(req: TaskRequest):
+    _reject_public_demo_admin_access()
     import uuid
     return {"task_id": str(uuid.uuid4())[:8], "status": "created", "message": f"Tạo task thành công: {req.action.title}"}
 
@@ -1985,12 +2276,14 @@ def _delete_session_sync(session_id: str) -> bool:
 
 @app.get("/api/sessions", response_model=ChatSessionListResponse)
 async def list_chat_sessions():
+    _reject_public_demo_admin_access()
     sessions = await asyncio.to_thread(_list_sessions_sync)
     return ChatSessionListResponse(sessions=sessions)
 
 
 @app.get("/api/sessions/{session_id}", response_model=ChatSessionDetail)
 async def get_chat_session(session_id: str):
+    _reject_public_demo_admin_access()
     detail = await asyncio.to_thread(_get_session_sync, session_id)
     if not detail:
         raise HTTPException(status_code=404, detail="Session not found")
@@ -1999,11 +2292,13 @@ async def get_chat_session(session_id: str):
 
 @app.post("/api/sessions", response_model=ChatSessionDetail)
 async def upsert_chat_session(req: ChatSessionUpsertRequest):
+    _reject_public_demo_admin_access()
     return await asyncio.to_thread(_upsert_session_sync, req)
 
 
 @app.patch("/api/sessions/{session_id}", response_model=ChatSessionSummary)
 async def rename_chat_session(session_id: str, req: ChatSessionRenameRequest):
+    _reject_public_demo_admin_access()
     summary = await asyncio.to_thread(_rename_session_sync, session_id, req.title)
     if not summary:
         raise HTTPException(status_code=404, detail="Session not found")
@@ -2012,6 +2307,7 @@ async def rename_chat_session(session_id: str, req: ChatSessionRenameRequest):
 
 @app.delete("/api/sessions/{session_id}", status_code=204)
 async def delete_chat_session(session_id: str):
+    _reject_public_demo_admin_access()
     deleted = await asyncio.to_thread(_delete_session_sync, session_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Session not found")

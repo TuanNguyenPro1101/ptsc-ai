@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { ChartConfig, MetricUnit } from '../types';
 import { 
   ResponsiveContainer, BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
@@ -17,10 +18,21 @@ export function ChartView({
   columnLabels?: Record<string, string>;
   unitMetadata?: Record<string, MetricUnit>;
 }) {
+  const [isCompact, setIsCompact] = useState(false);
   const type = config.type;
-  const showValueLabels = data.length <= 14 && config.y_keys.length <= 2;
-  const showPieLabels = data.length <= 8;
+  const showValueLabels = !isCompact && data.length <= 14 && config.y_keys.length <= 2;
+  const showPieLabels = !isCompact && data.length <= 8;
   const chartColors = config.colors?.length ? config.colors : DEFAULT_COLORS;
+
+  useEffect(() => {
+    const updateCompact = () => {
+      setIsCompact(window.innerWidth < 640);
+    };
+
+    updateCompact();
+    window.addEventListener('resize', updateCompact);
+    return () => window.removeEventListener('resize', updateCompact);
+  }, []);
 
   type MetricKind = 'ratio' | 'currency' | 'days' | 'count';
 
@@ -123,23 +135,39 @@ export function ChartView({
     backgroundColor: '#FFFFFF',
   };
 
+  const chartMargin = isCompact
+    ? { top: 36, right: 8, left: 0, bottom: 52 }
+    : { top: 48, right: 20, left: 8, bottom: 72 };
+
+  const xAxisProps = {
+    axisLine: false,
+    tickLine: false,
+    tick: { fill: '#64748B', fontSize: isCompact ? 10 : 11 },
+    tickFormatter: formatXAxis,
+    angle: isCompact ? 0 : -35,
+    textAnchor: isCompact ? 'middle' as const : 'end' as const,
+    height: isCompact ? 40 : 56,
+  };
+
+  const legendProps = {
+    verticalAlign: 'top' as const,
+    align: isCompact ? 'left' as const : 'right' as const,
+    height: isCompact ? 24 : 30,
+    iconSize: 8,
+    formatter: legendFormatter,
+    wrapperStyle: { fontSize: isCompact ? '10px' : '11px', lineHeight: isCompact ? '14px' : '16px' },
+  };
+
   const renderChart = () => {
     switch (type) {
       case 'bar':
         return (
-          <BarChart data={data} margin={{ top: 48, right: 20, left: 8, bottom: 72 }}>
+          <BarChart data={data} margin={chartMargin}>
             <CartesianGrid strokeDasharray="2 4" vertical={false} stroke="#E2E8F0" />
-            <XAxis dataKey={config.x_key} axisLine={false} tickLine={false} tick={{fill: '#64748B', fontSize: 11}} tickFormatter={formatXAxis} angle={-35} textAnchor="end" height={56} />
+            <XAxis dataKey={config.x_key} {...xAxisProps} />
             <YAxis axisLine={false} tickLine={false} tick={{fill: '#6B7280', fontSize: 12}} tickFormatter={(val: number) => formatYAxisByField(config.y_keys[0] || '', val)} />
             <Tooltip cursor={{fill: '#F8FAFC'}} contentStyle={tooltipStyle} formatter={tooltipFormatter} />
-            <Legend
-              verticalAlign="top"
-              align="right"
-              height={30}
-              iconSize={8}
-              formatter={legendFormatter}
-              wrapperStyle={{ fontSize: '11px', lineHeight: '16px' }}
-            />
+            <Legend {...legendProps} />
             {config.y_keys.map((key, i) => (
               <Bar key={key} dataKey={key} fill={chartColors[i % chartColors.length]} radius={[6, 6, 0, 0]} maxBarSize={56}>
                 {showValueLabels && (
@@ -151,19 +179,12 @@ export function ChartView({
         );
       case 'line':
         return (
-          <LineChart data={data} margin={{ top: 48, right: 20, left: 8, bottom: 72 }}>
+          <LineChart data={data} margin={chartMargin}>
             <CartesianGrid strokeDasharray="2 4" vertical={false} stroke="#E2E8F0" />
-            <XAxis dataKey={config.x_key} axisLine={false} tickLine={false} tick={{fill: '#64748B', fontSize: 11}} tickFormatter={formatXAxis} angle={-35} textAnchor="end" height={56} />
+            <XAxis dataKey={config.x_key} {...xAxisProps} />
             <YAxis axisLine={false} tickLine={false} tick={{fill: '#6B7280', fontSize: 12}} tickFormatter={(val: number) => formatYAxisByField(config.y_keys[0] || '', val)} />
             <Tooltip contentStyle={tooltipStyle} formatter={tooltipFormatter} />
-            <Legend
-              verticalAlign="top"
-              align="right"
-              height={30}
-              iconSize={8}
-              formatter={legendFormatter}
-              wrapperStyle={{ fontSize: '11px', lineHeight: '16px' }}
-            />
+            <Legend {...legendProps} />
             {config.y_keys.map((key, i) => (
               <Line key={key} type="monotone" dataKey={key} stroke={chartColors[i % chartColors.length]} strokeWidth={2.5} dot={{r: 3, strokeWidth: 1.5, fill: '#fff'}} activeDot={{r: 5}}>
                 {showValueLabels && (
@@ -175,19 +196,12 @@ export function ChartView({
         );
       case 'area':
         return (
-          <AreaChart data={data} margin={{ top: 48, right: 20, left: 8, bottom: 72 }}>
+          <AreaChart data={data} margin={chartMargin}>
             <CartesianGrid strokeDasharray="2 4" vertical={false} stroke="#E2E8F0" />
-            <XAxis dataKey={config.x_key} axisLine={false} tickLine={false} tick={{fill: '#64748B', fontSize: 11}} tickFormatter={formatXAxis} angle={-35} textAnchor="end" height={56} />
+            <XAxis dataKey={config.x_key} {...xAxisProps} />
             <YAxis axisLine={false} tickLine={false} tick={{fill: '#6B7280', fontSize: 12}} tickFormatter={(val: number) => formatYAxisByField(config.y_keys[0] || '', val)} />
             <Tooltip contentStyle={tooltipStyle} formatter={tooltipFormatter} />
-            <Legend
-              verticalAlign="top"
-              align="right"
-              height={30}
-              iconSize={8}
-              formatter={legendFormatter}
-              wrapperStyle={{ fontSize: '11px', lineHeight: '16px' }}
-            />
+            <Legend {...legendProps} />
             {config.y_keys.map((key, i) => (
               <Area key={key} type="monotone" dataKey={key} stroke={chartColors[i % chartColors.length]} fill={chartColors[i % chartColors.length]} fillOpacity={0.16} strokeWidth={2.2}>
                 {showValueLabels && (
@@ -203,9 +217,9 @@ export function ChartView({
         const useDualAxis = config.y_keys.some((key, idx) => idx > 0 && metricKind(key) !== primaryKind);
 
         return (
-          <ComposedChart data={data} margin={{ top: 48, right: 20, left: 8, bottom: 72 }}>
+          <ComposedChart data={data} margin={chartMargin}>
             <CartesianGrid strokeDasharray="2 4" vertical={false} stroke="#E2E8F0" />
-            <XAxis dataKey={config.x_key} axisLine={false} tickLine={false} tick={{fill: '#64748B', fontSize: 11}} tickFormatter={formatXAxis} angle={-35} textAnchor="end" height={56} />
+            <XAxis dataKey={config.x_key} {...xAxisProps} />
             <YAxis
               yAxisId="left"
               axisLine={false}
@@ -227,14 +241,7 @@ export function ChartView({
               />
             )}
             <Tooltip contentStyle={tooltipStyle} formatter={tooltipFormatter} />
-            <Legend
-              verticalAlign="top"
-              align="right"
-              height={30}
-              iconSize={8}
-              formatter={legendFormatter}
-              wrapperStyle={{ fontSize: '11px', lineHeight: '16px' }}
-            />
+            <Legend {...legendProps} />
             {config.y_keys.map((key, i) => {
               const keyKind = metricKind(key);
               const yAxisId = useDualAxis && keyKind !== primaryKind ? 'right' : 'left';
@@ -264,17 +271,17 @@ export function ChartView({
           return <div className="h-full min-h-[280px] flex items-center justify-center text-gray-400">Không đủ dữ liệu để vẽ biểu đồ</div>;
         }
         return (
-          <PieChart margin={{ top: 36, right: 24, left: 24, bottom: 24 }}>
+          <PieChart margin={isCompact ? { top: 28, right: 8, left: 8, bottom: 12 } : { top: 36, right: 24, left: 24, bottom: 24 }}>
             <Tooltip contentStyle={tooltipStyle} formatter={tooltipFormatter} />
-            <Legend verticalAlign="top" align="center" height={28} iconSize={8} formatter={legendFormatter} wrapperStyle={{ fontSize: '11px', lineHeight: '16px' }} />
+            <Legend verticalAlign="top" align={isCompact ? 'left' : 'center'} height={isCompact ? 24 : 28} iconSize={8} formatter={legendFormatter} wrapperStyle={{ fontSize: isCompact ? '10px' : '11px', lineHeight: isCompact ? '14px' : '16px' }} />
             <Pie
               data={data}
               dataKey={config.y_keys[0]}
               nameKey={config.x_key}
               cx="50%"
-              cy="56%"
-              outerRadius={110}
-              innerRadius={64}
+              cy={isCompact ? '58%' : '56%'}
+              outerRadius={isCompact ? 84 : 110}
+              innerRadius={isCompact ? 48 : 64}
               paddingAngle={2}
               labelLine={false}
               label={showPieLabels ? ({ name, percent }) => `${formatXAxis(name)} ${(percent * 100).toFixed(0)}%` : false}

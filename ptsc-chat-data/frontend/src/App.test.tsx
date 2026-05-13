@@ -1,0 +1,106 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+
+const { mockUseChat } = vi.hoisted(() => ({
+  mockUseChat: vi.fn(),
+}));
+
+vi.mock('./hooks/useChat', () => ({
+  useChat: mockUseChat,
+}));
+
+vi.mock('./components/ChatPanel', () => ({
+  ChatPanel: () => <div data-testid="chat-panel">chat panel</div>,
+}));
+
+vi.mock('./components/ResultPanel', () => ({
+  ResultPanel: () => <div data-testid="result-panel">result panel</div>,
+}));
+
+import App from './App';
+
+const RESULT_DATA = {
+  question: 'test',
+  sql: 'SELECT 1',
+  columns: ['value'],
+  rows: [{ value: 1 }],
+  charts: [],
+  insight: {
+    summary: 'ok',
+    trends: [],
+    anomalies: [],
+    causes: [],
+    actions: [],
+    confidence: 0.9,
+    data_sources: [],
+  },
+  entity_resolutions: [],
+  cached: false,
+  latency_ms: 1,
+};
+
+describe('App responsive shell', () => {
+  beforeEach(() => {
+    mockUseChat.mockReturnValue({
+      messages: [
+        { id: '1', role: 'user', content: 'hello', createdAt: '2026-05-13T00:00:00.000Z' },
+        { id: '2', role: 'assistant', content: 'ok', createdAt: '2026-05-13T00:00:01.000Z', data: RESULT_DATA },
+      ],
+      suggestions: [],
+      sendMessage: vi.fn(),
+      retryMessage: vi.fn(),
+      clarifyMessage: vi.fn(),
+      sessionTitle: 'Test session',
+      sessions: [],
+      currentSessionId: 'session-1',
+      newChat: vi.fn(),
+      loadSession: vi.fn(),
+      renameCurrentSession: vi.fn(),
+      renameSession: vi.fn(),
+      deleteSession: vi.fn(),
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it('toggles the mobile chat drawer while preserving desktop layout classes', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<App />);
+
+    await screen.findByTestId('result-panel');
+
+    const aside = container.querySelector('aside');
+    expect(aside).not.toBeNull();
+    expect(aside?.className).toContain('lg:w-[400px]');
+    expect(aside?.className).toContain('-translate-x-full');
+    expect(aside).toHaveAttribute('data-mobile-state', 'closed');
+
+    const openButton = screen.getByRole('button', { name: 'Mở khung chat' });
+    expect(openButton).toHaveAttribute('aria-expanded', 'false');
+
+    await user.click(openButton);
+
+    expect(openButton).toHaveAttribute('aria-expanded', 'true');
+    expect(aside).toHaveAttribute('data-mobile-state', 'open');
+
+    await user.click(screen.getByRole('button', { name: 'Đóng khung chat' }));
+
+    expect(openButton).toHaveAttribute('aria-expanded', 'false');
+    expect(aside).toHaveAttribute('data-mobile-state', 'closed');
+    expect(aside?.className).toContain('-translate-x-full');
+  });
+
+  it('uses the desktop highlight badge for the mobile ORCA label', async () => {
+    render(<App />);
+
+    await screen.findByTestId('result-panel');
+
+    const mobileOrcaBadge = screen.getByText('ORCA');
+    expect(mobileOrcaBadge.className).toContain('bg-[#FBBF24]');
+    expect(mobileOrcaBadge.className).toContain('font-extrabold');
+  });
+});
