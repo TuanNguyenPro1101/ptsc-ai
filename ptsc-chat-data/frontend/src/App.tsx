@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useChat } from './hooks/useChat';
 import { ChatPanel } from './components/ChatPanel';
-import { Activity, Database, MessageSquare, Sparkles, X } from 'lucide-react';
+import { Activity, Database, Loader2, MessageSquare, Sparkles, X } from 'lucide-react';
 
 const ResultPanel = lazy(async () => {
   const mod = await import('./components/ResultPanel');
@@ -24,6 +24,7 @@ export default function App() {
     renameCurrentSession,
     renameSession,
     deleteSession,
+    isAwaitingFirstResponse,
   } = useChat();
 
   const latestData = [...messages].reverse().find(m => m.role === 'assistant' && m.data)?.data;
@@ -100,10 +101,24 @@ export default function App() {
               onClick={() => setIsMobileChatOpen(true)}
               aria-label="Mở khung chat"
               aria-expanded={isMobileChatOpen}
-              className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50"
+              className={`relative inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm font-semibold shadow-sm transition-colors ${
+                isAwaitingFirstResponse
+                  ? 'border-cyan-300 bg-cyan-50 text-cyan-800'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
             >
-              <MessageSquare className="h-4 w-4" />
+              {isAwaitingFirstResponse ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <MessageSquare className="h-4 w-4" />
+              )}
               Chat
+              {isAwaitingFirstResponse && (
+                <span className="relative ml-0.5 flex h-2.5 w-2.5">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-400 opacity-75" />
+                  <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-cyan-600" />
+                </span>
+              )}
             </button>
           </div>
 

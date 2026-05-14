@@ -296,6 +296,7 @@ export function normalizeCompletedResponse(data: QueryResponse): QueryResponse {
 
 export function useChat() {
   const [messages, setMessages] = useState<Message[]>([]);
+  const [isAwaitingFirstResponse, setIsAwaitingFirstResponse] = useState(false);
   const [baseSuggestions, setBaseSuggestions] = useState<string[]>(DEFAULT_SUGGESTIONS);
   const [lastUserQuestion, setLastUserQuestion] = useState('');
   const [suggestions, setSuggestions] = useState<string[]>(DEFAULT_SUGGESTIONS);
@@ -503,9 +504,17 @@ export function useChat() {
     const initialMessages = [...messagesRef.current, userMsg, assistMsg];
     messagesRef.current = initialMessages;
     setMessages(initialMessages);
+    setIsAwaitingFirstResponse(true);
 
     let currentData = buildSeedResponse(text.trim());
     let pendingClarifyOptions: Array<{ id: string; label: string; entity_type?: string }> | undefined;
+    let hasShownFirstResponse = false;
+
+    const markFirstResponseVisible = () => {
+      if (hasShownFirstResponse) return;
+      hasShownFirstResponse = true;
+      setIsAwaitingFirstResponse(false);
+    };
 
     try {
       let streamed = false;
@@ -536,6 +545,7 @@ export function useChat() {
             ? { ...m, data: currentData, content: statusText, isLoading: event.event !== 'done' }
             : m
         ));
+        markFirstResponseVisible();
       });
 
       const normalizedFinal = normalizeCompletedResponse(streamedFinal);
@@ -545,6 +555,7 @@ export function useChat() {
         data: normalizedFinal,
         content: normalizedFinal.direct_response || 'Đã phân tích xong dữ liệu.',
       }));
+      markFirstResponseVisible();
 
       if (!streamed) {
         const fallback = normalizeCompletedResponse(await askQuestion(text, sessionId));
@@ -554,6 +565,7 @@ export function useChat() {
           data: fallback,
           content: fallback.direct_response || 'Đã phân tích xong dữ liệu.',
         }));
+        markFirstResponseVisible();
       }
 
       await persistSession(undefined, messagesToPersist);
@@ -567,6 +579,7 @@ export function useChat() {
           data: partialData,
           content: 'Da co bang du lieu; phan phan tich nang cao chua hoan tat.',
         }));
+        markFirstResponseVisible();
         await persistSession(undefined, messagesToPersist);
         return;
       }
@@ -575,6 +588,7 @@ export function useChat() {
           ? { ...m, isLoading: false, error: getErrorMessage(error), content: "Có lỗi xảy ra khi xử lý yêu cầu.", clarifyOptions: pendingClarifyOptions }
           : m
       ));
+      setIsAwaitingFirstResponse(false);
     } finally {
       if (ENABLE_REQUEST_DEDUP) {
         isRequestInFlightRef.current = false;
@@ -597,8 +611,16 @@ export function useChat() {
         ? { ...m, isLoading: true, error: undefined, data: undefined, content: '' }
         : m
     ));
+    setIsAwaitingFirstResponse(true);
 
     let currentData = buildSeedResponse(target.requestText);
+    let hasShownFirstResponse = false;
+
+    const markFirstResponseVisible = () => {
+      if (hasShownFirstResponse) return;
+      hasShownFirstResponse = true;
+      setIsAwaitingFirstResponse(false);
+    };
 
     try {
       const streamedFinal = await askQuestionStream(target.requestText, sessionId, (event) => {
@@ -611,6 +633,7 @@ export function useChat() {
             ? { ...m, data: currentData, isLoading: event.event !== 'done', content: 'Đang cập nhật kết quả...' }
             : m
         ));
+        markFirstResponseVisible();
       });
 
       const normalizedFinal = normalizeCompletedResponse(streamedFinal);
@@ -620,6 +643,7 @@ export function useChat() {
         data: normalizedFinal,
         content: normalizedFinal.direct_response || 'Đã phân tích xong dữ liệu.',
       }));
+      markFirstResponseVisible();
       await persistSession(undefined, messagesToPersist);
     } catch (error: unknown) {
       if (hasPartialResponse(currentData)) {
@@ -631,6 +655,7 @@ export function useChat() {
           data: partialData,
           content: 'Da co bang du lieu; phan phan tich nang cao chua hoan tat.',
         }));
+        markFirstResponseVisible();
         await persistSession(undefined, messagesToPersist);
         return;
       }
@@ -642,6 +667,7 @@ export function useChat() {
           data,
           content: data.direct_response || 'Đã phân tích xong dữ liệu.',
         }));
+        markFirstResponseVisible();
         await persistSession(undefined, messagesToPersist);
       } catch (innerError: unknown) {
         setMessages(prev => prev.map(m =>
@@ -649,6 +675,7 @@ export function useChat() {
             ? { ...m, isLoading: false, error: getErrorMessage(innerError || error), content: 'Có lỗi xảy ra khi xử lý yêu cầu.' }
             : m
         ));
+        setIsAwaitingFirstResponse(false);
       }
     } finally {
       if (ENABLE_REQUEST_DEDUP) {
@@ -789,5 +816,6 @@ export function useChat() {
     renameCurrentSession,
     renameSession,
     deleteSession,
+    isAwaitingFirstResponse,
   };
 }

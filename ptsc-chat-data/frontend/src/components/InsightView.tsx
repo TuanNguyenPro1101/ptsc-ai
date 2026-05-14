@@ -55,7 +55,7 @@ export function InsightView({ insight }: { insight: InsightResponse }) {
               {causesToShow.map((cause, i) => (
                 <span
                   key={i}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-violet-50 border border-violet-200 text-[11px] text-violet-800 font-medium leading-snug"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-sm bg-violet-50 border border-violet-200 text-[11px] text-violet-800 font-medium leading-snug"
                 >
                   {cause}
                 </span>

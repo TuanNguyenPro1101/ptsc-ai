@@ -4,6 +4,7 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
 const publicDemoBuild = String(process.env.VITE_PUBLIC_DEMO_MODE || '').trim().toLowerCase() === 'true'
+const buildOutDir = String(process.env.VITE_BUILD_OUT_DIR || 'dist').trim() || 'dist'
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
@@ -17,6 +18,7 @@ export default defineConfig({
     },
   },
   build: {
+    outDir: buildOutDir,
     rollupOptions: {
       output: {
         manualChunks(id) {

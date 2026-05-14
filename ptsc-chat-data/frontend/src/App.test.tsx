@@ -59,6 +59,7 @@ describe('App responsive shell', () => {
       renameCurrentSession: vi.fn(),
       renameSession: vi.fn(),
       deleteSession: vi.fn(),
+      isAwaitingFirstResponse: false,
     });
   });
 
@@ -102,5 +103,34 @@ describe('App responsive shell', () => {
     const mobileOrcaBadge = screen.getByText('ORCA');
     expect(mobileOrcaBadge.className).toContain('bg-[#FBBF24]');
     expect(mobileOrcaBadge.className).toContain('font-extrabold');
+  });
+
+  it('shows a running state on the mobile chat button while awaiting first response', async () => {
+    mockUseChat.mockReturnValue({
+      messages: [
+        { id: '1', role: 'user', content: 'hello', createdAt: '2026-05-13T00:00:00.000Z' },
+        { id: '2', role: 'assistant', content: '', createdAt: '2026-05-13T00:00:01.000Z' },
+      ],
+      suggestions: [],
+      sendMessage: vi.fn(),
+      retryMessage: vi.fn(),
+      clarifyMessage: vi.fn(),
+      sessionTitle: 'Test session',
+      sessions: [],
+      currentSessionId: 'session-1',
+      newChat: vi.fn(),
+      loadSession: vi.fn(),
+      renameCurrentSession: vi.fn(),
+      renameSession: vi.fn(),
+      deleteSession: vi.fn(),
+      isAwaitingFirstResponse: true,
+    });
+
+    render(<App />);
+
+    const openButton = screen.getByRole('button', { name: 'Mở khung chat' });
+    expect(openButton.className).toContain('bg-cyan-50');
+    expect(openButton.querySelector('.animate-spin')).not.toBeNull();
+    expect(openButton.querySelector('.animate-ping')).not.toBeNull();
   });
 });
