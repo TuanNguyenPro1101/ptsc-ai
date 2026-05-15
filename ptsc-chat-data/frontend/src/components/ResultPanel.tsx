@@ -247,9 +247,8 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
     ...(publicDemoMode ? [] : ([{ id: 'logs', label: 'SQL & Logs', icon: <ActivitySquare className="w-4 h-4" /> }] as ResultTab[])),
   ];
 
-  // Phase 2 RAG branch: skip the analytics layout entirely (no rows/charts/KPIs)
-  // and render the document-citation card directly. SQL+RAG fusion is Phase 3,
-  // so we never mix the two surfaces here.
+  // C5.4: Hybrid mode — show analytics layout + RAG citation card below charts.
+  // Only pure RAG responses skip the analytics layout entirely.
   if (data.response_type === 'rag') {
     return (
       <div className="result-panel flex flex-col h-full bg-[#F1F3F5] w-full relative min-w-0 print:bg-white">
@@ -382,6 +381,18 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
                 </div>
               )}
             </div>
+
+            {/* C5.4: Hybrid mode — RAG citations alongside SQL charts */}
+            {data.query_mode === 'hybrid_sql_rag' && data.rag_hits && data.rag_hits.length > 0 && (
+              <div className="space-y-2">
+                <h2 className="text-sm font-bold text-slate-700">Tài liệu liên quan</h2>
+                <RagAnswerCard
+                  question={data.question}
+                  hits={data.rag_hits}
+                  summary={undefined}
+                />
+              </div>
+            )}
           </div>
         )}
 
