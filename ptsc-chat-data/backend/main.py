@@ -23,11 +23,12 @@ from billing import (
     billing_status,
     create_checkout_session_scaffold,
     create_portal_session_scaffold,
+    maybe_send_usage_warning,
     select_billing_plan,
 )
 from billing_webhooks import parse_billing_event, process_billing_event, verify_stripe_signature
 from definitions_store import get_org_definitions, update_org_definitions
-from org_store import add_org_member, create_org_with_admin, get_org, list_org_members, update_org_dataset_state, update_org_profile
+from org_store import add_org_member, create_org_with_admin, get_org, list_org_members, update_org_dataset_state, update_org_profile, update_org_vn_tax
 from plan_enforcement import query_limit_status, seat_limit_status
 from privacy_ops import delete_org_bundle, export_org_bundle, pii_mask_payload, prune_audit_log
 from template_catalog import apply_template_to_org, template_catalog
@@ -51,6 +52,7 @@ from schemas import (
     ChatSessionUpsertRequest,
     OrgMemberCreateRequest,
     OrgProfileUpdateRequest,
+    VnTaxUpdateRequest,
     OrgDataExportResponse,
     OrgDeleteResponse,
     OrgMemberRecord,
@@ -605,6 +607,15 @@ def _enforce_workspace_query_limit(
 ) -> None:
     payload = query_limit_status(str(access_context.get("org_id") or ""))
     if payload.get("allowed"):
+        org_id = str(access_context.get("org_id") or "")
+        current = int(payload.get("current") or 0)
+        if org_id and org_id != "default" and current > 0:
+            import threading
+            threading.Thread(
+                target=maybe_send_usage_warning,
+                args=(org_id, current),
+                daemon=True,
+            ).start()
         return
     _append_audit_log(
         query_id=query_id,
@@ -1973,6 +1984,23 @@ async def update_current_org(req: OrgProfileUpdateRequest, request: Request):
         country=str(req.country or "") if req.country is not None else None,
         phone=str(req.phone or "") if req.phone is not None else None,
         onboarding_completed=req.onboarding_completed,
+    )
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    return OrgSummaryResponse(**org)
+
+
+@app.patch("/api/orgs/current/vn-tax", response_model=OrgSummaryResponse)
+async def update_current_org_vn_tax(req: VnTaxUpdateRequest, request: Request):
+    access_context = await _build_access_context(request)
+    org = await asyncio.to_thread(
+        update_org_vn_tax,
+        org_id=str(access_context.get("org_id") or "default"),
+        vn_company_legal_name=req.vn_company_legal_name,
+        vn_tax_code=req.vn_tax_code,
+        vn_tax_address=req.vn_tax_address,
+        vn_vat_rate=req.vn_vat_rate,
+        vn_invoice_email=req.vn_invoice_email,
     )
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")

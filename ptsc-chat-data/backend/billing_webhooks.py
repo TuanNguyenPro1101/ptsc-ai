@@ -48,16 +48,10 @@ def _plan_from_price_id(price_id: str) -> str | None:
     mapping = {
         str(settings.STRIPE_PRICE_STARTER_USD_MONTHLY or "").strip(): "starter",
         str(settings.STRIPE_PRICE_STARTER_USD_YEARLY or "").strip(): "starter",
-        str(settings.STRIPE_PRICE_STARTER_VND_MONTHLY or "").strip(): "starter",
-        str(settings.STRIPE_PRICE_STARTER_VND_YEARLY or "").strip(): "starter",
         str(settings.STRIPE_PRICE_GROWTH_USD_MONTHLY or "").strip(): "growth",
         str(settings.STRIPE_PRICE_GROWTH_USD_YEARLY or "").strip(): "growth",
-        str(settings.STRIPE_PRICE_GROWTH_VND_MONTHLY or "").strip(): "growth",
-        str(settings.STRIPE_PRICE_GROWTH_VND_YEARLY or "").strip(): "growth",
         str(settings.STRIPE_PRICE_BUSINESS_USD_MONTHLY or "").strip(): "business",
         str(settings.STRIPE_PRICE_BUSINESS_USD_YEARLY or "").strip(): "business",
-        str(settings.STRIPE_PRICE_BUSINESS_VND_MONTHLY or "").strip(): "business",
-        str(settings.STRIPE_PRICE_BUSINESS_VND_YEARLY or "").strip(): "business",
     }
     normalized = str(price_id or "").strip()
     return mapping.get(normalized) if normalized else None

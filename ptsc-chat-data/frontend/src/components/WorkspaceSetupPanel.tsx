@@ -13,6 +13,7 @@ import {
   selectCurrentOrgPlan,
   updateCurrentOrgDefinitions,
   updateCurrentOrgProfile,
+  updateCurrentOrgVnTax,
 } from '../api';
 import type {
   BillingCheckoutSessionResponse,
@@ -100,6 +101,14 @@ export function WorkspaceSetupPanel({
   const [importPreview, setImportPreview] = useState<DataImportPreviewResponse | null>(null);
   const [importCommit, setImportCommit] = useState<DataImportCommitResponse | null>(null);
   const [showDiffModal, setShowDiffModal] = useState(false);
+  const [vnTax, setVnTax] = useState({
+    companyLegalName: org.vn_company_legal_name || '',
+    taxCode: org.vn_tax_code || '',
+    taxAddress: org.vn_tax_address || '',
+    vatRate: String(org.vn_vat_rate ?? 10),
+    invoiceEmail: org.vn_invoice_email || '',
+  });
+  const [vnTaxLoading, setVnTaxLoading] = useState(false);
 
   useEffect(() => {
     setProfile({
@@ -109,6 +118,13 @@ export function WorkspaceSetupPanel({
       phone: org.phone || '',
     });
     setSelectedTemplate(org.industry || 'heavy_industry');
+    setVnTax({
+      companyLegalName: org.vn_company_legal_name || '',
+      taxCode: org.vn_tax_code || '',
+      taxAddress: org.vn_tax_address || '',
+      vatRate: String(org.vn_vat_rate ?? 10),
+      invoiceEmail: org.vn_invoice_email || '',
+    });
   }, [org]);
 
   useEffect(() => {
@@ -214,6 +230,7 @@ export function WorkspaceSetupPanel({
     Boolean(org.active_import_batch_id || importCommit?.batch_id || importPreview?.table_summaries?.length),
     Boolean((definitions?.metric_override_count || 0) + (definitions?.column_override_count || 0)),
     members.length > 1,
+    Boolean(org.vn_tax_code),
     Boolean(org.onboarding_completed_at),
   ];
   const completedSteps = setupSteps.filter(Boolean).length;
@@ -235,6 +252,27 @@ export function WorkspaceSetupPanel({
       setActionError(error instanceof Error ? error.message : 'Không thể lưu thông tin workspace.');
     } finally {
       setProfileLoading(false);
+    }
+  }
+
+  async function handleSaveVnTax() {
+    setVnTaxLoading(true);
+    setActionError('');
+    setActionMessage('');
+    try {
+      await updateCurrentOrgVnTax({
+        vnCompanyLegalName: vnTax.companyLegalName || null,
+        vnTaxCode: vnTax.taxCode || null,
+        vnTaxAddress: vnTax.taxAddress || null,
+        vnVatRate: vnTax.vatRate ? Number(vnTax.vatRate) : null,
+        vnInvoiceEmail: vnTax.invoiceEmail || null,
+      });
+      await Promise.resolve(onWorkspaceRefresh());
+      setActionMessage('Đã lưu thông tin thuế & hóa đơn.');
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Không thể lưu thông tin thuế.');
+    } finally {
+      setVnTaxLoading(false);
     }
   }
 
@@ -475,7 +513,7 @@ export function WorkspaceSetupPanel({
         </div>
         <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm shadow-sm">
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">Progress</p>
-          <p className="mt-1 text-2xl font-bold text-slate-900">{completedSteps}/7</p>
+          <p className="mt-1 text-2xl font-bold text-slate-900">{completedSteps}/8</p>
           <p className="text-xs text-slate-600">Các bước đã chạm tới</p>
         </div>
       </div>
@@ -989,6 +1027,85 @@ export function WorkspaceSetupPanel({
           <div className="flex items-center justify-between">
             <div>
               <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Step 7</p>
+              <h4 className="text-base font-bold text-slate-900">Thông tin thuế & hóa đơn</h4>
+            </div>
+            <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${org.vn_tax_code ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700'}`}>
+              {org.vn_tax_code ? 'Đã lưu' : 'Chưa điền'}
+            </span>
+          </div>
+          <p className="mt-3 text-sm leading-relaxed text-slate-600">
+            Điền đầy đủ thông tin pháp lý để chuẩn bị xuất hóa đơn VAT theo NĐ 123/2020/NĐ-CP. Chức năng xuất hóa đơn sẽ mở trong giai đoạn tiếp theo.
+          </p>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Tên công ty (pháp lý)</label>
+              <input
+                type="text"
+                value={vnTax.companyLegalName}
+                onChange={(e) => setVnTax((v) => ({ ...v, companyLegalName: e.target.value }))}
+                placeholder="CÔNG TY CP..."
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 placeholder-slate-400 focus:border-cyan-400 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Mã số thuế (MST)</label>
+              <input
+                type="text"
+                value={vnTax.taxCode}
+                onChange={(e) => setVnTax((v) => ({ ...v, taxCode: e.target.value }))}
+                placeholder="0123456789"
+                maxLength={13}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 placeholder-slate-400 focus:border-cyan-400 focus:outline-none"
+              />
+              <p className="mt-0.5 text-[11px] text-slate-500">10 hoặc 13 chữ số</p>
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Địa chỉ đăng ký thuế</label>
+              <input
+                type="text"
+                value={vnTax.taxAddress}
+                onChange={(e) => setVnTax((v) => ({ ...v, taxAddress: e.target.value }))}
+                placeholder="Số nhà, đường, quận/huyện, tỉnh/thành phố"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 placeholder-slate-400 focus:border-cyan-400 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Thuế suất VAT</label>
+              <select
+                value={vnTax.vatRate}
+                onChange={(e) => setVnTax((v) => ({ ...v, vatRate: e.target.value }))}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-cyan-400 focus:outline-none"
+              >
+                <option value="0">0% — Miễn thuế</option>
+                <option value="8">8% — Giảm theo NQ 43</option>
+                <option value="10">10% — Tiêu chuẩn</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Email nhận hóa đơn</label>
+              <input
+                type="email"
+                value={vnTax.invoiceEmail}
+                onChange={(e) => setVnTax((v) => ({ ...v, invoiceEmail: e.target.value }))}
+                placeholder="ketoan@congty.vn"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 placeholder-slate-400 focus:border-cyan-400 focus:outline-none"
+              />
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleSaveVnTax}
+            disabled={vnTaxLoading}
+            className="mt-4 rounded-xl bg-cyan-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-700 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {vnTaxLoading ? 'Đang lưu...' : 'Lưu thông tin thuế'}
+          </button>
+        </article>
+
+        <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Step 8</p>
               <h4 className="text-base font-bold text-slate-900">Go live</h4>
             </div>
             <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${org.onboarding_completed_at ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700'}`}>

@@ -1,3 +1,4 @@
+import { getAccessToken, isSupabaseConfigured } from './lib/supabase';
 import {
   QueryResponse,
   QueryStreamEvent,
@@ -84,7 +85,10 @@ function pilotHeaders(): Record<string, string> {
   if (role) headers['X-PTSC-Role'] = role;
   if (department) headers['X-PTSC-Department'] = department;
   if (orgId) headers['X-PTSC-Org-Id'] = orgId;
-  if (bearerToken) headers.Authorization = `Bearer ${bearerToken}`;
+  // Supabase session token takes priority over static VITE_AUTH_TOKEN
+  const supabaseToken = isSupabaseConfigured ? getAccessToken() : null;
+  const activeToken = supabaseToken || bearerToken;
+  if (activeToken) headers.Authorization = `Bearer ${activeToken}`;
   return headers;
 }
 
@@ -434,6 +438,28 @@ export async function updateCurrentOrgProfile(payload: {
       country: payload.country,
       phone: payload.phone,
       onboarding_completed: payload.onboardingCompleted,
+    }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function updateCurrentOrgVnTax(payload: {
+  vnCompanyLegalName?: string | null;
+  vnTaxCode?: string | null;
+  vnTaxAddress?: string | null;
+  vnVatRate?: number | null;
+  vnInvoiceEmail?: string | null;
+}): Promise<OrgSummaryResponse> {
+  const res = await apiFetch('/orgs/current/vn-tax', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify({
+      vn_company_legal_name: payload.vnCompanyLegalName,
+      vn_tax_code: payload.vnTaxCode,
+      vn_tax_address: payload.vnTaxAddress,
+      vn_vat_rate: payload.vnVatRate,
+      vn_invoice_email: payload.vnInvoiceEmail,
     }),
   });
   if (!res.ok) throw new Error(await parseErrorMessage(res));

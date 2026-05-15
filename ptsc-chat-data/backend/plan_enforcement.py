@@ -41,6 +41,11 @@ def _limit_payload(
     }
 
 
+def monthly_query_limit_for_org(org_id: str) -> int:
+    usage = org_usage_summary(str(org_id or "").strip() or None)
+    return int(((usage.get("limits") or {}).get("monthly_query_limit")) or 0)
+
+
 def query_limit_status(org_id: str) -> dict[str, Any]:
     org = _configured_org(org_id)
     if not org:

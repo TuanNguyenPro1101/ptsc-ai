@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useChat } from './hooks/useChat';
+import { useAuth } from './hooks/useAuth';
 import { ChatPanel } from './components/ChatPanel';
 import { WorkspaceStatusCard } from './components/WorkspaceStatusCard';
 import { WorkspaceSetupPanel } from './components/WorkspaceSetupPanel';
@@ -7,7 +8,9 @@ import { TrialBanner } from './components/TrialBanner';
 import { UpgradeBanner } from './components/UpgradeBanner';
 import { UsageDashboard } from './components/UsageDashboard';
 import { CookieConsentBanner, useCookieConsent } from './components/CookieConsent';
+import { LoginPage } from './components/LoginPage';
 import { getCurrentOrg, getCurrentOrgUsage } from './api';
+import { supabase, isSupabaseConfigured } from './lib/supabase';
 import type { OrgSummaryResponse, OrgUsageResponse } from './types';
 import { Activity, BarChart2, Database, Loader2, MessageSquare, Sparkles, X } from 'lucide-react';
 
@@ -16,8 +19,23 @@ const ResultPanel = lazy(async () => {
   return { default: mod.ResultPanel };
 });
 
+const AUTH_ENABLED = String(import.meta.env.VITE_AUTH_ENABLED || 'false').trim().toLowerCase() === 'true';
+
 export default function App() {
   const { consent, accept: acceptCookies } = useCookieConsent();
+  const { user, loading: authLoading } = useAuth();
+
+  // Auth gate: only when VITE_AUTH_ENABLED=true and Supabase is configured
+  if (AUTH_ENABLED && isSupabaseConfigured) {
+    if (authLoading) {
+      return (
+        <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas,#f8fbfd)]">
+          <Loader2 className="h-8 w-8 animate-spin text-cyan-600" />
+        </div>
+      );
+    }
+    if (!user) return <LoginPage />;
+  }
   const [isMobileChatOpen, setIsMobileChatOpen] = useState(false);
   const [workspaceOrg, setWorkspaceOrg] = useState<OrgSummaryResponse | null>(null);
   const [workspaceUsage, setWorkspaceUsage] = useState<OrgUsageResponse | null>(null);
@@ -270,8 +288,18 @@ export default function App() {
           )}
         </main>
       </div>
-      <footer className="flex-none border-t border-slate-200 bg-white py-1 text-center text-[11px] font-medium text-slate-500 print:hidden">
-        ORCA Intelligence | Analytics & Insights © 2026
+      <footer className="flex-none border-t border-slate-200 bg-white py-1 px-4 text-center text-[11px] font-medium text-slate-500 print:hidden flex items-center justify-between">
+        <span>ORCA Intelligence | Analytics & Insights © 2026</span>
+        {AUTH_ENABLED && isSupabaseConfigured && user && (
+          <button
+            type="button"
+            onClick={() => supabase.auth.signOut()}
+            className="text-[11px] text-slate-400 hover:text-slate-700 transition-colors"
+            title={user.email}
+          >
+            {user.email} · Đăng xuất
+          </button>
+        )}
       </footer>
       {consent === null && <CookieConsentBanner onAccept={acceptCookies} />}
     </div>

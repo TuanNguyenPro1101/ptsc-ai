@@ -96,6 +96,12 @@ def ensure_org_tables_sqlite(conn: sqlite3.Connection) -> None:
         "stripe_subscription_id": "TEXT",
         "billing_email": "TEXT",
         "plan_updated_at": "TEXT",
+        "vn_company_legal_name": "TEXT",
+        "vn_tax_code": "TEXT",
+        "vn_tax_address": "TEXT",
+        "vn_vat_rate": "INTEGER DEFAULT 10",
+        "vn_invoice_email": "TEXT",
+        "audit_retention_days": "INTEGER NOT NULL DEFAULT 90",
     }.items():
         if column_name not in existing:
             conn.execute(f"ALTER TABLE orgs ADD COLUMN {column_name} {ddl}")
@@ -143,6 +149,12 @@ def ensure_org_tables_postgres(conn: Any) -> None:
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS stripe_subscription_id TEXT")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS billing_email TEXT")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS plan_updated_at TIMESTAMPTZ")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS vn_company_legal_name TEXT")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS vn_tax_code TEXT")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS vn_tax_address TEXT")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS vn_vat_rate INTEGER DEFAULT 10")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS vn_invoice_email TEXT")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS audit_retention_days INTEGER NOT NULL DEFAULT 90")
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS public.org_members (
@@ -276,7 +288,9 @@ def get_org(org_id: str | None = None) -> dict[str, Any] | None:
                        active_import_batch_id, active_sqlite_db_path, active_import_source_path, active_imported_at,
                        plan, billing_status, billing_currency,
                        stripe_customer_id, stripe_subscription_id, billing_email, plan_updated_at,
-                       trial_ends_at, created_at, updated_at
+                       trial_ends_at, created_at, updated_at,
+                       vn_company_legal_name, vn_tax_code, vn_tax_address, vn_vat_rate, vn_invoice_email,
+                       audit_retention_days
                 FROM public.orgs
                 WHERE org_id = %s
                 """,
@@ -291,7 +305,9 @@ def get_org(org_id: str | None = None) -> dict[str, Any] | None:
                    active_import_batch_id, active_sqlite_db_path, active_import_source_path, active_imported_at,
                    plan, billing_status, billing_currency,
                    stripe_customer_id, stripe_subscription_id, billing_email, plan_updated_at,
-                   trial_ends_at, created_at, updated_at
+                   trial_ends_at, created_at, updated_at,
+                   vn_company_legal_name, vn_tax_code, vn_tax_address, vn_vat_rate, vn_invoice_email,
+                   audit_retention_days
             FROM orgs
             WHERE org_id = ?
             """,
@@ -586,7 +602,9 @@ def find_org_by_billing_refs(*, stripe_customer_id: str = "", stripe_subscriptio
                        active_import_batch_id, active_sqlite_db_path, active_import_source_path, active_imported_at,
                        plan, billing_status, billing_currency,
                        stripe_customer_id, stripe_subscription_id, billing_email, plan_updated_at,
-                       trial_ends_at, created_at, updated_at
+                       trial_ends_at, created_at, updated_at,
+                       vn_company_legal_name, vn_tax_code, vn_tax_address, vn_vat_rate, vn_invoice_email,
+                       audit_retention_days
                 FROM public.orgs
                 WHERE (%s <> '' AND stripe_customer_id = %s)
                    OR (%s <> '' AND stripe_subscription_id = %s)
@@ -604,7 +622,9 @@ def find_org_by_billing_refs(*, stripe_customer_id: str = "", stripe_subscriptio
                    active_import_batch_id, active_sqlite_db_path, active_import_source_path, active_imported_at,
                    plan, billing_status, billing_currency,
                    stripe_customer_id, stripe_subscription_id, billing_email, plan_updated_at,
-                   trial_ends_at, created_at, updated_at
+                   trial_ends_at, created_at, updated_at,
+                   vn_company_legal_name, vn_tax_code, vn_tax_address, vn_vat_rate, vn_invoice_email,
+                   audit_retention_days
             FROM orgs
             WHERE (? <> '' AND stripe_customer_id = ?)
                OR (? <> '' AND stripe_subscription_id = ?)
@@ -616,3 +636,64 @@ def find_org_by_billing_refs(*, stripe_customer_id: str = "", stripe_subscriptio
         return dict(row) if row else None
     finally:
         conn.close()
+
+
+def update_org_vn_tax(
+    *,
+    org_id: str,
+    vn_company_legal_name: str | None = None,
+    vn_tax_code: str | None = None,
+    vn_tax_address: str | None = None,
+    vn_vat_rate: int | None = None,
+    vn_invoice_email: str | None = None,
+) -> dict[str, Any] | None:
+    ensure_org_tables()
+    values: dict[str, Any] = {
+        "vn_company_legal_name": vn_company_legal_name,
+        "vn_tax_code": vn_tax_code,
+        "vn_tax_address": vn_tax_address,
+        "vn_vat_rate": vn_vat_rate,
+        "vn_invoice_email": vn_invoice_email,
+    }
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        assignments = []
+        params: list[Any] = []
+        for key, value in values.items():
+            if value is None:
+                continue
+            assignments.append(f"{key} = %s")
+            params.append(value)
+        if not assignments:
+            return get_org(org_id)
+        assignments.append("updated_at = now()")
+        params.append(org_id)
+        with _postgres_connect() as conn:
+            conn.execute(
+                f"UPDATE public.orgs SET {', '.join(assignments)} WHERE org_id = %s",
+                tuple(params),
+            )
+        return get_org(org_id)
+
+    conn = _sqlite_connect()
+    try:
+        ensure_org_tables_sqlite(conn)
+        assignments = []
+        params_list: list[Any] = []
+        for key, value in values.items():
+            if value is None:
+                continue
+            assignments.append(f"{key} = ?")
+            params_list.append(value)
+        if not assignments:
+            return get_org(org_id)
+        now = utcnow_iso()
+        assignments.append("updated_at = ?")
+        params_list.extend([now, org_id])
+        conn.execute(
+            f"UPDATE orgs SET {', '.join(assignments)} WHERE org_id = ?",
+            tuple(params_list),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return get_org(org_id)

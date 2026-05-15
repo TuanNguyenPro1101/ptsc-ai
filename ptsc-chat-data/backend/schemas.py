@@ -441,6 +441,20 @@ class OrgSummaryResponse(BaseModel):
     trial_ends_at: Optional[str] = None
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
+    vn_company_legal_name: Optional[str] = None
+    vn_tax_code: Optional[str] = None
+    vn_tax_address: Optional[str] = None
+    vn_vat_rate: Optional[int] = None
+    vn_invoice_email: Optional[str] = None
+    audit_retention_days: Optional[int] = None
+
+
+class VnTaxUpdateRequest(BaseModel):
+    vn_company_legal_name: Optional[str] = Field(default=None, max_length=300)
+    vn_tax_code: Optional[str] = Field(default=None, max_length=20)
+    vn_tax_address: Optional[str] = Field(default=None, max_length=500)
+    vn_vat_rate: Optional[int] = Field(default=None, ge=0, le=100)
+    vn_invoice_email: Optional[str] = Field(default=None, max_length=320)
 
 
 class OrgMemberCreateRequest(BaseModel):

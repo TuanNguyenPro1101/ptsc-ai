@@ -358,6 +358,20 @@ export interface OrgSummaryResponse {
   trial_ends_at?: string | null;
   created_at?: string | null;
   updated_at?: string | null;
+  vn_company_legal_name?: string | null;
+  vn_tax_code?: string | null;
+  vn_tax_address?: string | null;
+  vn_vat_rate?: number | null;
+  vn_invoice_email?: string | null;
+  audit_retention_days?: number | null;
+}
+
+export interface VnTaxUpdateRequest {
+  vn_company_legal_name?: string | null;
+  vn_tax_code?: string | null;
+  vn_tax_address?: string | null;
+  vn_vat_rate?: number | null;
+  vn_invoice_email?: string | null;
 }
 
 export interface OrgUsageLimits {

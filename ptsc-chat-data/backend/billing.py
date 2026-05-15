@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from typing import Literal
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlencode
 from uuid import uuid4
 
@@ -10,12 +9,6 @@ from org_store import get_org, update_org_billing_state
 
 
 # ─── C3.7 — Subscription state machine ───────────────────────────────────────
-
-#  State diagram:
-#  trialing ──(trial expires)──► trial_ended ──(payment added)──► active
-#  trialing ──(payment added)──► active
-#  active   ──(payment fails)──► past_due ──(dunning fails)──► suspended ──► deleted
-#  any      ──(explicit cancel)──► canceled
 
 _READ_ONLY_STATUSES: frozenset[str] = frozenset({
     "trial_ended",
@@ -30,7 +23,6 @@ _ACTIVE_STATUSES: frozenset[str] = frozenset({
     "checkout_completed",
 })
 
-# Valid transitions: {current_status: {stripe_event_status: new_billing_status}}
 _TRANSITIONS: dict[str, dict[str, str]] = {
     "trialing": {
         "active": "active",
@@ -62,15 +54,6 @@ _TRANSITIONS: dict[str, dict[str, str]] = {
 
 
 class SubscriptionStateMachine:
-    """C3.7 — Trial → paid lifecycle state transitions.
-
-    Usage::
-        ssm = SubscriptionStateMachine(current_billing_status)
-        new_status = ssm.apply_stripe_status(stripe_subscription_status)
-        if ssm.is_read_only:
-            raise HTTPException(402, detail="Subscription required")
-    """
-
     def __init__(self, billing_status: str) -> None:
         self._status = str(billing_status or "trialing").strip()
 
@@ -87,11 +70,6 @@ class SubscriptionStateMachine:
         return self._status in _ACTIVE_STATUSES
 
     def apply_stripe_status(self, stripe_status: str) -> str:
-        """Return new billing_status given a Stripe subscription status.
-
-        Returns the current status unchanged if the transition is not in the
-        allowed graph (unknown events are ignored rather than crashing).
-        """
         stripe_s = str(stripe_status or "").strip().lower()
         transitions = _TRANSITIONS.get(self._status, {})
         new_status = transitions.get(stripe_s, self._status)
@@ -99,7 +77,6 @@ class SubscriptionStateMachine:
         return new_status
 
     def apply_checkout_completed(self) -> str:
-        """Payment method added / checkout completed → attempt → active."""
         transitions = _TRANSITIONS.get(self._status, {})
         new_status = transitions.get("checkout_completed", transitions.get("active", "active"))
         self._status = new_status
@@ -114,6 +91,8 @@ def is_subscription_read_only(billing_status: str) -> bool:
     return str(billing_status or "").strip() in _READ_ONLY_STATUSES
 
 
+# ─── Pricing catalog (USD only) ──────────────────────────────────────────────
+
 _BASE_PLANS: list[dict[str, Any]] = [
     {
         "slug": "starter",
@@ -123,9 +102,7 @@ _BASE_PLANS: list[dict[str, Any]] = [
         "rag_doc_limit": 250,
         "prices": [
             {"currency": "USD", "cycle": "monthly", "amount": 149, "price_id_env": "STRIPE_PRICE_STARTER_USD_MONTHLY"},
-            {"currency": "USD", "cycle": "yearly", "amount": 1432, "price_id_env": "STRIPE_PRICE_STARTER_USD_YEARLY"},
-            {"currency": "VND", "cycle": "monthly", "amount": 3654000, "price_id_env": "STRIPE_PRICE_STARTER_VND_MONTHLY"},
-            {"currency": "VND", "cycle": "yearly", "amount": 35078000, "price_id_env": "STRIPE_PRICE_STARTER_VND_YEARLY"},
+            {"currency": "USD", "cycle": "yearly",  "amount": 1432, "price_id_env": "STRIPE_PRICE_STARTER_USD_YEARLY"},
         ],
     },
     {
@@ -135,10 +112,8 @@ _BASE_PLANS: list[dict[str, Any]] = [
         "seat_limit": 10,
         "rag_doc_limit": 1500,
         "prices": [
-            {"currency": "USD", "cycle": "monthly", "amount": 499, "price_id_env": "STRIPE_PRICE_GROWTH_USD_MONTHLY"},
-            {"currency": "USD", "cycle": "yearly", "amount": 4790, "price_id_env": "STRIPE_PRICE_GROWTH_USD_YEARLY"},
-            {"currency": "VND", "cycle": "monthly", "amount": 12234000, "price_id_env": "STRIPE_PRICE_GROWTH_VND_MONTHLY"},
-            {"currency": "VND", "cycle": "yearly", "amount": 117448000, "price_id_env": "STRIPE_PRICE_GROWTH_VND_YEARLY"},
+            {"currency": "USD", "cycle": "monthly", "amount": 499,  "price_id_env": "STRIPE_PRICE_GROWTH_USD_MONTHLY"},
+            {"currency": "USD", "cycle": "yearly",  "amount": 4790, "price_id_env": "STRIPE_PRICE_GROWTH_USD_YEARLY"},
         ],
     },
     {
@@ -148,62 +123,43 @@ _BASE_PLANS: list[dict[str, Any]] = [
         "seat_limit": 30,
         "rag_doc_limit": 10000,
         "prices": [
-            {"currency": "USD", "cycle": "monthly", "amount": 1499, "price_id_env": "STRIPE_PRICE_BUSINESS_USD_MONTHLY"},
-            {"currency": "USD", "cycle": "yearly", "amount": 14390, "price_id_env": "STRIPE_PRICE_BUSINESS_USD_YEARLY"},
-            {"currency": "VND", "cycle": "monthly", "amount": 36732000, "price_id_env": "STRIPE_PRICE_BUSINESS_VND_MONTHLY"},
-            {"currency": "VND", "cycle": "yearly", "amount": 352659000, "price_id_env": "STRIPE_PRICE_BUSINESS_VND_YEARLY"},
+            {"currency": "USD", "cycle": "monthly", "amount": 1499,  "price_id_env": "STRIPE_PRICE_BUSINESS_USD_MONTHLY"},
+            {"currency": "USD", "cycle": "yearly",  "amount": 14390, "price_id_env": "STRIPE_PRICE_BUSINESS_USD_YEARLY"},
         ],
     },
 ]
 
 
 def pricing_catalog() -> list[dict[str, Any]]:
-    catalog: list[dict[str, Any]] = []
+    catalog = []
     for plan in _BASE_PLANS:
         item = dict(plan)
         item["prices"] = [
             {
-                "currency": price["currency"],
-                "cycle": price["cycle"],
-                "amount": price["amount"],
-                "price_id": str(getattr(settings, price["price_id_env"], "") or "").strip() or None,
+                "currency": p["currency"],
+                "cycle": p["cycle"],
+                "amount": p["amount"],
+                "price_id": str(getattr(settings, p["price_id_env"], "") or "").strip() or None,
             }
-            for price in plan["prices"]
+            for p in plan["prices"]
         ]
         catalog.append(item)
     return catalog
 
 
-def _normalize_currency(value: str) -> str:
-    normalized = str(value or "").strip().upper()
-    return normalized if normalized in {"USD", "VND"} else "USD"
-
-
 def _normalize_cycle(value: str) -> str:
-    normalized = str(value or "").strip().lower()
-    return normalized if normalized in {"monthly", "yearly"} else "monthly"
+    v = str(value or "").strip().lower()
+    return v if v in {"monthly", "yearly"} else "monthly"
 
 
-def _find_plan(plan_slug: str) -> dict[str, Any] | None:
-    normalized = str(plan_slug or "").strip().lower()
-    for plan in pricing_catalog():
-        if str(plan.get("slug") or "").strip().lower() == normalized:
-            return plan
-    return None
-
-
-def _find_price(plan_slug: str, currency: str, cycle: str) -> dict[str, Any] | None:
-    plan = _find_plan(plan_slug)
-    if not plan:
-        return None
-    resolved_currency = _normalize_currency(currency)
+def _find_price(plan_slug: str, cycle: str) -> dict[str, Any] | None:
+    slug = str(plan_slug or "").strip().lower()
     resolved_cycle = _normalize_cycle(cycle)
-    for price in plan.get("prices") or []:
-        if (
-            str(price.get("currency") or "").strip().upper() == resolved_currency
-            and str(price.get("cycle") or "").strip().lower() == resolved_cycle
-        ):
-            return dict(price)
+    for plan in pricing_catalog():
+        if plan["slug"] == slug:
+            for p in plan["prices"]:
+                if p["cycle"] == resolved_cycle:
+                    return dict(p)
     return None
 
 
@@ -211,190 +167,238 @@ def _app_base_url() -> str:
     return str(settings.APP_BASE_URL or "http://localhost:5173").strip().rstrip("/")
 
 
-def _resolve_checkout_urls(success_url: str = "", cancel_url: str = "") -> tuple[str, str]:
+def _stripe_client():
+    import stripe as _stripe
+    _stripe.api_key = str(settings.STRIPE_SECRET_KEY or "").strip()
+    return _stripe
+
+
+# ─── C3.2 — Checkout session ─────────────────────────────────────────────────
+
+def create_checkout_session(
+    *,
+    org_id: str,
+    plan_slug: Literal["starter", "growth", "business"] | str,
+    cycle: str = "monthly",
+    user_email: str = "",
+    success_url: str = "",
+    cancel_url: str = "",
+    start_trial: bool = True,
+) -> dict[str, Any]:
+    org = get_org(org_id)
+    if not org:
+        raise ValueError(f"Organization not found: {org_id}")
+
+    price = _find_price(plan_slug, cycle)
+    if not price or not price.get("price_id"):
+        raise ValueError(f"No price configured for {plan_slug}/{cycle}/USD")
+
     base = _app_base_url()
-    resolved_success = str(success_url or "").strip() or str(settings.BILLING_SUCCESS_URL or "").strip()
-    resolved_cancel = str(cancel_url or "").strip() or str(settings.BILLING_CANCEL_URL or "").strip()
-    if not resolved_success:
-        resolved_success = f"{base}/dashboard/billing?checkout=success"
-    if not resolved_cancel:
-        resolved_cancel = f"{base}/dashboard/billing?checkout=cancel"
-    return resolved_success, resolved_cancel
+    resolved_success = success_url or str(settings.BILLING_SUCCESS_URL or "").strip() or f"{base}/dashboard/billing?checkout=success"
+    resolved_cancel  = cancel_url  or str(settings.BILLING_CANCEL_URL  or "").strip() or f"{base}/dashboard/billing?checkout=cancel"
+
+    secret_key = str(settings.STRIPE_SECRET_KEY or "").strip()
+    if not secret_key:
+        # Scaffold mode — no real Stripe call
+        return {
+            "org_id": org_id,
+            "checkout_url": None,
+            "session_id": f"scaffold_{uuid4().hex[:16]}",
+            "mode": "scaffold",
+            "notes": ["STRIPE_SECRET_KEY not configured — returning scaffold response."],
+        }
+
+    stripe = _stripe_client()
+    params: dict[str, Any] = {
+        "mode": "subscription",
+        "line_items": [{"price": price["price_id"], "quantity": 1}],
+        "client_reference_id": org_id,
+        "success_url": resolved_success + "&session_id={CHECKOUT_SESSION_ID}",
+        "cancel_url": resolved_cancel,
+        "metadata": {"org_id": org_id, "plan": plan_slug},
+        "subscription_data": {
+            "metadata": {"org_id": org_id, "plan": plan_slug},
+        },
+    }
+    if user_email or org.get("billing_email"):
+        params["customer_email"] = user_email or org["billing_email"]
+    if str(org.get("stripe_customer_id") or "").strip():
+        params.pop("customer_email", None)
+        params["customer"] = org["stripe_customer_id"]
+    if start_trial:
+        params["subscription_data"]["trial_period_days"] = int(settings.BILLING_TRIAL_DAYS or 14)
+        params["payment_method_collection"] = "if_required"
+
+    session = stripe.checkout.Session.create(**params)
+
+    # Record plan selection immediately (billing_status confirmed on webhook)
+    update_org_billing_state(
+        org_id=org_id,
+        plan=str(plan_slug).lower(),
+        billing_currency="USD",
+    )
+
+    return {
+        "org_id": org_id,
+        "checkout_url": session.url,
+        "session_id": session.id,
+        "mode": "live",
+        "price": price,
+    }
 
 
-def _resolve_portal_return_url(return_url: str = "") -> str:
+# ─── C3.4 — Customer portal session ─────────────────────────────────────────
+
+def create_portal_session(*, org_id: str, return_url: str = "") -> dict[str, Any]:
+    org = get_org(org_id)
+    if not org:
+        raise ValueError(f"Organization not found: {org_id}")
+
     base = _app_base_url()
-    resolved = str(return_url or "").strip() or str(settings.BILLING_PORTAL_RETURN_URL or "").strip()
-    return resolved or f"{base}/dashboard/billing"
+    resolved_return = return_url or str(settings.BILLING_PORTAL_RETURN_URL or "").strip() or f"{base}/dashboard/billing"
+
+    customer_id = str(org.get("stripe_customer_id") or "").strip()
+    secret_key  = str(settings.STRIPE_SECRET_KEY or "").strip()
+
+    if not secret_key or not customer_id:
+        missing = []
+        if not secret_key:   missing.append("STRIPE_SECRET_KEY")
+        if not customer_id:  missing.append("stripe_customer_id")
+        return {
+            "org_id": org_id,
+            "portal_url": None,
+            "mode": "scaffold",
+            "missing": missing,
+        }
+
+    stripe = _stripe_client()
+    session = stripe.billing_portal.Session.create(
+        customer=customer_id,
+        return_url=resolved_return,
+    )
+    return {
+        "org_id": org_id,
+        "portal_url": session.url,
+        "mode": "live",
+        "return_url": resolved_return,
+    }
 
 
-def _price_or_raise(plan_slug: str, currency: str, cycle: str) -> dict[str, Any]:
-    price = _find_price(plan_slug, currency, cycle)
-    if not price:
-        raise ValueError(f"No billing price configured in code for {plan_slug}/{currency}/{cycle}")
-    return price
+# ─── C3.5 — Soft-block: usage enforcement (80% warn / 100% block) ────────────
 
+_WARN_THRESHOLD = 0.80
+
+
+def check_query_limit(org_id: str, queries_this_month: int) -> dict[str, Any]:
+    """Return {allowed, near_limit, at_limit, utilization, limit}."""
+    from plan_enforcement import monthly_query_limit_for_org
+    limit = monthly_query_limit_for_org(org_id)
+    if limit <= 0:
+        return {"allowed": True, "near_limit": False, "at_limit": False, "utilization": 0.0, "limit": 0}
+    utilization = queries_this_month / limit
+    at_limit   = utilization >= 1.0
+    near_limit = utilization >= _WARN_THRESHOLD and not at_limit
+    return {
+        "allowed": not at_limit,
+        "near_limit": near_limit,
+        "at_limit": at_limit,
+        "utilization": round(utilization, 4),
+        "limit": limit,
+        "queries_this_month": queries_this_month,
+    }
+
+
+def maybe_send_usage_warning(org_id: str, queries_this_month: int) -> bool:
+    """Fire-and-forget email at 80%. Returns True if warning was triggered."""
+    status = check_query_limit(org_id, queries_this_month)
+    if not status["near_limit"]:
+        return False
+    try:
+        _send_usage_warning_email(org_id, status)
+    except Exception:
+        pass
+    return True
+
+
+def _send_usage_warning_email(org_id: str, status: dict[str, Any]) -> None:
+    org = get_org(org_id)
+    if not org:
+        return
+    email = str(org.get("billing_email") or "").strip()
+    if not email:
+        return
+    pct = int(status["utilization"] * 100)
+    limit = status["limit"]
+    used  = status["queries_this_month"]
+    # Resend / SMTP wiring is a future F8.1 task.
+    # Log the intent so it shows up in backend logs until email is wired.
+    import logging
+    logging.getLogger(__name__).warning(
+        "USAGE_WARNING org=%s email=%s used=%d limit=%d pct=%d%%",
+        org_id, email, used, limit, pct,
+    )
+
+
+# ─── Legacy scaffold helpers (kept for backwards compat with main.py calls) ──
 
 def select_billing_plan(
     *,
     org_id: str,
-    plan_slug: Literal["starter", "growth", "business"] | str,
+    plan_slug: str,
     currency: str = "USD",
     cycle: str = "monthly",
     start_trial: bool = True,
 ) -> dict[str, Any]:
-    resolved_org = get_org(org_id)
-    if not resolved_org:
+    org = get_org(org_id)
+    if not org:
         raise ValueError(f"Organization not found: {org_id}")
-    resolved_plan = str(plan_slug or "").strip().lower()
-    if resolved_plan not in {"starter", "growth", "business"}:
-        raise ValueError(f"Unsupported plan slug: {resolved_plan}")
-    price = _price_or_raise(resolved_plan, currency, cycle)
-    billing_status_value = str(resolved_org.get("billing_status") or "").strip() or "trialing"
-    if start_trial and billing_status_value not in {"active", "past_due", "canceled"}:
-        billing_status_value = "trialing"
-    updated = update_org_billing_state(
-        org_id=org_id,
-        plan=resolved_plan,
-        billing_status=billing_status_value,
-        billing_currency=str(price.get("currency") or "").upper(),
-    )
+    price = _find_price(plan_slug, cycle)
+    billing_status = str(org.get("billing_status") or "trialing").strip()
+    if start_trial and billing_status not in {"active", "past_due", "canceled"}:
+        billing_status = "trialing"
+    updated = update_org_billing_state(org_id=org_id, plan=plan_slug, billing_status=billing_status, billing_currency="USD")
     return {
-        "org": updated or resolved_org,
+        "org": updated or org,
         "selected_price": price,
-        "trial_started": bool(start_trial),
+        "trial_started": start_trial,
         "next_action": "checkout_optional_during_trial" if start_trial else "checkout_required",
-        "notes": [
-            "Plan limits update immediately for the workspace scaffold.",
-            "Live payment capture still requires Stripe credentials and SDK wiring.",
-        ],
     }
 
 
 def create_checkout_session_scaffold(
     *,
     org_id: str,
-    plan_slug: Literal["starter", "growth", "business"] | str,
+    plan_slug: str,
     currency: str = "USD",
     cycle: str = "monthly",
     success_url: str = "",
     cancel_url: str = "",
     start_trial: bool = True,
 ) -> dict[str, Any]:
-    selection = select_billing_plan(
+    """Delegates to live create_checkout_session; kept for API compat."""
+    return create_checkout_session(
         org_id=org_id,
         plan_slug=plan_slug,
-        currency=currency,
         cycle=cycle,
+        success_url=success_url,
+        cancel_url=cancel_url,
         start_trial=start_trial,
     )
-    org = dict(selection["org"] or {})
-    price = dict(selection["selected_price"] or {})
-    resolved_success, resolved_cancel = _resolve_checkout_urls(success_url, cancel_url)
-    session_id = f"checkout_intent_{uuid4().hex[:18]}"
-
-    missing_config: list[str] = []
-    if not str(settings.STRIPE_SECRET_KEY or "").strip():
-        missing_config.append("STRIPE_SECRET_KEY")
-    if not str(price.get("price_id") or "").strip():
-        missing_config.append(f"price_id:{plan_slug}/{_normalize_currency(currency)}/{_normalize_cycle(cycle)}")
-
-    notes = list(selection.get("notes") or [])
-    notes.append("This endpoint returns a production-shaped checkout intent even when Stripe is not installed yet.")
-    mode = "config_required" if missing_config else "sdk_missing"
-    next_action = (
-        "Provide Stripe keys and price IDs to enable live checkout session creation."
-        if missing_config
-        else "Install and wire the Stripe SDK to replace the scaffold with a live checkout session call."
-    )
-
-    preview_payload = {
-        "mode": "subscription",
-        "client_reference_id": org_id,
-        "customer_email": org.get("billing_email") or None,
-        "success_url": resolved_success,
-        "cancel_url": resolved_cancel,
-        "line_items": [
-            {
-                "price": price.get("price_id"),
-                "quantity": 1,
-                "lookup_plan": plan_slug,
-                "currency": price.get("currency"),
-                "cycle": price.get("cycle"),
-                "amount": price.get("amount"),
-            }
-        ],
-        "subscription_data": {
-            "trial_period_days": int(settings.BILLING_TRIAL_DAYS or 14) if start_trial else 0,
-            "metadata": {"org_id": org_id, "plan": plan_slug},
-        },
-    }
-
-    return {
-        "org": org,
-        "selected_price": price,
-        "mode": mode,
-        "session_id": session_id,
-        "checkout_url": None,
-        "success_url": resolved_success,
-        "cancel_url": resolved_cancel,
-        "missing_config": missing_config,
-        "next_action": next_action,
-        "preview_payload": preview_payload,
-        "notes": notes,
-    }
 
 
 def create_portal_session_scaffold(*, org_id: str, return_url: str = "") -> dict[str, Any]:
-    org = get_org(org_id)
-    if not org:
-        raise ValueError(f"Organization not found: {org_id}")
-
-    resolved_return_url = _resolve_portal_return_url(return_url)
-    missing_config: list[str] = []
-    if not str(settings.STRIPE_SECRET_KEY or "").strip():
-        missing_config.append("STRIPE_SECRET_KEY")
-    if not str(org.get("stripe_customer_id") or "").strip():
-        missing_config.append("stripe_customer_id")
-
-    mode = "config_required" if missing_config else "sdk_missing"
-    next_action = (
-        "Connect Stripe customer data before launching the customer portal."
-        if missing_config
-        else "Install and wire the Stripe SDK to replace the scaffold with a live billing portal session."
-    )
-    preview_payload = {
-        "customer": org.get("stripe_customer_id"),
-        "return_url": resolved_return_url,
-        "configuration": "default",
-    }
-    portal_query = urlencode({"org_id": org_id, "return_url": resolved_return_url})
-
-    return {
-        "org_id": org_id,
-        "mode": mode,
-        "portal_url": None,
-        "return_url": resolved_return_url,
-        "missing_config": missing_config,
-        "next_action": next_action,
-        "preview_payload": preview_payload,
-        "notes": [
-            "Portal session wiring is scaffolded and ready for a live Stripe implementation.",
-            f"Preview return flow can route back to {resolved_return_url}.",
-            f"Suggested local preview query: {portal_query}",
-        ],
-    }
+    return create_portal_session(org_id=org_id, return_url=return_url)
 
 
 def billing_status() -> dict[str, Any]:
     catalog = pricing_catalog()
-    configured_prices = sum(1 for plan in catalog for price in plan["prices"] if price["price_id"])
+    configured = sum(1 for plan in catalog for p in plan["prices"] if p["price_id"])
     return {
         "trial_days": int(settings.BILLING_TRIAL_DAYS or 14),
         "stripe_publishable_key_present": bool(str(settings.STRIPE_PUBLISHABLE_KEY or "").strip()),
         "stripe_secret_key_present": bool(str(settings.STRIPE_SECRET_KEY or "").strip()),
         "stripe_webhook_secret_present": bool(str(settings.STRIPE_WEBHOOK_SECRET or "").strip()),
-        "stripe_sdk_present": False,
-        "configured_price_count": configured_prices,
+        "stripe_sdk_present": True,
+        "configured_price_count": configured,
         "catalog": catalog,
     }

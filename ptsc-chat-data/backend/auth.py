@@ -8,9 +8,80 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+import httpx
 from fastapi import HTTPException, Request
 
 from config import settings
+
+# ── JWKS cache for Supabase RS256 verification ──────────────────────────────
+_jwks_keys: list[dict[str, Any]] = []
+_jwks_fetched_at: float = 0.0
+_JWKS_TTL = 3600.0
+
+
+def _fetch_jwks(*, force: bool = False) -> list[dict[str, Any]]:
+    global _jwks_keys, _jwks_fetched_at
+    supabase_url = str(settings.SUPABASE_URL or "").strip().rstrip("/")
+    if not supabase_url:
+        return []
+    now = time.time()
+    if not force and _jwks_keys and (now - _jwks_fetched_at) < _JWKS_TTL:
+        return _jwks_keys
+    try:
+        resp = httpx.get(f"{supabase_url}/auth/v1/.well-known/jwks.json", timeout=5)
+        resp.raise_for_status()
+        _jwks_keys = resp.json().get("keys", [])
+        _jwks_fetched_at = now
+    except Exception:
+        pass
+    return _jwks_keys
+
+
+_SUPPORTED_ASYMMETRIC_ALGS = {"RS256", "RS384", "RS512", "ES256", "ES384", "ES512"}
+
+
+def _verify_supabase_jwt(token: str) -> dict[str, Any]:
+    import jwt as pyjwt
+    from jwt.algorithms import ECAlgorithm, RSAAlgorithm
+
+    parts = token.split(".")
+    if len(parts) != 3:
+        raise HTTPException(status_code=401, detail="Malformed bearer token")
+    header = _json_segment(parts[0])
+    alg = str(header.get("alg") or "").upper()
+    if alg not in _SUPPORTED_ASYMMETRIC_ALGS:
+        raise HTTPException(status_code=401, detail=f"Unsupported JWT algorithm: {alg}")
+    kid = header.get("kid")
+
+    keys = _fetch_jwks()
+    candidates = [k for k in keys if k.get("kid") == kid] if kid else keys
+    if not candidates:
+        keys = _fetch_jwks(force=True)
+        candidates = [k for k in keys if k.get("kid") == kid] if kid else keys
+    if not candidates:
+        raise HTTPException(status_code=401, detail="JWT signing key not found in JWKS")
+
+    supabase_url = str(settings.SUPABASE_URL or "").strip().rstrip("/")
+    issuer = f"{supabase_url}/auth/v1"
+    last_exc: Exception | None = None
+    for jwk in candidates:
+        try:
+            jwk_alg = str(jwk.get("alg") or jwk.get("crv") or "").upper()
+            if "EC" in jwk_alg or jwk.get("kty") == "EC":
+                public_key = ECAlgorithm.from_jwk(jwk)
+            else:
+                public_key = RSAAlgorithm.from_jwk(jwk)
+            payload = pyjwt.decode(
+                token,
+                public_key,
+                algorithms=list(_SUPPORTED_ASYMMETRIC_ALGS),
+                audience="authenticated",
+                issuer=issuer,
+            )
+            return payload
+        except Exception as exc:
+            last_exc = exc
+    raise HTTPException(status_code=401, detail=f"JWT verification failed: {last_exc}")
 
 
 @dataclass(frozen=True)
@@ -138,11 +209,18 @@ def principal_from_bearer(request: Request) -> AuthPrincipal | None:
     token = authorization.split(" ", 1)[1].strip()
     if not token:
         raise HTTPException(status_code=401, detail="Missing bearer token")
-    secret = str(settings.AUTH_JWT_SECRET or "").strip()
-    if not secret:
-        raise HTTPException(status_code=500, detail="AUTH_JWT_SECRET is not configured")
-    claims = _verify_hs256_signature(token, secret)
-    _validate_registered_claims(claims)
+
+    if str(settings.SUPABASE_URL or "").strip():
+        # Supabase asymmetric JWT (ES256/RS256) — JWKS-based, no static secret needed
+        claims = _verify_supabase_jwt(token)
+    else:
+        # Legacy HS256 fallback
+        secret = str(settings.AUTH_JWT_SECRET or "").strip()
+        if not secret:
+            raise HTTPException(status_code=500, detail="AUTH_JWT_SECRET is not configured")
+        claims = _verify_hs256_signature(token, secret)
+        _validate_registered_claims(claims)
+
     return principal_from_claims(claims)
 
 
