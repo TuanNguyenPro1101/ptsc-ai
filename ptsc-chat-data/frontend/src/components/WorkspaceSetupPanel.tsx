@@ -628,6 +628,15 @@ export function WorkspaceSetupPanel({
           <p className="mt-3 text-sm leading-relaxed text-slate-600">
             Kiểm tra nhanh shape của CSV/XLSX theo template hiện tại trước khi wiring full import commit.
           </p>
+          {selectedTemplate && (
+            <a
+              href={`${String(import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000').replace(/\/$/, '')}/api/templates/${selectedTemplate}/excel`}
+              download={`orca_template_${selectedTemplate}.xlsx`}
+              className="mt-2 inline-flex items-center gap-1 text-xs text-cyan-700 underline underline-offset-2 hover:text-cyan-900"
+            >
+              Tải xuống template Excel cho {selectedTemplate}
+            </a>
+          )}
           <div className="mt-4 flex flex-col gap-3 md:flex-row md:items-center">
             <input
               type="file"

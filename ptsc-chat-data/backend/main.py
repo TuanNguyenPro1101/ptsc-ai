@@ -1756,6 +1756,26 @@ async def templates_catalog():
     return TemplateCatalogResponse(templates=template_catalog())
 
 
+@app.get("/api/templates/{industry}/excel")
+async def download_template_excel(industry: str):
+    """Stream the Excel import template for a given industry template slug. F3.4."""
+    from fastapi.responses import FileResponse
+
+    safe = str(industry or "").strip().lower()
+    if not safe or "/" in safe or ".." in safe:
+        raise HTTPException(status_code=400, detail="Invalid industry slug")
+    xlsx_path = (
+        Path(__file__).resolve().parent.parent / "templates" / safe / "excel_template.xlsx"
+    )
+    if not xlsx_path.exists():
+        raise HTTPException(status_code=404, detail=f"Excel template not found for '{safe}'")
+    return FileResponse(
+        path=str(xlsx_path),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        filename=f"orca_template_{safe}.xlsx",
+    )
+
+
 @app.post("/api/billing/webhook", response_model=BillingWebhookResponse)
 async def billing_webhook(request: Request):
     raw_body = await request.body()
