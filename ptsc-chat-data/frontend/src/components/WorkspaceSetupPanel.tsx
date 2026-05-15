@@ -99,6 +99,7 @@ export function WorkspaceSetupPanel({
   const [importLoading, setImportLoading] = useState(false);
   const [importPreview, setImportPreview] = useState<DataImportPreviewResponse | null>(null);
   const [importCommit, setImportCommit] = useState<DataImportCommitResponse | null>(null);
+  const [showDiffModal, setShowDiffModal] = useState(false);
 
   useEffect(() => {
     setProfile({
@@ -391,6 +392,33 @@ export function WorkspaceSetupPanel({
       setActionMessage('Đã xóa override đang chọn.');
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Không thể xóa override.');
+    } finally {
+      setDefinitionSaving(false);
+    }
+  }
+
+  async function handleRevertAll() {
+    if (!definitions) return;
+    const overriddenMetrics = definitions.metrics.filter((m) => m.overridden);
+    const overriddenColumns = definitions.columns.filter((c) => c.overridden);
+    if (overriddenMetrics.length === 0 && overriddenColumns.length === 0) return;
+    const confirmed = window.confirm(
+      `Bạn có chắc muốn xóa tất cả ${overriddenMetrics.length + overriddenColumns.length} override và về lại template mặc định?`,
+    );
+    if (!confirmed) return;
+    setDefinitionSaving(true);
+    setActionError('');
+    setActionMessage('');
+    try {
+      const payload = await updateCurrentOrgDefinitions({
+        metrics: overriddenMetrics.map((m) => ({ name: m.name, clearOverride: true })),
+        columns: overriddenColumns.map((c) => ({ tableName: c.table_name, columnName: c.column_name, clearOverride: true })),
+      });
+      setDefinitions(payload);
+      setShowDiffModal(false);
+      setActionMessage('Đã xóa tất cả override, về lại template mặc định.');
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Không thể revert override.');
     } finally {
       setDefinitionSaving(false);
     }
@@ -734,6 +762,20 @@ export function WorkspaceSetupPanel({
               {(definitions?.metric_override_count || 0) + (definitions?.column_override_count || 0)} overrides
             </span>
           </div>
+          {definitions && (definitions.metric_override_count + definitions.column_override_count) > 0 && (
+            <div className="mt-3 flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-3 py-2">
+              <p className="text-xs font-medium text-amber-800">
+                Bạn đã tùy chỉnh {definitions.metric_override_count + definitions.column_override_count} KPI/column khác với template mặc định.
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowDiffModal(true)}
+                className="ml-3 shrink-0 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-800 transition hover:bg-amber-100"
+              >
+                View diff
+              </button>
+            </div>
+          )}
           {definitionsLoading || !definitions ? (
             <p className="mt-4 text-sm text-slate-500">Đang tải semantic definitions...</p>
           ) : (
@@ -966,6 +1008,100 @@ export function WorkspaceSetupPanel({
           </button>
         </article>
       </div>
+
+      {showDiffModal && definitions && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={() => setShowDiffModal(false)}
+        >
+          <div
+            className="relative max-h-[80vh] w-full max-w-3xl overflow-auto rounded-2xl bg-white p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">
+                Template vs override — {definitions.metric_override_count + definitions.column_override_count} thay đổi
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowDiffModal(false)}
+                className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100"
+                aria-label="Close"
+              >
+                ✕
+              </button>
+            </div>
+
+            {definitions.metrics.filter((m) => m.overridden).length > 0 && (
+              <div className="mb-4">
+                <p className="mb-2 text-[11px] font-bold uppercase tracking-widest text-slate-500">KPI metrics</p>
+                <div className="space-y-3">
+                  {definitions.metrics.filter((m) => m.overridden).map((metric) => {
+                    const tmpl = currentTemplate?.metrics.find((t) => t.name === metric.name);
+                    return (
+                      <div key={metric.name} className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 p-3">
+                        <div className="rounded-lg bg-slate-50 p-3">
+                          <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-slate-400">Template</p>
+                          <p className="text-sm font-semibold text-slate-700">{tmpl?.label || metric.name}</p>
+                          <p className="mt-1 text-xs text-slate-500">{tmpl?.description || '—'}</p>
+                        </div>
+                        <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
+                          <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-amber-600">Override</p>
+                          <p className="text-sm font-semibold text-slate-800">{metric.label}</p>
+                          <p className="mt-1 text-xs text-slate-600">{metric.description || '—'}</p>
+                          {metric.formula_expression && (
+                            <p className="mt-1 font-mono text-[10px] text-slate-500">{metric.formula_expression}</p>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {definitions.columns.filter((c) => c.overridden).length > 0 && (
+              <div className="mb-4">
+                <p className="mb-2 text-[11px] font-bold uppercase tracking-widest text-slate-500">Column descriptions</p>
+                <div className="space-y-3">
+                  {definitions.columns.filter((c) => c.overridden).map((col) => (
+                    <div key={`${col.table_name}.${col.column_name}`} className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 p-3">
+                      <div className="rounded-lg bg-slate-50 p-3">
+                        <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-slate-400">Template</p>
+                        <p className="text-sm font-semibold text-slate-700">{col.table_name}.{col.column_name}</p>
+                        <p className="mt-1 text-xs text-slate-500">—</p>
+                      </div>
+                      <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
+                        <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-amber-600">Override</p>
+                        <p className="text-sm font-semibold text-slate-800">{col.label || col.column_name}</p>
+                        <p className="mt-1 text-xs text-slate-600">{col.description || '—'}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-3 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                onClick={() => setShowDiffModal(false)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+              >
+                Đóng
+              </button>
+              <button
+                type="button"
+                onClick={handleRevertAll}
+                disabled={definitionSaving}
+                className="rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {definitionSaving ? 'Đang xóa...' : 'Revert all to template'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

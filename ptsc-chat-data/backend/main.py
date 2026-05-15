@@ -129,6 +129,7 @@ from operational_store import OperationalStore, operations_store_type
 from request_context import RequestContext, reset_request_context, set_request_context
 from usage_metrics import org_usage_summary
 from workspace_dataset import build_dataset_db_path, resolve_workspace_db_path
+from fusion import fuse_responses, run_hybrid_pipelines
 
 logger = logging.getLogger(__name__)
 
@@ -1464,6 +1465,131 @@ def _resolve_query_db_path(access_context: dict[str, Any]) -> str:
     return resolve_workspace_db_path(DB_PATH, str(access_context.get("org_id") or "default"))
 
 
+async def _handle_hybrid_query(
+    *,
+    req: Any,
+    request_intent: Any,
+    start: float,
+    trace_id: str,
+    query_id: str,
+    access_context: dict[str, Any],
+    followup_context: dict[str, Any] | None,
+    query_db_path: str,
+) -> Any:
+    """C5.2 — Parallel SQL+RAG executor with C5.3 fusion narrative."""
+    sql_timeout = max(float(settings.SQL_PIPELINE_TIMEOUT_SECONDS), 1.0)
+
+    async def sql_runner(_q: str) -> dict[str, Any]:
+        return await _run_pipeline_with_access(_q, query_db_path, followup_context, access_context)
+
+    async def rag_runner(_q: str) -> dict[str, Any]:
+        department = str((access_context or {}).get("department") or "")
+        hits = await asyncio.to_thread(
+            search_documents, _q,
+            top_k=settings.RAG_TOP_K, doc_types=[], department=department, project_ids=[],
+        )
+        if hits:
+            hits = await asyncio.to_thread(rag_rerank, _q, hits)
+        return {
+            "hits": hits,
+            "passages": [
+                {"source": h.get("citation", h.get("title", "")), "content": h.get("content", ""), "doc_id": h.get("doc_id", "")}
+                for h in hits
+            ],
+        }
+
+    fusion = await run_hybrid_pipelines(
+        req.question, sql_runner=sql_runner, rag_runner=rag_runner,
+        sql_timeout=sql_timeout, rag_timeout=15.0,
+    )
+
+    if fusion.sql_answer and fusion.rag_answer:
+        fusion = await asyncio.to_thread(fuse_responses, req.question, fusion)
+
+    latency = int((time.time() - start) * 1000)
+    observability = finalize_trace(trace_id, total_latency_ms=latency)
+
+    # Degrade: SQL failed → RAG-only
+    if not fusion.sql_answer:
+        rag_hits_raw = (fusion.rag_answer or {}).get("hits", [])
+        response = _build_rag_query_response(req, request_intent, rag_hits_raw, latency, query_id, access_context)
+        response.observability = ObservabilitySummary(**observability) if isinstance(observability, dict) else observability
+        _append_query_log(req, [], latency, False, query_id=query_id, query_mode="hybrid_sql_rag_degraded",
+                          observability=observability, request_intent=request_intent)
+        _append_audit_log(query_id=query_id, access_context=access_context, session_id=req.session_id,
+                          question=req.question, sql="", tables_used=[], row_count=0, duration_ms=latency, status="degraded")
+        return response
+
+    res = fusion.sql_answer
+    insight, charts = await _resolve_postprocess_results(
+        question=req.question, sql=res["sql"], rows=res["rows"],
+        columns=res["columns"], tables_used=res.get("tables_used", []),
+    )
+    data_gap = res.get("data_gap") if isinstance(res.get("data_gap"), dict) else None
+    if data_gap:
+        insight = _build_missing_data_insight(data_gap)
+        charts = []
+
+    if fusion.narrative and insight:
+        rag_sources = [h.get("citation", "") for h in (fusion.rag_answer or {}).get("hits", [])[:3] if h.get("citation")]
+        insight = InsightResponse(
+            summary=fusion.narrative,
+            trends=insight.trends,
+            anomalies=insight.anomalies,
+            causes=insight.causes,
+            actions=insight.actions,
+            confidence=insight.confidence,
+            data_sources=list(insight.data_sources) + rag_sources,
+        )
+
+    rag_hits_raw = (fusion.rag_answer or {}).get("hits", []) if fusion.rag_answer else []
+    rag_hits = [RagSearchHit(**h) for h in rag_hits_raw]
+
+    response = QueryResponse(
+        query_id=query_id,
+        question=res["question"],
+        sql=res["sql"],
+        columns=res["columns"],
+        column_labels=res.get("column_labels") or field_labels(res["columns"]),
+        rows=res["rows"],
+        charts=charts,
+        chart_config=charts[0] if charts else None,
+        entity_resolutions=res.get("entity_resolutions", []),
+        cached=res.get("cached", False),
+        latency_ms=latency,
+        insight=insight,
+        query_mode="hybrid_sql_rag",
+        planner=res.get("planner"),
+        observability=None,
+        debug_metadata=_build_debug_metadata(followup_context, res["sql"]),
+        request_intent=request_intent,
+        unit_metadata=build_unit_metadata(res["rows"], res["columns"]),
+        user_id=str((access_context or {}).get("user_id") or ""),
+        user_role=str((access_context or {}).get("role") or ""),
+        decision=res.get("decision"),
+        rag_hits=rag_hits,
+        response_type="analytics",
+    )
+    response.observability = ObservabilitySummary(**observability) if isinstance(observability, dict) else observability
+
+    session_context_store.record_turn(
+        session_id=req.session_id, question=res["question"], sql=res["sql"],
+        columns=res["columns"], rows=res["rows"],
+        resolved_reference=(followup_context or {}).get("resolved_reference") if followup_context else None,
+        planner=res.get("planner") or {},
+    )
+    _append_query_log(req, res.get("tables_used", []), latency, res.get("cached", False),
+                      query_id=query_id, sql=res.get("sql", ""), query_mode="hybrid_sql_rag",
+                      observability=observability, request_intent=request_intent,
+                      postprocess_quality=_compute_postprocess_quality(insight=insight, charts=charts,
+                                                                       request_intent=request_intent, data_gap=data_gap))
+    _append_audit_log(query_id=query_id, access_context=access_context, session_id=req.session_id,
+                      question=req.question, sql=res.get("sql", ""), tables_used=res.get("tables_used", []),
+                      row_count=len(res.get("rows", []) or []), duration_ms=latency, status="success",
+                      observability=observability, decision=getattr(response, "decision", None))
+    return response
+
+
 def _read_recent_logs(limit: int) -> list[dict]:
     if limit <= 0 or not os.path.exists(settings.LOG_FILE):
         return []
@@ -2304,6 +2430,19 @@ async def query(req: QueryRequest, request: Request):
     trace_token = activate_trace(trace_id)
     try:
         request_intent = classify_request_intent(req.question)
+        followup_context = session_context_store.get_followup_context(req.session_id, req.question)
+
+        # C5.2: Hybrid mode — run SQL + RAG in parallel when intent straddles both
+        if request_intent.hybrid_mode and request_intent.request_intent in {"analytics_query", "document_lookup"}:
+            query_db_path = _resolve_query_db_path(access_context)
+            await mdm_resolver.load_from_db(query_db_path)
+            response = await _handle_hybrid_query(
+                req=req, request_intent=request_intent, start=start, trace_id=trace_id,
+                query_id=query_id, access_context=access_context,
+                followup_context=followup_context, query_db_path=query_db_path,
+            )
+            return _serialize_query_response(response)
+
         if request_intent.request_intent == "document_lookup":
             response = await _handle_document_lookup(
                 req=req,
@@ -2343,7 +2482,6 @@ async def query(req: QueryRequest, request: Request):
             )
             return _serialize_query_response(response)
 
-        followup_context = session_context_store.get_followup_context(req.session_id, req.question)
         ambiguity = (followup_context or {}).get("ambiguity") or {}
         if isinstance(ambiguity, dict) and ambiguity.get("requires_clarification"):
             raise HTTPException(status_code=409, detail=_clarification_prompt_from_ambiguity(ambiguity))
@@ -2538,6 +2676,21 @@ async def query_stream(req: QueryRequest, request: Request):
                     )
                 },
             )
+            followup_context = session_context_store.get_followup_context(req.session_id, req.question)
+
+            # C5.2: Hybrid mode — parallel SQL+RAG via SSE done envelope
+            if request_intent.hybrid_mode and request_intent.request_intent in {"analytics_query", "document_lookup"}:
+                query_db_path = _resolve_query_db_path(access_context)
+                await mdm_resolver.load_from_db(query_db_path)
+                response = await _handle_hybrid_query(
+                    req=req, request_intent=request_intent, start=start, trace_id=trace_id,
+                    query_id=query_id, access_context=access_context,
+                    followup_context=followup_context, query_db_path=query_db_path,
+                )
+                yield _sse_envelope("message", {"message": response.direct_response or (response.insight.summary if response.insight else "")})
+                yield _sse_envelope("done", {"response": _serialize_query_response(response).model_dump()})
+                return
+
             if request_intent.request_intent == "document_lookup":
                 response = await _handle_document_lookup(
                     req=req,
@@ -2586,7 +2739,6 @@ async def query_stream(req: QueryRequest, request: Request):
                 yield _sse_envelope("done", {"response": _serialize_query_response(response).model_dump()})
                 return
 
-            followup_context = session_context_store.get_followup_context(req.session_id, req.question)
             ambiguity = (followup_context or {}).get("ambiguity") or {}
             if isinstance(ambiguity, dict) and ambiguity.get("requires_clarification"):
                 yield _sse_envelope(

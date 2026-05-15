@@ -58,6 +58,8 @@ class RequestIntentDecision(BaseModel):
     reason: str = ""
     blocked: bool = False
     suggested_questions: list[str] = Field(default_factory=list)
+    secondary_intent: Optional[str] = None
+    hybrid_mode: bool = False
 
 
 class RagSearchRequest(BaseModel):

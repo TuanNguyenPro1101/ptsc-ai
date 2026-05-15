@@ -184,12 +184,18 @@ def classify_request_intent(question: str) -> RequestIntentDecision:
         and DOCUMENT_LOOKUP_PATTERN.search(normalized)
         and not DOCUMENT_LOOKUP_OVERRIDE_PATTERN.search(normalized)
     ):
+        primary_conf = 0.85
+        has_analytics_signal = bool(ANALYTICS_PATTERN.search(normalized))
+        secondary_conf = 0.75 if has_analytics_signal else 0.0
+        hybrid = has_analytics_signal and (primary_conf < 0.7 or (primary_conf - secondary_conf) <= 0.15)
         return RequestIntentDecision(
             request_intent="document_lookup",
-            confidence=0.85,
+            confidence=primary_conf,
             reason="document_lookup_keywords",
             blocked=False,
             suggested_questions=suggested,
+            secondary_intent="analytics_query" if has_analytics_signal else None,
+            hybrid_mode=hybrid,
         )
 
     if (
@@ -217,12 +223,18 @@ def classify_request_intent(question: str) -> RequestIntentDecision:
             suggested_questions=suggested,
         )
 
+    primary_conf = 0.9
+    has_doc_signal = bool(settings.ENABLE_RAG and DOCUMENT_LOOKUP_PATTERN.search(normalized))
+    secondary_conf = 0.85 if has_doc_signal else 0.0
+    hybrid = has_doc_signal and (primary_conf < 0.7 or (primary_conf - secondary_conf) <= 0.15)
     return RequestIntentDecision(
         request_intent="analytics_query",
-        confidence=0.9,
+        confidence=primary_conf,
         reason="analytics_keywords_or_default",
         blocked=False,
         suggested_questions=suggested,
+        secondary_intent="document_lookup" if has_doc_signal else None,
+        hybrid_mode=hybrid,
     )
 
 
