@@ -29,7 +29,7 @@ from billing_webhooks import parse_billing_event, process_billing_event, verify_
 from definitions_store import get_org_definitions, update_org_definitions
 from org_store import add_org_member, create_org_with_admin, get_org, list_org_members, update_org_dataset_state, update_org_profile
 from plan_enforcement import query_limit_status, seat_limit_status
-from privacy_ops import delete_org_bundle, export_org_bundle, pii_mask_payload
+from privacy_ops import delete_org_bundle, export_org_bundle, pii_mask_payload, prune_audit_log
 from template_catalog import apply_template_to_org, template_catalog
 from import_preview import preview_import_source
 from data_uploader import import_excel
@@ -2298,6 +2298,20 @@ async def current_org_delete(request: Request):
         org_id=str(access_context.get("org_id") or "default"),
     )
     return OrgDeleteResponse(**deleted)
+
+
+@app.post("/api/orgs/current/audit/prune")
+async def current_org_audit_prune(request: Request, dry_run: bool = False):
+    """C7.6 — Prune audit_log rows older than the org's retention window (floor: 90 days)."""
+    access_context = await _build_access_context(request)
+    if str((access_context or {}).get("role") or "") not in {"admin", "owner"}:
+        raise HTTPException(status_code=403, detail="Admin role required to prune audit log.")
+    result = await asyncio.to_thread(
+        prune_audit_log,
+        org_id=str((access_context or {}).get("org_id") or "default"),
+        dry_run=bool(dry_run),
+    )
+    return result
 
 
 @app.post("/api/privacy/mask", response_model=PrivacyMaskResponse)

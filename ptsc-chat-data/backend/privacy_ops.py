@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from config import settings
 from pii import detect, mask
 from request_context import get_current_org_id
+
+_MIN_RETENTION_DAYS = 90
 
 _SCOPED_PUBLIC_TABLES = (
     "audit_log",
@@ -160,6 +163,65 @@ def _export_postgres_bundle(org_id: str, *, mask_pii: bool) -> dict[str, Any]:
             ).fetchall()
             export["scoped_public_tables"][table_name] = _maybe_mask_rows([dict(row) for row in rows], mask_pii=mask_pii)
     return export
+
+
+def prune_audit_log(*, org_id: str | None = None, dry_run: bool = False) -> dict[str, Any]:
+    """C7.6 — Delete audit_log rows older than the org's retention window.
+
+    Retention floor is _MIN_RETENTION_DAYS (90). Admin can extend (never shorten)
+    via org.audit_retention_days. GCS archiving is a future Phase 3 addition.
+    """
+    resolved_org_id = str(org_id or get_current_org_id() or "").strip() or "default"
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        return _prune_audit_log_postgres(resolved_org_id, dry_run=dry_run)
+    return _prune_audit_log_sqlite(resolved_org_id, dry_run=dry_run)
+
+
+def _get_retention_days(conn: Any, org_id: str, *, is_sqlite: bool) -> int:
+    try:
+        if is_sqlite:
+            row = conn.execute("SELECT audit_retention_days FROM orgs WHERE org_id = ?", (org_id,)).fetchone()
+        else:
+            row = conn.execute("SELECT audit_retention_days FROM orgs WHERE org_id = %s", (org_id,)).fetchone()
+        days = int((row["audit_retention_days"] or _MIN_RETENTION_DAYS) if row else _MIN_RETENTION_DAYS)
+    except Exception:
+        days = _MIN_RETENTION_DAYS
+    return max(days, _MIN_RETENTION_DAYS)
+
+
+def _prune_audit_log_sqlite(org_id: str, *, dry_run: bool) -> dict[str, Any]:
+    conn = _sqlite_connect()
+    try:
+        retention_days = _get_retention_days(conn, org_id, is_sqlite=True)
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=retention_days)).strftime("%Y-%m-%d %H:%M:%S")
+        if not _sqlite_table_exists(conn, "audit_log"):
+            return {"org_id": org_id, "deleted": 0, "dry_run": dry_run, "cutoff_date": cutoff, "retention_days": retention_days}
+        count_row = conn.execute(
+            "SELECT COUNT(*) AS n FROM audit_log WHERE tenant_id = ? AND created_at < ?", (org_id, cutoff)
+        ).fetchone()
+        count = int(count_row["n"] or 0) if count_row else 0
+        if not dry_run and count > 0:
+            conn.execute("DELETE FROM audit_log WHERE tenant_id = ? AND created_at < ?", (org_id, cutoff))
+            conn.commit()
+        return {"org_id": org_id, "deleted": count, "dry_run": dry_run, "cutoff_date": cutoff, "retention_days": retention_days}
+    finally:
+        conn.close()
+
+
+def _prune_audit_log_postgres(org_id: str, *, dry_run: bool) -> dict[str, Any]:
+    retention_days = _MIN_RETENTION_DAYS
+    with _postgres_connect() as conn:
+        retention_days = _get_retention_days(conn, org_id, is_sqlite=False)
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=retention_days)).isoformat()
+        count_row = conn.execute(
+            "SELECT COUNT(*) AS n FROM public.audit_log WHERE tenant_id = %s AND created_at < %s", (org_id, cutoff)
+        ).fetchone()
+        count = int(count_row["n"] or 0) if count_row else 0
+        if not dry_run and count > 0:
+            conn.execute(
+                "DELETE FROM public.audit_log WHERE tenant_id = %s AND created_at < %s", (org_id, cutoff)
+            )
+    return {"org_id": org_id, "deleted": count, "dry_run": dry_run, "cutoff_date": cutoff, "retention_days": retention_days}
 
 
 def delete_org_bundle(*, org_id: str | None = None) -> dict[str, Any]:
