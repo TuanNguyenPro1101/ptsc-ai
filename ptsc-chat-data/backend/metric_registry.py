@@ -160,6 +160,94 @@ def load_effective_metric_records(
     return merged
 
 
+def get_effective_metrics(org_id: str | None = None) -> dict[str, MetricSpec]:
+    """C4.2 — Return merged metric dict with 3-level precedence.
+
+    Precedence (highest first):
+      1. DB semantic override (tenant_semantic_overrides, via semantic_overrides.py)
+      2. File-based override (tenant_overrides YAML, legacy / UI edits)
+      3. Template YAML (metrics.yml)
+      4. Legacy hardcoded REGISTRY (lowest)
+
+    Result is a plain dict keyed by metric name. Not LRU-cached at this level
+    because the inputs depend on runtime state; cache invalidation is handled
+    by bump_org_cache_version which clears load_template_metrics / load_template_metric_records.
+    """
+    resolved_org = str(org_id or get_current_org_id() or "").strip() or "default"
+    resolved_template = get_current_org_template()
+
+    # Start from the hardcoded registry (lowest precedence)
+    result: dict[str, MetricSpec] = dict(REGISTRY.metric_by_name)
+
+    # Layer 2: template YAML expressions
+    for name, expr in load_template_metrics(resolved_template).items():
+        existing = result.get(name)
+        if existing:
+            result[name] = MetricSpec(
+                metric=existing.metric,
+                source_table=existing.source_table,
+                expression=expr,
+                default_aggregation=existing.default_aggregation,
+                date_field=existing.date_field,
+                grain=existing.grain,
+                supported_dimensions=existing.supported_dimensions,
+            )
+        else:
+            import re as _re
+            match = _re.search(r"\bFROM\s+([A-Za-z_][A-Za-z0-9_]*)", expr, flags=_re.IGNORECASE)
+            result[name] = MetricSpec(
+                metric=name,
+                source_table=match.group(1) if match else "",
+                expression=expr,
+                default_aggregation="sum",
+                date_field=None,
+                grain=[],
+                supported_dimensions=[],
+            )
+
+    # Layer 3: file-based overrides (formula_expression only)
+    file_metrics = load_override_payload(resolved_org).get("metrics") or {}
+    for name, override in file_metrics.items():
+        expr = str((override or {}).get("formula_expression") or "").strip()
+        if not expr:
+            continue
+        existing = result.get(name)
+        if existing:
+            result[name] = MetricSpec(
+                metric=existing.metric,
+                source_table=existing.source_table,
+                expression=expr,
+                default_aggregation=existing.default_aggregation,
+                date_field=existing.date_field,
+                grain=existing.grain,
+                supported_dimensions=existing.supported_dimensions,
+            )
+
+    # Layer 1 (highest): DB semantic overrides
+    try:
+        from semantic_overrides import load_latest_override
+        db_override = load_latest_override(resolved_org)
+        for name, override in (db_override.get("metrics") or {}).items():
+            expr = str((override or {}).get("expression") or "").strip()
+            if not expr:
+                continue
+            existing = result.get(name)
+            if existing:
+                result[name] = MetricSpec(
+                    metric=existing.metric,
+                    source_table=existing.source_table,
+                    expression=expr,
+                    default_aggregation=existing.default_aggregation,
+                    date_field=existing.date_field,
+                    grain=existing.grain,
+                    supported_dimensions=existing.supported_dimensions,
+                )
+    except Exception:
+        pass
+
+    return result
+
+
 def legacy_kpi_definitions() -> dict[str, str]:
     return {
         name: spec.expression

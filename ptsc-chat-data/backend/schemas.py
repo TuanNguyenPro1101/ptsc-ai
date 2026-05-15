@@ -788,3 +788,25 @@ class DefinitionsAutoSuggestResponse(BaseModel):
     suggested_description: str
     model: str = "gpt-4o-mini"
     rate_limited: bool = False
+
+
+# C4.1 — Semantic override schemas
+
+class SemanticOverrideVersionSummary(BaseModel):
+    version: int
+    template: str
+    updated_at: str
+    updated_by: str = ""
+
+
+class SemanticOverrideResponse(BaseModel):
+    org_id: str
+    override_yaml: str
+    version: Optional[int] = None
+    history: list[SemanticOverrideVersionSummary] = Field(default_factory=list)
+
+
+class SemanticOverrideSaveRequest(BaseModel):
+    override_yaml: str = Field(..., description="YAML string matching metrics.yml partial override format")
+    template: str = Field(default="heavy_industry")
+    updated_by: str = Field(default="")

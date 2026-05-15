@@ -27,7 +27,7 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
     finally:
         conn.close()
 
-    _ALL = ["001_tenant_id", "002_org_identity", "003_org_billing", "004_org_profile", "005_org_dataset", "006_semantic_and_retention"]
+    _ALL = ["001_tenant_id", "002_org_identity", "003_org_billing", "004_org_profile", "005_org_dataset", "006_semantic_and_retention", "007_tenant_semantic_overrides"]
     assert run_migrations(db_path) == _ALL
     assert run_migrations(db_path) == []
 
@@ -54,6 +54,10 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         # C4.3 + C7.6
         assert "semantic_version" in _columns(conn, "orgs")
         assert "audit_retention_days" in _columns(conn, "orgs")
+        # C4.1
+        assert "org_id" in _columns(conn, "tenant_semantic_overrides")
+        assert "version" in _columns(conn, "tenant_semantic_overrides")
+        assert "override_yaml" in _columns(conn, "tenant_semantic_overrides")
 
         applied = conn.execute(
             "SELECT name FROM _schema_migrations ORDER BY name"

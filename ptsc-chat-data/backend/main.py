@@ -64,6 +64,8 @@ from schemas import (
     OrgDefinitionsUpdateRequest,
     DefinitionsAutoSuggestRequest,
     DefinitionsAutoSuggestResponse,
+    SemanticOverrideResponse,
+    SemanticOverrideSaveRequest,
     PrivacyMaskRequest,
     PrivacyMaskResponse,
     FeedbackRequest,
@@ -2068,6 +2070,65 @@ async def definitions_auto_suggest(req: DefinitionsAutoSuggestRequest, request: 
         table_name=table,
         column_name=column,
         suggested_description=suggestion,
+    )
+
+
+@app.get("/api/orgs/current/semantic", response_model=SemanticOverrideResponse)
+async def get_current_org_semantic(request: Request):
+    """C4.1 — Return latest semantic override YAML + version history."""
+    access_context = await _build_access_context(request)
+    org_id = str(access_context.get("org_id") or "default")
+    from semantic_overrides import load_latest_override, list_override_versions
+    import yaml as _yaml
+    payload = await asyncio.to_thread(load_latest_override, org_id)
+    history = await asyncio.to_thread(list_override_versions, org_id)
+    try:
+        override_yaml = _yaml.safe_dump(payload, sort_keys=False, allow_unicode=True) if payload else ""
+    except Exception:
+        override_yaml = ""
+    latest_version = history[0]["version"] if history else None
+    return SemanticOverrideResponse(
+        org_id=org_id,
+        override_yaml=override_yaml,
+        version=latest_version,
+        history=history,
+    )
+
+
+@app.put("/api/orgs/current/semantic", response_model=SemanticOverrideResponse)
+async def put_current_org_semantic(req: SemanticOverrideSaveRequest, request: Request):
+    """C4.1 — Save a new semantic override version; atomic, prunes history to 10."""
+    access_context = await _build_access_context(request)
+    org_id = str(access_context.get("org_id") or "default")
+    user_id = str(access_context.get("user_id") or "")
+    from semantic_overrides import save_semantic_override, load_latest_override, list_override_versions
+    import yaml as _yaml
+    # Validate YAML before saving
+    try:
+        parsed = _yaml.safe_load(req.override_yaml or "")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid YAML: {exc}") from exc
+    if parsed is not None and not isinstance(parsed, dict):
+        raise HTTPException(status_code=400, detail="Override YAML must be a mapping (dict) at root level")
+    await asyncio.to_thread(
+        save_semantic_override,
+        org_id,
+        req.template or "heavy_industry",
+        req.override_yaml or "",
+        updated_by=req.updated_by or user_id,
+    )
+    payload = await asyncio.to_thread(load_latest_override, org_id)
+    history = await asyncio.to_thread(list_override_versions, org_id)
+    try:
+        override_yaml = _yaml.safe_dump(payload, sort_keys=False, allow_unicode=True) if payload else ""
+    except Exception:
+        override_yaml = req.override_yaml or ""
+    latest_version = history[0]["version"] if history else None
+    return SemanticOverrideResponse(
+        org_id=org_id,
+        override_yaml=override_yaml,
+        version=latest_version,
+        history=history,
     )
 
 
