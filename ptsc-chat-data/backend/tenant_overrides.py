@@ -62,4 +62,13 @@ def save_override_payload(org_id: str, payload: dict[str, Any]) -> Path:
     else:
         serialized = json.dumps(normalized, ensure_ascii=False, indent=2)
     path.write_text(serialized, encoding="utf-8")
+
+    # Invalidate per-org query-cache and template LRU caches so callers see
+    # the new override immediately without a process restart.
+    try:
+        from cache import bump_org_cache_version
+        bump_org_cache_version(normalized["org_id"])
+    except Exception:
+        pass
+
     return path

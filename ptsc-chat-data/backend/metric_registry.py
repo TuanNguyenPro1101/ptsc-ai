@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 from typing import Any
 
+from cache import register_lru_clear_hook
 from config import settings
 from metadata_registry import REGISTRY, MetricSpec
 from request_context import get_current_org_id
@@ -106,6 +107,11 @@ def load_template_metric_records(template_name: str) -> list[dict[str, Any]]:
             }
         )
     return records
+
+
+# Register LRU clear hooks so bump_org_cache_version() flushes template caches.
+register_lru_clear_hook(load_template_metrics.cache_clear)
+register_lru_clear_hook(load_template_metric_records.cache_clear)
 
 
 def load_effective_metric_records(

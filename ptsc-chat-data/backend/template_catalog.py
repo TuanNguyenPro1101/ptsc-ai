@@ -153,6 +153,12 @@ def apply_template_to_org(
     if not org:
         raise ValueError(f"Organization not found: {org_id}")
 
+    try:
+        from cache import bump_org_cache_version
+        bump_org_cache_version(org_id)
+    except Exception:
+        pass
+
     ingested_documents = 0
     notes = [
         "Starter questions and KPI metadata are available immediately for frontend onboarding.",

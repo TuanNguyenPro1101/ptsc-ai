@@ -61,11 +61,6 @@ def _m001_tenant_id(conn: sqlite3.Connection) -> None:
             )
 
 
-_MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
-    ("001_tenant_id", _m001_tenant_id),
-]
-
-
 def _m002_org_identity(conn: sqlite3.Connection) -> None:
     conn.execute(
         """
@@ -134,12 +129,26 @@ def _m005_org_dataset(conn: sqlite3.Connection) -> None:
         _add_column_if_missing(conn, "orgs", column_name, definition)
 
 
+def _m006_org_semantic_and_retention(conn: sqlite3.Connection) -> None:
+    """C4.3: semantic_version for cache-key invalidation on override change.
+    C7.6: audit_retention_days for per-org audit log retention policy.
+    """
+    if not _table_exists(conn, "orgs"):
+        return
+    for column_name, definition in {
+        "semantic_version": "INTEGER NOT NULL DEFAULT 0",
+        "audit_retention_days": "INTEGER NOT NULL DEFAULT 90",
+    }.items():
+        _add_column_if_missing(conn, "orgs", column_name, definition)
+
+
 _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_tenant_id", _m001_tenant_id),
     ("002_org_identity", _m002_org_identity),
     ("003_org_billing", _m003_org_billing),
     ("004_org_profile", _m004_org_profile),
     ("005_org_dataset", _m005_org_dataset),
+    ("006_semantic_and_retention", _m006_org_semantic_and_retention),
 ]
 
 

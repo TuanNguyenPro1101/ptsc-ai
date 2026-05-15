@@ -1,12 +1,35 @@
 import diskcache
 import hashlib
 import json
-from typing import Any
+from typing import Any, Callable
 
 from config import settings
 
 cache = diskcache.Cache(settings.CACHE_DIR)
 CACHE_KEY_VERSION = "sql-v16-tenant-scoped"
+
+# Per-org in-process cache version. Bumped when semantic overrides change so old
+# query-cache entries for that org become unreachable (different key).
+_org_cache_versions: dict[str, int] = {}
+
+# Hooks called on every bump — used by metric_registry to clear its LRU caches.
+_lru_clear_hooks: list[Callable[[], None]] = []
+
+
+def register_lru_clear_hook(fn: Callable[[], None]) -> None:
+    """Register a function to call whenever any org's cache version is bumped."""
+    _lru_clear_hooks.append(fn)
+
+
+def bump_org_cache_version(org_id: str) -> None:
+    """Increment the in-process cache version for org_id and fire LRU clear hooks."""
+    resolved = str(org_id or "").strip() or "default"
+    _org_cache_versions[resolved] = _org_cache_versions.get(resolved, 0) + 1
+    for hook in _lru_clear_hooks:
+        try:
+            hook()
+        except Exception:
+            pass
 
 
 def _current_org_id() -> str:
@@ -17,9 +40,15 @@ def _current_org_id() -> str:
     except Exception:
         return "default"
 
+
+def _current_org_cache_version() -> int:
+    return _org_cache_versions.get(_current_org_id(), 0)
+
+
 def _normalize_cache_meta(cache_meta: dict[str, Any] | None) -> str:
     payload = dict(cache_meta or {})
     payload.setdefault("org_id", _current_org_id())
+    payload.setdefault("cv", _current_org_cache_version())
     try:
         return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     except Exception:

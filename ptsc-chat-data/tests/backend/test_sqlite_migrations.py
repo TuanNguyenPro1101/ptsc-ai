@@ -27,7 +27,8 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
     finally:
         conn.close()
 
-    assert run_migrations(db_path) == ["001_tenant_id", "002_org_identity", "003_org_billing", "004_org_profile", "005_org_dataset"]
+    _ALL = ["001_tenant_id", "002_org_identity", "003_org_billing", "004_org_profile", "005_org_dataset", "006_semantic_and_retention"]
+    assert run_migrations(db_path) == _ALL
     assert run_migrations(db_path) == []
 
     conn = sqlite3.connect(db_path)
@@ -50,10 +51,13 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         assert "active_sqlite_db_path" in _columns(conn, "orgs")
         assert "active_import_source_path" in _columns(conn, "orgs")
         assert "active_imported_at" in _columns(conn, "orgs")
+        # C4.3 + C7.6
+        assert "semantic_version" in _columns(conn, "orgs")
+        assert "audit_retention_days" in _columns(conn, "orgs")
 
         applied = conn.execute(
             "SELECT name FROM _schema_migrations ORDER BY name"
         ).fetchall()
-        assert [row[0] for row in applied] == ["001_tenant_id", "002_org_identity", "003_org_billing", "004_org_profile", "005_org_dataset"]
+        assert [row[0] for row in applied] == _ALL
     finally:
         conn.close()
