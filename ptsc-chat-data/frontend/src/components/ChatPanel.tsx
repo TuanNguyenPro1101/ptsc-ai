@@ -20,6 +20,7 @@ interface Props {
   onRenameSession: (id: string, title: string) => void;
   onDeleteSession: (id: string) => void;
   onNewChat: () => void;
+  lockedReason?: string;
 }
 
 export function ChatPanel({
@@ -36,6 +37,7 @@ export function ChatPanel({
   onRenameSession,
   onDeleteSession,
   onNewChat,
+  lockedReason,
 }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [showHistory, setShowHistory] = useState(false);
@@ -113,10 +115,24 @@ export function ChatPanel({
       </div>
 
       <div className="flex-none p-4 border-t border-slate-200 bg-white placeholder-container">
-        <div className="mb-3 pb-3 border-b border-slate-100">
-          <SuggestionChips suggestions={suggestions} onSelect={onSendMessage} />
-        </div>
-        <InputBar onSend={onSendMessage} disabled={messages[messages.length - 1]?.isLoading} />
+        {lockedReason ? (
+          <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-center">
+            <p className="text-sm font-medium text-red-800">{lockedReason}</p>
+            <a
+              href="/dashboard/billing/upgrade"
+              className="mt-2 inline-block rounded-md bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 transition-colors"
+            >
+              Thêm phương thức thanh toán
+            </a>
+          </div>
+        ) : (
+          <>
+            <div className="mb-3 pb-3 border-b border-slate-100">
+              <SuggestionChips suggestions={suggestions} onSelect={onSendMessage} />
+            </div>
+            <InputBar onSend={onSendMessage} disabled={messages[messages.length - 1]?.isLoading} />
+          </>
+        )}
       </div>
     </div>
   );

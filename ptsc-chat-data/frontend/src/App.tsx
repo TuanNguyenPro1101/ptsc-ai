@@ -3,9 +3,11 @@ import { useChat } from './hooks/useChat';
 import { ChatPanel } from './components/ChatPanel';
 import { WorkspaceStatusCard } from './components/WorkspaceStatusCard';
 import { WorkspaceSetupPanel } from './components/WorkspaceSetupPanel';
+import { TrialBanner } from './components/TrialBanner';
+import { UsageDashboard } from './components/UsageDashboard';
 import { getCurrentOrg, getCurrentOrgUsage } from './api';
 import type { OrgSummaryResponse, OrgUsageResponse } from './types';
-import { Activity, Database, Loader2, MessageSquare, Sparkles, X } from 'lucide-react';
+import { Activity, BarChart2, Database, Loader2, MessageSquare, Sparkles, X } from 'lucide-react';
 
 const ResultPanel = lazy(async () => {
   const mod = await import('./components/ResultPanel');
@@ -18,6 +20,7 @@ export default function App() {
   const [workspaceUsage, setWorkspaceUsage] = useState<OrgUsageResponse | null>(null);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
   const [workspaceError, setWorkspaceError] = useState('');
+  const [showUsageDashboard, setShowUsageDashboard] = useState(false);
   const {
     messages,
     suggestions,
@@ -36,6 +39,11 @@ export default function App() {
   } = useChat();
 
   const latestData = [...messages].reverse().find(m => m.role === 'assistant' && m.data)?.data;
+  const isTrialEnded =
+    workspaceOrg?.billing_status === 'trial_ended' || workspaceOrg?.plan === 'trial_ended';
+  const lockedReason = isTrialEnded
+    ? 'Subscription Required — Thời gian dùng thử đã hết. Vui lòng thêm phương thức thanh toán để tiếp tục chat.'
+    : undefined;
   const hasWorkspaceContext = Boolean(
     String(import.meta.env.VITE_PTSC_ORG_ID || '').trim() ||
     String(import.meta.env.VITE_AUTH_TOKEN || '').trim()
@@ -115,6 +123,7 @@ export default function App() {
             onRenameSession={renameSession}
             onDeleteSession={deleteSession}
             onNewChat={newChat}
+            lockedReason={lockedReason}
           />
         </aside>
 
@@ -154,10 +163,25 @@ export default function App() {
             </button>
           </div>
 
+          {workspaceOrg && <TrialBanner org={workspaceOrg} />}
+
           {(workspaceLoading || workspaceError || (workspaceOrg && workspaceUsage)) && (
             <div className="border-b border-slate-200 bg-white/80 px-4 py-3 backdrop-blur print:hidden">
               {workspaceOrg && workspaceUsage ? (
-                <WorkspaceStatusCard org={workspaceOrg} usage={workspaceUsage} />
+                <div className="flex items-center gap-3">
+                  <div className="flex-1 min-w-0">
+                    <WorkspaceStatusCard org={workspaceOrg} usage={workspaceUsage} />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowUsageDashboard(v => !v)}
+                    className="flex-none flex items-center gap-1.5 rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors"
+                    title="Xem chi tiết sử dụng"
+                  >
+                    <BarChart2 className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Chi tiết</span>
+                  </button>
+                </div>
               ) : (
                 <WorkspaceStatusCard
                   org={{
@@ -186,6 +210,12 @@ export default function App() {
                   error={workspaceError}
                 />
               )}
+            </div>
+          )}
+
+          {showUsageDashboard && workspaceUsage && (
+            <div className="border-b border-slate-200 px-4 py-3 print:hidden">
+              <UsageDashboard usage={workspaceUsage} onClose={() => setShowUsageDashboard(false)} />
             </div>
           )}
 
