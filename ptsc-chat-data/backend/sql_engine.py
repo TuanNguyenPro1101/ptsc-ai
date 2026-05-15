@@ -14,7 +14,7 @@ from learning_store import (
 )
 from llm import generate_sql
 from metric_registry import metric_prompt_catalog
-from semantic import KPI_DEFINITIONS, SCHEMA_DDL, SCHEMA_COLUMNS, ALLOWED_TABLES, field_labels, load_current_schema_ddl
+from semantic import SCHEMA_DDL, SCHEMA_COLUMNS, ALLOWED_TABLES, field_labels, load_current_schema_ddl
 from planner import build_query_plan, build_deterministic_sql, heuristic_plan
 from config import settings
 import aiosqlite

@@ -1,3 +1,4 @@
+import functools
 import json
 import re
 import unicodedata
@@ -173,7 +174,19 @@ VALID_DIMENSIONS = set(REGISTRY.dimension_to_entity_type.keys())
 # registry — they are realized by special-case deterministic SQL builders
 # rather than the metric compiler. Union them in so `_sanitize_plan` does not
 # strip them out after `_detect_kpis` matched them.
-ALLOWED_METRICS = allowed_metric_names() | set(KPI_KEYWORDS.keys()) | {"contract_count"}
+@functools.lru_cache(maxsize=16)
+def _allowed_metrics_for_org(org_id: str) -> frozenset[str]:
+    """Per-org allowed KPI set; lru-cached so each org pays the YAML read once per process."""
+    return frozenset(allowed_metric_names()) | frozenset(KPI_KEYWORDS.keys()) | {"contract_count"}
+
+
+def _get_allowed_metrics() -> frozenset[str]:
+    try:
+        from request_context import get_current_org_id
+        org_id = get_current_org_id()
+    except Exception:
+        org_id = "default"
+    return _allowed_metrics_for_org(org_id)
 
 ENTITY_TYPE_TO_DIMENSION = dict(REGISTRY.entity_type_to_dimension)
 
@@ -860,7 +873,7 @@ def _resolve_deterministic_profile(intent: str, query_mode: str, detail_level: s
 
 def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
     dimensions = [d for d in plan.dimensions if d in VALID_DIMENSIONS]
-    kpis = [k for k in plan.kpis if k in ALLOWED_METRICS]
+    kpis = [k for k in plan.kpis if k in _get_allowed_metrics()]
     rationale_text = str(plan.rationale or "").strip().lower()
     preserve_explicit_profile = rationale_text.startswith("heuristic-demo-") or "contract_type_count" in rationale_text
 
@@ -955,12 +968,12 @@ def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
 
 
 def _merge_kpis_with_fallback(planned: QueryPlan, fallback: QueryPlan) -> QueryPlan:
-    fallback_kpis = [k for k in (fallback.kpis or []) if k in ALLOWED_METRICS]
+    fallback_kpis = [k for k in (fallback.kpis or []) if k in _get_allowed_metrics()]
     if not fallback_kpis:
         return planned
 
     merged = planned.model_copy(deep=True)
-    merged_kpis = [k for k in (merged.kpis or []) if k in ALLOWED_METRICS]
+    merged_kpis = [k for k in (merged.kpis or []) if k in _get_allowed_metrics()]
     for kpi in fallback_kpis:
         if kpi not in merged_kpis:
             merged_kpis.append(kpi)
@@ -1539,7 +1552,7 @@ async def build_query_plan(
         "conversation_context": conversation_context,
         "fallback_plan": fallback.model_dump(),
         "allowed_dimensions": sorted(VALID_DIMENSIONS),
-        "allowed_kpis": sorted(ALLOWED_METRICS),
+        "allowed_kpis": sorted(_get_allowed_metrics()),
         "detail_levels": ["summary", "detail"],
     }
 

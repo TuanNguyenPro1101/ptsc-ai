@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 from dataclasses import asdict
 from pathlib import Path
 import re
@@ -38,6 +39,7 @@ def get_current_org_template() -> str:
     return "heavy_industry"
 
 
+@functools.lru_cache(maxsize=8)
 def load_template_metrics(template_name: str) -> dict[str, str]:
     """Load KPI name → SQL expression from templates/<name>/metrics.yml.
 
@@ -68,6 +70,7 @@ def load_template_metrics(template_name: str) -> dict[str, str]:
     return result
 
 
+@functools.lru_cache(maxsize=8)
 def load_template_metric_records(template_name: str) -> list[dict[str, Any]]:
     try:
         import yaml  # type: ignore
