@@ -774,3 +774,17 @@ class ChatSessionRenameRequest(BaseModel):
 
 class ChatSessionListResponse(BaseModel):
     sessions: list[ChatSessionSummary] = Field(default_factory=list)
+
+
+class DefinitionsAutoSuggestRequest(BaseModel):
+    table_name: str
+    column_name: str
+    sample_values: list[str] = Field(default_factory=list)
+
+
+class DefinitionsAutoSuggestResponse(BaseModel):
+    table_name: str
+    column_name: str
+    suggested_description: str
+    model: str = "gpt-4o-mini"
+    rate_limited: bool = False

@@ -564,6 +564,25 @@ export async function updateCurrentOrgDefinitions(payload: {
   return normalizeApiPayload(await res.json());
 }
 
+export async function autoSuggestColumnDescription(payload: {
+  tableName: string;
+  columnName: string;
+  sampleValues?: string[];
+}): Promise<{ suggestedDescription: string; rateLimited: boolean }> {
+  const res = await apiFetch('/orgs/current/definitions/auto-suggest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify({
+      table_name: payload.tableName,
+      column_name: payload.columnName,
+      sample_values: payload.sampleValues ?? [],
+    }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  const data = normalizeApiPayload(await res.json());
+  return { suggestedDescription: data.suggestedDescription || '', rateLimited: !!data.rateLimited };
+}
+
 export async function selectCurrentOrgPlan(payload: {
   plan: 'starter' | 'growth' | 'business';
   currency?: 'USD' | 'VND';

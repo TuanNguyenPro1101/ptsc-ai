@@ -62,6 +62,8 @@ from schemas import (
     DataImportCommitResponse,
     OrgDefinitionsResponse,
     OrgDefinitionsUpdateRequest,
+    DefinitionsAutoSuggestRequest,
+    DefinitionsAutoSuggestResponse,
     PrivacyMaskRequest,
     PrivacyMaskResponse,
     FeedbackRequest,
@@ -1992,6 +1994,81 @@ async def update_current_org_definitions(req: OrgDefinitionsUpdateRequest, reque
         column_updates=[item.model_dump(exclude_none=False) for item in req.columns],
     )
     return OrgDefinitionsResponse(**payload)
+
+
+@app.post("/api/orgs/current/definitions/auto-suggest", response_model=DefinitionsAutoSuggestResponse)
+async def definitions_auto_suggest(req: DefinitionsAutoSuggestRequest, request: Request):
+    """LLM-based column description generator (F4.3).
+
+    Uses gpt-4o-mini to suggest a business-friendly description for a given
+    table.column, optionally seeded with up to 5 sample values.
+    Rate limit: 50 calls/org/day enforced via usage_metrics.
+    Degrades to an empty suggestion when OPENAI_API_KEY is absent.
+    """
+    access_context = await _build_access_context(request)
+    org_id = str(access_context.get("org_id") or "default")
+
+    table = str(req.table_name or "").strip()
+    column = str(req.column_name or "").strip()
+    if not table or not column:
+        raise HTTPException(status_code=400, detail="table_name and column_name are required")
+
+    # Daily rate-limit: 50 calls/org (prevent LLM cost blowout)
+    _DAILY_AUTO_SUGGEST_LIMIT = 50
+    _rate_key = f"auto_suggest_daily:{org_id}"
+    today_count = int(cache.get(_rate_key) or 0)
+    if today_count >= _DAILY_AUTO_SUGGEST_LIMIT:
+        return DefinitionsAutoSuggestResponse(
+            table_name=table,
+            column_name=column,
+            suggested_description="",
+            rate_limited=True,
+        )
+
+    api_key = str(getattr(settings, "OPENAI_API_KEY", "") or "").strip()
+    if not api_key.startswith("sk-"):
+        return DefinitionsAutoSuggestResponse(
+            table_name=table, column_name=column, suggested_description=""
+        )
+
+    samples_str = ""
+    if req.sample_values:
+        samples_str = "\nSample values: " + ", ".join(str(v) for v in req.sample_values[:5])
+
+    prompt = (
+        f"You are a data analyst writing documentation for a Vietnamese enterprise analytics platform.\n"
+        f"Write a concise business description (1–2 sentences, in Vietnamese) for the following database column:\n\n"
+        f"Table: {table}\nColumn: {column}{samples_str}\n\n"
+        f"Description:"
+    )
+
+    def _call_llm() -> str:
+        try:
+            from openai import OpenAI
+            client = OpenAI(api_key=api_key)
+            resp = client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=[{"role": "user", "content": prompt}],
+                max_tokens=150,
+                temperature=0.3,
+            )
+            return (resp.choices[0].message.content or "").strip()
+        except Exception:
+            return ""
+
+    suggestion = await asyncio.to_thread(_call_llm)
+
+    # Increment daily counter (TTL = seconds until midnight)
+    import datetime as _dt
+    now = _dt.datetime.utcnow()
+    seconds_left = int((_dt.datetime(now.year, now.month, now.day) + _dt.timedelta(days=1) - now).total_seconds())
+    cache.set(_rate_key, today_count + 1, expire=max(seconds_left, 60))
+
+    return DefinitionsAutoSuggestResponse(
+        table_name=table,
+        column_name=column,
+        suggested_description=suggestion,
+    )
 
 
 @app.get("/api/orgs/current/export", response_model=OrgDataExportResponse)

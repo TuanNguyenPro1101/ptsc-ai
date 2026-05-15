@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   applyCurrentOrgTemplate,
+  autoSuggestColumnDescription,
   commitCurrentOrgImport,
   createCurrentOrgCheckoutSession,
   createCurrentOrgMember,
@@ -63,6 +64,7 @@ export function WorkspaceSetupPanel({
   const [templateLoading, setTemplateLoading] = useState('');
   const [memberLoading, setMemberLoading] = useState(false);
   const [definitionSaving, setDefinitionSaving] = useState(false);
+  const [autoSuggestLoading, setAutoSuggestLoading] = useState(false);
   const [bootstrapSampleCorpus, setBootstrapSampleCorpus] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState(org.industry || 'heavy_industry');
   const [selectedMetricName, setSelectedMetricName] = useState('');
@@ -391,6 +393,31 @@ export function WorkspaceSetupPanel({
       setActionError(error instanceof Error ? error.message : 'Không thể xóa override.');
     } finally {
       setDefinitionSaving(false);
+    }
+  }
+
+  async function handleAutoSuggest() {
+    if (!selectedColumn) return;
+    setAutoSuggestLoading(true);
+    setActionError('');
+    try {
+      const result = await autoSuggestColumnDescription({
+        tableName: selectedColumn.table_name,
+        columnName: selectedColumn.column_name,
+        sampleValues: [],
+      });
+      if (result.rateLimited) {
+        setActionError('Auto-suggest rate limit reached (50/day). Try again tomorrow.');
+      } else if (result.suggestedDescription) {
+        setColumnEditor((prev) => ({ ...prev, description: result.suggestedDescription }));
+        setActionMessage('Gợi ý đã được điền vào ô mô tả. Chỉnh sửa trước khi lưu nếu cần.');
+      } else {
+        setActionError('Không thể tạo gợi ý lúc này. Kiểm tra OPENAI_API_KEY.');
+      }
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Auto-suggest thất bại.');
+    } finally {
+      setAutoSuggestLoading(false);
     }
   }
 
@@ -818,15 +845,25 @@ export function WorkspaceSetupPanel({
                         className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none transition focus:border-cyan-400"
                       />
                     </label>
-                    <label className="text-sm text-slate-700">
-                      Business description
+                    <div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm text-slate-700">Business description</span>
+                        <button
+                          type="button"
+                          onClick={handleAutoSuggest}
+                          disabled={autoSuggestLoading || !selectedColumn}
+                          className="rounded-lg border border-cyan-200 bg-cyan-50 px-2.5 py-1 text-[11px] font-semibold text-cyan-700 transition hover:bg-cyan-100 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {autoSuggestLoading ? 'Đang tạo...' : '✦ Auto-suggest'}
+                        </button>
+                      </div>
                       <textarea
                         value={columnEditor.description}
                         onChange={(event) => setColumnEditor((prev) => ({ ...prev, description: event.target.value }))}
                         rows={3}
                         className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none transition focus:border-cyan-400"
                       />
-                    </label>
+                    </div>
                     <p className="text-xs text-slate-500">
                       {selectedColumn.table_label} · {selectedColumn.dtype} · {selectedColumn.required ? 'required' : 'optional'}
                     </p>
