@@ -4,6 +4,7 @@ import { ChatPanel } from './components/ChatPanel';
 import { WorkspaceStatusCard } from './components/WorkspaceStatusCard';
 import { WorkspaceSetupPanel } from './components/WorkspaceSetupPanel';
 import { TrialBanner } from './components/TrialBanner';
+import { UpgradeBanner } from './components/UpgradeBanner';
 import { UsageDashboard } from './components/UsageDashboard';
 import { getCurrentOrg, getCurrentOrgUsage } from './api';
 import type { OrgSummaryResponse, OrgUsageResponse } from './types';
@@ -164,6 +165,7 @@ export default function App() {
           </div>
 
           {workspaceOrg && <TrialBanner org={workspaceOrg} />}
+          {workspaceUsage && <UpgradeBanner usage={workspaceUsage} />}
 
           {(workspaceLoading || workspaceError || (workspaceOrg && workspaceUsage)) && (
             <div className="border-b border-slate-200 bg-white/80 px-4 py-3 backdrop-blur print:hidden">

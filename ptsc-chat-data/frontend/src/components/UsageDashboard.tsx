@@ -86,7 +86,8 @@ export function UsageDashboard({ usage, onClose }: Props) {
   const u = usage.usage;
 
   const costSaved = u.estimated_cost_saved_usd;
-  const costSavedHours = costSaved > 0 ? (costSaved / 25).toFixed(1) : null;
+  // Analyst hours saved = queries × 0.5h each (F6.3 formula denominator)
+  const hoursSaved = (u.queries_this_month * 0.5).toFixed(1);
 
   return (
     <div className="border border-slate-200 rounded-xl bg-white shadow-sm print:hidden">
@@ -175,18 +176,15 @@ export function UsageDashboard({ usage, onClose }: Props) {
       </div>
 
       {/* Cost saved footer */}
-      {costSaved > 0 && (
-        <div className="px-5 py-3 flex items-center justify-between text-xs text-slate-600">
-          <span>
-            Cache hits tháng này: <strong className="text-slate-800">{fmtNum(u.cache_hits_this_month)}</strong>
-          </span>
-          <span className="text-emerald-700 font-medium">
-            {costSavedHours
-              ? `Ước tính tiết kiệm ~${costSavedHours}h phân tích thủ công ($${costSaved.toFixed(2)})`
-              : `Tiết kiệm ước tính: $${costSaved.toFixed(2)}`}
-          </span>
-        </div>
-      )}
+      <div className="px-5 py-3 flex items-center justify-between text-xs text-slate-600">
+        <span>
+          Cache hits tháng này: <strong className="text-slate-800">{fmtNum(u.cache_hits_this_month)}</strong>
+        </span>
+        <span className="text-emerald-700 font-medium">
+          Ước tính tiết kiệm ~{hoursSaved}h phân tích thủ công
+          {costSaved > 0 && ` ($${costSaved.toFixed(0)})`}
+        </span>
+      </div>
     </div>
   );
 }

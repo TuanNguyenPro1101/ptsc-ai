@@ -125,7 +125,10 @@ def org_usage_summary(org_id: str | None = None) -> dict[str, Any]:
             "seats_used": seat_count,
             "rag_docs_uploaded": rag_docs_uploaded,
             "cache_hits_this_month": cache_hits_this_month,
-            "estimated_cost_saved_usd": round(cache_hits_this_month * 0.03, 2),
+            # F6.3: cache LLM savings + analyst time saved (0.5h × $25/h per query)
+            "estimated_cost_saved_usd": round(
+                cache_hits_this_month * 0.03 + queries_this_month * 0.5 * 25, 2
+            ),
         },
         "utilization": {
             "queries_ratio": query_ratio,
