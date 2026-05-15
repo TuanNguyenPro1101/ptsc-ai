@@ -6,6 +6,7 @@ import { WorkspaceSetupPanel } from './components/WorkspaceSetupPanel';
 import { TrialBanner } from './components/TrialBanner';
 import { UpgradeBanner } from './components/UpgradeBanner';
 import { UsageDashboard } from './components/UsageDashboard';
+import { CookieConsentBanner, useCookieConsent } from './components/CookieConsent';
 import { getCurrentOrg, getCurrentOrgUsage } from './api';
 import type { OrgSummaryResponse, OrgUsageResponse } from './types';
 import { Activity, BarChart2, Database, Loader2, MessageSquare, Sparkles, X } from 'lucide-react';
@@ -16,6 +17,7 @@ const ResultPanel = lazy(async () => {
 });
 
 export default function App() {
+  const { consent, accept: acceptCookies } = useCookieConsent();
   const [isMobileChatOpen, setIsMobileChatOpen] = useState(false);
   const [workspaceOrg, setWorkspaceOrg] = useState<OrgSummaryResponse | null>(null);
   const [workspaceUsage, setWorkspaceUsage] = useState<OrgUsageResponse | null>(null);
@@ -271,6 +273,7 @@ export default function App() {
       <footer className="flex-none border-t border-slate-200 bg-white py-1 text-center text-[11px] font-medium text-slate-500 print:hidden">
         ORCA Intelligence | Analytics & Insights © 2026
       </footer>
+      {consent === null && <CookieConsentBanner onAccept={acceptCookies} />}
     </div>
   );
 }
