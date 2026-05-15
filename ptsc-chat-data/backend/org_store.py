@@ -189,7 +189,7 @@ def create_org_with_admin(
     if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
         from tenant_provisioner import provision_tenant
 
-        provision_tenant(resolved_org_id)
+        provision_tenant(resolved_org_id, industry=industry)
         with _postgres_connect() as conn:
             ensure_org_tables_postgres(conn)
             conn.execute(

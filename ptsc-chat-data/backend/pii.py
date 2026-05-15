@@ -196,7 +196,7 @@ def _llm_detect(text: str) -> list[Span]:
         "Return only valid JSON, no explanation.\n\nText:\n" + text
     )
     resp = client.chat.completions.create(
-        model="claude-haiku-4-5-20251001",
+        model="gpt-4o-mini",
         messages=[{"role": "user", "content": prompt}],
         max_tokens=512,
         temperature=0,

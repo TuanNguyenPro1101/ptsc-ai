@@ -17,8 +17,16 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-_SCHEMA_SQL_PATH = Path(__file__).resolve().parents[1] / "templates" / "heavy_industry" / "schema.sql"
+_TEMPLATES_DIR = Path(__file__).resolve().parents[1] / "templates"
 _ORG_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,63}$")
+
+
+def _schema_sql_path(industry: str) -> Path:
+    """Return path to schema.sql for the given industry template slug."""
+    path = _TEMPLATES_DIR / industry / "schema.sql"
+    if not path.exists():
+        raise ValueError(f"Unknown industry template '{industry}': {path} not found")
+    return path
 
 
 def _safe_org_id(org_id: str) -> str:
@@ -34,17 +42,18 @@ def _schema_name(org_id: str) -> str:
     return f"org_{_safe_org_id(org_id)}"
 
 
-def provision_tenant(org_id: str, database_url: str | None = None) -> None:
+def provision_tenant(org_id: str, industry: str = "heavy_industry", database_url: str | None = None) -> None:
     """Create the Postgres schema and all tables for a new tenant.
 
     Creates schema `org_{org_id}` if it doesn't exist, then runs the
-    heavy_industry schema DDL within that schema's search_path.
+    schema DDL for the given industry template.
 
     In SQLite mode (DATA_CONNECTOR=sqlite) this is a no-op — the demo path
     uses a single shared DB file and does not support per-tenant schemas.
 
     Args:
         org_id: Tenant identifier (alphanumeric + underscores/hyphens, max 63 chars).
+        industry: Industry template slug (e.g. "heavy_industry", "commerce_logistics").
         database_url: Postgres connection string. Defaults to settings.DATABASE_URL.
     """
     import logging
@@ -69,7 +78,7 @@ def provision_tenant(org_id: str, database_url: str | None = None) -> None:
     pool = get_pool(url)
 
     # Load schema DDL — strip SQLite-specific constructs
-    schema_ddl = _SCHEMA_SQL_PATH.read_text(encoding="utf-8")
+    schema_ddl = _schema_sql_path(industry).read_text(encoding="utf-8")
     # PostgreSQL uses SERIAL/BIGSERIAL instead of AUTOINCREMENT
     schema_ddl = schema_ddl.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY")
     schema_ddl = schema_ddl.replace("REAL", "DOUBLE PRECISION")
@@ -89,7 +98,7 @@ def provision_tenant(org_id: str, database_url: str | None = None) -> None:
             VALUES (%s, %s, %s)
             ON CONFLICT (org_id) DO NOTHING
             """,
-            (org_id, org_id, "heavy_industry"),
+            (org_id, org_id, industry),
         )
         conn.commit()
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import threading
 import time
 from typing import Any
 
@@ -10,6 +11,12 @@ from fastapi import HTTPException
 
 from config import settings
 from org_store import find_org_by_billing_refs, update_org_billing_state
+
+# In-memory dedup for Stripe webhook replay protection.
+# Stripe guarantees at-least-once delivery — guard against double-processing.
+# For multi-process deployments, replace with a DB-backed idempotency_keys table.
+_processed_event_ids: set[str] = set()
+_event_id_lock = threading.Lock()
 
 
 def verify_stripe_signature(payload: bytes, signature_header: str, endpoint_secret: str, tolerance_seconds: int = 300) -> None:
@@ -65,7 +72,15 @@ def _org_id_from_object(obj: dict[str, Any]) -> str:
 
 
 def process_billing_event(event: dict[str, Any]) -> dict[str, Any]:
+    event_id = str(event.get("id") or "").strip()
     event_type = str(event.get("type") or "").strip()
+
+    if event_id:
+        with _event_id_lock:
+            if event_id in _processed_event_ids:
+                return {"processed": False, "event_type": event_type, "reason": "duplicate_event_id", "event_id": event_id}
+            _processed_event_ids.add(event_id)
+
     data = event.get("data") if isinstance(event.get("data"), dict) else {}
     obj = data.get("object") if isinstance(data.get("object"), dict) else {}
     org_id = _org_id_from_object(obj)
@@ -121,6 +136,7 @@ def process_billing_event(event: dict[str, Any]) -> dict[str, Any]:
     return {
         "processed": True,
         "event_type": event_type,
+        "event_id": event_id,
         "org_id": org_id,
         "applied": updated,
     }
