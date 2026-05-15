@@ -13,6 +13,7 @@ from typing import Any, Protocol
 import aiosqlite
 
 from config import settings
+from request_context import get_current_org_id
 
 
 class DataConnector(Protocol):
@@ -135,7 +136,7 @@ class PostgreSQLConnector:
 
     def _connection(self):
         from postgres_pool import acquire
-        return acquire(self.database_url)
+        return acquire(self.database_url, org_id=get_current_org_id())
 
     @staticmethod
     def _adapt_sql(sql: str) -> str:
@@ -243,7 +244,7 @@ class PostgreSQLConnector:
                 """
                 SELECT table_name, column_name
                 FROM information_schema.columns
-                WHERE table_schema = 'public'
+                WHERE table_schema = ANY(current_schemas(false))
                 ORDER BY table_name, ordinal_position
                 """
             ).fetchall()

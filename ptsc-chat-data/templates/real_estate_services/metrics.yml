@@ -1,0 +1,173 @@
+version: "1.0"
+industry: real_estate_services
+language: vi
+description: Real Estate & Services template — Residential Dev, Hospitality, F&B Chain, Professional Services
+
+metrics:
+  - name: units_sold
+    label: Số căn / phòng / hợp đồng đã bán
+    description: |
+      Tổng số đơn vị (căn hộ, nhà phố, phòng khách sạn) đã ký hợp đồng trong kỳ.
+      Không bao gồm booking đặt chỗ chưa ký — chỉ tính fact_sales.
+      Chỉ số cốt lõi cho pipeline và mục tiêu bán hàng bất động sản.
+    formula:
+      type: sql
+      expression: "COUNT(DISTINCT s.sale_id) FROM fact_sales s WHERE s.contract_date BETWEEN :date_from AND :date_to"
+    grain: month
+    owner: Sales Team
+    tags: [sales, volume, core]
+    aliases: [units sold, số căn bán, số hợp đồng, doanh số căn]
+
+  - name: asp
+    label: Giá bán trung bình (ASP)
+    description: |
+      Average Selling Price — giá bán thực tế trung bình trên mỗi đơn vị.
+      = tổng doanh thu bán hàng / số căn đã bán.
+      Dùng để theo dõi xu hướng giá và so sánh với giá niêm yết (list price).
+    formula:
+      type: sql
+      expression: "ROUND(SUM(s.sale_price) / NULLIF(COUNT(DISTINCT s.sale_id), 0), 0) FROM fact_sales s"
+    grain: month
+    owner: Sales Team
+    tags: [price, revenue, core]
+    aliases: [ASP, giá bán trung bình, average selling price, giá trung bình]
+
+  - name: sell_through_rate
+    label: Tỷ lệ hấp thụ thị trường
+    description: |
+      Phần trăm đơn vị đã bán / tổng đơn vị trong dự án = units_sold / total_units.
+      Chỉ số quan trọng để đánh giá tiến độ mở bán và thanh khoản dự án.
+      Sell-through ≥70% trong 6 tháng đầu là tốt theo chuẩn thị trường Việt Nam.
+    formula:
+      type: sql
+      expression: "ROUND(COUNT(DISTINCT CASE WHEN u.status IN ('sold', 'booked') THEN u.unit_id END) * 1.0 / NULLIF(COUNT(u.unit_id), 0), 4) FROM dim_unit u JOIN dim_property p ON u.property_id = p.property_id"
+    grain: month
+    owner: Sales Team
+    tags: [absorption, inventory, core]
+    aliases: [sell through, tỷ lệ hấp thụ, absorption rate, tỷ lệ bán]
+
+  - name: occupancy_rate
+    label: Tỷ lệ lấp đầy khách sạn (OCC)
+    description: |
+      Phần trăm phòng có khách so với tổng phòng available = occupied_rooms / available_rooms.
+      Tiêu chuẩn STR (Smith Travel Research): đây là một trong ba chỉ số KPI cốt lõi hospitality.
+      Ngưỡng tốt: ≥70% là healthy, ≥80% là excellent cho thị trường Việt Nam.
+    formula:
+      type: sql
+      expression: "ROUND(SUM(o.occupied_rooms) * 1.0 / NULLIF(SUM(o.available_rooms), 0), 4) FROM fact_occupancy o"
+    grain: day
+    owner: Hotel Operations
+    tags: [hospitality, occupancy, str, core]
+    aliases: [OCC, occupancy rate, tỷ lệ lấp đầy, công suất phòng]
+
+  - name: revpar
+    label: RevPAR — Doanh thu trên mỗi phòng available
+    description: |
+      Revenue Per Available Room = room_revenue / available_rooms.
+      Tiêu chuẩn STR: chỉ số tổng hợp tốt nhất cho hiệu quả kinh doanh khách sạn
+      vì kết hợp cả công suất (OCC) và giá (ADR).
+    formula:
+      type: sql
+      expression: "ROUND(SUM(o.room_revenue) / NULLIF(SUM(o.available_rooms), 0), 0) FROM fact_occupancy o"
+    grain: day
+    owner: Hotel Operations
+    tags: [hospitality, revenue, str, core]
+    aliases: [RevPAR, doanh thu phòng, revenue per available room]
+
+  - name: adr
+    label: Giá phòng trung bình (ADR)
+    description: |
+      Average Daily Rate = tổng doanh thu phòng / số phòng đã bán.
+      Tiêu chuẩn STR: ADR = room_revenue / occupied_rooms (không phải available_rooms).
+      Khác với RevPAR ở chỗ chỉ tính phòng đã có khách.
+    formula:
+      type: sql
+      expression: "ROUND(SUM(o.room_revenue) / NULLIF(SUM(o.occupied_rooms), 0), 0) FROM fact_occupancy o WHERE o.occupied_rooms > 0"
+    grain: day
+    owner: Hotel Operations
+    tags: [hospitality, price, str]
+    aliases: [ADR, average daily rate, giá phòng trung bình]
+
+  - name: sss_growth
+    label: Tăng trưởng doanh thu cùng điểm (SSS Growth)
+    description: |
+      Same-Store Sales Growth — tăng trưởng doanh thu của các outlet đã mở ≥12 tháng,
+      loại trừ ảnh hưởng của mở mới hay đóng cửa.
+      Tiêu chuẩn bán lẻ/F&B quốc tế: is_same_store = 1 trong fact_revenue.
+    formula:
+      type: sql
+      expression: "ROUND((SUM(CASE WHEN r.period_date >= date('now', '-1 year') AND r.is_same_store = 1 THEN r.amount END) - SUM(CASE WHEN r.period_date < date('now', '-1 year') AND r.period_date >= date('now', '-2 years') AND r.is_same_store = 1 THEN r.amount END)) / NULLIF(SUM(CASE WHEN r.period_date < date('now', '-1 year') AND r.period_date >= date('now', '-2 years') AND r.is_same_store = 1 THEN r.amount END), 0), 4) FROM fact_revenue r"
+    grain: year
+    owner: F&B Operations
+    tags: [fnb, retail, growth, same_store]
+    aliases: [SSS growth, same store sales, tăng trưởng cùng điểm, SSSG]
+
+  - name: clv
+    label: Giá trị vòng đời khách hàng (CLV)
+    description: |
+      Customer Lifetime Value — tổng doanh thu từ một khách hàng trong toàn bộ quan hệ.
+      Tính trên fact_revenue: SUM(amount) GROUP BY customer_id.
+      Đặc biệt hữu ích cho phân khúc VIP và khách corporate trong dịch vụ.
+    formula:
+      type: sql
+      expression: "ROUND(AVG(customer_total) / NULLIF(COUNT(*), 0), 0) FROM (SELECT customer_id, SUM(amount) AS customer_total FROM fact_revenue GROUP BY customer_id)"
+    grain: lifetime
+    owner: Marketing
+    tags: [customer, retention, value]
+    aliases: [CLV, LTV, customer lifetime value, giá trị khách hàng]
+
+  - name: pipeline_coverage
+    label: Hệ số phủ pipeline bán hàng
+    description: |
+      Tổng giá trị booking đang chờ xác nhận / mục tiêu doanh thu tháng.
+      Pipeline coverage ≥3x là tốt — đủ đệm để đạt mục tiêu dù tỷ lệ chuyển đổi thấp.
+      Tính trên fact_booking với status = 'pending' hoặc 'confirmed'.
+    formula:
+      type: sql
+      expression: "ROUND(SUM(b.booking_amount) / NULLIF(0, 0), 2) FROM fact_booking b WHERE b.status IN ('pending', 'confirmed') AND b.booking_date >= date('now', '-30 days')"
+    grain: month
+    owner: Sales Team
+    tags: [pipeline, forecast, sales]
+    aliases: [pipeline, pipeline coverage, phủ pipeline, booking pipeline]
+
+  - name: conversion_rate
+    label: Tỷ lệ chuyển đổi booking sang hợp đồng
+    description: |
+      Phần trăm booking chuyển thành hợp đồng bán hàng thực tế.
+      = số sale_id liên kết với booking / tổng booking confirmed.
+      Chỉ số đánh giá chất lượng leads và hiệu quả tư vấn bán hàng.
+    formula:
+      type: sql
+      expression: "ROUND(COUNT(DISTINCT s.sale_id) * 1.0 / NULLIF(COUNT(DISTINCT b.booking_id), 0), 4) FROM fact_booking b LEFT JOIN fact_sales s ON b.booking_id = s.booking_id WHERE b.status IN ('confirmed', 'cancelled')"
+    grain: month
+    owner: Sales Team
+    tags: [conversion, sales, efficiency, core]
+    aliases: [conversion rate, tỷ lệ chuyển đổi, booking to sale, tỷ lệ chốt hợp đồng]
+
+  - name: commission_payout
+    label: Tổng hoa hồng đã chi trả
+    description: |
+      Tổng giá trị hoa hồng đã thanh toán cho môi giới/agent trong kỳ.
+      Theo dõi để kiểm soát chi phí bán hàng. Hoa hồng thường 1–3% giá bán BĐS.
+      Chỉ tính fact_commission với status = 'paid'.
+    formula:
+      type: sql
+      expression: "SUM(c.commission_amount) FROM fact_commission c WHERE c.status = 'paid' AND c.payout_date BETWEEN :date_from AND :date_to"
+    grain: month
+    owner: F&A Team
+    tags: [commission, cost, agent]
+    aliases: [hoa hồng, commission, agent commission, phí môi giới]
+
+  - name: cogs_pct_fnb
+    label: Tỷ lệ giá vốn F&B (COGS%)
+    description: |
+      Cost of Goods Sold / doanh thu F&B = cogs / amount trong fact_revenue với revenue_type = 'service'.
+      Tiêu chuẩn ngành F&B: food cost ≤30%, beverage cost ≤25%.
+      Chỉ áp dụng cho sub-segment F&B Chain và dịch vụ ẩm thực trong hospitality.
+    formula:
+      type: sql
+      expression: "ROUND(SUM(r.cogs) / NULLIF(SUM(r.amount), 0), 4) FROM fact_revenue r WHERE r.revenue_type = 'service'"
+    grain: month
+    owner: F&B Operations
+    tags: [fnb, cogs, margin, cost]
+    aliases: [COGS%, food cost, beverage cost, giá vốn F&B, tỷ lệ giá vốn]

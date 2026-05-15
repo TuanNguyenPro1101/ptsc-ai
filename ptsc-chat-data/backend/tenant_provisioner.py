@@ -1,0 +1,165 @@
+"""Multi-tenant schema provisioning.
+
+Each tenant gets its own Postgres schema named `org_{org_id}`. All FNA/data
+tables live inside that schema so tenants are fully isolated at the SQL level.
+
+Typical usage:
+    provision_tenant("acme")     # creates schema org_acme + all tables
+    drop_tenant("acme")          # drops schema org_acme CASCADE (use with care)
+
+The schema is created idempotently — calling provision_tenant twice is safe.
+
+Note: This module requires psycopg (Postgres). SQLite-only deployments do not
+use it; the demo path (DATA_CONNECTOR=sqlite) ignores tenant isolation.
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+_SCHEMA_SQL_PATH = Path(__file__).resolve().parents[1] / "templates" / "heavy_industry" / "schema.sql"
+_ORG_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,63}$")
+
+
+def _safe_org_id(org_id: str) -> str:
+    """Validate and return org_id; raise ValueError if invalid."""
+    if not _ORG_ID_RE.match(org_id):
+        raise ValueError(
+            f"org_id '{org_id}' is invalid. Must match [a-zA-Z0-9_-]{{1,63}}."
+        )
+    return org_id
+
+
+def _schema_name(org_id: str) -> str:
+    return f"org_{_safe_org_id(org_id)}"
+
+
+def provision_tenant(org_id: str, database_url: str | None = None) -> None:
+    """Create the Postgres schema and all tables for a new tenant.
+
+    Creates schema `org_{org_id}` if it doesn't exist, then runs the
+    heavy_industry schema DDL within that schema's search_path.
+
+    In SQLite mode (DATA_CONNECTOR=sqlite) this is a no-op — the demo path
+    uses a single shared DB file and does not support per-tenant schemas.
+
+    Args:
+        org_id: Tenant identifier (alphanumeric + underscores/hyphens, max 63 chars).
+        database_url: Postgres connection string. Defaults to settings.DATABASE_URL.
+    """
+    import logging
+    from config import settings
+
+    _safe_org_id(org_id)  # validate even in SQLite mode
+
+    if str(getattr(settings, "DATA_CONNECTOR", "") or "").strip().lower() == "sqlite":
+        logging.getLogger(__name__).warning(
+            "provision_tenant('%s') skipped — SQLite mode does not support per-tenant schemas.",
+            org_id,
+        )
+        return
+
+    from postgres_pool import get_pool
+
+    url = database_url or settings.DATABASE_URL
+    if not url:
+        raise RuntimeError("provision_tenant requires a Postgres DATABASE_URL")
+
+    schema = _schema_name(org_id)
+    pool = get_pool(url)
+
+    # Load schema DDL — strip SQLite-specific constructs
+    schema_ddl = _SCHEMA_SQL_PATH.read_text(encoding="utf-8")
+    # PostgreSQL uses SERIAL/BIGSERIAL instead of AUTOINCREMENT
+    schema_ddl = schema_ddl.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY")
+    schema_ddl = schema_ddl.replace("REAL", "DOUBLE PRECISION")
+
+    with pool.connection() as conn:
+        conn.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+        conn.execute(f"SET search_path TO {schema}, public")
+        # Run each statement individually (executescript is SQLite-only)
+        for statement in _split_sql(schema_ddl):
+            if statement.strip():
+                conn.execute(statement)
+
+        # Register in orgs table (idempotent)
+        conn.execute(
+            """
+            INSERT INTO public.orgs (org_id, org_name, industry)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (org_id) DO NOTHING
+            """,
+            (org_id, org_id, "heavy_industry"),
+        )
+        conn.commit()
+
+
+def drop_tenant(org_id: str, database_url: str | None = None) -> None:
+    """Drop the Postgres schema and all objects for a tenant.
+
+    WARNING: This is destructive and irreversible. All tenant data is deleted.
+    Intended for cleanup in tests and development only.
+
+    Args:
+        org_id: Tenant identifier.
+        database_url: Postgres connection string. Defaults to settings.DATABASE_URL.
+    """
+    import logging
+    from config import settings
+
+    _safe_org_id(org_id)
+
+    if str(getattr(settings, "DATA_CONNECTOR", "") or "").strip().lower() == "sqlite":
+        logging.getLogger(__name__).warning(
+            "drop_tenant('%s') skipped — SQLite mode does not support per-tenant schemas.",
+            org_id,
+        )
+        return
+
+    from postgres_pool import get_pool
+
+    url = database_url or settings.DATABASE_URL
+    if not url:
+        raise RuntimeError("drop_tenant requires a Postgres DATABASE_URL")
+
+    schema = _schema_name(org_id)
+    pool = get_pool(url)
+
+    with pool.connection() as conn:
+        conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+        conn.execute("DELETE FROM public.orgs WHERE org_id = %s", (org_id,))
+        conn.commit()
+
+
+def tenant_exists(org_id: str, database_url: str | None = None) -> bool:
+    """Return True if the tenant schema exists in Postgres.
+
+    Always returns False in SQLite mode (no per-tenant schemas).
+    """
+    from config import settings
+
+    _safe_org_id(org_id)
+
+    if str(getattr(settings, "DATA_CONNECTOR", "") or "").strip().lower() == "sqlite":
+        return False
+
+    from postgres_pool import get_pool
+
+    url = database_url or settings.DATABASE_URL
+    if not url:
+        return False
+
+    schema = _schema_name(org_id)
+    pool = get_pool(url)
+
+    with pool.connection() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM information_schema.schemata WHERE schema_name = %s",
+            (schema,),
+        ).fetchone()
+        return row is not None
+
+
+def _split_sql(ddl: str) -> list[str]:
+    """Split a DDL string into individual statements on semicolons."""
+    return [s.strip() for s in ddl.split(";") if s.strip()]

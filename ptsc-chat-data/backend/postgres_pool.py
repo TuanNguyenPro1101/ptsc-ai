@@ -20,6 +20,27 @@ _lock = threading.Lock()
 _pools: dict[str, Any] = {}
 
 
+def _resolve_org_id(org_id: str | None) -> str:
+    if org_id is not None:
+        return str(org_id or "").strip()
+    try:
+        from request_context import get_current_org_id
+
+        return get_current_org_id()
+    except Exception:
+        return "default"
+
+
+def _safe_schema_suffix(org_id: str) -> str:
+    cleaned = str(org_id or "").strip()
+    if not cleaned:
+        return ""
+    allowed = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+    if any(ch not in allowed for ch in cleaned) or len(cleaned) > 63:
+        raise ValueError(f"Unsafe org_id for schema search_path: {org_id!r}")
+    return cleaned
+
+
 def _import_pool_cls():
     try:
         from psycopg_pool import ConnectionPool
@@ -71,10 +92,19 @@ def get_pool(database_url: str):
 
 
 @contextmanager
-def acquire(database_url: str):
-    """Acquire a pooled connection. Yields a `psycopg.Connection` with `dict_row`."""
+def acquire(database_url: str, org_id: str | None = None):
+    """Acquire a pooled connection. Yields a `psycopg.Connection` with `dict_row`.
+
+    If org_id is provided, sets search_path = org_{org_id}, public so all
+    unqualified table references resolve to the tenant schema first.
+    """
     pool = get_pool(database_url)
     with pool.connection() as conn:
+        resolved_org_id = _resolve_org_id(org_id)
+        if resolved_org_id and resolved_org_id != "default":
+            schema_suffix = _safe_schema_suffix(resolved_org_id)
+            conn.execute(f"SET search_path TO org_{schema_suffix}, public")
+        conn.execute("SELECT set_config('app.tenant_id', %s, true)", (resolved_org_id or "default",))
         yield conn
 
 

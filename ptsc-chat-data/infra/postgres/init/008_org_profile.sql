@@ -1,0 +1,4 @@
+ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS company_size TEXT;
+ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS country TEXT;
+ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS phone TEXT;
+ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS onboarding_completed_at TIMESTAMPTZ;

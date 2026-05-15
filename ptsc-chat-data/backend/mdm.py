@@ -23,8 +23,13 @@ class MDMResolver:
         self.known_customers = []
         self.known_contracts = []
         self.known_assets = []
+        self.loaded_db_path = ""
     
     async def load_from_db(self, db_path: str = "./ptsc_demo.db"):
+        if self.loaded_db_path == db_path and (
+            self.known_projects or self.known_customers or self.known_contracts or self.known_assets
+        ):
+            return
         try:
             async with aiosqlite.connect(db_path, uri=db_path.startswith("file:")) as db:
                 async with db.execute("SELECT project_name FROM dim_project") as cursor:
@@ -35,6 +40,7 @@ class MDMResolver:
                     self.known_contracts = [row[0] for row in await cursor.fetchall()]
                 async with db.execute("SELECT asset_name FROM dim_asset") as cursor:
                     self.known_assets = [row[0] for row in await cursor.fetchall()]
+                self.loaded_db_path = db_path
         except Exception as e:
             print(f"MDM Load skipped: {e}")
 

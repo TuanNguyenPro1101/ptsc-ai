@@ -1,6 +1,10 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useChat } from './hooks/useChat';
 import { ChatPanel } from './components/ChatPanel';
+import { WorkspaceStatusCard } from './components/WorkspaceStatusCard';
+import { WorkspaceSetupPanel } from './components/WorkspaceSetupPanel';
+import { getCurrentOrg, getCurrentOrgUsage } from './api';
+import type { OrgSummaryResponse, OrgUsageResponse } from './types';
 import { Activity, Database, Loader2, MessageSquare, Sparkles, X } from 'lucide-react';
 
 const ResultPanel = lazy(async () => {
@@ -10,6 +14,10 @@ const ResultPanel = lazy(async () => {
 
 export default function App() {
   const [isMobileChatOpen, setIsMobileChatOpen] = useState(false);
+  const [workspaceOrg, setWorkspaceOrg] = useState<OrgSummaryResponse | null>(null);
+  const [workspaceUsage, setWorkspaceUsage] = useState<OrgUsageResponse | null>(null);
+  const [workspaceLoading, setWorkspaceLoading] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState('');
   const {
     messages,
     suggestions,
@@ -28,6 +36,25 @@ export default function App() {
   } = useChat();
 
   const latestData = [...messages].reverse().find(m => m.role === 'assistant' && m.data)?.data;
+  const hasWorkspaceContext = Boolean(
+    String(import.meta.env.VITE_PTSC_ORG_ID || '').trim() ||
+    String(import.meta.env.VITE_AUTH_TOKEN || '').trim()
+  );
+
+  async function loadWorkspaceState() {
+    setWorkspaceLoading(true);
+    setWorkspaceError('');
+    try {
+      const [org, usage] = await Promise.all([getCurrentOrg(), getCurrentOrgUsage()]);
+      setWorkspaceOrg(org);
+      setWorkspaceUsage(usage);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Không thể tải trạng thái workspace.';
+      setWorkspaceError(message);
+    } finally {
+      setWorkspaceLoading(false);
+    }
+  }
 
   useEffect(() => {
     if (!isMobileChatOpen) return;
@@ -41,6 +68,11 @@ export default function App() {
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [isMobileChatOpen]);
+
+  useEffect(() => {
+    if (!hasWorkspaceContext) return;
+    loadWorkspaceState().catch(() => undefined);
+  }, [hasWorkspaceContext]);
 
   return (
     <div className="app-shell flex w-full h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] font-sans overflow-hidden print:h-auto print:overflow-visible print:bg-white flex-col">
@@ -121,6 +153,52 @@ export default function App() {
               )}
             </button>
           </div>
+
+          {(workspaceLoading || workspaceError || (workspaceOrg && workspaceUsage)) && (
+            <div className="border-b border-slate-200 bg-white/80 px-4 py-3 backdrop-blur print:hidden">
+              {workspaceOrg && workspaceUsage ? (
+                <WorkspaceStatusCard org={workspaceOrg} usage={workspaceUsage} />
+              ) : (
+                <WorkspaceStatusCard
+                  org={{
+                    org_id: '',
+                    org_name: 'Workspace',
+                    industry: 'loading',
+                    plan: 'loading',
+                  }}
+                  usage={{
+                    org_id: '',
+                    plan: 'loading',
+                    limits: { monthly_query_limit: 0, seat_limit: 0, rag_doc_limit: 0 },
+                    usage: {
+                      queries_this_month: 0,
+                      seats_used: 0,
+                      rag_docs_uploaded: 0,
+                      cache_hits_this_month: 0,
+                      estimated_cost_saved_usd: 0,
+                    },
+                    utilization: { queries_ratio: 0, seats_ratio: 0, rag_docs_ratio: 0 },
+                    near_limit_dimensions: [],
+                    upgrade_recommended: false,
+                    notes: [],
+                  }}
+                  loading={workspaceLoading}
+                  error={workspaceError}
+                />
+              )}
+            </div>
+          )}
+
+          {workspaceOrg && workspaceUsage && (
+            <div className="border-b border-slate-200 bg-[radial-gradient(circle_at_top_left,_rgba(14,165,198,0.10),_transparent_38%),linear-gradient(180deg,#f8fbfd_0%,#eef4f8_100%)] px-4 py-4 print:hidden">
+              <WorkspaceSetupPanel
+                org={workspaceOrg}
+                usage={workspaceUsage}
+                onWorkspaceRefresh={loadWorkspaceState}
+                onSendStarterQuestion={sendMessage}
+              />
+            </div>
+          )}
 
           {latestData ? (
             <Suspense fallback={<div className="p-6 text-sm text-slate-500">Đang tải bảng kết quả...</div>}>

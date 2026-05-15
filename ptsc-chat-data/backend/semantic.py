@@ -1,6 +1,10 @@
+from pathlib import Path
 import re
 
-KPI_DEFINITIONS = {
+# KPI expressions used by the SQL engine. Loaded from templates/heavy_industry/metrics.yml
+# if pyyaml is available; otherwise falls back to the hardcoded dict below so the
+# demo continues to work without extra dependencies.
+_KPI_HARDCODED: dict[str, str] = {
   "revenue": "SUM(f.revenue) FROM fact_project_finance f",
   "project_value": "SUM(c.contract_value) FROM dim_contract c",
   "cost": "SUM(f.cost) FROM fact_project_finance f",
@@ -21,8 +25,22 @@ KPI_DEFINITIONS = {
   "project_risk_score": "AVG(p.project_risk_score) FROM dim_project p",
   "customer_revenue_risk_score": "AVG(cu.customer_revenue_risk_score) FROM dim_customer cu",
   "currency_usd_exposure": "SUM(c.currency_usd_exposure) FROM dim_contract c",
-  "fx_impact_5pct": "SUM(c.currency_usd_exposure) * 0.05 FROM dim_contract c"
+  "fx_impact_5pct": "SUM(c.currency_usd_exposure) * 0.05 FROM dim_contract c",
 }
+
+
+def _load_kpi_definitions() -> dict[str, str]:
+    try:
+        from metric_registry import get_current_org_template, load_template_metrics
+        from_yaml = load_template_metrics(get_current_org_template())
+    except Exception:
+        from_yaml = {}
+    # Merge: YAML additions extend the hardcoded set; conflicts resolved by hardcoded
+    # (preserves exact SQL expressions the SQL engine relies on for the demo).
+    return {**from_yaml, **_KPI_HARDCODED}
+
+
+KPI_DEFINITIONS = _load_kpi_definitions()
 
 ALLOWED_TABLES = [
   "dim_business_unit",
@@ -240,6 +258,25 @@ def _parse_schema_columns(schema_ddl: str) -> dict[str, set[str]]:
 
 
 SCHEMA_COLUMNS = _parse_schema_columns(SCHEMA_DDL)
+_TEMPLATES_DIR = Path(__file__).resolve().parents[1] / "templates"
+
+
+def load_template_schema_ddl(template_name: str) -> str:
+  path = _TEMPLATES_DIR / str(template_name or "").strip() / "schema.sql"
+  try:
+    content = path.read_text(encoding="utf-8").strip()
+  except Exception:
+    content = ""
+  return content or SCHEMA_DDL
+
+
+def load_current_schema_ddl() -> str:
+  try:
+    from metric_registry import get_current_org_template
+
+    return load_template_schema_ddl(get_current_org_template())
+  except Exception:
+    return SCHEMA_DDL
 
 TABLE_METADATA = {
   "dim_business_unit": {

@@ -1,0 +1,168 @@
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import time
+from dataclasses import dataclass
+from typing import Any
+
+from fastapi import HTTPException, Request
+
+from config import settings
+
+
+@dataclass(frozen=True)
+class AuthPrincipal:
+    user_id: str
+    role: str
+    department: str
+    org_id: str
+    email: str = ""
+    source: str = "anonymous"
+    claims: dict[str, Any] | None = None
+
+
+def _b64url_decode(segment: str) -> bytes:
+    padded = segment + "=" * (-len(segment) % 4)
+    return base64.urlsafe_b64decode(padded.encode("ascii"))
+
+
+def _json_segment(segment: str) -> dict[str, Any]:
+    raw = _b64url_decode(segment)
+    decoded = json.loads(raw.decode("utf-8"))
+    if not isinstance(decoded, dict):
+        raise HTTPException(status_code=401, detail="Invalid JWT payload")
+    return decoded
+
+
+def _verify_hs256_signature(token: str, secret: str) -> dict[str, Any]:
+    parts = token.split(".")
+    if len(parts) != 3:
+        raise HTTPException(status_code=401, detail="Malformed bearer token")
+
+    header = _json_segment(parts[0])
+    payload = _json_segment(parts[1])
+    signature = parts[2]
+
+    if str(header.get("alg") or "").upper() != "HS256":
+        raise HTTPException(status_code=401, detail="Unsupported JWT algorithm")
+
+    signing_input = f"{parts[0]}.{parts[1]}".encode("ascii")
+    expected = hmac.new(secret.encode("utf-8"), signing_input, hashlib.sha256).digest()
+    expected_segment = base64.urlsafe_b64encode(expected).decode("ascii").rstrip("=")
+    if not hmac.compare_digest(expected_segment, signature):
+        raise HTTPException(status_code=401, detail="Invalid bearer token signature")
+
+    return payload
+
+
+def _validate_registered_claims(claims: dict[str, Any]) -> None:
+    now = int(time.time())
+    exp = claims.get("exp")
+    nbf = claims.get("nbf")
+    issuer = str(settings.AUTH_JWT_ISSUER or "").strip()
+    audience = str(settings.AUTH_JWT_AUDIENCE or "").strip()
+
+    if exp is not None and int(exp) < now:
+        raise HTTPException(status_code=401, detail="Bearer token expired")
+    if nbf is not None and int(nbf) > now:
+        raise HTTPException(status_code=401, detail="Bearer token not active yet")
+    if issuer and str(claims.get("iss") or "").strip() != issuer:
+        raise HTTPException(status_code=401, detail="Bearer token issuer mismatch")
+    if audience:
+        aud_claim = claims.get("aud")
+        if isinstance(aud_claim, list):
+            allowed = {str(item).strip() for item in aud_claim}
+            if audience not in allowed:
+                raise HTTPException(status_code=401, detail="Bearer token audience mismatch")
+        elif str(aud_claim or "").strip() != audience:
+            raise HTTPException(status_code=401, detail="Bearer token audience mismatch")
+
+
+def principal_from_claims(claims: dict[str, Any]) -> AuthPrincipal:
+    user_meta = claims.get("user_metadata") if isinstance(claims.get("user_metadata"), dict) else {}
+    app_meta = claims.get("app_metadata") if isinstance(claims.get("app_metadata"), dict) else {}
+    email = str(claims.get("email") or "").strip()
+    user_id = str(email or claims.get("sub") or settings.DEFAULT_USER_ID).strip() or settings.DEFAULT_USER_ID
+    role = str(
+        user_meta.get("role")
+        or app_meta.get("role")
+        or claims.get("role")
+        or settings.DEFAULT_USER_ROLE
+    ).strip() or settings.DEFAULT_USER_ROLE
+    department = str(
+        user_meta.get("department")
+        or app_meta.get("department")
+        or claims.get("department")
+        or ""
+    ).strip()
+    org_id = str(
+        app_meta.get("org_id")
+        or user_meta.get("org_id")
+        or claims.get("org_id")
+        or "default"
+    ).strip() or "default"
+    return AuthPrincipal(
+        user_id=user_id,
+        role=role,
+        department=department,
+        org_id=org_id,
+        email=email,
+        source="jwt",
+        claims=claims,
+    )
+
+
+def principal_from_headers(request: Request) -> AuthPrincipal | None:
+    user_id = str(request.headers.get(settings.AUTH_USER_HEADER) or "").strip()
+    role = str(request.headers.get(settings.AUTH_ROLE_HEADER) or settings.DEFAULT_USER_ROLE).strip()
+    department = str(request.headers.get(settings.AUTH_DEPARTMENT_HEADER) or "").strip()
+    org_id = str(request.headers.get(settings.AUTH_ORG_HEADER) or "default").strip() or "default"
+    if not user_id:
+        return None
+    return AuthPrincipal(
+        user_id=user_id,
+        role=role or settings.DEFAULT_USER_ROLE,
+        department=department,
+        org_id=org_id,
+        source="header",
+    )
+
+
+def principal_from_bearer(request: Request) -> AuthPrincipal | None:
+    authorization = str(request.headers.get("Authorization") or "").strip()
+    if not authorization.lower().startswith("bearer "):
+        return None
+    token = authorization.split(" ", 1)[1].strip()
+    if not token:
+        raise HTTPException(status_code=401, detail="Missing bearer token")
+    secret = str(settings.AUTH_JWT_SECRET or "").strip()
+    if not secret:
+        raise HTTPException(status_code=500, detail="AUTH_JWT_SECRET is not configured")
+    claims = _verify_hs256_signature(token, secret)
+    _validate_registered_claims(claims)
+    return principal_from_claims(claims)
+
+
+def resolve_request_principal(request: Request) -> AuthPrincipal | None:
+    auth_mode = str(settings.AUTH_MODE or "header").strip().lower()
+    bearer_error: HTTPException | None = None
+
+    if auth_mode in {"jwt", "hybrid"}:
+        try:
+            principal = principal_from_bearer(request)
+            if principal is not None:
+                return principal
+        except HTTPException as exc:
+            bearer_error = exc
+
+    if auth_mode in {"header", "hybrid"}:
+        header_principal = principal_from_headers(request)
+        if header_principal is not None:
+            return header_principal
+
+    if bearer_error is not None:
+        raise bearer_error
+    return None

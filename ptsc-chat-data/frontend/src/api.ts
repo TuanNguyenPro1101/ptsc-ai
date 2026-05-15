@@ -1,4 +1,22 @@
-import { QueryResponse, QueryStreamEvent, ChatSessionSummary, ChatSessionDetail, Message, FeedbackRating } from './types';
+import {
+  QueryResponse,
+  QueryStreamEvent,
+  ChatSessionSummary,
+  ChatSessionDetail,
+  Message,
+  FeedbackRating,
+  TemplateCatalogEntry,
+  OrgSummaryResponse,
+  OrgUsageResponse,
+  OrgTemplateApplyResponse,
+  OrgMemberRecord,
+  DataImportPreviewResponse,
+  DataImportCommitResponse,
+  OrgDefinitionsResponse,
+  BillingPriceSelectionResponse,
+  BillingCheckoutSessionResponse,
+  BillingPortalSessionResponse,
+} from './types';
 import { PUBLIC_DEMO_MODE } from './publicDemo';
 
 const CONFIGURED_API_BASE = String(import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '');
@@ -58,11 +76,15 @@ function pilotHeaders(): Record<string, string> {
   const user = String(import.meta.env.VITE_PTSC_USER || '').trim();
   const role = String(import.meta.env.VITE_PTSC_ROLE || '').trim();
   const department = String(import.meta.env.VITE_PTSC_DEPARTMENT || '').trim();
+  const orgId = String(import.meta.env.VITE_PTSC_ORG_ID || '').trim();
   const key = String(import.meta.env.VITE_PTSC_KEY || '').trim();
+  const bearerToken = String(import.meta.env.VITE_AUTH_TOKEN || '').trim();
   if (key) headers['X-PTSC-Key'] = key;
   if (user) headers['X-PTSC-User'] = user;
   if (role) headers['X-PTSC-Role'] = role;
   if (department) headers['X-PTSC-Department'] = department;
+  if (orgId) headers['X-PTSC-Org-Id'] = orgId;
+  if (bearerToken) headers.Authorization = `Bearer ${bearerToken}`;
   return headers;
 }
 
@@ -379,6 +401,221 @@ export async function deleteSessionApi(id: string): Promise<void> {
     headers: pilotHeaders(),
   });
   if (!res.ok && res.status !== 204) throw new Error(await parseErrorMessage(res));
+}
+
+export async function listTemplates(): Promise<TemplateCatalogEntry[]> {
+  const res = await apiFetch('/templates/catalog', { headers: pilotHeaders() });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  const payload = normalizeApiPayload(await res.json());
+  return payload.templates || [];
+}
+
+export async function getCurrentOrg(): Promise<OrgSummaryResponse> {
+  const res = await apiFetch('/orgs/current', { headers: pilotHeaders() });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function updateCurrentOrgProfile(payload: {
+  orgName?: string;
+  industry?: string;
+  companySize?: string;
+  country?: string;
+  phone?: string;
+  onboardingCompleted?: boolean;
+}): Promise<OrgSummaryResponse> {
+  const res = await apiFetch('/orgs/current', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify({
+      org_name: payload.orgName,
+      industry: payload.industry,
+      company_size: payload.companySize,
+      country: payload.country,
+      phone: payload.phone,
+      onboarding_completed: payload.onboardingCompleted,
+    }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function getCurrentOrgUsage(): Promise<OrgUsageResponse> {
+  const res = await apiFetch('/orgs/current/usage', { headers: pilotHeaders() });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function applyCurrentOrgTemplate(
+  templateSlug: string,
+  bootstrapSampleCorpus = false,
+): Promise<OrgTemplateApplyResponse> {
+  const res = await apiFetch('/orgs/current/template', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify({
+      template_slug: templateSlug,
+      bootstrap_sample_corpus: bootstrapSampleCorpus,
+    }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function listCurrentOrgMembers(): Promise<OrgMemberRecord[]> {
+  const res = await apiFetch('/orgs/current/members', { headers: pilotHeaders() });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function createCurrentOrgMember(payload: {
+  userId: string;
+  userEmail?: string;
+  role?: 'admin' | 'analyst' | 'viewer';
+}): Promise<OrgMemberRecord> {
+  const res = await apiFetch('/orgs/current/members', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify({
+      user_id: payload.userId,
+      user_email: payload.userEmail,
+      role: payload.role || 'viewer',
+    }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function previewCurrentOrgImport(file: File): Promise<DataImportPreviewResponse> {
+  const formData = new FormData();
+  formData.append('file', file);
+  const res = await apiFetch('/orgs/current/data/import-preview', {
+    method: 'POST',
+    headers: { ...pilotHeaders() },
+    body: formData,
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function commitCurrentOrgImport(file: File): Promise<DataImportCommitResponse> {
+  const formData = new FormData();
+  formData.append('file', file);
+  const res = await apiFetch('/orgs/current/data/import', {
+    method: 'POST',
+    headers: { ...pilotHeaders() },
+    body: formData,
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function getCurrentOrgDefinitions(): Promise<OrgDefinitionsResponse> {
+  const res = await apiFetch('/orgs/current/definitions', { headers: pilotHeaders() });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function updateCurrentOrgDefinitions(payload: {
+  metrics?: Array<{
+    name: string;
+    label?: string;
+    description?: string;
+    formulaExpression?: string;
+    grain?: string;
+    owner?: string;
+    tags?: string[];
+    aliases?: string[];
+    clearOverride?: boolean;
+  }>;
+  columns?: Array<{
+    tableName: string;
+    columnName: string;
+    label?: string;
+    description?: string;
+    clearOverride?: boolean;
+  }>;
+}): Promise<OrgDefinitionsResponse> {
+  const res = await apiFetch('/orgs/current/definitions', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify({
+      metrics: (payload.metrics || []).map((item) => ({
+        name: item.name,
+        label: item.label,
+        description: item.description,
+        formula_expression: item.formulaExpression,
+        grain: item.grain,
+        owner: item.owner,
+        tags: item.tags,
+        aliases: item.aliases,
+        clear_override: item.clearOverride,
+      })),
+      columns: (payload.columns || []).map((item) => ({
+        table_name: item.tableName,
+        column_name: item.columnName,
+        label: item.label,
+        description: item.description,
+        clear_override: item.clearOverride,
+      })),
+    }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function selectCurrentOrgPlan(payload: {
+  plan: 'starter' | 'growth' | 'business';
+  currency?: 'USD' | 'VND';
+  cycle?: 'monthly' | 'yearly';
+  startTrial?: boolean;
+}): Promise<BillingPriceSelectionResponse> {
+  const res = await apiFetch('/orgs/current/billing/selection', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify({
+      plan: payload.plan,
+      currency: payload.currency || 'USD',
+      cycle: payload.cycle || 'monthly',
+      start_trial: payload.startTrial ?? true,
+    }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function createCurrentOrgCheckoutSession(payload: {
+  plan: 'starter' | 'growth' | 'business';
+  currency?: 'USD' | 'VND';
+  cycle?: 'monthly' | 'yearly';
+  startTrial?: boolean;
+  successUrl?: string;
+  cancelUrl?: string;
+}): Promise<BillingCheckoutSessionResponse> {
+  const res = await apiFetch('/orgs/current/billing/checkout-session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify({
+      plan: payload.plan,
+      currency: payload.currency || 'USD',
+      cycle: payload.cycle || 'monthly',
+      start_trial: payload.startTrial ?? true,
+      success_url: payload.successUrl,
+      cancel_url: payload.cancelUrl,
+    }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function createCurrentOrgPortalSession(returnUrl?: string): Promise<BillingPortalSessionResponse> {
+  const res = await apiFetch('/orgs/current/billing/portal-session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify({ return_url: returnUrl }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
 }
 
 export { apiFetch, parseErrorMessage, pilotHeaders };

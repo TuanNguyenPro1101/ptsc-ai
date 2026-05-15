@@ -1,0 +1,164 @@
+import sys
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+import main
+from operational_store import OperationalStore
+
+
+def test_template_catalog_and_usage_summary_are_org_scoped(tmp_path) -> None:
+    original_db_path = main.DB_PATH
+    original_settings_db_path = main.settings.DB_PATH
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_ptsc_key = main.settings.PTSC_API_KEY
+    original_connector = main.settings.DATA_CONNECTOR
+
+    main.DB_PATH = str(tmp_path / "template_usage.db")
+    main.settings.DB_PATH = main.DB_PATH
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.PTSC_API_KEY = "local-secret"
+    main.settings.DATA_CONNECTOR = "sqlite"
+
+    try:
+        with TestClient(main.app) as client:
+            catalog_res = client.get("/api/templates/catalog")
+            assert catalog_res.status_code == 200
+            catalog = catalog_res.json()["templates"]
+            slugs = [item["slug"] for item in catalog]
+            assert "heavy_industry" in slugs
+            assert "commerce_logistics" in slugs
+            assert "real_estate_services" in slugs
+
+            create_alpha = client.post(
+                "/api/auth/post-signup",
+                headers={"X-PTSC-Key": "local-secret"},
+                json={
+                    "user_id": "owner@alpha.com",
+                    "email": "owner@alpha.com",
+                    "org_name": "Alpha Logistics",
+                    "org_id": "alpha-logistics",
+                    "industry": "heavy_industry",
+                    "role": "admin",
+                    "plan": "trial",
+                },
+            )
+            assert create_alpha.status_code == 200
+
+            create_beta = client.post(
+                "/api/auth/post-signup",
+                headers={"X-PTSC-Key": "local-secret"},
+                json={
+                    "user_id": "owner@beta.com",
+                    "email": "owner@beta.com",
+                    "org_name": "Beta Realty",
+                    "org_id": "beta-realty",
+                    "industry": "heavy_industry",
+                    "role": "admin",
+                    "plan": "trial",
+                },
+            )
+            assert create_beta.status_code == 200
+
+            apply_res = client.post(
+                "/api/orgs/current/template",
+                headers={"X-PTSC-Key": "local-secret", "X-PTSC-Org-Id": "alpha-logistics"},
+                json={"template_slug": "commerce_logistics", "bootstrap_sample_corpus": False},
+            )
+            assert apply_res.status_code == 200
+            apply_payload = apply_res.json()
+            assert apply_payload["org"]["industry"] == "commerce_logistics"
+            assert apply_payload["template"]["slug"] == "commerce_logistics"
+            assert apply_payload["bootstrap_applied"] is False
+
+            add_member_one = client.post(
+                "/api/orgs/current/members",
+                headers={"X-PTSC-Key": "local-secret", "X-PTSC-Org-Id": "alpha-logistics"},
+                json={"user_id": "analyst@alpha.com", "user_email": "analyst@alpha.com", "role": "analyst"},
+            )
+            assert add_member_one.status_code == 200
+
+            add_member_two = client.post(
+                "/api/orgs/current/members",
+                headers={"X-PTSC-Key": "local-secret", "X-PTSC-Org-Id": "alpha-logistics"},
+                json={"user_id": "viewer@alpha.com", "user_email": "viewer@alpha.com", "role": "viewer"},
+            )
+            assert add_member_two.status_code == 200
+
+            ops = OperationalStore(main.DB_PATH)
+            ops.ensure_tables()
+            ops.append_audit_log(
+                {
+                    "tenant_id": "alpha-logistics",
+                    "query_id": "q_alpha_1",
+                    "user_id": "owner@alpha.com",
+                    "user_role": "admin",
+                    "session_id": "sess_alpha",
+                    "question": "Doanh thu theo kênh",
+                    "sql": "SELECT 1",
+                    "tables_used": ["fact_sales"],
+                    "row_count": 1,
+                    "duration_ms": 120,
+                    "connector": "sqlite",
+                    "status": "success",
+                    "cache_layer": "",
+                }
+            )
+            ops.append_audit_log(
+                {
+                    "tenant_id": "alpha-logistics",
+                    "query_id": "q_alpha_2",
+                    "user_id": "owner@alpha.com",
+                    "user_role": "admin",
+                    "session_id": "sess_alpha",
+                    "question": "Top SKU",
+                    "sql": "SELECT 2",
+                    "tables_used": ["fact_sales"],
+                    "row_count": 3,
+                    "duration_ms": 80,
+                    "connector": "sqlite",
+                    "status": "success",
+                    "cache_layer": "semantic_sql",
+                }
+            )
+            ops.append_audit_log(
+                {
+                    "tenant_id": "beta-realty",
+                    "query_id": "q_beta_1",
+                    "user_id": "owner@beta.com",
+                    "user_role": "admin",
+                    "session_id": "sess_beta",
+                    "question": "Units sold",
+                    "sql": "SELECT 3",
+                    "tables_used": ["fact_sales"],
+                    "row_count": 4,
+                    "duration_ms": 95,
+                    "connector": "sqlite",
+                    "status": "success",
+                    "cache_layer": "semantic_sql",
+                }
+            )
+
+            usage_res = client.get(
+                "/api/orgs/current/usage",
+                headers={"X-PTSC-Key": "local-secret", "X-PTSC-Org-Id": "alpha-logistics"},
+            )
+            assert usage_res.status_code == 200
+            usage = usage_res.json()
+            assert usage["org_id"] == "alpha-logistics"
+            assert usage["usage"]["queries_this_month"] == 2
+            assert usage["usage"]["cache_hits_this_month"] == 1
+            assert usage["usage"]["seats_used"] == 3
+            assert usage["utilization"]["seats_ratio"] == 1.0
+            assert "seats" in usage["near_limit_dimensions"]
+            assert usage["upgrade_recommended"] is True
+    finally:
+        main.DB_PATH = original_db_path
+        main.settings.DB_PATH = original_settings_db_path
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.PTSC_API_KEY = original_ptsc_key
+        main.settings.DATA_CONNECTOR = original_connector

@@ -1,0 +1,925 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  applyCurrentOrgTemplate,
+  commitCurrentOrgImport,
+  createCurrentOrgCheckoutSession,
+  createCurrentOrgMember,
+  createCurrentOrgPortalSession,
+  getCurrentOrgDefinitions,
+  listCurrentOrgMembers,
+  listTemplates,
+  previewCurrentOrgImport,
+  selectCurrentOrgPlan,
+  updateCurrentOrgDefinitions,
+  updateCurrentOrgProfile,
+} from '../api';
+import type {
+  BillingCheckoutSessionResponse,
+  DataImportCommitResponse,
+  BillingPortalSessionResponse,
+  BillingPriceSelectionResponse,
+  DataImportPreviewResponse,
+  OrgDefinitionsResponse,
+  OrgMemberRecord,
+  OrgSummaryResponse,
+  OrgUsageResponse,
+  TemplateCatalogEntry,
+} from '../types';
+
+interface WorkspaceSetupPanelProps {
+  org: OrgSummaryResponse;
+  usage: OrgUsageResponse;
+  onWorkspaceRefresh: () => Promise<void> | void;
+  onSendStarterQuestion: (question: string) => void;
+}
+
+const COMPANY_SIZE_OPTIONS = ['1-50', '50-200', '200-1,000', '1,000+'];
+const PLAN_OPTIONS = [
+  { slug: 'starter', label: 'Starter', accent: 'border-cyan-200 bg-cyan-50' },
+  { slug: 'growth', label: 'Growth', accent: 'border-emerald-200 bg-emerald-50' },
+  { slug: 'business', label: 'Business', accent: 'border-amber-200 bg-amber-50' },
+] as const;
+
+function columnKey(tableName: string, columnName: string): string {
+  return `${tableName}.${columnName}`;
+}
+
+export function WorkspaceSetupPanel({
+  org,
+  usage,
+  onWorkspaceRefresh,
+  onSendStarterQuestion,
+}: WorkspaceSetupPanelProps) {
+  const [templates, setTemplates] = useState<TemplateCatalogEntry[]>([]);
+  const [members, setMembers] = useState<OrgMemberRecord[]>([]);
+  const [definitions, setDefinitions] = useState<OrgDefinitionsResponse | null>(null);
+  const [loadingTemplates, setLoadingTemplates] = useState(false);
+  const [loadingMembers, setLoadingMembers] = useState(false);
+  const [definitionsLoading, setDefinitionsLoading] = useState(false);
+  const [actionMessage, setActionMessage] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [planLoading, setPlanLoading] = useState('');
+  const [templateLoading, setTemplateLoading] = useState('');
+  const [memberLoading, setMemberLoading] = useState(false);
+  const [definitionSaving, setDefinitionSaving] = useState(false);
+  const [bootstrapSampleCorpus, setBootstrapSampleCorpus] = useState(false);
+  const [selectedTemplate, setSelectedTemplate] = useState(org.industry || 'heavy_industry');
+  const [selectedMetricName, setSelectedMetricName] = useState('');
+  const [selectedColumnEntry, setSelectedColumnEntry] = useState('');
+  const [profile, setProfile] = useState({
+    orgName: org.org_name || '',
+    companySize: org.company_size || '',
+    country: org.country || 'Vietnam',
+    phone: org.phone || '',
+  });
+  const [metricEditor, setMetricEditor] = useState({
+    label: '',
+    description: '',
+    formulaExpression: '',
+    grain: '',
+    owner: '',
+    tags: '',
+    aliases: '',
+  });
+  const [columnEditor, setColumnEditor] = useState({
+    label: '',
+    description: '',
+  });
+  const [memberDraft, setMemberDraft] = useState({
+    email: '',
+    role: 'viewer' as 'admin' | 'analyst' | 'viewer',
+  });
+  const [selectionPreview, setSelectionPreview] = useState<BillingPriceSelectionResponse | null>(null);
+  const [checkoutPreview, setCheckoutPreview] = useState<BillingCheckoutSessionResponse | null>(null);
+  const [portalPreview, setPortalPreview] = useState<BillingPortalSessionResponse | null>(null);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importLoading, setImportLoading] = useState(false);
+  const [importPreview, setImportPreview] = useState<DataImportPreviewResponse | null>(null);
+  const [importCommit, setImportCommit] = useState<DataImportCommitResponse | null>(null);
+
+  useEffect(() => {
+    setProfile({
+      orgName: org.org_name || '',
+      companySize: org.company_size || '',
+      country: org.country || 'Vietnam',
+      phone: org.phone || '',
+    });
+    setSelectedTemplate(org.industry || 'heavy_industry');
+  }, [org]);
+
+  useEffect(() => {
+    let active = true;
+    setLoadingTemplates(true);
+    listTemplates()
+      .then((items) => {
+        if (!active) return;
+        setTemplates(items);
+      })
+      .catch((error) => {
+        if (!active) return;
+        setActionError(error instanceof Error ? error.message : 'Không thể tải catalog template.');
+      })
+      .finally(() => {
+        if (!active) return;
+        setLoadingTemplates(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    setLoadingMembers(true);
+    listCurrentOrgMembers()
+      .then((items) => {
+        if (!active) return;
+        setMembers(items);
+      })
+      .catch((error) => {
+        if (!active) return;
+        setActionError(error instanceof Error ? error.message : 'Không thể tải danh sách thành viên.');
+      })
+      .finally(() => {
+        if (!active) return;
+        setLoadingMembers(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [org.org_id]);
+
+  useEffect(() => {
+    let active = true;
+    setDefinitionsLoading(true);
+    getCurrentOrgDefinitions()
+      .then((payload) => {
+        if (!active) return;
+        setDefinitions(payload);
+        setSelectedMetricName((current) => current || payload.metrics[0]?.name || '');
+        setSelectedColumnEntry((current) => current || columnKey(payload.columns[0]?.table_name || '', payload.columns[0]?.column_name || ''));
+      })
+      .catch((error) => {
+        if (!active) return;
+        setActionError(error instanceof Error ? error.message : 'Không thể tải custom definitions.');
+      })
+      .finally(() => {
+        if (!active) return;
+        setDefinitionsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [org.org_id, org.industry]);
+
+  const currentTemplate = templates.find((item) => item.slug === selectedTemplate) || null;
+  const selectedMetric = useMemo(
+    () => definitions?.metrics.find((item) => item.name === selectedMetricName) || definitions?.metrics[0] || null,
+    [definitions, selectedMetricName],
+  );
+  const selectedColumn = useMemo(
+    () => definitions?.columns.find((item) => columnKey(item.table_name, item.column_name) === selectedColumnEntry) || definitions?.columns[0] || null,
+    [definitions, selectedColumnEntry],
+  );
+
+  useEffect(() => {
+    if (!selectedMetric) return;
+    setMetricEditor({
+      label: selectedMetric.label || '',
+      description: selectedMetric.description || '',
+      formulaExpression: selectedMetric.formula_expression || '',
+      grain: selectedMetric.grain || '',
+      owner: selectedMetric.owner || '',
+      tags: (selectedMetric.tags || []).join(', '),
+      aliases: (selectedMetric.aliases || []).join(', '),
+    });
+  }, [selectedMetric?.name, definitions?.updated_at]);
+
+  useEffect(() => {
+    if (!selectedColumn) return;
+    setColumnEditor({
+      label: selectedColumn.label || '',
+      description: selectedColumn.description || '',
+    });
+  }, [selectedColumn?.table_name, selectedColumn?.column_name, definitions?.updated_at]);
+
+  const setupSteps = [
+    Boolean(org.company_size || org.country || org.phone),
+    Boolean(org.plan && org.plan !== 'trial'),
+    Boolean(currentTemplate),
+    Boolean(org.active_import_batch_id || importCommit?.batch_id || importPreview?.table_summaries?.length),
+    Boolean((definitions?.metric_override_count || 0) + (definitions?.column_override_count || 0)),
+    members.length > 1,
+    Boolean(org.onboarding_completed_at),
+  ];
+  const completedSteps = setupSteps.filter(Boolean).length;
+
+  async function handleSaveProfile() {
+    setProfileLoading(true);
+    setActionError('');
+    setActionMessage('');
+    try {
+      await updateCurrentOrgProfile({
+        orgName: profile.orgName,
+        companySize: profile.companySize,
+        country: profile.country,
+        phone: profile.phone,
+      });
+      await Promise.resolve(onWorkspaceRefresh());
+      setActionMessage('Đã lưu thông tin workspace.');
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Không thể lưu thông tin workspace.');
+    } finally {
+      setProfileLoading(false);
+    }
+  }
+
+  async function handleSelectPlan(plan: 'starter' | 'growth' | 'business') {
+    setPlanLoading(plan);
+    setActionError('');
+    setActionMessage('');
+    try {
+      const selection = await selectCurrentOrgPlan({ plan, currency: 'USD', cycle: 'monthly', startTrial: true });
+      const checkout = await createCurrentOrgCheckoutSession({ plan, currency: 'USD', cycle: 'monthly', startTrial: true });
+      setSelectionPreview(selection);
+      setCheckoutPreview(checkout);
+      await Promise.resolve(onWorkspaceRefresh());
+      setActionMessage(`Đã chuyển workspace sang gói ${plan}.`);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Không thể cập nhật gói dịch vụ.');
+    } finally {
+      setPlanLoading('');
+    }
+  }
+
+  async function handlePortalPreview() {
+    setPlanLoading('portal');
+    setActionError('');
+    try {
+      const portal = await createCurrentOrgPortalSession();
+      setPortalPreview(portal);
+      setActionMessage('Đã tạo preview cho customer portal.');
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Không thể tạo portal preview.');
+    } finally {
+      setPlanLoading('');
+    }
+  }
+
+  async function handleApplyTemplate(slug: string) {
+    setTemplateLoading(slug);
+    setActionError('');
+    setActionMessage('');
+    try {
+      const response = await applyCurrentOrgTemplate(slug, bootstrapSampleCorpus);
+      setSelectedTemplate(response.template.slug);
+      await Promise.resolve(onWorkspaceRefresh());
+      setActionMessage(`Đã áp dụng template ${response.template.name}.`);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Không thể áp dụng template.');
+    } finally {
+      setTemplateLoading('');
+    }
+  }
+
+  async function handleInviteMember() {
+    if (!memberDraft.email.trim()) return;
+    setMemberLoading(true);
+    setActionError('');
+    setActionMessage('');
+    try {
+      const member = await createCurrentOrgMember({
+        userId: memberDraft.email.trim(),
+        userEmail: memberDraft.email.trim(),
+        role: memberDraft.role,
+      });
+      setMembers((prev) => [...prev.filter((item) => item.user_id !== member.user_id), member]);
+      setMemberDraft({ email: '', role: 'viewer' });
+      await Promise.resolve(onWorkspaceRefresh());
+      setActionMessage('Đã thêm thành viên vào workspace.');
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Không thể thêm thành viên.');
+    } finally {
+      setMemberLoading(false);
+    }
+  }
+
+  async function handlePreviewImport() {
+    if (!importFile) return;
+    setImportLoading(true);
+    setActionError('');
+    setActionMessage('');
+    try {
+      const preview = await previewCurrentOrgImport(importFile);
+      setImportPreview(preview);
+      setActionMessage('Đã tạo preview cho file upload.');
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Không thể preview file upload.');
+    } finally {
+      setImportLoading(false);
+    }
+  }
+
+  async function handleCommitImport() {
+    if (!importFile) return;
+    setImportLoading(true);
+    setActionError('');
+    setActionMessage('');
+    try {
+      const payload = await commitCurrentOrgImport(importFile);
+      setImportCommit(payload);
+      await Promise.resolve(onWorkspaceRefresh());
+      setActionMessage('Đã import dữ liệu vào workspace và kích hoạt mart riêng.');
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Không thể import dữ liệu vào workspace.');
+    } finally {
+      setImportLoading(false);
+    }
+  }
+
+  async function handleSaveDefinitions() {
+    if (!selectedMetric || !selectedColumn) return;
+    setDefinitionSaving(true);
+    setActionError('');
+    setActionMessage('');
+    try {
+      const payload = await updateCurrentOrgDefinitions({
+        metrics: [
+          {
+            name: selectedMetric.name,
+            label: metricEditor.label,
+            description: metricEditor.description,
+            formulaExpression: metricEditor.formulaExpression,
+            grain: metricEditor.grain,
+            owner: metricEditor.owner,
+            tags: metricEditor.tags.split(',').map((item) => item.trim()).filter(Boolean),
+            aliases: metricEditor.aliases.split(',').map((item) => item.trim()).filter(Boolean),
+          },
+        ],
+        columns: [
+          {
+            tableName: selectedColumn.table_name,
+            columnName: selectedColumn.column_name,
+            label: columnEditor.label,
+            description: columnEditor.description,
+          },
+        ],
+      });
+      setDefinitions(payload);
+      setActionMessage('Đã lưu custom definitions cho workspace.');
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Không thể lưu custom definitions.');
+    } finally {
+      setDefinitionSaving(false);
+    }
+  }
+
+  async function handleClearDefinitions() {
+    if (!selectedMetric || !selectedColumn) return;
+    setDefinitionSaving(true);
+    setActionError('');
+    setActionMessage('');
+    try {
+      const payload = await updateCurrentOrgDefinitions({
+        metrics: [{ name: selectedMetric.name, clearOverride: true }],
+        columns: [{ tableName: selectedColumn.table_name, columnName: selectedColumn.column_name, clearOverride: true }],
+      });
+      setDefinitions(payload);
+      setActionMessage('Đã xóa override đang chọn.');
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Không thể xóa override.');
+    } finally {
+      setDefinitionSaving(false);
+    }
+  }
+
+  async function handleMarkCompleted() {
+    setProfileLoading(true);
+    setActionError('');
+    try {
+      await updateCurrentOrgProfile({ onboardingCompleted: true });
+      await Promise.resolve(onWorkspaceRefresh());
+      setActionMessage('Đã đánh dấu hoàn tất onboarding.');
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Không thể cập nhật trạng thái onboarding.');
+    } finally {
+      setProfileLoading(false);
+    }
+  }
+
+  return (
+    <section className="rounded-[28px] border border-slate-200 bg-[linear-gradient(135deg,#ffffff_0%,#f5fbff_48%,#eef8f7_100%)] p-5 shadow-[0_24px_50px_-36px_rgba(16,36,59,0.5)]">
+      <div className="flex flex-col gap-4 border-b border-slate-200 pb-4 lg:flex-row lg:items-end lg:justify-between">
+        <div>
+          <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-cyan-700">Workspace Setup</p>
+          <h3 className="mt-1 text-xl font-bold text-slate-900">Tự phục vụ onboarding cho Fast Track</h3>
+          <p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-600">
+            Hoàn thiện thông tin tổ chức, chọn gói, áp dụng template, chỉnh semantic definitions và mời team ngay trong app hiện tại.
+          </p>
+        </div>
+        <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm shadow-sm">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">Progress</p>
+          <p className="mt-1 text-2xl font-bold text-slate-900">{completedSteps}/7</p>
+          <p className="text-xs text-slate-600">Các bước đã chạm tới</p>
+        </div>
+      </div>
+
+      {(actionMessage || actionError) && (
+        <div className={`mt-4 rounded-2xl px-4 py-3 text-sm ${actionError ? 'border border-rose-200 bg-rose-50 text-rose-700' : 'border border-emerald-200 bg-emerald-50 text-emerald-800'}`}>
+          {actionError || actionMessage}
+        </div>
+      )}
+
+      <div className="mt-5 grid gap-4 xl:grid-cols-2">
+        <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Step 1</p>
+              <h4 className="text-base font-bold text-slate-900">Org setup</h4>
+            </div>
+            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700">
+              {org.onboarding_completed_at ? 'Saved' : 'Draft'}
+            </span>
+          </div>
+          <div className="mt-4 grid gap-3 md:grid-cols-2">
+            <label className="text-sm text-slate-700">
+              Company name
+              <input
+                value={profile.orgName}
+                onChange={(event) => setProfile((prev) => ({ ...prev, orgName: event.target.value }))}
+                className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none transition focus:border-cyan-400"
+              />
+            </label>
+            <label className="text-sm text-slate-700">
+              Company size
+              <select
+                value={profile.companySize}
+                onChange={(event) => setProfile((prev) => ({ ...prev, companySize: event.target.value }))}
+                className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none transition focus:border-cyan-400"
+              >
+                <option value="">Select...</option>
+                {COMPANY_SIZE_OPTIONS.map((option) => (
+                  <option key={option} value={option}>{option}</option>
+                ))}
+              </select>
+            </label>
+            <label className="text-sm text-slate-700">
+              Country
+              <input
+                value={profile.country}
+                onChange={(event) => setProfile((prev) => ({ ...prev, country: event.target.value }))}
+                className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none transition focus:border-cyan-400"
+              />
+            </label>
+            <label className="text-sm text-slate-700">
+              Phone
+              <input
+                value={profile.phone}
+                onChange={(event) => setProfile((prev) => ({ ...prev, phone: event.target.value }))}
+                className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none transition focus:border-cyan-400"
+              />
+            </label>
+          </div>
+          <button
+            type="button"
+            onClick={handleSaveProfile}
+            disabled={profileLoading}
+            className="mt-4 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {profileLoading ? 'Đang lưu...' : 'Lưu thông tin workspace'}
+          </button>
+        </article>
+
+        <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Step 2</p>
+              <h4 className="text-base font-bold text-slate-900">Plan selection</h4>
+            </div>
+            <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
+              {usage.plan}
+            </span>
+          </div>
+          <div className="mt-4 grid gap-3 md:grid-cols-3">
+            {PLAN_OPTIONS.map((plan) => {
+              const catalogLimit = plan.slug === 'starter' ? '500 queries' : plan.slug === 'growth' ? '2,000 queries' : '10,000 queries';
+              const active = usage.plan === plan.slug;
+              return (
+                <div key={plan.slug} className={`rounded-2xl border px-4 py-4 ${plan.accent} ${active ? 'ring-2 ring-slate-900/10' : ''}`}>
+                  <p className="text-sm font-bold text-slate-900">{plan.label}</p>
+                  <p className="mt-1 text-xs text-slate-600">{catalogLimit}</p>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectPlan(plan.slug)}
+                    disabled={planLoading !== '' && planLoading !== plan.slug}
+                    className="mt-4 w-full rounded-xl bg-white px-3 py-2 text-sm font-semibold text-slate-900 shadow-sm transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {planLoading === plan.slug ? 'Đang cập nhật...' : active ? 'Selected' : 'Start trial'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          {(selectionPreview || checkoutPreview || portalPreview) && (
+            <div className="mt-4 space-y-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
+              {selectionPreview && (
+                <p>
+                  Gói hiện tại: <span className="font-semibold text-slate-900">{selectionPreview.org.plan}</span>
+                  {' · '}
+                  {selectionPreview.selected_price.currency} {selectionPreview.selected_price.amount}/{selectionPreview.selected_price.cycle}
+                </p>
+              )}
+              {checkoutPreview && (
+                <p>
+                  Checkout scaffold: <span className="font-semibold text-slate-900">{checkoutPreview.mode}</span>
+                  {' · '}
+                  Missing: {checkoutPreview.missing_config.join(', ') || 'none'}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={handlePortalPreview}
+                disabled={planLoading === 'portal'}
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-800 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {planLoading === 'portal' ? 'Đang tạo preview...' : 'Preview customer portal'}
+              </button>
+              {portalPreview && (
+                <p className="text-xs text-slate-600">
+                  Portal scaffold: {portalPreview.mode} · Missing: {portalPreview.missing_config.join(', ') || 'none'}
+                </p>
+              )}
+            </div>
+          )}
+        </article>
+
+        <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm xl:col-span-2">
+          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Step 3</p>
+              <h4 className="text-base font-bold text-slate-900">Industry template</h4>
+            </div>
+            <label className="inline-flex items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                checked={bootstrapSampleCorpus}
+                onChange={(event) => setBootstrapSampleCorpus(event.target.checked)}
+                className="h-4 w-4 rounded border-slate-300"
+              />
+              Bootstrap sample corpus when RAG is ready
+            </label>
+          </div>
+          <div className="mt-4 grid gap-4 lg:grid-cols-3">
+            {loadingTemplates ? (
+              <p className="text-sm text-slate-500">Đang tải template catalog...</p>
+            ) : templates.map((template) => {
+              const active = selectedTemplate === template.slug;
+              return (
+                <div key={template.slug} className={`rounded-2xl border p-4 ${active ? 'border-cyan-300 bg-cyan-50/70' : 'border-slate-200 bg-slate-50/70'}`}>
+                  <p className="text-base font-bold text-slate-900">{template.name}</p>
+                  <p className="mt-1 text-sm text-slate-600">{template.metric_count} KPIs · {template.sample_doc_count} sample docs</p>
+                  <div className="mt-3 space-y-1 text-xs text-slate-600">
+                    {template.starter_questions.slice(0, 2).map((question) => (
+                      <p key={question}>• {question}</p>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleApplyTemplate(template.slug)}
+                    disabled={templateLoading !== '' && templateLoading !== template.slug}
+                    className="mt-4 rounded-xl bg-slate-900 px-3 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {templateLoading === template.slug ? 'Đang áp dụng...' : active ? 'Current template' : 'Use this template'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          {currentTemplate && (
+            <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+              <p className="text-sm font-semibold text-slate-900">Starter questions for {currentTemplate.name}</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {currentTemplate.starter_questions.slice(0, 5).map((question) => (
+                  <button
+                    key={question}
+                    type="button"
+                    onClick={() => onSendStarterQuestion(question)}
+                    className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:border-cyan-300 hover:bg-cyan-50"
+                  >
+                    {question}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </article>
+
+        <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Step 4</p>
+              <h4 className="text-base font-bold text-slate-900">Upload preview</h4>
+            </div>
+            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700">
+              {currentTemplate?.assets.excel_template || 'template file ready'}
+            </span>
+          </div>
+          <p className="mt-3 text-sm leading-relaxed text-slate-600">
+            Kiểm tra nhanh shape của CSV/XLSX theo template hiện tại trước khi wiring full import commit.
+          </p>
+          <div className="mt-4 flex flex-col gap-3 md:flex-row md:items-center">
+            <input
+              type="file"
+              accept=".csv,.xlsx,.xlsm"
+              onChange={(event) => setImportFile(event.target.files?.[0] || null)}
+              className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700"
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={handlePreviewImport}
+                disabled={!importFile || importLoading}
+                className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {importLoading ? 'Đang xử lý...' : 'Preview upload'}
+              </button>
+              <button
+                type="button"
+                onClick={handleCommitImport}
+                disabled={!importFile || importLoading}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-800 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Import to workspace
+              </button>
+            </div>
+          </div>
+          {importPreview && (
+            <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
+              <p className="font-semibold text-slate-900">
+                {importPreview.file_name} · {Math.max(1, Math.round(importPreview.file_size_bytes / 1024))} KB
+              </p>
+              <div className="mt-3 space-y-2">
+                {importPreview.table_summaries.map((table) => (
+                  <div key={table.table_name} className="rounded-xl border border-slate-200 bg-white px-3 py-2">
+                    <p className="font-medium text-slate-900">{table.table_name}</p>
+                    <p className="text-xs text-slate-500">{table.row_count} rows · {table.columns.join(', ')}</p>
+                  </div>
+                ))}
+              </div>
+              {importPreview.missing_tables.length > 0 && (
+                <p className="mt-3 text-xs text-amber-700">Missing tables: {importPreview.missing_tables.join(', ')}</p>
+              )}
+            </div>
+          )}
+          {(importCommit || org.active_import_batch_id) && (
+            <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
+              <p className="font-semibold">Active imported mart</p>
+              <p className="mt-1 text-xs">
+                Batch: {importCommit?.batch_id || org.active_import_batch_id}
+                {org.active_imported_at ? ` · ${org.active_imported_at.slice(0, 19).replace('T', ' ')}` : ''}
+              </p>
+              {importCommit && Object.keys(importCommit.imported_tables || {}).length > 0 && (
+                <p className="mt-2 text-xs">
+                  Imported: {Object.entries(importCommit.imported_tables).map(([name, count]) => `${name} (${count})`).join(', ')}
+                </p>
+              )}
+            </div>
+          )}
+        </article>
+
+        <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Step 5</p>
+              <h4 className="text-base font-bold text-slate-900">Custom definitions</h4>
+            </div>
+            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700">
+              {(definitions?.metric_override_count || 0) + (definitions?.column_override_count || 0)} overrides
+            </span>
+          </div>
+          {definitionsLoading || !definitions ? (
+            <p className="mt-4 text-sm text-slate-500">Đang tải semantic definitions...</p>
+          ) : (
+            <div className="mt-4 space-y-4">
+              <div className="grid gap-3">
+                <label className="text-sm text-slate-700">
+                  KPI to override
+                  <select
+                    value={selectedMetric?.name || ''}
+                    onChange={(event) => setSelectedMetricName(event.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none transition focus:border-cyan-400"
+                  >
+                    {definitions.metrics.map((metric) => (
+                      <option key={metric.name} value={metric.name}>
+                        {metric.label} {metric.overridden ? '(override)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-sm text-slate-700">
+                  KPI label
+                  <input
+                    value={metricEditor.label}
+                    onChange={(event) => setMetricEditor((prev) => ({ ...prev, label: event.target.value }))}
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none transition focus:border-cyan-400"
+                  />
+                </label>
+                <label className="text-sm text-slate-700">
+                  KPI description
+                  <textarea
+                    value={metricEditor.description}
+                    onChange={(event) => setMetricEditor((prev) => ({ ...prev, description: event.target.value }))}
+                    rows={4}
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none transition focus:border-cyan-400"
+                  />
+                </label>
+                <label className="text-sm text-slate-700">
+                  Formula expression
+                  <textarea
+                    value={metricEditor.formulaExpression}
+                    onChange={(event) => setMetricEditor((prev) => ({ ...prev, formulaExpression: event.target.value }))}
+                    rows={3}
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs outline-none transition focus:border-cyan-400"
+                  />
+                </label>
+                <div className="grid gap-3 md:grid-cols-2">
+                  <label className="text-sm text-slate-700">
+                    Grain
+                    <input
+                      value={metricEditor.grain}
+                      onChange={(event) => setMetricEditor((prev) => ({ ...prev, grain: event.target.value }))}
+                      className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none transition focus:border-cyan-400"
+                    />
+                  </label>
+                  <label className="text-sm text-slate-700">
+                    Owner
+                    <input
+                      value={metricEditor.owner}
+                      onChange={(event) => setMetricEditor((prev) => ({ ...prev, owner: event.target.value }))}
+                      className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none transition focus:border-cyan-400"
+                    />
+                  </label>
+                </div>
+                <div className="grid gap-3 md:grid-cols-2">
+                  <label className="text-sm text-slate-700">
+                    Tags
+                    <input
+                      value={metricEditor.tags}
+                      onChange={(event) => setMetricEditor((prev) => ({ ...prev, tags: event.target.value }))}
+                      placeholder="revenue, core, finance"
+                      className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none transition focus:border-cyan-400"
+                    />
+                  </label>
+                  <label className="text-sm text-slate-700">
+                    Aliases
+                    <input
+                      value={metricEditor.aliases}
+                      onChange={(event) => setMetricEditor((prev) => ({ ...prev, aliases: event.target.value }))}
+                      placeholder="doanh thu, revenue"
+                      className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none transition focus:border-cyan-400"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                <p className="text-sm font-semibold text-slate-900">Column descriptions</p>
+                <label className="mt-3 block text-sm text-slate-700">
+                  Column to override
+                  <select
+                    value={selectedColumn ? columnKey(selectedColumn.table_name, selectedColumn.column_name) : ''}
+                    onChange={(event) => setSelectedColumnEntry(event.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none transition focus:border-cyan-400"
+                  >
+                    {definitions.columns.map((column) => (
+                      <option key={columnKey(column.table_name, column.column_name)} value={columnKey(column.table_name, column.column_name)}>
+                        {column.table_name}.{column.column_name} {column.overridden ? '(override)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {selectedColumn && (
+                  <div className="mt-3 grid gap-3">
+                    <label className="text-sm text-slate-700">
+                      Column label
+                      <input
+                        value={columnEditor.label}
+                        onChange={(event) => setColumnEditor((prev) => ({ ...prev, label: event.target.value }))}
+                        className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none transition focus:border-cyan-400"
+                      />
+                    </label>
+                    <label className="text-sm text-slate-700">
+                      Business description
+                      <textarea
+                        value={columnEditor.description}
+                        onChange={(event) => setColumnEditor((prev) => ({ ...prev, description: event.target.value }))}
+                        rows={3}
+                        className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none transition focus:border-cyan-400"
+                      />
+                    </label>
+                    <p className="text-xs text-slate-500">
+                      {selectedColumn.table_label} · {selectedColumn.dtype} · {selectedColumn.required ? 'required' : 'optional'}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  onClick={handleSaveDefinitions}
+                  disabled={definitionSaving || !selectedMetric || !selectedColumn}
+                  className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {definitionSaving ? 'Đang lưu...' : 'Save custom definitions'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClearDefinitions}
+                  disabled={definitionSaving || !selectedMetric || !selectedColumn}
+                  className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-800 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  Reset selected overrides
+                </button>
+              </div>
+            </div>
+          )}
+        </article>
+
+        <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Step 6</p>
+              <h4 className="text-base font-bold text-slate-900">Invite team</h4>
+            </div>
+            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700">
+              {usage.usage.seats_used}/{usage.limits.seat_limit} seats
+            </span>
+          </div>
+          <div className="mt-4 flex flex-col gap-3 md:flex-row">
+            <input
+              value={memberDraft.email}
+              onChange={(event) => setMemberDraft((prev) => ({ ...prev, email: event.target.value }))}
+              placeholder="teammate@company.com"
+              className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none transition focus:border-cyan-400"
+            />
+            <select
+              value={memberDraft.role}
+              onChange={(event) => setMemberDraft((prev) => ({ ...prev, role: event.target.value as 'admin' | 'analyst' | 'viewer' }))}
+              className="rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none transition focus:border-cyan-400"
+            >
+              <option value="viewer">Viewer</option>
+              <option value="analyst">Analyst</option>
+              <option value="admin">Admin</option>
+            </select>
+            <button
+              type="button"
+              onClick={handleInviteMember}
+              disabled={memberLoading}
+              className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {memberLoading ? 'Đang mời...' : 'Add member'}
+            </button>
+          </div>
+          <div className="mt-4 space-y-2 text-sm">
+            {loadingMembers ? (
+              <p className="text-slate-500">Đang tải thành viên...</p>
+            ) : members.map((member) => (
+              <div key={member.user_id} className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+                <div>
+                  <p className="font-medium text-slate-900">{member.user_email || member.user_id}</p>
+                  <p className="text-xs text-slate-500">{member.role}</p>
+                </div>
+                <span className="text-xs text-slate-500">{member.joined_at.slice(0, 10)}</span>
+              </div>
+            ))}
+          </div>
+        </article>
+
+        <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Step 7</p>
+              <h4 className="text-base font-bold text-slate-900">Go live</h4>
+            </div>
+            <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${org.onboarding_completed_at ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700'}`}>
+              {org.onboarding_completed_at ? 'Completed' : 'Pending'}
+            </span>
+          </div>
+          <p className="mt-3 text-sm leading-relaxed text-slate-600">
+            Khi các bước trên ổn, đánh dấu onboarding hoàn tất để team biết workspace đã sẵn sàng cho self-serve activation.
+          </p>
+          <button
+            type="button"
+            onClick={handleMarkCompleted}
+            disabled={profileLoading}
+            className="mt-4 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {profileLoading ? 'Đang cập nhật...' : 'Mark onboarding complete'}
+          </button>
+        </article>
+      </div>
+    </section>
+  );
+}

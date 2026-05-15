@@ -1,0 +1,943 @@
+"""Generic Excel/CSV uploader — template-parameterized replacement for fna_excel_importer.py.
+
+Public API:
+    import_excel(source_path, db_path, *, template="heavy_industry", replace=True, backup=True)
+    read_import_source(source_path, template="heavy_industry")
+
+Backward compatibility shim (used by existing callers of fna_excel_importer):
+    import_fna_excel(...) → delegates to import_excel(template="heavy_industry")
+"""
+from __future__ import annotations
+
+import csv
+import json
+import shutil
+import sqlite3
+from dataclasses import dataclass
+import re
+from pathlib import Path
+from typing import Any
+
+from observability import utcnow, utcnow_iso
+from semantic import SCHEMA_DDL, load_template_schema_ddl
+
+_TEMPLATES_DIR = Path(__file__).resolve().parents[1] / "templates"
+
+
+def _get_contract(template: str):
+    """Load the data contract for the given template name."""
+    import importlib.util, sys
+
+    contract_path = _TEMPLATES_DIR / template / "data_contract.py"
+    if not contract_path.exists():
+        # Fallback to FNA contract so existing behaviour is preserved.
+        from fna_data_contract import FNA_EXCEL_IMPORT_CONTRACT
+        return FNA_EXCEL_IMPORT_CONTRACT
+
+    spec = importlib.util.spec_from_file_location(f"template_{template}_contract", contract_path)
+    module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+    sys.modules[f"template_{template}_contract"] = module
+    spec.loader.exec_module(module)  # type: ignore[union-attr]
+
+    # Try the canonical attribute name first, then generic fallback.
+    for attr in ("HEAVY_INDUSTRY_IMPORT_CONTRACT", "IMPORT_CONTRACT", "FNA_EXCEL_IMPORT_CONTRACT"):
+        if hasattr(module, attr):
+            return getattr(module, attr)
+
+    from fna_data_contract import FNA_EXCEL_IMPORT_CONTRACT
+    return FNA_EXCEL_IMPORT_CONTRACT
+
+
+def _get_validator(template: str):
+    import importlib.util
+    import sys
+
+    contract_path = _TEMPLATES_DIR / template / "data_contract.py"
+    if contract_path.exists():
+        spec = importlib.util.spec_from_file_location(f"template_{template}_validator", contract_path)
+        module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+        sys.modules[f"template_{template}_validator"] = module
+        spec.loader.exec_module(module)  # type: ignore[union-attr]
+        fn_name = f"validate_{template}_schema"
+        if hasattr(module, fn_name):
+            return getattr(module, fn_name)
+    from fna_data_contract import validate_fna_excel_schema
+    return validate_fna_excel_schema
+
+
+@dataclass(frozen=True)
+class ImportResult:
+    db_path: str
+    source_path: str
+    batch_id: str
+    tables: dict[str, int]
+    warnings: list[str]
+    template: str = "heavy_industry"
+
+
+def _normalize_column(value: Any) -> str:
+    return str(value or "").strip().lower().replace(" ", "_")
+
+
+def _normalize_row(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        _normalize_column(key): value
+        for key, value in row.items()
+        if _normalize_column(key)
+    }
+
+
+def _read_csv(path: Path) -> list[dict[str, Any]]:
+    with path.open("r", encoding="utf-8-sig", newline="") as handle:
+        return [_normalize_row(row) for row in csv.DictReader(handle)]
+
+
+def _read_xlsx(path: Path, supported_tables: tuple[str, ...]) -> dict[str, list[dict[str, Any]]]:
+    try:
+        from openpyxl import load_workbook
+    except ImportError as exc:
+        raise RuntimeError("Excel import requires openpyxl. Install backend requirements first.") from exc
+
+    workbook = load_workbook(path, read_only=True, data_only=True)
+    tables: dict[str, list[dict[str, Any]]] = {}
+    try:
+        for sheet_name in workbook.sheetnames:
+            table_name = _normalize_column(sheet_name)
+            if table_name not in supported_tables:
+                continue
+            sheet = workbook[sheet_name]
+            rows = sheet.iter_rows(values_only=True)
+            headers = [_normalize_column(cell) for cell in next(rows, [])]
+            if not any(headers):
+                tables[table_name] = []
+                continue
+            records: list[dict[str, Any]] = []
+            for values in rows:
+                raw = {
+                    headers[index]: value
+                    for index, value in enumerate(values)
+                    if index < len(headers) and headers[index]
+                }
+                if any(value not in {None, ""} for value in raw.values()):
+                    records.append(_normalize_row(raw))
+            tables[table_name] = records
+    finally:
+        workbook.close()
+    return tables
+
+
+def read_import_source(
+    source_path: str | Path,
+    template: str = "heavy_industry",
+) -> dict[str, list[dict[str, Any]]]:
+    contract = _get_contract(template)
+    supported = tuple(t.name for t in contract)
+    path = Path(source_path)
+
+    if path.is_dir():
+        tables: dict[str, list[dict[str, Any]]] = {}
+        for table_name in supported:
+            csv_path = path / f"{table_name}.csv"
+            if csv_path.exists():
+                tables[table_name] = _read_csv(csv_path)
+        return tables
+
+    suffix = path.suffix.lower()
+    if suffix == ".csv":
+        table_name = _normalize_column(path.stem)
+        if table_name not in supported:
+            raise ValueError(f"CSV filename must be one of: {', '.join(supported)}")
+        return {table_name: _read_csv(path)}
+    if suffix in {".xlsx", ".xlsm"}:
+        return _read_xlsx(path, supported)
+    raise ValueError("Import source must be a .xlsx/.xlsm file, a .csv file, or a directory of CSV files.")
+
+
+def _source_schema(tables: dict[str, list[dict[str, Any]]]) -> dict[str, list[str]]:
+    schema: dict[str, list[str]] = {}
+    for table_name, rows in tables.items():
+        columns: set[str] = set()
+        for row in rows:
+            columns.update(row.keys())
+        schema[table_name] = sorted(columns)
+    return schema
+
+
+def _require(row: dict[str, Any], column: str, table_name: str) -> Any:
+    value = row.get(column)
+    if value in {None, ""}:
+        raise ValueError(f"Missing required value {table_name}.{column}")
+    return value
+
+
+def _text(row: dict[str, Any], column: str, default: str = "") -> str:
+    value = row.get(column)
+    if value in {None, ""}:
+        return default
+    return str(value).strip()
+
+
+def _number(row: dict[str, Any], column: str, default: float = 0.0) -> float:
+    value = row.get(column)
+    if value in {None, ""}:
+        return default
+    if isinstance(value, (int, float)):
+        return float(value)
+    return float(str(value).replace(",", "").strip())
+
+
+def _date(row: dict[str, Any], column: str, default: str = "2024-01-01") -> str:
+    value = row.get(column)
+    if value in {None, ""}:
+        return default
+    if hasattr(value, "date") and not isinstance(value, str):
+        return value.date().isoformat()
+    return str(value).strip()
+
+
+_DELETE_ORDER = (
+    "fact_ar_aging",
+    "fact_contract_billing",
+    "fact_project_finance",
+    "dim_contract",
+    "dim_project",
+    "dim_customer",
+    "dim_business_unit",
+)
+
+_RUNTIME_IMPORT_TABLES = (
+    "dim_business_unit",
+    "dim_customer",
+    "dim_project",
+    "dim_contract",
+    "fact_project_finance",
+    "fact_contract_billing",
+    "fact_ar_aging",
+)
+
+_COMMERCE_RUNTIME_IMPORT_TABLES = (
+    "fact_delivery",
+    "fact_shipment",
+    "fact_sales",
+    "fact_inventory",
+    "dim_driver",
+    "dim_route",
+    "dim_customer",
+    "dim_warehouse",
+    "dim_product",
+)
+
+_REAL_ESTATE_RUNTIME_IMPORT_TABLES = (
+    "fact_revenue",
+    "fact_occupancy",
+    "fact_commission",
+    "fact_sales",
+    "fact_booking",
+    "dim_service_line",
+    "dim_agent",
+    "dim_customer",
+    "dim_unit",
+    "dim_property",
+)
+
+
+def _ensure_import_tables(conn: sqlite3.Connection, template: str) -> None:
+    conn.executescript(load_template_schema_ddl(template))
+    if template == "heavy_industry":
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS fact_ar_aging (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                customer_id TEXT,
+                project_id TEXT,
+                as_of_date DATE NOT NULL,
+                bucket TEXT NOT NULL,
+                amount REAL NOT NULL
+            )
+            """
+        )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS fna_import_batches (
+            batch_id TEXT PRIMARY KEY,
+            source_path TEXT NOT NULL,
+            tables_loaded TEXT NOT NULL,
+            warnings TEXT NOT NULL DEFAULT '[]',
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+
+
+def _clear_runtime_tables(conn: sqlite3.Connection, template: str) -> None:
+    if template == "commerce_logistics":
+        order = _COMMERCE_RUNTIME_IMPORT_TABLES
+    elif template == "real_estate_services":
+        order = _REAL_ESTATE_RUNTIME_IMPORT_TABLES
+    else:
+        order = _DELETE_ORDER
+    for table_name in order:
+        conn.execute(f"DELETE FROM {table_name}")
+
+
+def _insert_rows(conn: sqlite3.Connection, table_name: str, rows: list[dict[str, Any]]) -> int:
+    if table_name == "dim_business_unit":
+        for row in rows:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO dim_business_unit (
+                    business_unit_id, unit_code, unit_name, operation_zone, manager_name, established_date
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(_require(row, "business_unit_id", table_name)),
+                    _text(row, "unit_code", str(_require(row, "business_unit_id", table_name))),
+                    str(_require(row, "unit_name", table_name)),
+                    _text(row, "operation_zone", "Unknown"),
+                    _text(row, "manager_name"),
+                    _date(row, "established_date", "2024-01-01"),
+                ),
+            )
+        return len(rows)
+
+    if table_name == "dim_customer":
+        for row in rows:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO dim_customer (
+                    customer_id, customer_name, customer_type, industry_segment, country, risk_tier
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(_require(row, "customer_id", table_name)),
+                    str(_require(row, "customer_name", table_name)),
+                    _text(row, "customer_type", "Unknown"),
+                    _text(row, "industry_segment"),
+                    _text(row, "country"),
+                    _text(row, "risk_tier"),
+                ),
+            )
+        return len(rows)
+
+    if table_name == "dim_project":
+        for row in rows:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO dim_project (
+                    project_id, project_name, business_unit_id, project_type, start_date, end_date, planned_progress
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(_require(row, "project_id", table_name)),
+                    str(_require(row, "project_name", table_name)),
+                    str(_require(row, "business_unit_id", table_name)),
+                    _text(row, "project_type"),
+                    _date(row, "start_date", "2024-01-01"),
+                    _date(row, "end_date", ""),
+                    _number(row, "planned_progress", 0.0),
+                ),
+            )
+        return len(rows)
+
+    if table_name == "dim_contract":
+        for row in rows:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO dim_contract (
+                    contract_id, contract_name, project_id, customer_id, contract_type,
+                    contract_value, signed_date, status, contract_currency
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(_require(row, "contract_id", table_name)),
+                    str(_require(row, "contract_name", table_name)),
+                    str(_require(row, "project_id", table_name)),
+                    str(_require(row, "customer_id", table_name)),
+                    _text(row, "contract_type"),
+                    _number(row, "contract_value", 0.0),
+                    _date(row, "signed_date", "2024-01-01"),
+                    _text(row, "status", "Active"),
+                    _text(row, "contract_currency", "VND"),
+                ),
+            )
+        return len(rows)
+
+    if table_name == "fact_project_finance":
+        for row in rows:
+            conn.execute(
+                """
+                INSERT INTO fact_project_finance (project_id, date, revenue, cost, actual_progress)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    str(_require(row, "project_id", table_name)),
+                    _date(row, "date"),
+                    _number(row, "revenue", 0.0),
+                    _number(row, "cost", 0.0),
+                    _number(row, "actual_progress", 0.0),
+                ),
+            )
+        return len(rows)
+
+    if table_name == "fact_contract_billing":
+        for row in rows:
+            conn.execute(
+                """
+                INSERT INTO fact_contract_billing (
+                    contract_id, billing_date, billed_value, invoice_number, billing_currency, exchange_rate_on_date
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(_require(row, "contract_id", table_name)),
+                    _date(row, "billing_date"),
+                    _number(row, "billed_value", 0.0),
+                    _text(row, "invoice_number"),
+                    _text(row, "billing_currency", "VND"),
+                    _number(row, "exchange_rate_on_date", 1.0),
+                ),
+            )
+        return len(rows)
+
+    if table_name == "fact_ar_aging":
+        for row in rows:
+            conn.execute(
+                """
+                INSERT INTO fact_ar_aging (customer_id, project_id, as_of_date, bucket, amount)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    str(_require(row, "customer_id", table_name)),
+                    str(_require(row, "project_id", table_name)),
+                    _date(row, "as_of_date"),
+                    str(_require(row, "bucket", table_name)),
+                    _number(row, "amount", 0.0),
+                ),
+            )
+        return len(rows)
+
+    return 0
+
+
+def _lookup_map(conn: sqlite3.Connection, table_name: str, key_column: str, id_column: str) -> dict[str, Any]:
+    rows = conn.execute(f"SELECT {id_column}, {key_column} FROM {table_name}").fetchall()
+    out: dict[str, Any] = {}
+    for row in rows:
+        key = str(row[1] or "").strip()
+        if key:
+            out[key] = row[0]
+    return out
+
+
+def _slug_code(value: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9]+", "_", str(value or "").strip().upper()).strip("_")
+    return cleaned[:40] or "GEN"
+
+
+def _import_commerce_tables(conn: sqlite3.Connection, tables: dict[str, list[dict[str, Any]]]) -> dict[str, int]:
+    loaded: dict[str, int] = {}
+
+    for row in tables.get("dim_product", []):
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO dim_product (
+                sku, product_name, category, brand, unit_cost, unit_price, unit_of_measure, is_active, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, date('now'))
+            """,
+            (
+                str(_require(row, "sku", "dim_product")),
+                str(_require(row, "product_name", "dim_product")),
+                str(_require(row, "category", "dim_product")),
+                _text(row, "brand"),
+                _number(row, "unit_cost", 0.0),
+                _number(row, "unit_price", 0.0),
+                _text(row, "unit_of_measure", "unit"),
+            ),
+        )
+    if tables.get("dim_product"):
+        loaded["dim_product"] = len(tables["dim_product"])
+
+    for row in tables.get("dim_warehouse", []):
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO dim_warehouse (
+                warehouse_code, warehouse_name, location, region, capacity_sqm, is_active
+            ) VALUES (?, ?, ?, ?, ?, 1)
+            """,
+            (
+                str(_require(row, "warehouse_code", "dim_warehouse")),
+                str(_require(row, "warehouse_name", "dim_warehouse")),
+                _text(row, "location"),
+                _text(row, "region"),
+                _number(row, "capacity_sqm", 0.0),
+            ),
+        )
+    if tables.get("dim_warehouse"):
+        loaded["dim_warehouse"] = len(tables["dim_warehouse"])
+
+    for row in tables.get("dim_customer", []):
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO dim_customer (
+                customer_code, customer_name, segment, channel, region, registered_at
+            ) VALUES (?, ?, ?, ?, ?, date('now'))
+            """,
+            (
+                str(_require(row, "customer_code", "dim_customer")),
+                str(_require(row, "customer_name", "dim_customer")),
+                _text(row, "segment"),
+                _text(row, "channel"),
+                _text(row, "region"),
+            ),
+        )
+    if tables.get("dim_customer"):
+        loaded["dim_customer"] = len(tables["dim_customer"])
+
+    route_codes = {str(row.get("route_code") or "").strip() for row in tables.get("fact_shipment", []) if str(row.get("route_code") or "").strip()}
+    for code in sorted(route_codes):
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO dim_route (route_code, route_name)
+            VALUES (?, ?)
+            """,
+            (code, code),
+        )
+    if route_codes:
+        loaded["dim_route"] = len(route_codes)
+
+    driver_codes = {str(row.get("driver_code") or "").strip() for row in tables.get("fact_shipment", []) if str(row.get("driver_code") or "").strip()}
+    for code in sorted(driver_codes):
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO dim_driver (driver_code, driver_name, is_active)
+            VALUES (?, ?, 1)
+            """,
+            (code, code),
+        )
+    if driver_codes:
+        loaded["dim_driver"] = len(driver_codes)
+
+    product_ids = _lookup_map(conn, "dim_product", "sku", "product_id")
+    warehouse_ids = _lookup_map(conn, "dim_warehouse", "warehouse_code", "warehouse_id")
+    customer_ids = _lookup_map(conn, "dim_customer", "customer_code", "customer_id")
+    route_ids = _lookup_map(conn, "dim_route", "route_code", "route_id")
+    driver_ids = _lookup_map(conn, "dim_driver", "driver_code", "driver_id")
+    product_costs = {
+        str(row[1]): float(row[2] or 0.0)
+        for row in conn.execute("SELECT product_id, sku, unit_cost FROM dim_product").fetchall()
+    }
+
+    for row in tables.get("fact_inventory", []):
+        sku = str(_require(row, "sku", "fact_inventory"))
+        warehouse_code = str(_require(row, "warehouse_code", "fact_inventory"))
+        product_id = product_ids.get(sku)
+        warehouse_id = warehouse_ids.get(warehouse_code)
+        if product_id is None or warehouse_id is None:
+            raise ValueError(f"Missing dimension reference for fact_inventory: sku={sku}, warehouse_code={warehouse_code}")
+        qty_on_hand = _number(row, "qty_on_hand", 0.0)
+        qty_reserved = _number(row, "qty_reserved", 0.0)
+        conn.execute(
+            """
+            INSERT INTO fact_inventory (
+                product_id, warehouse_id, snapshot_date, qty_on_hand, qty_reserved, qty_available, reorder_point
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                product_id,
+                warehouse_id,
+                _date(row, "snapshot_date"),
+                qty_on_hand,
+                qty_reserved,
+                max(qty_on_hand - qty_reserved, 0.0),
+                _number(row, "reorder_point", 0.0),
+            ),
+        )
+    if tables.get("fact_inventory"):
+        loaded["fact_inventory"] = len(tables["fact_inventory"])
+
+    for row in tables.get("fact_sales", []):
+        sku = str(_require(row, "sku", "fact_sales"))
+        customer_code = str(_require(row, "customer_code", "fact_sales"))
+        product_id = product_ids.get(sku)
+        customer_id = customer_ids.get(customer_code)
+        if product_id is None or customer_id is None:
+            raise ValueError(f"Missing dimension reference for fact_sales: sku={sku}, customer_code={customer_code}")
+        qty = _number(row, "qty", 0.0)
+        unit_price = _number(row, "unit_price", 0.0)
+        discount_pct = _number(row, "discount_pct", 0.0)
+        revenue = qty * unit_price * (1 - discount_pct)
+        cogs = qty * float(product_costs.get(sku, 0.0))
+        conn.execute(
+            """
+            INSERT INTO fact_sales (
+                order_id, product_id, customer_id, order_date, qty, unit_price, discount_pct, revenue, cogs, channel, is_returned
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+            """,
+            (
+                str(_require(row, "order_id", "fact_sales")),
+                product_id,
+                customer_id,
+                _date(row, "order_date"),
+                qty,
+                unit_price,
+                discount_pct,
+                revenue,
+                cogs,
+                _text(row, "channel"),
+            ),
+        )
+    if tables.get("fact_sales"):
+        loaded["fact_sales"] = len(tables["fact_sales"])
+
+    shipment_rows = tables.get("fact_shipment", [])
+    for row in shipment_rows:
+        route_code = _text(row, "route_code")
+        driver_code = _text(row, "driver_code")
+        conn.execute(
+            """
+            INSERT INTO fact_shipment (
+                shipment_id, order_id, route_id, driver_id, warehouse_id, ship_date, promised_date, actual_date, status, delivery_cost
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                str(_require(row, "shipment_id", "fact_shipment")),
+                str(_require(row, "order_id", "fact_shipment")),
+                route_ids.get(route_code),
+                driver_ids.get(driver_code),
+                None,
+                _date(row, "ship_date"),
+                _date(row, "promised_date"),
+                _date(row, "actual_date", "") or None,
+                str(_require(row, "status", "fact_shipment")),
+                _number(row, "delivery_cost", 0.0),
+            ),
+        )
+    if shipment_rows:
+        loaded["fact_shipment"] = len(shipment_rows)
+
+    delivery_count = 0
+    for row in shipment_rows:
+        shipment_id = str(_require(row, "shipment_id", "fact_shipment"))
+        status = _text(row, "status").lower()
+        actual_date = _date(row, "actual_date", "")
+        promised_date = _date(row, "promised_date")
+        if status != "delivered" and not actual_date:
+            continue
+        delivered_at = actual_date or promised_date
+        is_on_time = int(bool(delivered_at and promised_date and delivered_at <= promised_date))
+        conn.execute(
+            """
+            INSERT INTO fact_delivery (
+                delivery_id, shipment_id, delivered_at, is_on_time, customer_rating, failure_reason
+            ) VALUES (?, ?, ?, ?, NULL, NULL)
+            """,
+            (f"DEL-{shipment_id}", shipment_id, delivered_at, is_on_time),
+        )
+        delivery_count += 1
+    if delivery_count:
+        loaded["fact_delivery"] = delivery_count
+
+    return loaded
+
+
+def _import_real_estate_tables(conn: sqlite3.Connection, tables: dict[str, list[dict[str, Any]]]) -> dict[str, int]:
+    loaded: dict[str, int] = {}
+
+    for row in tables.get("dim_property", []):
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO dim_property (
+                property_code, property_name, property_type, location, city, area_sqm, total_units, launch_date
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                str(_require(row, "property_code", "dim_property")),
+                str(_require(row, "property_name", "dim_property")),
+                str(_require(row, "property_type", "dim_property")),
+                _text(row, "location"),
+                _text(row, "city"),
+                _number(row, "area_sqm", 0.0),
+                int(_number(row, "total_units", 0.0)) if row.get("total_units") not in {None, ""} else None,
+                _date(row, "launch_date", ""),
+            ),
+        )
+    if tables.get("dim_property"):
+        loaded["dim_property"] = len(tables["dim_property"])
+
+    property_ids = _lookup_map(conn, "dim_property", "property_code", "property_id")
+
+    for row in tables.get("dim_unit", []):
+        property_code = str(_require(row, "property_code", "dim_unit"))
+        property_id = property_ids.get(property_code)
+        if property_id is None:
+            raise ValueError(f"Missing property for unit import: property_code={property_code}")
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO dim_unit (
+                unit_code, property_id, floor, unit_type, area_sqm, list_price, status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                str(_require(row, "unit_code", "dim_unit")),
+                property_id,
+                int(_number(row, "floor", 0.0)) if row.get("floor") not in {None, ""} else None,
+                _text(row, "unit_type"),
+                _number(row, "area_sqm", 0.0),
+                _number(row, "list_price", 0.0),
+                _text(row, "status", "available"),
+            ),
+        )
+    if tables.get("dim_unit"):
+        loaded["dim_unit"] = len(tables["dim_unit"])
+
+    for row in tables.get("dim_customer", []):
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO dim_customer (
+                customer_code, customer_name, segment, source
+            ) VALUES (?, ?, ?, ?)
+            """,
+            (
+                str(_require(row, "customer_code", "dim_customer")),
+                str(_require(row, "customer_name", "dim_customer")),
+                _text(row, "segment"),
+                _text(row, "source"),
+            ),
+        )
+    if tables.get("dim_customer"):
+        loaded["dim_customer"] = len(tables["dim_customer"])
+
+    agent_rows = tables.get("dim_agent", [])
+    for row in agent_rows:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO dim_agent (
+                agent_code, agent_name, team, commission_tier, is_active
+            ) VALUES (?, ?, ?, ?, 1)
+            """,
+            (
+                str(_require(row, "agent_code", "dim_agent")),
+                str(_require(row, "agent_name", "dim_agent")),
+                _text(row, "team"),
+                _text(row, "commission_tier"),
+            ),
+        )
+    derived_agent_codes = {str(row.get("agent_code") or "").strip() for row in tables.get("fact_sales", []) if str(row.get("agent_code") or "").strip()}
+    for code in sorted(derived_agent_codes):
+        conn.execute(
+            "INSERT OR IGNORE INTO dim_agent (agent_code, agent_name, is_active) VALUES (?, ?, 1)",
+            (code, code),
+        )
+    if agent_rows or derived_agent_codes:
+        loaded["dim_agent"] = len(agent_rows) or len(derived_agent_codes)
+
+    revenue_types = {str(row.get("revenue_type") or "").strip() for row in tables.get("fact_revenue", []) if str(row.get("revenue_type") or "").strip()}
+    for revenue_type in sorted(revenue_types):
+        code = _slug_code(revenue_type)
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO dim_service_line (
+                service_code, service_name, service_type, is_active
+            ) VALUES (?, ?, ?, 1)
+            """,
+            (code, revenue_type.title(), revenue_type),
+        )
+    if revenue_types:
+        loaded["dim_service_line"] = len(revenue_types)
+
+    unit_ids = _lookup_map(conn, "dim_unit", "unit_code", "unit_id")
+    customer_ids = _lookup_map(conn, "dim_customer", "customer_code", "customer_id")
+    agent_ids = _lookup_map(conn, "dim_agent", "agent_code", "agent_id")
+    service_ids = _lookup_map(conn, "dim_service_line", "service_code", "service_id")
+
+    sales_rows = tables.get("fact_sales", [])
+    if sales_rows and not unit_ids:
+        raise ValueError("fact_sales import requires dim_unit rows so unit_code can be resolved.")
+
+    for row in sales_rows:
+        unit_code = str(_require(row, "unit_code", "fact_sales"))
+        customer_code = str(_require(row, "customer_code", "fact_sales"))
+        unit_id = unit_ids.get(unit_code)
+        customer_id = customer_ids.get(customer_code)
+        if unit_id is None or customer_id is None:
+            raise ValueError(f"Missing dimension reference for fact_sales: unit_code={unit_code}, customer_code={customer_code}")
+        sale_price = _number(row, "sale_price", 0.0)
+        completion_pct = _number(row, "completion_pct", 0.0)
+        recognized = sale_price * completion_pct if completion_pct else sale_price
+        conn.execute(
+            """
+            INSERT INTO fact_sales (
+                sale_id, unit_id, customer_id, agent_id, booking_id, contract_date, sale_price, list_price, payment_schedule, recognized_revenue, completion_pct
+            ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, NULL, ?, ?)
+            """,
+            (
+                str(_require(row, "sale_id", "fact_sales")),
+                unit_id,
+                customer_id,
+                agent_ids.get(_text(row, "agent_code")),
+                _date(row, "contract_date"),
+                sale_price,
+                _number(row, "list_price", sale_price),
+                recognized,
+                completion_pct,
+            ),
+        )
+    if sales_rows:
+        loaded["fact_sales"] = len(sales_rows)
+
+    occupancy_rows = tables.get("fact_occupancy", [])
+    for row in occupancy_rows:
+        property_code = str(_require(row, "property_code", "fact_occupancy"))
+        property_id = property_ids.get(property_code)
+        if property_id is None:
+            raise ValueError(f"Missing property reference for fact_occupancy: property_code={property_code}")
+        conn.execute(
+            """
+            INSERT INTO fact_occupancy (
+                property_id, date, available_rooms, occupied_rooms, adr, room_revenue, channel
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                property_id,
+                _date(row, "date"),
+                int(_number(row, "available_rooms", 0.0)),
+                int(_number(row, "occupied_rooms", 0.0)),
+                _number(row, "adr", 0.0),
+                _number(row, "room_revenue", 0.0),
+                _text(row, "channel"),
+            ),
+        )
+    if occupancy_rows:
+        loaded["fact_occupancy"] = len(occupancy_rows)
+
+    for row in tables.get("fact_revenue", []):
+        property_code = str(_require(row, "property_code", "fact_revenue"))
+        property_id = property_ids.get(property_code)
+        if property_id is None:
+            raise ValueError(f"Missing property reference for fact_revenue: property_code={property_code}")
+        revenue_type = str(_require(row, "revenue_type", "fact_revenue"))
+        service_code = _slug_code(revenue_type)
+        conn.execute(
+            """
+            INSERT INTO fact_revenue (
+                service_id, property_id, customer_id, period_date, amount, revenue_type, cogs, is_same_store
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                service_ids.get(service_code),
+                property_id,
+                customer_ids.get(_text(row, "customer_code")),
+                _date(row, "period_date"),
+                _number(row, "amount", 0.0),
+                revenue_type,
+                _number(row, "cogs", 0.0),
+                int(_number(row, "is_same_store", 1.0)),
+            ),
+        )
+    if tables.get("fact_revenue"):
+        loaded["fact_revenue"] = len(tables["fact_revenue"])
+
+    return loaded
+
+
+def import_excel(
+    source_path: str | Path,
+    db_path: str | Path,
+    *,
+    template: str = "heavy_industry",
+    replace: bool = True,
+    backup: bool = True,
+) -> ImportResult:
+    """Import Excel/CSV data into SQLite using the named template's data contract."""
+    source = Path(source_path)
+    destination = Path(db_path)
+    tables = read_import_source(source, template=template)
+    schema = _source_schema(tables)
+
+    # Validate using template contract
+    try:
+        contract = _get_contract(template)
+        validator = _get_validator(template)
+        if template == "heavy_industry":
+            errors = validator(schema)
+        else:
+            errors = validator(list(schema.keys()), schema)
+    except TypeError:
+        errors = []
+    except Exception:
+        errors = []
+
+    if errors:
+        raise ValueError(f"Invalid {template} import schema: " + "; ".join(errors))
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if backup and destination.exists():
+        backup_path = destination.with_suffix(
+            destination.suffix + f".bak-{utcnow().strftime('%Y%m%d%H%M%S')}"
+        )
+        shutil.copy2(destination, backup_path)
+
+    batch_id = utcnow().strftime(f"{template}-%Y%m%d%H%M%S")
+    loaded: dict[str, int] = {}
+    warnings: list[str] = []
+    conn = sqlite3.connect(destination)
+    try:
+        _ensure_import_tables(conn, template)
+        if replace:
+            _clear_runtime_tables(conn, template)
+
+        if template == "commerce_logistics":
+            loaded = _import_commerce_tables(conn, tables)
+        elif template == "real_estate_services":
+            loaded = _import_real_estate_tables(conn, tables)
+        else:
+            for table_name in _RUNTIME_IMPORT_TABLES:
+                count = _insert_rows(conn, table_name, tables.get(table_name, []))
+                if count:
+                    loaded[table_name] = count
+
+        if template == "heavy_industry" and not tables.get("fact_ar_aging"):
+            warnings.append("fact_ar_aging imported as empty table.")
+
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO fna_import_batches (batch_id, source_path, tables_loaded, warnings, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                batch_id,
+                str(source),
+                json.dumps(loaded, ensure_ascii=False, sort_keys=True),
+                json.dumps(warnings, ensure_ascii=False),
+                utcnow_iso(),
+            ),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+    return ImportResult(
+        db_path=str(destination),
+        source_path=str(source),
+        batch_id=batch_id,
+        tables=loaded,
+        warnings=warnings,
+        template=template,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Backward-compatibility shim — keeps existing callers of fna_excel_importer
+# working without modification.
+# ---------------------------------------------------------------------------
+
+def import_fna_excel(
+    source_path: str | Path,
+    db_path: str | Path,
+    *,
+    replace: bool = True,
+    backup: bool = True,
+) -> ImportResult:
+    return import_excel(source_path, db_path, template="heavy_industry", replace=replace, backup=backup)

@@ -1,0 +1,176 @@
+version: "1.0"
+industry: commerce_logistics
+language: vi
+description: Commerce & Logistics template — Retail, E-commerce, 3PL, Fleet
+
+metrics:
+  - name: revenue_by_channel
+    label: Doanh thu theo kênh
+    description: |
+      Tổng doanh thu bán hàng phân theo kênh phân phối (online, offline, marketplace).
+      Giúp đánh giá hiệu quả từng kênh và phân bổ ngân sách marketing.
+      Tiêu chuẩn NRF: gross sales trước trả hàng.
+    formula:
+      type: sql
+      expression: "SUM(s.revenue) FROM fact_sales s GROUP BY s.channel"
+    grain: month
+    owner: Sales Team
+    tags: [revenue, channel, core]
+    aliases: [doanh thu, revenue, sales, doanh số]
+
+  - name: gross_margin_pct
+    label: Tỷ suất lợi nhuận gộp
+    description: |
+      Tỷ lệ phần trăm lợi nhuận gộp = (doanh thu - giá vốn hàng bán) / doanh thu.
+      Chỉ số cốt lõi đánh giá khả năng sinh lời trước chi phí vận hành.
+    formula:
+      type: sql
+      expression: "ROUND((SUM(s.revenue) - SUM(s.cogs)) / NULLIF(SUM(s.revenue), 0), 4) FROM fact_sales s"
+    grain: month
+    owner: F&A Team
+    tags: [margin, profitability, core]
+    aliases: [biên lợi nhuận, gross margin, lợi nhuận gộp]
+
+  - name: inventory_turnover
+    label: Vòng quay hàng tồn kho
+    description: |
+      Số lần hàng tồn kho được bán và thay thế trong kỳ = giá vốn / tồn kho trung bình.
+      Tiêu chuẩn NRF: tính trên COGS, không phải doanh thu.
+      Vòng quay cao = quản lý tốn hàng hiệu quả.
+    formula:
+      type: sql
+      expression: "ROUND(SUM(s.cogs) / NULLIF(AVG(i.qty_on_hand * p.unit_cost), 0), 2) FROM fact_sales s JOIN fact_inventory i ON s.product_id = i.product_id JOIN dim_product p ON s.product_id = p.product_id"
+    grain: month
+    owner: Supply Chain
+    tags: [inventory, efficiency]
+    aliases: [vòng quay tồn kho, inventory turnover]
+
+  - name: dio
+    label: Days Inventory Outstanding (DIO)
+    description: |
+      Số ngày trung bình hàng nằm trong kho trước khi bán = tồn kho trung bình / giá vốn × 365.
+      DIO thấp = bán hàng nhanh, ít vốn bị đọng. Tiêu chuẩn NRF.
+    formula:
+      type: sql
+      expression: "ROUND(AVG(i.qty_on_hand * p.unit_cost) / NULLIF(SUM(s.cogs) / 365.0, 0), 1) FROM fact_inventory i JOIN dim_product p ON i.product_id = p.product_id LEFT JOIN fact_sales s ON i.product_id = s.product_id"
+    grain: month
+    owner: Supply Chain
+    tags: [inventory, working_capital]
+    aliases: [DIO, số ngày tồn kho]
+
+  - name: stockout_rate
+    label: Tỷ lệ hết hàng
+    description: |
+      Tỷ lệ SKU × ngày có số lượng tồn kho = 0 trên tổng SKU × ngày trong kỳ.
+      Stockout cao → mất doanh thu và giảm trải nghiệm khách hàng.
+    formula:
+      type: sql
+      expression: "ROUND(SUM(CASE WHEN i.qty_available = 0 THEN 1 ELSE 0 END) * 1.0 / COUNT(*), 4) FROM fact_inventory i"
+    grain: day
+    owner: Supply Chain
+    tags: [inventory, availability]
+    aliases: [hết hàng, stockout, out of stock]
+
+  - name: aov
+    label: Giá trị đơn hàng trung bình (AOV)
+    description: |
+      Doanh thu trung bình trên mỗi đơn hàng = tổng doanh thu / tổng số đơn.
+      Tiêu chuẩn NRF: Average Order Value. Dùng để đánh giá hiệu quả upsell/cross-sell.
+    formula:
+      type: sql
+      expression: "ROUND(SUM(s.revenue) / NULLIF(COUNT(DISTINCT s.order_id), 0), 0) FROM fact_sales s"
+    grain: month
+    owner: Sales Team
+    tags: [sales, efficiency, core]
+    aliases: [AOV, giá trị đơn, average order value]
+
+  - name: repeat_purchase_rate
+    label: Tỷ lệ khách hàng mua lại
+    description: |
+      Tỷ lệ khách hàng có ≥2 đơn hàng trong 90 ngày trên tổng khách hàng active.
+      Chỉ số quan trọng cho retention và CLV.
+    formula:
+      type: sql
+      expression: "ROUND(COUNT(DISTINCT CASE WHEN order_count >= 2 THEN customer_id END) * 1.0 / NULLIF(COUNT(DISTINCT customer_id), 0), 4) FROM (SELECT customer_id, COUNT(DISTINCT order_id) AS order_count FROM fact_sales WHERE order_date >= date('now', '-90 days') GROUP BY customer_id)"
+    grain: month
+    owner: Marketing
+    tags: [retention, customer]
+    aliases: [repeat purchase, tỷ lệ mua lại, loyalty]
+
+  - name: on_time_delivery_pct
+    label: Tỷ lệ giao hàng đúng hạn
+    description: |
+      Phần trăm đơn giao đúng hoặc trước ngày hẹn = số đơn on-time / tổng đơn giao.
+      Tiêu chuẩn ngành logistics: ≥95% là excellent, ≥85% là acceptable.
+    formula:
+      type: sql
+      expression: "ROUND(SUM(d.is_on_time) * 1.0 / NULLIF(COUNT(d.delivery_id), 0), 4) FROM fact_delivery d"
+    grain: month
+    owner: Operations
+    tags: [delivery, service_level, core]
+    aliases: [on time delivery, giao đúng hạn, OTD]
+
+  - name: cost_per_delivery
+    label: Chi phí trung bình mỗi đơn giao
+    description: |
+      Tổng chi phí giao hàng chia cho số đơn giao thành công.
+      Dùng để theo dõi efficiency của đội logistics và so sánh giữa các tuyến.
+    formula:
+      type: sql
+      expression: "ROUND(SUM(sh.delivery_cost) / NULLIF(COUNT(sh.shipment_id), 0), 0) FROM fact_shipment sh WHERE sh.status = 'delivered'"
+    grain: month
+    owner: Logistics
+    tags: [cost, delivery, efficiency]
+    aliases: [delivery cost, chi phí giao hàng, cost per order]
+
+  - name: fleet_utilization
+    label: Tỷ lệ sử dụng đội xe
+    description: |
+      Phần trăm số chuyến có tải / tổng số chuyến của đội xe trong kỳ.
+      Fleet utilization cao → chi phí đơn vị thấp hơn.
+    formula:
+      type: sql
+      expression: "ROUND(COUNT(DISTINCT CASE WHEN sh.status = 'delivered' THEN sh.driver_id || sh.ship_date END) * 1.0 / NULLIF(COUNT(DISTINCT sh.driver_id || sh.ship_date), 0), 4) FROM fact_shipment sh"
+    grain: month
+    owner: Logistics
+    tags: [fleet, utilization, asset]
+    aliases: [fleet utilization, tỷ lệ xe hoạt động, vehicle utilization]
+
+  - name: return_rate
+    label: Tỷ lệ hoàn hàng
+    description: |
+      Số đơn hàng bị hoàn / tổng số đơn hàng trong kỳ.
+      Return rate cao là dấu hiệu chất lượng sản phẩm thấp hoặc mô tả sản phẩm không chính xác.
+    formula:
+      type: sql
+      expression: "ROUND(SUM(CASE WHEN s.is_returned = 1 THEN 1 ELSE 0 END) * 1.0 / NULLIF(COUNT(DISTINCT s.order_id), 0), 4) FROM fact_sales s"
+    grain: month
+    owner: Operations
+    tags: [returns, quality, customer]
+    aliases: [return rate, tỷ lệ trả hàng, hoàn hàng]
+
+  - name: same_day_delivery_pct
+    label: Tỷ lệ giao trong ngày
+    description: |
+      Phần trăm đơn có ngày giao thực tế = ngày đặt hàng.
+      KPI quan trọng cho nhanh hàng và thương mại điện tử.
+    formula:
+      type: sql
+      expression: "ROUND(COUNT(DISTINCT CASE WHEN sh.actual_date = sh.ship_date THEN sh.shipment_id END) * 1.0 / NULLIF(COUNT(sh.shipment_id), 0), 4) FROM fact_shipment sh WHERE sh.status = 'delivered'"
+    grain: month
+    owner: Operations
+    tags: [delivery, speed, ecommerce]
+    aliases: [same day delivery, giao trong ngày, express delivery]
+
+  - name: cac
+    label: Chi phí thu hút khách hàng mới (CAC)
+    description: |
+      Chi phí marketing / số khách hàng mới trong kỳ. Cần dữ liệu marketing_spend
+      được nhập bổ sung. Nếu không có marketing data, dùng proxy: cost_per_delivery × conversion_rate.
+    formula:
+      type: sql
+      expression: "NULL"
+    grain: month
+    owner: Marketing
+    tags: [marketing, acquisition, optional]
+    aliases: [CAC, customer acquisition cost, chi phí marketing]

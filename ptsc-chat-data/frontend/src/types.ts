@@ -304,3 +304,217 @@ export interface ChatSessionSummary {
 export interface ChatSessionDetail extends ChatSessionSummary {
   messages: Message[];
 }
+
+export interface TemplateMetricSummary {
+  name: string;
+  label: string;
+  description: string;
+}
+
+export interface TemplateAssetSummary {
+  schema_sql: boolean;
+  data_contract: boolean;
+  excel_template?: string | null;
+}
+
+export interface TemplateCatalogEntry {
+  slug: string;
+  name: string;
+  description: string;
+  status: string;
+  metric_count: number;
+  starter_question_count: number;
+  sample_doc_count: number;
+  metrics: TemplateMetricSummary[];
+  starter_questions: string[];
+  sample_corpus_files: string[];
+  landing: Record<string, string>;
+  assets: TemplateAssetSummary;
+}
+
+export interface TemplateCatalogResponse {
+  templates: TemplateCatalogEntry[];
+}
+
+export interface OrgSummaryResponse {
+  org_id: string;
+  org_name: string;
+  industry: string;
+  company_size?: string | null;
+  country?: string | null;
+  phone?: string | null;
+  onboarding_completed_at?: string | null;
+  active_import_batch_id?: string | null;
+  active_sqlite_db_path?: string | null;
+  active_import_source_path?: string | null;
+  active_imported_at?: string | null;
+  plan: string;
+  billing_status?: string | null;
+  billing_currency?: string | null;
+  stripe_customer_id?: string | null;
+  stripe_subscription_id?: string | null;
+  billing_email?: string | null;
+  plan_updated_at?: string | null;
+  trial_ends_at?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface OrgUsageLimits {
+  monthly_query_limit: number;
+  seat_limit: number;
+  rag_doc_limit: number;
+}
+
+export interface OrgUsageCounters {
+  queries_this_month: number;
+  seats_used: number;
+  rag_docs_uploaded: number;
+  cache_hits_this_month: number;
+  estimated_cost_saved_usd: number;
+}
+
+export interface OrgUsageUtilization {
+  queries_ratio: number;
+  seats_ratio: number;
+  rag_docs_ratio: number;
+}
+
+export interface OrgUsageResponse {
+  org_id: string;
+  plan: string;
+  billing_status?: string | null;
+  trial_ends_at?: string | null;
+  limits: OrgUsageLimits;
+  usage: OrgUsageCounters;
+  utilization: OrgUsageUtilization;
+  near_limit_dimensions: string[];
+  upgrade_recommended: boolean;
+  notes: string[];
+}
+
+export interface OrgMemberRecord {
+  org_id: string;
+  user_id: string;
+  user_email?: string | null;
+  role: string;
+  invited_by?: string | null;
+  joined_at: string;
+}
+
+export interface DataImportPreviewTable {
+  table_name: string;
+  row_count: number;
+  columns: string[];
+}
+
+export interface DataImportPreviewResponse {
+  file_name: string;
+  file_size_bytes: number;
+  template_slug: string;
+  plan: string;
+  supported: boolean;
+  table_summaries: DataImportPreviewTable[];
+  missing_tables: string[];
+  errors: string[];
+  notes: string[];
+}
+
+export interface DataImportCommitResponse {
+  org: OrgSummaryResponse;
+  batch_id: string;
+  file_name: string;
+  file_size_bytes: number;
+  template_slug: string;
+  imported_tables: Record<string, number>;
+  warnings: string[];
+  activated: boolean;
+  notes: string[];
+}
+
+export interface OrgMetricDefinition {
+  name: string;
+  label: string;
+  description: string;
+  formula_expression: string;
+  grain: string;
+  owner: string;
+  tags: string[];
+  aliases: string[];
+  overridden: boolean;
+}
+
+export interface OrgColumnDefinition {
+  table_name: string;
+  table_label: string;
+  table_description: string;
+  column_name: string;
+  label: string;
+  description: string;
+  dtype: string;
+  required: boolean;
+  overridden: boolean;
+}
+
+export interface OrgDefinitionsResponse {
+  org_id: string;
+  template_slug: string;
+  metrics: OrgMetricDefinition[];
+  columns: OrgColumnDefinition[];
+  metric_override_count: number;
+  column_override_count: number;
+  updated_at?: string | null;
+  override_file?: string | null;
+  notes: string[];
+}
+
+export interface OrgTemplateApplyResponse {
+  org: OrgSummaryResponse;
+  template: TemplateCatalogEntry;
+  bootstrap_applied: boolean;
+  ingested_documents: number;
+  notes: string[];
+}
+
+export interface BillingPriceSelectionResponse {
+  org: OrgSummaryResponse;
+  selected_price: {
+    currency: "USD" | "VND";
+    cycle: "monthly" | "yearly";
+    amount: number;
+    price_id?: string | null;
+  };
+  trial_started: boolean;
+  next_action: string;
+  notes: string[];
+}
+
+export interface BillingCheckoutSessionResponse {
+  org: OrgSummaryResponse;
+  selected_price: {
+    currency: "USD" | "VND";
+    cycle: "monthly" | "yearly";
+    amount: number;
+    price_id?: string | null;
+  };
+  mode: string;
+  session_id: string;
+  checkout_url?: string | null;
+  success_url: string;
+  cancel_url: string;
+  missing_config: string[];
+  next_action: string;
+  preview_payload: Record<string, any>;
+  notes: string[];
+}
+
+export interface BillingPortalSessionResponse {
+  org_id: string;
+  mode: string;
+  portal_url?: string | null;
+  return_url: string;
+  missing_config: string[];
+  next_action: string;
+  preview_payload: Record<string, any>;
+  notes: string[];
+}

@@ -11,6 +11,26 @@ on:
       - '.github/workflows/ptsc-chat-data-ci.yml'
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ptsc-chat-data
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install ruff
+        run: pip install ruff>=0.4.0
+
+      - name: Lint backend (ruff)
+        run: ruff check backend/ tests/ scripts/ --select E,F,W --ignore E501,E402
+
   backend-tests:
     runs-on: ubuntu-latest
     defaults:
@@ -102,3 +122,39 @@ jobs:
 
       - name: Run frontend tests
         run: npm run test:run
+
+  template-evals:
+    name: Template eval (${{ matrix.template }})
+    runs-on: ubuntu-latest
+    needs: backend-tests
+    strategy:
+      fail-fast: false
+      matrix:
+        template: [commerce_logistics, real_estate_services]
+    defaults:
+      run:
+        working-directory: ptsc-chat-data
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install backend dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Run ${{ matrix.template }} eval (planner correctness)
+        env:
+          OPENAI_API_KEY: test-key
+        run: python tests/eval/${{ matrix.template }}_eval.py --connector sqlite
+
+      - name: Upload eval results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-${{ matrix.template }}
+          path: ptsc-chat-data/docs/demo-results/${{ matrix.template }}_eval_*.json
+          if-no-files-found: warn

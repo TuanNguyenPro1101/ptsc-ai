@@ -386,6 +386,364 @@ class FeedbackResponse(BaseModel):
     rating: Literal["up", "down"]
 
 
+class AuthStatusResponse(BaseModel):
+    authenticated: bool
+    auth_enabled: bool
+    auth_mode: str
+    source: str = "anonymous"
+    user_id: str = ""
+    role: str = ""
+    department: str = ""
+    org_id: str = "default"
+    email: str = ""
+
+
+class AuthPostSignupRequest(BaseModel):
+    user_id: str = Field(..., min_length=1, max_length=200)
+    email: Optional[str] = Field(default=None, max_length=320)
+    org_id: Optional[str] = Field(default=None, max_length=63, pattern=r"^[A-Za-z0-9_-]+$")
+    org_name: Optional[str] = Field(default=None, max_length=200)
+    industry: str = Field(default="heavy_industry", max_length=100)
+    role: Literal["admin", "analyst", "viewer"] = "admin"
+    plan: str = Field(default="trial", max_length=50)
+
+
+class OrgMemberRecord(BaseModel):
+    org_id: str
+    user_id: str
+    user_email: Optional[str] = None
+    role: str
+    invited_by: Optional[str] = None
+    joined_at: str
+
+
+class OrgSummaryResponse(BaseModel):
+    org_id: str
+    org_name: str
+    industry: str
+    company_size: Optional[str] = None
+    country: Optional[str] = None
+    phone: Optional[str] = None
+    onboarding_completed_at: Optional[str] = None
+    active_import_batch_id: Optional[str] = None
+    active_sqlite_db_path: Optional[str] = None
+    active_import_source_path: Optional[str] = None
+    active_imported_at: Optional[str] = None
+    plan: str
+    billing_status: Optional[str] = None
+    billing_currency: Optional[str] = None
+    stripe_customer_id: Optional[str] = None
+    stripe_subscription_id: Optional[str] = None
+    billing_email: Optional[str] = None
+    plan_updated_at: Optional[str] = None
+    trial_ends_at: Optional[str] = None
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class OrgMemberCreateRequest(BaseModel):
+    user_id: str = Field(..., min_length=1, max_length=200)
+    user_email: Optional[str] = Field(default=None, max_length=320)
+    role: Literal["admin", "analyst", "viewer"] = "viewer"
+
+
+class OrgProfileUpdateRequest(BaseModel):
+    org_name: Optional[str] = Field(default=None, max_length=200)
+    industry: Optional[str] = Field(default=None, max_length=100)
+    company_size: Optional[str] = Field(default=None, max_length=50)
+    country: Optional[str] = Field(default=None, max_length=100)
+    phone: Optional[str] = Field(default=None, max_length=50)
+    onboarding_completed: Optional[bool] = None
+
+
+class BillingPrice(BaseModel):
+    currency: Literal["USD", "VND"]
+    cycle: Literal["monthly", "yearly"]
+    amount: int
+    price_id: Optional[str] = None
+
+
+class BillingPlan(BaseModel):
+    slug: str
+    name: str
+    monthly_query_limit: int
+    seat_limit: int
+    rag_doc_limit: int
+    prices: list[BillingPrice] = Field(default_factory=list)
+
+
+class BillingStatusResponse(BaseModel):
+    trial_days: int
+    stripe_publishable_key_present: bool
+    stripe_secret_key_present: bool
+    stripe_webhook_secret_present: bool
+    stripe_sdk_present: bool = False
+    configured_price_count: int
+    catalog: list[BillingPlan] = Field(default_factory=list)
+
+
+class BillingWebhookResponse(BaseModel):
+    processed: bool
+    event_type: str
+    org_id: Optional[str] = None
+    reason: Optional[str] = None
+    applied: Optional[dict[str, Any]] = None
+
+
+class BillingPlanSelectionRequest(BaseModel):
+    plan: Literal["starter", "growth", "business"]
+    currency: Literal["USD", "VND"] = "USD"
+    cycle: Literal["monthly", "yearly"] = "monthly"
+    start_trial: bool = True
+
+
+class BillingPlanSelectionResponse(BaseModel):
+    org: OrgSummaryResponse
+    selected_price: BillingPrice
+    trial_started: bool = True
+    next_action: str
+    notes: list[str] = Field(default_factory=list)
+
+
+class BillingCheckoutSessionRequest(BaseModel):
+    plan: Literal["starter", "growth", "business"]
+    currency: Literal["USD", "VND"] = "USD"
+    cycle: Literal["monthly", "yearly"] = "monthly"
+    start_trial: bool = True
+    success_url: Optional[str] = Field(default=None, max_length=1000)
+    cancel_url: Optional[str] = Field(default=None, max_length=1000)
+
+
+class BillingCheckoutSessionResponse(BaseModel):
+    org: OrgSummaryResponse
+    selected_price: BillingPrice
+    mode: str
+    session_id: str
+    checkout_url: Optional[str] = None
+    success_url: str
+    cancel_url: str
+    missing_config: list[str] = Field(default_factory=list)
+    next_action: str
+    preview_payload: dict[str, Any] = Field(default_factory=dict)
+    notes: list[str] = Field(default_factory=list)
+
+
+class BillingPortalSessionRequest(BaseModel):
+    return_url: Optional[str] = Field(default=None, max_length=1000)
+
+
+class BillingPortalSessionResponse(BaseModel):
+    org_id: str
+    mode: str
+    portal_url: Optional[str] = None
+    return_url: str
+    missing_config: list[str] = Field(default_factory=list)
+    next_action: str
+    preview_payload: dict[str, Any] = Field(default_factory=dict)
+    notes: list[str] = Field(default_factory=list)
+
+
+class PrivacyMaskRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=20000)
+    placeholder: Optional[str] = Field(default=None, max_length=50)
+
+
+class PrivacyMaskResponse(BaseModel):
+    original_text: str
+    masked_text: str
+    has_pii: bool
+    spans: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class OrgDataExportResponse(BaseModel):
+    org_id: str
+    data_connector: str
+    scope_model: str
+    mask_pii: bool = False
+    org: Optional[dict[str, Any]] = None
+    members: list[dict[str, Any]] = Field(default_factory=list)
+    scoped_tables: dict[str, Any] = Field(default_factory=dict)
+    scoped_public_tables: dict[str, Any] = Field(default_factory=dict)
+    tenant_schema_tables: dict[str, Any] = Field(default_factory=dict)
+    notes: list[str] = Field(default_factory=list)
+
+
+class OrgDeleteResponse(BaseModel):
+    org_id: str
+    data_connector: str
+    deleted: bool
+    deleted_counts: dict[str, int] = Field(default_factory=dict)
+    notes: list[str] = Field(default_factory=list)
+
+
+class TemplateMetricSummary(BaseModel):
+    name: str
+    label: str
+    description: str = ""
+
+
+class TemplateAssetSummary(BaseModel):
+    schema_sql: bool = False
+    data_contract: bool = False
+    excel_template: Optional[str] = None
+
+
+class TemplateCatalogEntry(BaseModel):
+    slug: str
+    name: str
+    description: str = ""
+    status: str
+    metric_count: int
+    starter_question_count: int
+    sample_doc_count: int
+    metrics: list[TemplateMetricSummary] = Field(default_factory=list)
+    starter_questions: list[str] = Field(default_factory=list)
+    sample_corpus_files: list[str] = Field(default_factory=list)
+    landing: dict[str, str] = Field(default_factory=dict)
+    assets: TemplateAssetSummary = Field(default_factory=TemplateAssetSummary)
+
+
+class TemplateCatalogResponse(BaseModel):
+    templates: list[TemplateCatalogEntry] = Field(default_factory=list)
+
+
+class OrgTemplateApplyRequest(BaseModel):
+    template_slug: str = Field(..., min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")
+    bootstrap_sample_corpus: bool = False
+
+
+class OrgTemplateApplyResponse(BaseModel):
+    org: OrgSummaryResponse
+    template: TemplateCatalogEntry
+    bootstrap_applied: bool = False
+    ingested_documents: int = 0
+    notes: list[str] = Field(default_factory=list)
+
+
+class OrgUsageLimits(BaseModel):
+    monthly_query_limit: int
+    seat_limit: int
+    rag_doc_limit: int
+
+
+class OrgUsageCounters(BaseModel):
+    queries_this_month: int
+    seats_used: int
+    rag_docs_uploaded: int
+    cache_hits_this_month: int
+    estimated_cost_saved_usd: float
+
+
+class OrgUsageUtilization(BaseModel):
+    queries_ratio: float
+    seats_ratio: float
+    rag_docs_ratio: float
+
+
+class OrgUsageResponse(BaseModel):
+    org_id: str
+    plan: str
+    billing_status: Optional[str] = None
+    trial_ends_at: Optional[str] = None
+    limits: OrgUsageLimits
+    usage: OrgUsageCounters
+    utilization: OrgUsageUtilization
+    near_limit_dimensions: list[str] = Field(default_factory=list)
+    upgrade_recommended: bool = False
+    notes: list[str] = Field(default_factory=list)
+
+
+class DataImportPreviewTable(BaseModel):
+    table_name: str
+    row_count: int
+    columns: list[str] = Field(default_factory=list)
+
+
+class DataImportPreviewResponse(BaseModel):
+    file_name: str
+    file_size_bytes: int
+    template_slug: str
+    plan: str
+    supported: bool
+    table_summaries: list[DataImportPreviewTable] = Field(default_factory=list)
+    missing_tables: list[str] = Field(default_factory=list)
+    errors: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+
+
+class DataImportCommitResponse(BaseModel):
+    org: OrgSummaryResponse
+    batch_id: str
+    file_name: str
+    file_size_bytes: int
+    template_slug: str
+    imported_tables: dict[str, int] = Field(default_factory=dict)
+    warnings: list[str] = Field(default_factory=list)
+    activated: bool = False
+    notes: list[str] = Field(default_factory=list)
+
+
+class OrgMetricDefinition(BaseModel):
+    name: str
+    label: str
+    description: str = ""
+    formula_expression: str = ""
+    grain: str = ""
+    owner: str = ""
+    tags: list[str] = Field(default_factory=list)
+    aliases: list[str] = Field(default_factory=list)
+    overridden: bool = False
+
+
+class OrgColumnDefinition(BaseModel):
+    table_name: str
+    table_label: str = ""
+    table_description: str = ""
+    column_name: str
+    label: str
+    description: str = ""
+    dtype: str = ""
+    required: bool = True
+    overridden: bool = False
+
+
+class OrgDefinitionsResponse(BaseModel):
+    org_id: str
+    template_slug: str
+    metrics: list[OrgMetricDefinition] = Field(default_factory=list)
+    columns: list[OrgColumnDefinition] = Field(default_factory=list)
+    metric_override_count: int = 0
+    column_override_count: int = 0
+    updated_at: Optional[str] = None
+    override_file: Optional[str] = None
+    notes: list[str] = Field(default_factory=list)
+
+
+class OrgMetricDefinitionUpdate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    label: Optional[str] = Field(default=None, max_length=200)
+    description: Optional[str] = Field(default=None, max_length=4000)
+    formula_expression: Optional[str] = Field(default=None, max_length=4000)
+    grain: Optional[str] = Field(default=None, max_length=50)
+    owner: Optional[str] = Field(default=None, max_length=200)
+    tags: Optional[list[str]] = None
+    aliases: Optional[list[str]] = None
+    clear_override: bool = False
+
+
+class OrgColumnDefinitionUpdate(BaseModel):
+    table_name: str = Field(..., min_length=1, max_length=120)
+    column_name: str = Field(..., min_length=1, max_length=120)
+    label: Optional[str] = Field(default=None, max_length=200)
+    description: Optional[str] = Field(default=None, max_length=4000)
+    clear_override: bool = False
+
+
+class OrgDefinitionsUpdateRequest(BaseModel):
+    metrics: list[OrgMetricDefinitionUpdate] = Field(default_factory=list)
+    columns: list[OrgColumnDefinitionUpdate] = Field(default_factory=list)
+
+
 class TaskRequest(BaseModel):
     action: ActionItem
 

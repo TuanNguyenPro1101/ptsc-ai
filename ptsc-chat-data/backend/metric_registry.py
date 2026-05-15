@@ -1,9 +1,154 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+from pathlib import Path
+import re
 from typing import Any
 
+from config import settings
 from metadata_registry import REGISTRY, MetricSpec
+from request_context import get_current_org_id
+from tenant_overrides import load_override_payload
+
+_TEMPLATES_DIR = Path(__file__).resolve().parents[1] / "templates"
+
+
+def get_current_org_template() -> str:
+    """Return the industry template slug for the current request context.
+
+    Reads from request_context.get_current_org_id() → looks up orgs.industry
+    when that module is available. Falls back to 'heavy_industry' until C1.3
+    (RequestContext) is wired up.
+    """
+    known = {"heavy_industry", "commerce_logistics", "real_estate_services"}
+    org_id = get_current_org_id()
+    if org_id in known:
+        return org_id
+    if not org_id or org_id == "default":
+        return "heavy_industry"
+    try:
+        from org_store import get_org
+
+        org = get_org(org_id)
+        industry = str((org or {}).get("industry") or "").strip()
+        if industry in known:
+            return industry
+    except Exception:
+        pass
+    return "heavy_industry"
+
+
+def load_template_metrics(template_name: str) -> dict[str, str]:
+    """Load KPI name → SQL expression from templates/<name>/metrics.yml.
+
+    Returns an empty dict if the template or YAML file is missing, so callers
+    can fall back gracefully without crashing.
+    """
+    try:
+        import yaml  # type: ignore
+    except ImportError:
+        return {}
+
+    yml_path = _TEMPLATES_DIR / template_name / "metrics.yml"
+    if not yml_path.exists():
+        return {}
+
+    try:
+        with yml_path.open(encoding="utf-8") as fh:
+            data = yaml.safe_load(fh)
+    except Exception:
+        return {}
+
+    result: dict[str, str] = {}
+    for metric in (data or {}).get("metrics", []):
+        name = str(metric.get("name") or "").strip()
+        expr = str((metric.get("formula") or {}).get("expression") or "").strip()
+        if name and expr:
+            result[name] = expr
+    return result
+
+
+def load_template_metric_records(template_name: str) -> list[dict[str, Any]]:
+    try:
+        import yaml  # type: ignore
+    except ImportError:
+        return []
+
+    yml_path = _TEMPLATES_DIR / template_name / "metrics.yml"
+    if not yml_path.exists():
+        return []
+
+    try:
+        with yml_path.open(encoding="utf-8") as fh:
+            data = yaml.safe_load(fh)
+    except Exception:
+        return []
+
+    records: list[dict[str, Any]] = []
+    for metric in (data or {}).get("metrics", []):
+        name = str(metric.get("name") or "").strip()
+        if not name:
+            continue
+        records.append(
+            {
+                "name": name,
+                "label": str(metric.get("label") or name).strip(),
+                "description": str(metric.get("description") or "").strip(),
+                "formula_expression": str((metric.get("formula") or {}).get("expression") or "").strip(),
+                "grain": str(metric.get("grain") or "").strip(),
+                "owner": str(metric.get("owner") or "").strip(),
+                "tags": [str(item).strip() for item in (metric.get("tags") or []) if str(item).strip()],
+                "aliases": [str(item).strip() for item in (metric.get("aliases") or []) if str(item).strip()],
+                "overridden": False,
+            }
+        )
+    return records
+
+
+def load_effective_metric_records(
+    *,
+    org_id: str | None = None,
+    template_name: str | None = None,
+) -> list[dict[str, Any]]:
+    resolved_org = str(org_id or get_current_org_id() or "").strip() or "default"
+    resolved_template = str(template_name or get_current_org_template()).strip() or "heavy_industry"
+    base_records = load_template_metric_records(resolved_template)
+    overrides = ((load_override_payload(resolved_org).get("metrics") or {}) if resolved_org else {})
+
+    merged: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for base in base_records:
+        item = dict(base)
+        override = dict(overrides.get(base["name"]) or {})
+        if override:
+            for field in ("label", "description", "formula_expression", "grain", "owner"):
+                if override.get(field) is not None:
+                    item[field] = override.get(field)
+            for field in ("tags", "aliases"):
+                if override.get(field) is not None:
+                    item[field] = [str(value).strip() for value in (override.get(field) or []) if str(value).strip()]
+            item["overridden"] = True
+        merged.append(item)
+        seen.add(base["name"])
+
+    for name, override in sorted(overrides.items()):
+        if name in seen:
+            continue
+        merged.append(
+            {
+                "name": name,
+                "label": str(override.get("label") or name).strip(),
+                "description": str(override.get("description") or "").strip(),
+                "formula_expression": str(override.get("formula_expression") or "").strip(),
+                "grain": str(override.get("grain") or "").strip(),
+                "owner": str(override.get("owner") or "").strip(),
+                "tags": [str(value).strip() for value in (override.get("tags") or []) if str(value).strip()],
+                "aliases": [str(value).strip() for value in (override.get("aliases") or []) if str(value).strip()],
+                "overridden": True,
+            }
+        )
+
+    return merged
 
 
 def legacy_kpi_definitions() -> dict[str, str]:
@@ -25,7 +170,7 @@ def metric_catalog() -> dict[str, dict[str, Any]]:
 
 
 def metric_prompt_catalog() -> dict[str, dict[str, Any]]:
-    return {
+    catalog = {
         name: {
             "source_table": spec.source_table,
             "expression": spec.expression,
@@ -35,7 +180,34 @@ def metric_prompt_catalog() -> dict[str, dict[str, Any]]:
         }
         for name, spec in sorted(REGISTRY.metric_by_name.items())
     }
+    for item in load_effective_metric_records():
+        name = str(item.get("name") or "").strip()
+        expression = str(item.get("formula_expression") or "").strip()
+        if not name or not expression:
+            continue
+        existing = catalog.get(name, {})
+        source_table = str(existing.get("source_table") or "").strip()
+        if not source_table:
+            match = re.search(r"\bFROM\s+([A-Za-z_][A-Za-z0-9_]*)", expression, flags=re.IGNORECASE)
+            source_table = match.group(1) if match else ""
+        grain = item.get("grain") or existing.get("grain") or []
+        if isinstance(grain, str):
+            grain = [grain] if grain else []
+        catalog[name] = {
+            "source_table": source_table,
+            "expression": expression,
+            "date_field": existing.get("date_field"),
+            "grain": grain,
+            "supported_dimensions": existing.get("supported_dimensions") or [],
+            "label": item.get("label") or name,
+            "description": item.get("description") or "",
+        }
+    return catalog
 
 
 def allowed_metric_names() -> set[str]:
-    return set(REGISTRY.metric_by_name.keys())
+    return set(REGISTRY.metric_by_name.keys()) | {
+        str(item.get("name") or "").strip()
+        for item in load_effective_metric_records()
+        if str(item.get("name") or "").strip()
+    }

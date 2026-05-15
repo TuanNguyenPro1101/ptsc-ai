@@ -1,0 +1,59 @@
+import sqlite3
+import sys
+from pathlib import Path
+
+BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from sqlite_migrations import run_migrations
+
+
+def _columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
+    return {str(row[1]) for row in conn.execute(f"PRAGMA table_info({table_name})").fetchall()}
+
+
+def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
+    db_path = tmp_path / "tenant_migration.db"
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("CREATE TABLE audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL)")
+        conn.execute("CREATE TABLE feedback (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL)")
+        conn.execute("CREATE TABLE documents (doc_id TEXT PRIMARY KEY)")
+        conn.execute("CREATE TABLE document_chunks (chunk_id TEXT PRIMARY KEY)")
+        conn.execute("CREATE TABLE few_shot_examples (id INTEGER PRIMARY KEY AUTOINCREMENT)")
+        conn.execute("CREATE TABLE semantic_sql_cache (id INTEGER PRIMARY KEY AUTOINCREMENT)")
+        conn.commit()
+    finally:
+        conn.close()
+
+    assert run_migrations(db_path) == ["001_tenant_id", "002_org_identity", "003_org_billing", "004_org_profile", "005_org_dataset"]
+    assert run_migrations(db_path) == []
+
+    conn = sqlite3.connect(db_path)
+    try:
+        assert "tenant_id" in _columns(conn, "audit_log")
+        assert "tenant_id" in _columns(conn, "feedback")
+        assert "tenant_id" in _columns(conn, "documents")
+        assert "tenant_id" in _columns(conn, "document_chunks")
+        assert "tenant_id" in _columns(conn, "few_shot_examples")
+        assert "tenant_id" in _columns(conn, "semantic_sql_cache")
+        assert "org_id" in _columns(conn, "orgs")
+        assert "user_id" in _columns(conn, "org_members")
+        assert "billing_status" in _columns(conn, "orgs")
+        assert "stripe_customer_id" in _columns(conn, "orgs")
+        assert "company_size" in _columns(conn, "orgs")
+        assert "country" in _columns(conn, "orgs")
+        assert "phone" in _columns(conn, "orgs")
+        assert "onboarding_completed_at" in _columns(conn, "orgs")
+        assert "active_import_batch_id" in _columns(conn, "orgs")
+        assert "active_sqlite_db_path" in _columns(conn, "orgs")
+        assert "active_import_source_path" in _columns(conn, "orgs")
+        assert "active_imported_at" in _columns(conn, "orgs")
+
+        applied = conn.execute(
+            "SELECT name FROM _schema_migrations ORDER BY name"
+        ).fetchall()
+        assert [row[0] for row in applied] == ["001_tenant_id", "002_org_identity", "003_org_billing", "004_org_profile", "005_org_dataset"]
+    finally:
+        conn.close()

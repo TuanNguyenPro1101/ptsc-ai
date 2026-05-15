@@ -16,6 +16,7 @@ from rag_embeddings import (
     embedding_model_name,
     to_pgvector,
 )
+from request_context import get_current_org_id
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,14 @@ def _connect():
     return acquire(database_url)
 
 
+def _current_tenant_id(tenant_id: str | None = None) -> str:
+    resolved = str(tenant_id or "").strip()
+    if resolved:
+        return resolved
+    resolved = str(get_current_org_id() or "").strip()
+    return resolved or "default"
+
+
 def ensure_document_tables() -> None:
     dim = embedding_dim()
     ddl = f"""
@@ -54,6 +63,7 @@ def ensure_document_tables() -> None:
 
     CREATE TABLE IF NOT EXISTS documents (
         doc_id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL DEFAULT 'default',
         title TEXT NOT NULL,
         source_path TEXT NOT NULL,
         doc_type TEXT NOT NULL,
@@ -65,11 +75,13 @@ def ensure_document_tables() -> None:
     );
 
     CREATE INDEX IF NOT EXISTS idx_documents_doc_type ON documents(doc_type);
+    CREATE INDEX IF NOT EXISTS idx_documents_tenant ON documents(tenant_id);
     CREATE INDEX IF NOT EXISTS idx_documents_allowed_departments ON documents USING gin (allowed_departments);
     CREATE INDEX IF NOT EXISTS idx_documents_project_ids ON documents USING gin (project_ids);
 
     CREATE TABLE IF NOT EXISTS document_chunks (
         chunk_id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL DEFAULT 'default',
         doc_id TEXT NOT NULL REFERENCES documents(doc_id) ON DELETE CASCADE,
         chunk_index INTEGER NOT NULL,
         content TEXT NOT NULL,
@@ -83,6 +95,7 @@ def ensure_document_tables() -> None:
     );
 
     CREATE INDEX IF NOT EXISTS idx_document_chunks_doc_id ON document_chunks(doc_id);
+    CREATE INDEX IF NOT EXISTS idx_document_chunks_tenant ON document_chunks(tenant_id);
     CREATE INDEX IF NOT EXISTS idx_document_chunks_tsv ON document_chunks USING gin (content_tsv);
     CREATE INDEX IF NOT EXISTS idx_document_chunks_embedding
         ON document_chunks USING ivfflat (embedding vector_cosine_ops)
@@ -186,6 +199,7 @@ def ingest_document(
     allowed_departments: list[str] | None = None,
     project_ids: list[str] | None = None,
     metadata: dict[str, Any] | None = None,
+    tenant_id: str | None = None,
 ) -> IngestedDocument:
     ensure_document_tables()
     source = Path(path)
@@ -197,6 +211,7 @@ def ingest_document(
     departments = allowed_departments or []
     projects = project_ids or []
     meta = metadata or {}
+    resolved_tenant_id = _current_tenant_id(tenant_id)
 
     # Batch-embed chunks once (cheaper than per-chunk for OpenAI/E5).
     chunk_texts = [c.content for c in chunks]
@@ -208,12 +223,13 @@ def ingest_document(
         conn.execute(
             """
             INSERT INTO documents (
-                doc_id, title, source_path, doc_type, doc_date, allowed_departments, project_ids, metadata
+                doc_id, tenant_id, title, source_path, doc_type, doc_date, allowed_departments, project_ids, metadata
             )
-            VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb)
+            VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb)
             """,
             (
                 resolved_doc_id,
+                resolved_tenant_id,
                 resolved_title,
                 str(source),
                 resolved_type,
@@ -228,12 +244,13 @@ def ingest_document(
             conn.execute(
                 """
                 INSERT INTO document_chunks (
-                    chunk_id, doc_id, chunk_index, content, page, section, embedding, embedding_model, metadata
+                    chunk_id, tenant_id, doc_id, chunk_index, content, page, section, embedding, embedding_model, metadata
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s::vector, %s, %s::jsonb)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s::vector, %s, %s::jsonb)
                 """,
                 (
                     chunk_id,
+                    resolved_tenant_id,
                     resolved_doc_id,
                     index,
                     chunk.content,
@@ -283,6 +300,7 @@ def search_documents(
     department: str = "",
     project_ids: list[str] | None = None,
     threshold: float | None = None,
+    tenant_id: str | None = None,
 ) -> list[dict[str, Any]]:
     ensure_document_tables()
     limit = top_k or settings.RAG_TOP_K
@@ -291,9 +309,14 @@ def search_documents(
     tsquery_or = _build_tsquery_or(query)
     projects = project_ids or []
     types = [item for item in (doc_types or []) if item]
+    resolved_tenant_id = _current_tenant_id(tenant_id)
     where_params: list[Any] = []
-    filters = ["(1 - (c.embedding <=> %s::vector)) >= %s"]
-    where_params.extend([query_vector, min_score])
+    filters = [
+        "(1 - (c.embedding <=> %s::vector)) >= %s",
+        "c.tenant_id = %s",
+        "d.tenant_id = %s",
+    ]
+    where_params.extend([query_vector, min_score, resolved_tenant_id, resolved_tenant_id])
 
     if types:
         filters.append("d.doc_type = ANY(%s)")

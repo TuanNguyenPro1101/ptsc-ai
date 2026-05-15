@@ -9,9 +9,18 @@ from typing import Any
 
 from config import settings
 from observability import utcnow_iso
+from request_context import get_current_org_id
 
 LOCAL_EMBEDDING_MODEL = "local-hash-v1"
 LOCAL_EMBEDDING_DIMENSIONS = 256
+
+
+def _current_tenant_id(tenant_id: str | None = None) -> str:
+    resolved = str(tenant_id or "").strip()
+    if resolved:
+        return resolved
+    resolved = str(get_current_org_id() or "").strip()
+    return resolved or "default"
 
 
 def _tokens(text: str) -> set[str]:
@@ -89,6 +98,7 @@ def ensure_learning_tables(conn: sqlite3.Connection) -> None:
         """
         CREATE TABLE IF NOT EXISTS few_shot_examples (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tenant_id TEXT NOT NULL DEFAULT 'default',
             query_id TEXT NOT NULL,
             question TEXT NOT NULL,
             sql TEXT NOT NULL,
@@ -110,6 +120,7 @@ def ensure_learning_tables(conn: sqlite3.Connection) -> None:
         },
     )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_fewshot_created_at ON few_shot_examples(created_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_fewshot_tenant ON few_shot_examples(tenant_id)")
     conn.execute(
         """
         DELETE FROM few_shot_examples
@@ -123,6 +134,7 @@ def ensure_learning_tables(conn: sqlite3.Connection) -> None:
         """
         CREATE TABLE IF NOT EXISTS semantic_sql_cache (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tenant_id TEXT NOT NULL DEFAULT 'default',
             question TEXT NOT NULL,
             sql TEXT NOT NULL,
             tables_used TEXT NOT NULL DEFAULT '[]',
@@ -147,6 +159,7 @@ def ensure_learning_tables(conn: sqlite3.Connection) -> None:
     )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_semantic_cache_created_at ON semantic_sql_cache(created_at)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_semantic_cache_schema ON semantic_sql_cache(schema_version)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_semantic_cache_tenant ON semantic_sql_cache(tenant_id)")
 
 
 def promote_feedback_example(
@@ -157,17 +170,20 @@ def promote_feedback_example(
     sql: str,
     tables_used: str,
     user_id: str,
+    tenant_id: str | None = None,
 ) -> None:
     if not question.strip() or not sql.strip():
         return
+    resolved_tenant_id = _current_tenant_id(tenant_id)
     conn.execute(
         """
         INSERT OR IGNORE INTO few_shot_examples (
-            query_id, question, sql, tables_used, question_embedding, embedding_model, user_id, source, created_at
+            tenant_id, query_id, question, sql, tables_used, question_embedding, embedding_model, user_id, source, created_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'feedback', ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'feedback', ?)
         """,
         (
+            resolved_tenant_id,
             query_id,
             question,
             sql,
@@ -181,20 +197,22 @@ def promote_feedback_example(
 
 
 def promote_recent_positive_feedback(conn: sqlite3.Connection, *, limit: int = 500) -> int:
+    tenant_id = _current_tenant_id()
     rows = conn.execute(
         """
-        SELECT f.query_id, f.question, f.sql, f.user_id
+        SELECT f.tenant_id, f.query_id, f.question, f.sql, f.user_id
         FROM feedback f
         WHERE f.rating = 'up'
+          AND f.tenant_id = ?
           AND COALESCE(f.question, '') <> ''
           AND COALESCE(f.sql, '') <> ''
           AND NOT EXISTS (
-              SELECT 1 FROM few_shot_examples e WHERE e.query_id = f.query_id
+              SELECT 1 FROM few_shot_examples e WHERE e.query_id = f.query_id AND e.tenant_id = f.tenant_id
           )
         ORDER BY f.id DESC
         LIMIT ?
         """,
-        (limit,),
+        (tenant_id, limit),
     ).fetchall()
     promoted = 0
     for row in rows:
@@ -205,6 +223,7 @@ def promote_recent_positive_feedback(conn: sqlite3.Connection, *, limit: int = 5
             sql=str(row["sql"]),
             tables_used="[]",
             user_id=str(row["user_id"] or "anonymous"),
+            tenant_id=str(row["tenant_id"] or tenant_id),
         )
         promoted += 1
     return promoted
@@ -216,6 +235,7 @@ def retrieve_few_shots(
     question: str,
     required_tables: list[str] | None = None,
     limit: int | None = None,
+    tenant_id: str | None = None,
 ) -> list[dict[str, Any]]:
     top_k = settings.FEWSHOT_TOP_K if limit is None else limit
     if top_k <= 0:
@@ -223,13 +243,17 @@ def retrieve_few_shots(
 
     required = {str(t).strip().lower() for t in (required_tables or []) if str(t).strip()}
     query_embedding = local_text_embedding(question)
+    resolved_tenant_id = _current_tenant_id(tenant_id)
     rows = conn.execute(
         """
         SELECT question, sql, tables_used, question_embedding, embedding_model, created_at
         FROM few_shot_examples
+        WHERE tenant_id = ?
         ORDER BY id DESC
         LIMIT 500
         """
+        ,
+        (resolved_tenant_id,),
     ).fetchall()
     ranked: list[tuple[float, dict[str, Any]]] = []
     for row in rows:
@@ -268,19 +292,21 @@ def lookup_semantic_sql_cache(
     schema_version: str = "",
     threshold: float | None = None,
     limit: int = 500,
+    tenant_id: str | None = None,
 ) -> dict[str, Any] | None:
     min_score = settings.SEMANTIC_CACHE_SIMILARITY_THRESHOLD if threshold is None else threshold
     required = {str(t).strip().lower() for t in (required_tables or []) if str(t).strip()}
     query_embedding = local_text_embedding(question)
+    resolved_tenant_id = _current_tenant_id(tenant_id)
     rows = conn.execute(
         """
         SELECT id, question, sql, tables_used, question_embedding, embedding_model, schema_version
         FROM semantic_sql_cache
-        WHERE schema_version = ?
+        WHERE schema_version = ? AND tenant_id = ?
         ORDER BY id DESC
         LIMIT ?
         """,
-        (schema_version or "", limit),
+        (schema_version or "", resolved_tenant_id, limit),
     ).fetchall()
 
     best: tuple[float, sqlite3.Row] | None = None
@@ -320,18 +346,21 @@ def upsert_semantic_sql_cache(
     sql: str,
     tables_used: str,
     schema_version: str = "",
+    tenant_id: str | None = None,
 ) -> None:
     if not question.strip() or not sql.strip():
         return
     now = utcnow_iso()
+    resolved_tenant_id = _current_tenant_id(tenant_id)
     conn.execute(
         """
         INSERT INTO semantic_sql_cache (
-            question, sql, tables_used, question_embedding, embedding_model, schema_version, created_at
+            tenant_id, question, sql, tables_used, question_embedding, embedding_model, schema_version, created_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
+            resolved_tenant_id,
             question,
             sql,
             tables_used or "[]",
@@ -359,6 +388,7 @@ def ensure_postgres_learning_tables() -> None:
 
     CREATE TABLE IF NOT EXISTS few_shot_examples (
         id BIGSERIAL PRIMARY KEY,
+        tenant_id TEXT NOT NULL DEFAULT 'default',
         query_id TEXT NOT NULL,
         question TEXT NOT NULL,
         sql TEXT NOT NULL,
@@ -371,6 +401,7 @@ def ensure_postgres_learning_tables() -> None:
     );
 
     CREATE INDEX IF NOT EXISTS idx_fewshot_created_at ON few_shot_examples(created_at);
+    CREATE INDEX IF NOT EXISTS idx_fewshot_tenant ON few_shot_examples(tenant_id);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_fewshot_query_id_unique ON few_shot_examples(query_id);
     CREATE INDEX IF NOT EXISTS idx_fewshot_embedding
         ON few_shot_examples USING ivfflat (question_embedding vector_cosine_ops)
@@ -378,6 +409,7 @@ def ensure_postgres_learning_tables() -> None:
 
     CREATE TABLE IF NOT EXISTS semantic_sql_cache (
         id BIGSERIAL PRIMARY KEY,
+        tenant_id TEXT NOT NULL DEFAULT 'default',
         question TEXT NOT NULL,
         sql TEXT NOT NULL,
         tables_used TEXT NOT NULL DEFAULT '[]',
@@ -391,6 +423,7 @@ def ensure_postgres_learning_tables() -> None:
 
     CREATE INDEX IF NOT EXISTS idx_semantic_cache_schema ON semantic_sql_cache(schema_version);
     CREATE INDEX IF NOT EXISTS idx_semantic_cache_created_at ON semantic_sql_cache(created_at);
+    CREATE INDEX IF NOT EXISTS idx_semantic_cache_tenant ON semantic_sql_cache(tenant_id);
     CREATE INDEX IF NOT EXISTS idx_semantic_cache_embedding
         ON semantic_sql_cache USING ivfflat (question_embedding vector_cosine_ops)
         WITH (lists = 32);
@@ -406,19 +439,22 @@ def promote_feedback_example_postgres(
     sql: str,
     tables_used: str,
     user_id: str,
+    tenant_id: str | None = None,
 ) -> None:
     if not question.strip() or not sql.strip():
         return
+    resolved_tenant_id = _current_tenant_id(tenant_id)
     with _pg_connect() as conn:
         conn.execute(
             """
             INSERT INTO few_shot_examples (
-                query_id, question, sql, tables_used, question_embedding, embedding_model, user_id, source
+                tenant_id, query_id, question, sql, tables_used, question_embedding, embedding_model, user_id, source
             )
-            VALUES (%s, %s, %s, %s, %s::vector, %s, %s, 'feedback')
+            VALUES (%s, %s, %s, %s, %s, %s::vector, %s, %s, 'feedback')
             ON CONFLICT (query_id) DO NOTHING
             """,
             (
+                resolved_tenant_id,
                 query_id,
                 question,
                 sql,
@@ -435,6 +471,7 @@ def retrieve_few_shots_postgres(
     question: str,
     required_tables: list[str] | None = None,
     limit: int | None = None,
+    tenant_id: str | None = None,
 ) -> list[dict[str, Any]]:
     top_k = settings.FEWSHOT_TOP_K if limit is None else limit
     if top_k <= 0:
@@ -442,6 +479,7 @@ def retrieve_few_shots_postgres(
 
     required = {str(t).strip().lower() for t in (required_tables or []) if str(t).strip()}
     query_vector = _embedding_pgvector(question)
+    resolved_tenant_id = _current_tenant_id(tenant_id)
     with _pg_connect() as conn:
         rows = conn.execute(
             """
@@ -452,10 +490,11 @@ def retrieve_few_shots_postgres(
                 embedding_model,
                 1 - (question_embedding <=> %s::vector) AS similarity
             FROM few_shot_examples
+            WHERE tenant_id = %s
             ORDER BY question_embedding <=> %s::vector
             LIMIT 200
             """,
-            (query_vector, query_vector),
+            (query_vector, resolved_tenant_id, query_vector),
         ).fetchall()
 
     filtered: list[dict[str, Any]] = []
@@ -483,10 +522,12 @@ def lookup_semantic_sql_cache_postgres(
     required_tables: list[str] | None = None,
     schema_version: str = "",
     threshold: float | None = None,
+    tenant_id: str | None = None,
 ) -> dict[str, Any] | None:
     min_score = settings.SEMANTIC_CACHE_SIMILARITY_THRESHOLD if threshold is None else threshold
     required = {str(t).strip().lower() for t in (required_tables or []) if str(t).strip()}
     query_vector = _embedding_pgvector(question)
+    resolved_tenant_id = _current_tenant_id(tenant_id)
     with _pg_connect() as conn:
         rows = conn.execute(
             """
@@ -498,11 +539,11 @@ def lookup_semantic_sql_cache_postgres(
                 embedding_model,
                 1 - (question_embedding <=> %s::vector) AS similarity
             FROM semantic_sql_cache
-            WHERE schema_version = %s
+            WHERE schema_version = %s AND tenant_id = %s
             ORDER BY question_embedding <=> %s::vector
             LIMIT 100
             """,
-            (query_vector, schema_version or "", query_vector),
+            (query_vector, schema_version or "", resolved_tenant_id, query_vector),
         ).fetchall()
 
         for row in rows:
@@ -536,18 +577,21 @@ def upsert_semantic_sql_cache_postgres(
     sql: str,
     tables_used: str,
     schema_version: str = "",
+    tenant_id: str | None = None,
 ) -> None:
     if not question.strip() or not sql.strip():
         return
+    resolved_tenant_id = _current_tenant_id(tenant_id)
     with _pg_connect() as conn:
         conn.execute(
             """
             INSERT INTO semantic_sql_cache (
-                question, sql, tables_used, question_embedding, embedding_model, schema_version
+                tenant_id, question, sql, tables_used, question_embedding, embedding_model, schema_version
             )
-            VALUES (%s, %s, %s, %s::vector, %s, %s)
+            VALUES (%s, %s, %s, %s, %s::vector, %s, %s)
             """,
             (
+                resolved_tenant_id,
                 question,
                 sql,
                 tables_used or "[]",

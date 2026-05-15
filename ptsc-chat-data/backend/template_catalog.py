@@ -1,0 +1,187 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from config import settings
+from document_store import ingest_document
+from org_store import update_org_profile
+
+_TEMPLATES_DIR = Path(__file__).resolve().parents[1] / "templates"
+_DISPLAY_NAMES = {
+    "heavy_industry": "Heavy Industry & EPC",
+    "commerce_logistics": "Commerce & Logistics",
+    "real_estate_services": "Real Estate & Services",
+}
+_DEFAULT_ORDER = ["heavy_industry", "commerce_logistics", "real_estate_services"]
+
+
+def _safe_read_text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except Exception:
+        return ""
+
+
+def _load_yaml(path: Path) -> dict[str, Any]:
+    try:
+        import yaml  # type: ignore
+    except ImportError:
+        return {}
+    try:
+        with path.open(encoding="utf-8") as handle:
+            data = yaml.safe_load(handle)
+    except Exception:
+        return {}
+    return data or {}
+
+
+def _load_json(path: Path) -> dict[str, Any]:
+    try:
+        with path.open(encoding="utf-8") as handle:
+            data = json.load(handle)
+    except Exception:
+        return {}
+    return data or {}
+
+
+def _template_dir(slug: str) -> Path:
+    return _TEMPLATES_DIR / str(slug or "").strip()
+
+
+def available_template_slugs() -> list[str]:
+    discovered = [item.name for item in _TEMPLATES_DIR.iterdir() if item.is_dir()] if _TEMPLATES_DIR.exists() else []
+    ordered = [slug for slug in _DEFAULT_ORDER if slug in discovered]
+    ordered.extend(sorted(slug for slug in discovered if slug not in ordered))
+    return ordered
+
+
+def template_exists(slug: str) -> bool:
+    return _template_dir(slug).is_dir()
+
+
+def _metric_items(slug: str) -> list[dict[str, Any]]:
+    metrics = _load_yaml(_template_dir(slug) / "metrics.yml").get("metrics", [])
+    items: list[dict[str, Any]] = []
+    for metric in metrics or []:
+        name = str(metric.get("name") or "").strip()
+        if not name:
+            continue
+        items.append(
+            {
+                "name": name,
+                "label": str(metric.get("label") or name).strip(),
+                "description": str(metric.get("description") or "").strip(),
+            }
+        )
+    return items
+
+
+def _starter_questions(slug: str) -> list[str]:
+    payload = _load_json(_template_dir(slug) / "starter_questions.json")
+    questions = payload.get("questions") or []
+    return [str(item.get("text") or "").strip() for item in questions if str(item.get("text") or "").strip()]
+
+
+def _landing_content(slug: str) -> dict[str, str]:
+    landing_dir = _template_dir(slug) / "landing"
+    output: dict[str, str] = {}
+    for name in ("hero", "faq", "case_study"):
+        text = _safe_read_text(landing_dir / f"{name}.md")
+        if text:
+            output[name] = text
+    return output
+
+
+def _sample_corpus_files(slug: str) -> list[str]:
+    corpus_dir = _template_dir(slug) / "sample_corpus"
+    if not corpus_dir.exists():
+        return []
+    return sorted(item.name for item in corpus_dir.iterdir() if item.is_file() and item.name.lower() != "readme.md")
+
+
+def template_catalog() -> list[dict[str, Any]]:
+    catalog: list[dict[str, Any]] = []
+    for slug in available_template_slugs():
+        template_dir = _template_dir(slug)
+        metrics = _metric_items(slug)
+        starter_questions = _starter_questions(slug)
+        sample_corpus_files = _sample_corpus_files(slug)
+        landing = _landing_content(slug)
+        catalog.append(
+            {
+                "slug": slug,
+                "name": _DISPLAY_NAMES.get(slug, slug.replace("_", " ").title()),
+                "description": str(_load_yaml(template_dir / "metrics.yml").get("description") or "").strip(),
+                "status": "ready" if metrics and starter_questions and sample_corpus_files else "partial",
+                "metric_count": len(metrics),
+                "starter_question_count": len(starter_questions),
+                "sample_doc_count": len(sample_corpus_files),
+                "metrics": metrics,
+                "starter_questions": starter_questions,
+                "sample_corpus_files": sample_corpus_files,
+                "landing": landing,
+                "assets": {
+                    "schema_sql": (template_dir / "schema.sql").exists(),
+                    "data_contract": (template_dir / "data_contract.py").exists(),
+                    "excel_template": "excel_template.xlsx" if (template_dir / "excel_template.xlsx").exists() else None,
+                },
+            }
+        )
+    return catalog
+
+
+def get_template_detail(slug: str) -> dict[str, Any]:
+    resolved_slug = str(slug or "").strip()
+    for item in template_catalog():
+        if item["slug"] == resolved_slug:
+            return item
+    raise ValueError(f"Unknown template slug: {resolved_slug}")
+
+
+def apply_template_to_org(
+    *,
+    org_id: str,
+    template_slug: str,
+    bootstrap_sample_corpus: bool = False,
+) -> dict[str, Any]:
+    if not template_exists(template_slug):
+        raise ValueError(f"Unknown template slug: {template_slug}")
+
+    org = update_org_profile(org_id=org_id, industry=template_slug)
+    if not org:
+        raise ValueError(f"Organization not found: {org_id}")
+
+    ingested_documents = 0
+    notes = [
+        "Starter questions and KPI metadata are available immediately for frontend onboarding.",
+    ]
+    if bootstrap_sample_corpus:
+        if not settings.ENABLE_RAG:
+            notes.append("Sample corpus bootstrap skipped because ENABLE_RAG is disabled.")
+        else:
+            corpus_dir = _template_dir(template_slug) / "sample_corpus"
+            for path in sorted(corpus_dir.glob("*")):
+                if not path.is_file() or path.name.lower() == "readme.md":
+                    continue
+                try:
+                    ingest_document(
+                        path,
+                        tenant_id=org_id,
+                        metadata={"template_slug": template_slug, "bootstrap": "sample_corpus"},
+                    )
+                    ingested_documents += 1
+                except Exception as exc:
+                    notes.append(f"Skipped sample document {path.name}: {exc}")
+            notes.append(f"Bootstrapped {ingested_documents} sample RAG documents into tenant scope.")
+    else:
+        notes.append("Sample corpus ingestion is available later via bootstrap_sample_corpus=true.")
+
+    return {
+        "org": org,
+        "template": get_template_detail(template_slug),
+        "bootstrap_applied": bool(bootstrap_sample_corpus and ingested_documents > 0),
+        "ingested_documents": ingested_documents,
+        "notes": notes,
+    }

@@ -6,15 +6,24 @@ from typing import Any
 from config import settings
 
 cache = diskcache.Cache(settings.CACHE_DIR)
-CACHE_KEY_VERSION = "sql-v14-ratio-format-fix"
+CACHE_KEY_VERSION = "sql-v16-tenant-scoped"
+
+
+def _current_org_id() -> str:
+    try:
+        from request_context import get_current_org_id
+
+        return get_current_org_id()
+    except Exception:
+        return "default"
 
 def _normalize_cache_meta(cache_meta: dict[str, Any] | None) -> str:
-    if not cache_meta:
-        return "{}"
+    payload = dict(cache_meta or {})
+    payload.setdefault("org_id", _current_org_id())
     try:
-        return json.dumps(cache_meta, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     except Exception:
-        return json.dumps({"fallback": str(cache_meta)}, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        return json.dumps({"fallback": str(payload)}, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
 def get_cache_key(query: str, cache_meta: dict[str, Any] | None = None) -> str:
@@ -37,7 +46,9 @@ def _stable_json(value: Any) -> str:
 
 
 def get_named_cache_key(namespace: str, payload: dict[str, Any]) -> str:
-    scoped = f"{CACHE_KEY_VERSION}:{namespace}:{_stable_json(payload)}"
+    scoped_payload = dict(payload or {})
+    scoped_payload.setdefault("org_id", _current_org_id())
+    scoped = f"{CACHE_KEY_VERSION}:{namespace}:{_stable_json(scoped_payload)}"
     return hashlib.sha256(scoped.encode("utf-8")).hexdigest()
 
 

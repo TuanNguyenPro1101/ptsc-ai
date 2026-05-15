@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     PUBLIC_DEMO_MAX_REQUESTS_PER_IP: int = 15
     PUBLIC_DEMO_BLOCK_ADMIN_ENDPOINTS: bool = True
     AUTH_ENABLED: bool = False
+    AUTH_MODE: str = "header"
     PTSC_API_KEY: str = ""
     PTSC_API_KEY_HEADER: str = "X-PTSC-Key"
     DEFAULT_USER_ID: str = "anonymous"
@@ -60,6 +61,10 @@ class Settings(BaseSettings):
     AUTH_USER_HEADER: str = "X-PTSC-User"
     AUTH_ROLE_HEADER: str = "X-PTSC-Role"
     AUTH_DEPARTMENT_HEADER: str = "X-PTSC-Department"
+    AUTH_ORG_HEADER: str = "X-PTSC-Org-Id"
+    AUTH_JWT_SECRET: str = ""
+    AUTH_JWT_ISSUER: str = ""
+    AUTH_JWT_AUDIENCE: str = "authenticated"
     RBAC_ENABLED: bool = False
     OPERATIONS_STORE: str = "sqlite"
     OPERATIONS_DATABASE_URL: str = ""
@@ -85,6 +90,28 @@ class Settings(BaseSettings):
     RAG_RERANKER_ENABLED: bool = True
     RAG_RERANKER_MODEL: str = "gpt-5.4-nano-2026-03-17"
     RAG_RERANKER_TOP_N: int = 3
+    BILLING_TRIAL_DAYS: int = 14
+    APP_BASE_URL: str = "http://localhost:5173"
+    BILLING_SUCCESS_URL: str = ""
+    BILLING_CANCEL_URL: str = ""
+    BILLING_PORTAL_RETURN_URL: str = ""
+    STRIPE_PUBLISHABLE_KEY: str = ""
+    STRIPE_SECRET_KEY: str = ""
+    STRIPE_WEBHOOK_SECRET: str = ""
+    STRIPE_PRICE_STARTER_USD_MONTHLY: str = ""
+    STRIPE_PRICE_STARTER_USD_YEARLY: str = ""
+    STRIPE_PRICE_STARTER_VND_MONTHLY: str = ""
+    STRIPE_PRICE_STARTER_VND_YEARLY: str = ""
+    STRIPE_PRICE_GROWTH_USD_MONTHLY: str = ""
+    STRIPE_PRICE_GROWTH_USD_YEARLY: str = ""
+    STRIPE_PRICE_GROWTH_VND_MONTHLY: str = ""
+    STRIPE_PRICE_GROWTH_VND_YEARLY: str = ""
+    STRIPE_PRICE_BUSINESS_USD_MONTHLY: str = ""
+    STRIPE_PRICE_BUSINESS_USD_YEARLY: str = ""
+    STRIPE_PRICE_BUSINESS_VND_MONTHLY: str = ""
+    STRIPE_PRICE_BUSINESS_VND_YEARLY: str = ""
+    TENANT_OVERRIDE_DIR: str = "./tenant_overrides"
+    TENANT_DATASET_DIR: str = "./tenant_datasets"
     INTENT_MODEL: str = "gpt-5.4-nano-2026-03-17"
     SQL_MODEL: str = "gpt-5.4-mini-2026-03-17"
     REASONING_MODEL: str = "gpt-5.4-mini-2026-03-17"
@@ -156,6 +183,13 @@ class Settings(BaseSettings):
         if self.AUTH_ENABLED and not str(self.AUTH_USER_HEADER or "").strip():
             raise ValueError("AUTH_ENABLED requires AUTH_USER_HEADER to be set")
 
+        auth_mode = str(self.AUTH_MODE or "").strip().lower()
+        if auth_mode not in {"header", "jwt", "hybrid"}:
+            raise ValueError("AUTH_MODE must be one of: header, jwt, hybrid")
+
+        if auth_mode in {"jwt", "hybrid"} and str(self.AUTH_JWT_ISSUER or "").strip() and not str(self.AUTH_JWT_SECRET or "").strip():
+            raise ValueError("AUTH_MODE jwt/hybrid with AUTH_JWT_ISSUER requires AUTH_JWT_SECRET")
+
         if self.AUTH_ENABLED and self.PRODUCTION_MODE and not str(self.PTSC_API_KEY or "").strip():
             raise ValueError("PRODUCTION_MODE with AUTH_ENABLED requires PTSC_API_KEY")
 
@@ -190,6 +224,9 @@ class Settings(BaseSettings):
 
         if self.RAG_TOP_K <= 0:
             raise ValueError("RAG_TOP_K must be greater than 0")
+
+        if self.BILLING_TRIAL_DAYS <= 0:
+            raise ValueError("BILLING_TRIAL_DAYS must be greater than 0")
 
         if self.PRODUCTION_MODE:
             localhost_origins = [

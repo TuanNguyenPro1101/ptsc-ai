@@ -1,0 +1,618 @@
+from __future__ import annotations
+
+import re
+import sqlite3
+from datetime import timedelta
+from typing import Any
+
+from config import settings
+from observability import utcnow, utcnow_iso
+from request_context import get_current_org_id
+
+
+def _slugify_org_id(value: str) -> str:
+    normalized = re.sub(r"[^a-zA-Z0-9_-]+", "-", str(value or "").strip().lower())
+    normalized = normalized.strip("-_")
+    return normalized[:63] or "org"
+
+
+def derive_org_identity(*, email: str = "", org_name: str = "", org_id: str = "") -> tuple[str, str]:
+    resolved_name = str(org_name or "").strip()
+    if not resolved_name and email and "@" in email:
+        resolved_name = email.split("@", 1)[1].split(".", 1)[0].replace("-", " ").title()
+    if not resolved_name:
+        resolved_name = "New Workspace"
+    resolved_org_id = str(org_id or "").strip() or _slugify_org_id(resolved_name)
+    return resolved_org_id, resolved_name
+
+
+def _sqlite_connect() -> sqlite3.Connection:
+    conn = sqlite3.connect(settings.DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _postgres_connect():
+    from postgres_pool import acquire
+
+    return acquire(settings.DATABASE_URL)
+
+
+def ensure_org_tables_sqlite(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS orgs (
+            org_id TEXT PRIMARY KEY,
+            org_name TEXT NOT NULL,
+            industry TEXT NOT NULL DEFAULT 'heavy_industry',
+            company_size TEXT,
+            country TEXT,
+            phone TEXT,
+            onboarding_completed_at TEXT,
+            active_import_batch_id TEXT,
+            active_sqlite_db_path TEXT,
+            active_import_source_path TEXT,
+            active_imported_at TEXT,
+            plan TEXT NOT NULL DEFAULT 'trial',
+            billing_status TEXT NOT NULL DEFAULT 'trialing',
+            billing_currency TEXT,
+            stripe_customer_id TEXT,
+            stripe_subscription_id TEXT,
+            billing_email TEXT,
+            plan_updated_at TEXT,
+            trial_ends_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS org_members (
+            org_id TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            user_email TEXT,
+            role TEXT NOT NULL,
+            invited_by TEXT,
+            joined_at TEXT NOT NULL,
+            PRIMARY KEY (org_id, user_id)
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_org_members_org_role ON org_members(org_id, role)")
+    existing = {str(row[1]) for row in conn.execute("PRAGMA table_info(orgs)").fetchall()}
+    for column_name, ddl in {
+        "company_size": "TEXT",
+        "country": "TEXT",
+        "phone": "TEXT",
+        "onboarding_completed_at": "TEXT",
+        "active_import_batch_id": "TEXT",
+        "active_sqlite_db_path": "TEXT",
+        "active_import_source_path": "TEXT",
+        "active_imported_at": "TEXT",
+        "billing_status": "TEXT NOT NULL DEFAULT 'trialing'",
+        "billing_currency": "TEXT",
+        "stripe_customer_id": "TEXT",
+        "stripe_subscription_id": "TEXT",
+        "billing_email": "TEXT",
+        "plan_updated_at": "TEXT",
+    }.items():
+        if column_name not in existing:
+            conn.execute(f"ALTER TABLE orgs ADD COLUMN {column_name} {ddl}")
+
+
+def ensure_org_tables_postgres(conn: Any) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS public.orgs (
+            org_id TEXT PRIMARY KEY,
+            org_name TEXT NOT NULL,
+            industry TEXT NOT NULL DEFAULT 'heavy_industry',
+            company_size TEXT,
+            country TEXT,
+            phone TEXT,
+            onboarding_completed_at TIMESTAMPTZ,
+            active_import_batch_id TEXT,
+            active_sqlite_db_path TEXT,
+            active_import_source_path TEXT,
+            active_imported_at TIMESTAMPTZ,
+            plan TEXT NOT NULL DEFAULT 'trial',
+            billing_status TEXT NOT NULL DEFAULT 'trialing',
+            billing_currency TEXT,
+            stripe_customer_id TEXT,
+            stripe_subscription_id TEXT,
+            billing_email TEXT,
+            plan_updated_at TIMESTAMPTZ,
+            trial_ends_at TIMESTAMPTZ,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+        """
+    )
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS company_size TEXT")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS country TEXT")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS phone TEXT")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS onboarding_completed_at TIMESTAMPTZ")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS active_import_batch_id TEXT")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS active_sqlite_db_path TEXT")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS active_import_source_path TEXT")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS active_imported_at TIMESTAMPTZ")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS billing_status TEXT NOT NULL DEFAULT 'trialing'")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS billing_currency TEXT")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS stripe_customer_id TEXT")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS stripe_subscription_id TEXT")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS billing_email TEXT")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS plan_updated_at TIMESTAMPTZ")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS public.org_members (
+            org_id TEXT NOT NULL REFERENCES public.orgs(org_id) ON DELETE CASCADE,
+            user_id TEXT NOT NULL,
+            user_email TEXT,
+            role TEXT NOT NULL,
+            invited_by TEXT,
+            joined_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            PRIMARY KEY (org_id, user_id)
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_org_members_org_role ON public.org_members(org_id, role)")
+
+
+def ensure_org_tables() -> None:
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        with _postgres_connect() as conn:
+            ensure_org_tables_postgres(conn)
+        return
+    conn = _sqlite_connect()
+    try:
+        ensure_org_tables_sqlite(conn)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def create_org_with_admin(
+    *,
+    user_id: str,
+    user_email: str = "",
+    org_id: str = "",
+    org_name: str = "",
+    industry: str = "heavy_industry",
+    role: str = "admin",
+    plan: str = "trial",
+) -> dict[str, Any]:
+    ensure_org_tables()
+    resolved_org_id, resolved_org_name = derive_org_identity(email=user_email, org_name=org_name, org_id=org_id)
+    trial_ends_at = utcnow() + timedelta(days=int(settings.BILLING_TRIAL_DAYS or 14))
+
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        from tenant_provisioner import provision_tenant
+
+        provision_tenant(resolved_org_id)
+        with _postgres_connect() as conn:
+            ensure_org_tables_postgres(conn)
+            conn.execute(
+                """
+                INSERT INTO public.orgs (org_id, org_name, industry, plan, trial_ends_at, created_at, updated_at)
+                VALUES (%s, %s, %s, %s, %s, now(), now())
+                ON CONFLICT (org_id)
+                DO UPDATE SET org_name = EXCLUDED.org_name,
+                              industry = EXCLUDED.industry,
+                              plan = EXCLUDED.plan,
+                              billing_status = 'trialing',
+                              trial_ends_at = EXCLUDED.trial_ends_at,
+                              updated_at = now()
+                """,
+                (resolved_org_id, resolved_org_name, industry, plan, trial_ends_at.isoformat()),
+            )
+            conn.execute(
+                """
+                INSERT INTO public.org_members (org_id, user_id, user_email, role, invited_by, joined_at)
+                VALUES (%s, %s, %s, %s, %s, now())
+                ON CONFLICT (org_id, user_id)
+                DO UPDATE SET user_email = EXCLUDED.user_email, role = EXCLUDED.role
+                """,
+                (resolved_org_id, user_id, user_email or None, role, user_id),
+            )
+    else:
+        conn = _sqlite_connect()
+        try:
+            ensure_org_tables_sqlite(conn)
+            now = utcnow_iso()
+            conn.execute(
+                """
+                INSERT INTO orgs (org_id, org_name, industry, plan, billing_status, trial_ends_at, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(org_id)
+                DO UPDATE SET org_name = excluded.org_name,
+                              industry = excluded.industry,
+                              plan = excluded.plan,
+                              billing_status = excluded.billing_status,
+                              trial_ends_at = excluded.trial_ends_at,
+                              updated_at = excluded.updated_at
+                """,
+                (
+                    resolved_org_id,
+                    resolved_org_name,
+                    industry,
+                    plan,
+                    "trialing",
+                    trial_ends_at.isoformat(),
+                    now,
+                    now,
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO org_members (org_id, user_id, user_email, role, invited_by, joined_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(org_id, user_id)
+                DO UPDATE SET user_email = excluded.user_email, role = excluded.role
+                """,
+                (resolved_org_id, user_id, user_email or None, role, user_id, now),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    return get_org(resolved_org_id) or {
+        "org_id": resolved_org_id,
+        "org_name": resolved_org_name,
+        "industry": industry,
+        "plan": plan,
+        "trial_ends_at": trial_ends_at.isoformat(),
+    }
+
+
+def get_org(org_id: str | None = None) -> dict[str, Any] | None:
+    resolved_org_id = str(org_id or get_current_org_id() or "").strip() or "default"
+    ensure_org_tables()
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        with _postgres_connect() as conn:
+            row = conn.execute(
+                """
+                SELECT org_id, org_name, industry, company_size, country, phone, onboarding_completed_at,
+                       active_import_batch_id, active_sqlite_db_path, active_import_source_path, active_imported_at,
+                       plan, billing_status, billing_currency,
+                       stripe_customer_id, stripe_subscription_id, billing_email, plan_updated_at,
+                       trial_ends_at, created_at, updated_at
+                FROM public.orgs
+                WHERE org_id = %s
+                """,
+                (resolved_org_id,),
+            ).fetchone()
+            return dict(row) if row else None
+    conn = _sqlite_connect()
+    try:
+        row = conn.execute(
+            """
+            SELECT org_id, org_name, industry, company_size, country, phone, onboarding_completed_at,
+                   active_import_batch_id, active_sqlite_db_path, active_import_source_path, active_imported_at,
+                   plan, billing_status, billing_currency,
+                   stripe_customer_id, stripe_subscription_id, billing_email, plan_updated_at,
+                   trial_ends_at, created_at, updated_at
+            FROM orgs
+            WHERE org_id = ?
+            """,
+            (resolved_org_id,),
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def list_org_members(org_id: str | None = None) -> list[dict[str, Any]]:
+    resolved_org_id = str(org_id or get_current_org_id() or "").strip() or "default"
+    ensure_org_tables()
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        with _postgres_connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT org_id, user_id, user_email, role, invited_by, joined_at
+                FROM public.org_members
+                WHERE org_id = %s
+                ORDER BY joined_at ASC
+                """,
+                (resolved_org_id,),
+            ).fetchall()
+            return [dict(row) for row in rows]
+    conn = _sqlite_connect()
+    try:
+        rows = conn.execute(
+            """
+            SELECT org_id, user_id, user_email, role, invited_by, joined_at
+            FROM org_members
+            WHERE org_id = ?
+            ORDER BY joined_at ASC
+            """,
+            (resolved_org_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+    finally:
+        conn.close()
+
+
+def add_org_member(
+    *,
+    org_id: str,
+    user_id: str,
+    user_email: str = "",
+    role: str = "viewer",
+    invited_by: str = "",
+) -> dict[str, Any]:
+    ensure_org_tables()
+    joined_at = utcnow_iso()
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        with _postgres_connect() as conn:
+            ensure_org_tables_postgres(conn)
+            conn.execute(
+                """
+                INSERT INTO public.org_members (org_id, user_id, user_email, role, invited_by, joined_at)
+                VALUES (%s, %s, %s, %s, %s, now())
+                ON CONFLICT (org_id, user_id)
+                DO UPDATE SET user_email = EXCLUDED.user_email, role = EXCLUDED.role, invited_by = EXCLUDED.invited_by
+                """,
+                (org_id, user_id, user_email or None, role, invited_by or None),
+            )
+    else:
+        conn = _sqlite_connect()
+        try:
+            ensure_org_tables_sqlite(conn)
+            conn.execute(
+                """
+                INSERT INTO org_members (org_id, user_id, user_email, role, invited_by, joined_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(org_id, user_id)
+                DO UPDATE SET user_email = excluded.user_email, role = excluded.role, invited_by = excluded.invited_by
+                """,
+                (org_id, user_id, user_email or None, role, invited_by or None, joined_at),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    members = list_org_members(org_id)
+    return next((member for member in members if member["user_id"] == user_id), {
+        "org_id": org_id,
+        "user_id": user_id,
+        "user_email": user_email or None,
+        "role": role,
+        "invited_by": invited_by or None,
+        "joined_at": joined_at,
+    })
+
+
+def update_org_profile(
+    *,
+    org_id: str,
+    org_name: str | None = None,
+    industry: str | None = None,
+    company_size: str | None = None,
+    country: str | None = None,
+    phone: str | None = None,
+    onboarding_completed: bool | None = None,
+) -> dict[str, Any] | None:
+    ensure_org_tables()
+    values = {
+        "org_name": org_name,
+        "industry": industry,
+        "company_size": company_size,
+        "country": country,
+        "phone": phone,
+    }
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        assignments = []
+        params: list[Any] = []
+        for key, value in values.items():
+            if value is None or value == "":
+                continue
+            assignments.append(f"{key} = %s")
+            params.append(value)
+        if onboarding_completed is True:
+            assignments.append("onboarding_completed_at = now()")
+        if not assignments:
+            return get_org(org_id)
+        assignments.append("updated_at = now()")
+        params.append(org_id)
+        with _postgres_connect() as conn:
+            conn.execute(
+                f"UPDATE public.orgs SET {', '.join(assignments)} WHERE org_id = %s",
+                tuple(params),
+            )
+        return get_org(org_id)
+
+    conn = _sqlite_connect()
+    try:
+        ensure_org_tables_sqlite(conn)
+        assignments = []
+        params: list[Any] = []
+        for key, value in values.items():
+            if value is None or value == "":
+                continue
+            assignments.append(f"{key} = ?")
+            params.append(value)
+        if not assignments:
+            if onboarding_completed is not True:
+                return get_org(org_id)
+        now = utcnow_iso()
+        if onboarding_completed is True:
+            assignments.append("onboarding_completed_at = ?")
+            params.append(now)
+        assignments.append("updated_at = ?")
+        params.extend([now, org_id])
+        conn.execute(
+            f"UPDATE orgs SET {', '.join(assignments)} WHERE org_id = ?",
+            tuple(params),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return get_org(org_id)
+
+
+def update_org_billing_state(
+    *,
+    org_id: str,
+    plan: str | None = None,
+    billing_status: str | None = None,
+    billing_currency: str | None = None,
+    stripe_customer_id: str | None = None,
+    stripe_subscription_id: str | None = None,
+    billing_email: str | None = None,
+) -> dict[str, Any] | None:
+    ensure_org_tables()
+    values = {
+        "plan": plan,
+        "billing_status": billing_status,
+        "billing_currency": billing_currency,
+        "stripe_customer_id": stripe_customer_id,
+        "stripe_subscription_id": stripe_subscription_id,
+        "billing_email": billing_email,
+    }
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        assignments = []
+        params: list[Any] = []
+        for key, value in values.items():
+            if value is None or value == "":
+                continue
+            assignments.append(f"{key} = %s")
+            params.append(value)
+        if not assignments:
+            return get_org(org_id)
+        assignments.extend(["plan_updated_at = now()", "updated_at = now()"])
+        params.append(org_id)
+        with _postgres_connect() as conn:
+            conn.execute(
+                f"UPDATE public.orgs SET {', '.join(assignments)} WHERE org_id = %s",
+                tuple(params),
+            )
+        return get_org(org_id)
+
+    conn = _sqlite_connect()
+    try:
+        ensure_org_tables_sqlite(conn)
+        assignments = []
+        params: list[Any] = []
+        for key, value in values.items():
+            if value is None or value == "":
+                continue
+            assignments.append(f"{key} = ?")
+            params.append(value)
+        if not assignments:
+            return get_org(org_id)
+        now = utcnow_iso()
+        assignments.extend(["plan_updated_at = ?", "updated_at = ?"])
+        params.extend([now, now, org_id])
+        conn.execute(
+            f"UPDATE orgs SET {', '.join(assignments)} WHERE org_id = ?",
+            tuple(params),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return get_org(org_id)
+
+
+def update_org_dataset_state(
+    *,
+    org_id: str,
+    active_import_batch_id: str | None = None,
+    active_sqlite_db_path: str | None = None,
+    active_import_source_path: str | None = None,
+    active_imported_at: str | None = None,
+) -> dict[str, Any] | None:
+    ensure_org_tables()
+    values = {
+        "active_import_batch_id": active_import_batch_id,
+        "active_sqlite_db_path": active_sqlite_db_path,
+        "active_import_source_path": active_import_source_path,
+        "active_imported_at": active_imported_at,
+    }
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        assignments = []
+        params: list[Any] = []
+        for key, value in values.items():
+            if value is None or value == "":
+                continue
+            assignments.append(f"{key} = %s")
+            params.append(value)
+        if not assignments:
+            return get_org(org_id)
+        assignments.append("updated_at = now()")
+        params.append(org_id)
+        with _postgres_connect() as conn:
+            conn.execute(
+                f"UPDATE public.orgs SET {', '.join(assignments)} WHERE org_id = %s",
+                tuple(params),
+            )
+        return get_org(org_id)
+
+    conn = _sqlite_connect()
+    try:
+        ensure_org_tables_sqlite(conn)
+        assignments = []
+        params: list[Any] = []
+        for key, value in values.items():
+            if value is None or value == "":
+                continue
+            assignments.append(f"{key} = ?")
+            params.append(value)
+        if not assignments:
+            return get_org(org_id)
+        now = utcnow_iso()
+        assignments.append("updated_at = ?")
+        params.extend([now, org_id])
+        conn.execute(
+            f"UPDATE orgs SET {', '.join(assignments)} WHERE org_id = ?",
+            tuple(params),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return get_org(org_id)
+
+
+def find_org_by_billing_refs(*, stripe_customer_id: str = "", stripe_subscription_id: str = "") -> dict[str, Any] | None:
+    ensure_org_tables()
+    customer = str(stripe_customer_id or "").strip()
+    subscription = str(stripe_subscription_id or "").strip()
+    if not customer and not subscription:
+        return None
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        with _postgres_connect() as conn:
+            row = conn.execute(
+                """
+                SELECT org_id, org_name, industry, company_size, country, phone, onboarding_completed_at,
+                       active_import_batch_id, active_sqlite_db_path, active_import_source_path, active_imported_at,
+                       plan, billing_status, billing_currency,
+                       stripe_customer_id, stripe_subscription_id, billing_email, plan_updated_at,
+                       trial_ends_at, created_at, updated_at
+                FROM public.orgs
+                WHERE (%s <> '' AND stripe_customer_id = %s)
+                   OR (%s <> '' AND stripe_subscription_id = %s)
+                ORDER BY updated_at DESC
+                LIMIT 1
+                """,
+                (customer, customer, subscription, subscription),
+            ).fetchone()
+            return dict(row) if row else None
+    conn = _sqlite_connect()
+    try:
+        row = conn.execute(
+            """
+            SELECT org_id, org_name, industry, company_size, country, phone, onboarding_completed_at,
+                   active_import_batch_id, active_sqlite_db_path, active_import_source_path, active_imported_at,
+                   plan, billing_status, billing_currency,
+                   stripe_customer_id, stripe_subscription_id, billing_email, plan_updated_at,
+                   trial_ends_at, created_at, updated_at
+            FROM orgs
+            WHERE (? <> '' AND stripe_customer_id = ?)
+               OR (? <> '' AND stripe_subscription_id = ?)
+            ORDER BY updated_at DESC
+            LIMIT 1
+            """,
+            (customer, customer, subscription, subscription),
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()

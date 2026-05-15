@@ -1,0 +1,136 @@
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import time
+from typing import Any
+
+from fastapi import HTTPException
+
+from config import settings
+from org_store import find_org_by_billing_refs, update_org_billing_state
+
+
+def verify_stripe_signature(payload: bytes, signature_header: str, endpoint_secret: str, tolerance_seconds: int = 300) -> None:
+    if not endpoint_secret:
+        return
+    if not signature_header:
+        raise HTTPException(status_code=400, detail="Missing Stripe-Signature header")
+
+    parts = {}
+    for item in signature_header.split(","):
+        key, _, value = item.partition("=")
+        if key and value:
+            parts[key.strip()] = value.strip()
+    timestamp = parts.get("t")
+    signature = parts.get("v1")
+    if not timestamp or not signature:
+        raise HTTPException(status_code=400, detail="Malformed Stripe-Signature header")
+    if abs(int(time.time()) - int(timestamp)) > tolerance_seconds:
+        raise HTTPException(status_code=400, detail="Stripe webhook timestamp outside tolerance")
+
+    signed_payload = f"{timestamp}.{payload.decode('utf-8')}".encode("utf-8")
+    expected = hmac.new(endpoint_secret.encode("utf-8"), signed_payload, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, signature):
+        raise HTTPException(status_code=400, detail="Invalid Stripe webhook signature")
+
+
+def _plan_from_price_id(price_id: str) -> str | None:
+    mapping = {
+        str(settings.STRIPE_PRICE_STARTER_USD_MONTHLY or "").strip(): "starter",
+        str(settings.STRIPE_PRICE_STARTER_USD_YEARLY or "").strip(): "starter",
+        str(settings.STRIPE_PRICE_STARTER_VND_MONTHLY or "").strip(): "starter",
+        str(settings.STRIPE_PRICE_STARTER_VND_YEARLY or "").strip(): "starter",
+        str(settings.STRIPE_PRICE_GROWTH_USD_MONTHLY or "").strip(): "growth",
+        str(settings.STRIPE_PRICE_GROWTH_USD_YEARLY or "").strip(): "growth",
+        str(settings.STRIPE_PRICE_GROWTH_VND_MONTHLY or "").strip(): "growth",
+        str(settings.STRIPE_PRICE_GROWTH_VND_YEARLY or "").strip(): "growth",
+        str(settings.STRIPE_PRICE_BUSINESS_USD_MONTHLY or "").strip(): "business",
+        str(settings.STRIPE_PRICE_BUSINESS_USD_YEARLY or "").strip(): "business",
+        str(settings.STRIPE_PRICE_BUSINESS_VND_MONTHLY or "").strip(): "business",
+        str(settings.STRIPE_PRICE_BUSINESS_VND_YEARLY or "").strip(): "business",
+    }
+    normalized = str(price_id or "").strip()
+    return mapping.get(normalized) if normalized else None
+
+
+def _org_id_from_object(obj: dict[str, Any]) -> str:
+    metadata = obj.get("metadata") if isinstance(obj.get("metadata"), dict) else {}
+    return str(
+        metadata.get("org_id")
+        or obj.get("client_reference_id")
+        or ""
+    ).strip()
+
+
+def process_billing_event(event: dict[str, Any]) -> dict[str, Any]:
+    event_type = str(event.get("type") or "").strip()
+    data = event.get("data") if isinstance(event.get("data"), dict) else {}
+    obj = data.get("object") if isinstance(data.get("object"), dict) else {}
+    org_id = _org_id_from_object(obj)
+
+    if not org_id:
+        org = find_org_by_billing_refs(
+            stripe_customer_id=str(obj.get("customer") or ""),
+            stripe_subscription_id=str(obj.get("id") or obj.get("subscription") or ""),
+        )
+        org_id = str((org or {}).get("org_id") or "").strip()
+
+    if not org_id:
+        return {
+            "processed": False,
+            "event_type": event_type,
+            "reason": "org_not_resolved",
+        }
+
+    updates: dict[str, Any] = {}
+
+    if event_type == "checkout.session.completed":
+        updates = {
+            "stripe_customer_id": str(obj.get("customer") or ""),
+            "stripe_subscription_id": str(obj.get("subscription") or ""),
+            "billing_email": str(((obj.get("customer_details") or {}) if isinstance(obj.get("customer_details"), dict) else {}).get("email") or ""),
+            "billing_currency": str(obj.get("currency") or "").upper() or None,
+            "billing_status": "checkout_completed",
+        }
+    elif event_type in {"customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted"}:
+        items = ((obj.get("items") or {}) if isinstance(obj.get("items"), dict) else {}).get("data") or []
+        price_id = ""
+        if isinstance(items, list) and items:
+            first = items[0] if isinstance(items[0], dict) else {}
+            price = first.get("price") if isinstance(first.get("price"), dict) else {}
+            price_id = str(price.get("id") or "").strip()
+        plan = _plan_from_price_id(price_id)
+        updates = {
+            "stripe_customer_id": str(obj.get("customer") or ""),
+            "stripe_subscription_id": str(obj.get("id") or ""),
+            "billing_currency": str(obj.get("currency") or "").upper() or None,
+            "billing_status": str(obj.get("status") or "").strip() or "active",
+        }
+        if plan:
+            updates["plan"] = plan
+    else:
+        return {
+            "processed": False,
+            "event_type": event_type,
+            "reason": "event_type_ignored",
+        }
+
+    updated = update_org_billing_state(org_id=org_id, **updates)
+    return {
+        "processed": True,
+        "event_type": event_type,
+        "org_id": org_id,
+        "applied": updated,
+    }
+
+
+def parse_billing_event(raw_body: bytes) -> dict[str, Any]:
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid billing webhook JSON payload") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Billing webhook payload must be a JSON object")
+    return payload

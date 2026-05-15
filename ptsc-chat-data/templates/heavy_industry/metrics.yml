@@ -1,0 +1,162 @@
+version: "1.0"
+template: heavy_industry
+industry: heavy_industry
+language: vi
+description: "Heavy Industry & EPC — Oil & Gas, Manufacturing, EPC contractors, Infrastructure"
+
+metrics:
+  - name: revenue_recognized
+    label: Doanh thu ghi nhận
+    description: |
+      Tổng doanh thu ghi nhận theo % hoàn thành công việc của dự án, tính từ fact_project_finance.
+      Loại trừ VAT và doanh thu chưa được nghiệm thu.
+    formula:
+      type: sql
+      expression: "SUM(f.revenue) FROM fact_project_finance f"
+    grain: month
+    owner: "F&A Team"
+    tags: [revenue, financial, core]
+    aliases: [doanh_thu, doanh thu, revenue, sales]
+
+  - name: revenue_billed
+    label: Doanh thu đã xuất hóa đơn
+    description: |
+      Tổng giá trị đã xuất hóa đơn (billing) cho khách hàng, tính từ fact_contract_billing.
+      Có thể chênh lệch với doanh thu ghi nhận nếu billing chưa theo kịp tiến độ.
+    formula:
+      type: sql
+      expression: "SUM(b.billed_value) FROM fact_contract_billing b"
+    grain: month
+    owner: "F&A Team"
+    tags: [revenue, billing, financial]
+    aliases: [billing, hoa don, invoice]
+
+  - name: cost
+    label: Chi phí dự án
+    description: |
+      Tổng chi phí thực phát sinh của dự án trong kỳ, tính từ fact_project_finance.
+      Bao gồm chi phí trực tiếp, nhân công và vật tư.
+    formula:
+      type: sql
+      expression: "SUM(f.cost) FROM fact_project_finance f"
+    grain: month
+    owner: "F&A Team"
+    tags: [cost, financial, core]
+    aliases: [chi_phi, cost, chi phí]
+
+  - name: profit
+    label: Lợi nhuận gộp dự án
+    description: |
+      Lợi nhuận gộp = Doanh thu ghi nhận − Chi phí trực tiếp.
+      Chưa phân bổ chi phí gián tiếp và overhead.
+    formula:
+      type: sql
+      expression: "SUM(f.revenue) - SUM(f.cost) FROM fact_project_finance f"
+    grain: month
+    owner: "F&A Team"
+    tags: [profit, financial, core]
+    aliases: [loi_nhuan, lợi nhuận, profit, margin_value]
+
+  - name: margin
+    label: Biên lợi nhuận gộp
+    description: |
+      Tỷ suất lợi nhuận gộp = (Doanh thu − Chi phí) / Doanh thu × 100%.
+      Được làm tròn 4 chữ số thập phân (vd: 0.2134 = 21.34%).
+    formula:
+      type: sql
+      expression: "ROUND(SUM(f.revenue - f.cost) / NULLIF(SUM(f.revenue), 0), 4)"
+    grain: month
+    owner: "F&A Team"
+    tags: [margin, profitability, financial, core]
+    aliases: [bien_loi_nhuan, biên lợi nhuận, margin, profit_margin]
+
+  - name: billing_realization_rate
+    label: Tỷ lệ thu tiền trên doanh thu ghi nhận
+    description: |
+      Tỷ lệ = Billing thực thu / Doanh thu ghi nhận.
+      Tỷ lệ < 1 cho thấy đang billing chậm so với tiến độ thực tế.
+    formula:
+      type: sql
+      expression: "ROUND(SUM(b.billed_value) / NULLIF(SUM(f.revenue), 0), 4)"
+    grain: month
+    owner: "F&A Team"
+    tags: [billing, collection, financial]
+    aliases: [ty_le_thu_tien, billing rate, collection rate]
+
+  - name: contract_progress
+    label: Tiến độ thanh toán hợp đồng
+    description: |
+      Tỷ lệ giá trị đã thanh toán / tổng giá trị hợp đồng.
+      Dưới 100% nếu hợp đồng chưa hoàn thành hoặc billing còn treo.
+    formula:
+      type: sql
+      expression: "ROUND(SUM(b.billed_value) / NULLIF(MAX(c.contract_value), 0), 4)"
+    grain: contract
+    owner: "Contract Mgmt"
+    tags: [contract, billing, progress]
+    aliases: [tien_do_thanh_toan, contract progress, billing progress]
+
+  - name: project_progress_vs_plan
+    label: Tiến độ thực tế vs kế hoạch
+    description: |
+      Chênh lệch tiến độ thực tế so với kế hoạch ban đầu (% hoàn thành).
+      Âm = trễ tiến độ. Dương = vượt tiến độ.
+    formula:
+      type: sql
+      expression: "AVG(f.actual_progress)"
+    grain: project
+    owner: PMO
+    tags: [project, operational, progress]
+    aliases: [tien_do, tiến độ, progress, delay]
+
+  - name: backlog_value
+    label: Giá trị hợp đồng chưa thực hiện
+    description: |
+      Backlog = Tổng giá trị hợp đồng đã ký − Doanh thu đã ghi nhận.
+      Phản ánh công việc còn lại cần thực hiện.
+    formula:
+      type: sql
+      expression: "SUM(c.contract_value) - SUM(f.revenue)"
+    grain: month
+    owner: "Sales & Contract"
+    tags: [backlog, contract, pipeline]
+    aliases: [backlog, ton dong, tồn đọng]
+
+  - name: billing_gap
+    label: Khoảng cách billing chưa thu
+    description: |
+      Giá trị hợp đồng chưa được lập hóa đơn = Giá trị hợp đồng − Tổng billing đã xuất.
+      Số dương cho thấy còn billing room.
+    formula:
+      type: sql
+      expression: "MAX(c.contract_value) - SUM(b.billed_value) FROM fact_contract_billing b"
+    grain: contract
+    owner: "F&A Team"
+    tags: [billing, financial, gap]
+    aliases: [billing_gap, cong no chua billed]
+
+  - name: cost_variance
+    label: Biến động chi phí so với kỳ trước
+    description: |
+      Chênh lệch chi phí kỳ này so với kỳ trước (tháng hoặc quý).
+      Dương = chi phí tăng. Cần phân tích nguyên nhân nếu tăng >15%.
+    formula:
+      type: sql
+      expression: "SUM(f.cost) FROM fact_project_finance f"
+    grain: month
+    owner: "F&A Team"
+    tags: [cost, variance, monitoring]
+    aliases: [bien_dong_chi_phi, cost variance, chi phí tăng]
+
+  - name: on_time_delivery_rate
+    label: Tỷ lệ dự án giao đúng hạn
+    description: |
+      Tỷ lệ dự án hoàn thành đúng hoặc trước deadline theo kế hoạch ban đầu.
+      Target ngành: ≥ 85%.
+    formula:
+      type: sql
+      expression: "ROUND(AVG(CASE WHEN f.actual_progress >= p.planned_progress THEN 1.0 ELSE 0.0 END), 4)"
+    grain: quarter
+    owner: PMO
+    tags: [delivery, operational, kpi]
+    aliases: [on_time, giao hang dung han, tỷ lệ đúng hạn]

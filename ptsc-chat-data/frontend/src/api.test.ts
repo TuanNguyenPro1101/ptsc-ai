@@ -1,5 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { askQuestion } from './api';
+import {
+  askQuestion,
+  applyCurrentOrgTemplate,
+  commitCurrentOrgImport,
+  createCurrentOrgCheckoutSession,
+  createCurrentOrgMember,
+  createCurrentOrgPortalSession,
+  getCurrentOrgUsage,
+  getCurrentOrgDefinitions,
+  listCurrentOrgMembers,
+  listTemplates,
+  previewCurrentOrgImport,
+  selectCurrentOrgPlan,
+  updateCurrentOrgDefinitions,
+  updateCurrentOrgProfile,
+} from './api';
 import type { QueryResponse } from './types';
 
 const baseResponse: QueryResponse = {
@@ -145,5 +160,397 @@ describe('api.askQuestion', () => {
     expect(result.sql).toBeUndefined();
     expect(result.entity_resolutions).toBeUndefined();
     expect(result.rows).toEqual([{ value: 1 }]);
+  });
+
+  it('returns template catalog entries for onboarding', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        templates: [
+          {
+            slug: 'commerce_logistics',
+            name: 'Commerce & Logistics',
+            description: 'Retail and 3PL starter template',
+            status: 'ready',
+            metric_count: 12,
+            starter_question_count: 10,
+            sample_doc_count: 6,
+            metrics: [],
+            starter_questions: ['Top 5 SKU nào bán chạy nhất tuần qua?'],
+            sample_corpus_files: ['hop_dong_3pl.md'],
+            landing: { hero: '# Hero' },
+            assets: { schema_sql: true, data_contract: true, excel_template: 'excel_template.xlsx' },
+          },
+        ],
+      }),
+    } as Response);
+
+    const result = await listTemplates();
+
+    expect(result[0].slug).toBe('commerce_logistics');
+    expect(result[0].starter_questions[0]).toContain('SKU');
+  });
+
+  it('posts template selection and reads org usage summary', async () => {
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          org: {
+            org_id: 'alpha-logistics',
+            org_name: 'Alpha Logistics',
+            industry: 'commerce_logistics',
+            plan: 'trial',
+          },
+          template: {
+            slug: 'commerce_logistics',
+            name: 'Commerce & Logistics',
+            description: '',
+            status: 'ready',
+            metric_count: 12,
+            starter_question_count: 10,
+            sample_doc_count: 6,
+            metrics: [],
+            starter_questions: [],
+            sample_corpus_files: [],
+            landing: {},
+            assets: { schema_sql: true, data_contract: true, excel_template: 'excel_template.xlsx' },
+          },
+          bootstrap_applied: false,
+          ingested_documents: 0,
+          notes: [],
+        }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          org_id: 'alpha-logistics',
+          plan: 'trial',
+          billing_status: 'trialing',
+          trial_ends_at: null,
+          limits: { monthly_query_limit: 500, seat_limit: 3, rag_doc_limit: 250 },
+          usage: {
+            queries_this_month: 2,
+            seats_used: 3,
+            rag_docs_uploaded: 0,
+            cache_hits_this_month: 1,
+            estimated_cost_saved_usd: 0.03,
+          },
+          utilization: { queries_ratio: 0.004, seats_ratio: 1, rag_docs_ratio: 0 },
+          near_limit_dimensions: ['seats'],
+          upgrade_recommended: true,
+          notes: [],
+        }),
+      } as Response);
+
+    const applyResult = await applyCurrentOrgTemplate('commerce_logistics');
+    const usageResult = await getCurrentOrgUsage();
+
+    expect(applyResult.org.industry).toBe('commerce_logistics');
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      '/api/orgs/current/template',
+      expect.objectContaining({ method: 'POST' }),
+    );
+    expect(usageResult.upgrade_recommended).toBe(true);
+    expect(usageResult.near_limit_dimensions).toContain('seats');
+  });
+
+  it('selects a plan and builds checkout and portal scaffolds', async () => {
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          org: {
+            org_id: 'alpha-logistics',
+            org_name: 'Alpha Logistics',
+            industry: 'commerce_logistics',
+            plan: 'growth',
+            billing_status: 'trialing',
+          },
+          selected_price: {
+            currency: 'USD',
+            cycle: 'monthly',
+            amount: 499,
+            price_id: null,
+          },
+          trial_started: true,
+          next_action: 'checkout_optional_during_trial',
+          notes: [],
+        }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          org: {
+            org_id: 'alpha-logistics',
+            org_name: 'Alpha Logistics',
+            industry: 'commerce_logistics',
+            plan: 'growth',
+            billing_status: 'trialing',
+          },
+          selected_price: {
+            currency: 'USD',
+            cycle: 'monthly',
+            amount: 499,
+            price_id: null,
+          },
+          mode: 'config_required',
+          session_id: 'checkout_intent_123',
+          checkout_url: null,
+          success_url: 'http://localhost:5173/dashboard/billing?checkout=success',
+          cancel_url: 'http://localhost:5173/dashboard/billing?checkout=cancel',
+          missing_config: ['STRIPE_SECRET_KEY'],
+          next_action: 'Provide Stripe keys and price IDs to enable live checkout session creation.',
+          preview_payload: { mode: 'subscription' },
+          notes: [],
+        }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          org_id: 'alpha-logistics',
+          mode: 'config_required',
+          portal_url: null,
+          return_url: 'http://localhost:5173/dashboard/billing',
+          missing_config: ['STRIPE_SECRET_KEY', 'stripe_customer_id'],
+          next_action: 'Connect Stripe customer data before launching the customer portal.',
+          preview_payload: { configuration: 'default' },
+          notes: [],
+        }),
+      } as Response);
+
+    const selection = await selectCurrentOrgPlan({ plan: 'growth' });
+    const checkout = await createCurrentOrgCheckoutSession({ plan: 'growth' });
+    const portal = await createCurrentOrgPortalSession();
+
+    expect(selection.org.plan).toBe('growth');
+    expect(checkout.mode).toBe('config_required');
+    expect(checkout.session_id).toBe('checkout_intent_123');
+    expect(portal.missing_config).toContain('stripe_customer_id');
+  });
+
+  it('updates org profile and manages org members', async () => {
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          org_id: 'alpha-logistics',
+          org_name: 'Alpha Logistics Updated',
+          industry: 'commerce_logistics',
+          company_size: '50-200',
+          country: 'Vietnam',
+          phone: '+84 901 234 567',
+          onboarding_completed_at: '2026-05-15T01:02:03Z',
+          plan: 'growth',
+        }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ([
+          {
+            org_id: 'alpha-logistics',
+            user_id: 'owner@alpha.com',
+            user_email: 'owner@alpha.com',
+            role: 'admin',
+            joined_at: '2026-05-15T01:02:03Z',
+          },
+        ]),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          org_id: 'alpha-logistics',
+          user_id: 'analyst@alpha.com',
+          user_email: 'analyst@alpha.com',
+          role: 'analyst',
+          joined_at: '2026-05-15T01:04:00Z',
+        }),
+      } as Response);
+
+    const org = await updateCurrentOrgProfile({
+      orgName: 'Alpha Logistics Updated',
+      companySize: '50-200',
+      country: 'Vietnam',
+      phone: '+84 901 234 567',
+      onboardingCompleted: true,
+    });
+    const members = await listCurrentOrgMembers();
+    const member = await createCurrentOrgMember({
+      userId: 'analyst@alpha.com',
+      userEmail: 'analyst@alpha.com',
+      role: 'analyst',
+    });
+
+    expect(org.company_size).toBe('50-200');
+    expect(members[0].role).toBe('admin');
+    expect(member.user_id).toBe('analyst@alpha.com');
+  });
+
+  it('creates an import preview request with multipart form data', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        file_name: 'dim_business_unit.csv',
+        file_size_bytes: 128,
+        template_slug: 'heavy_industry',
+        plan: 'trial',
+        supported: true,
+        table_summaries: [{ table_name: 'dim_business_unit', row_count: 1, columns: ['unit_name'] }],
+        missing_tables: [],
+        errors: [],
+        notes: [],
+      }),
+    } as Response);
+
+    const file = new File(['unit_name\nOperations South\n'], 'dim_business_unit.csv', { type: 'text/csv' });
+    const preview = await previewCurrentOrgImport(file);
+
+    expect(preview.supported).toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/orgs/current/data/import-preview',
+      expect.objectContaining({ method: 'POST', body: expect.any(FormData) }),
+    );
+  });
+
+  it('creates a full import request with multipart form data', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        org: {
+          org_id: 'alpha-logistics',
+          org_name: 'Alpha Logistics',
+          industry: 'commerce_logistics',
+          active_import_batch_id: 'commerce_logistics-20260515073000',
+          active_imported_at: '2026-05-15T07:30:00Z',
+          plan: 'trial',
+        },
+        batch_id: 'commerce_logistics-20260515073000',
+        file_name: 'sales.xlsx',
+        file_size_bytes: 2048,
+        template_slug: 'commerce_logistics',
+        imported_tables: { fact_sales: 5, dim_product: 2 },
+        warnings: [],
+        activated: true,
+        notes: [],
+      }),
+    } as Response);
+
+    const file = new File(['fake'], 'sales.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const payload = await commitCurrentOrgImport(file);
+
+    expect(payload.activated).toBe(true);
+    expect(payload.batch_id).toContain('commerce_logistics');
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/orgs/current/data/import',
+      expect.objectContaining({ method: 'POST', body: expect.any(FormData) }),
+    );
+  });
+
+  it('loads and updates org definitions for the onboarding editor', async () => {
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          org_id: 'alpha-logistics',
+          template_slug: 'commerce_logistics',
+          metrics: [
+            {
+              name: 'revenue_by_channel',
+              label: 'Doanh thu theo kenh',
+              description: 'Mac dinh',
+              formula_expression: 'SUM(s.revenue) FROM fact_sales s GROUP BY s.channel',
+              grain: 'month',
+              owner: 'Sales Team',
+              tags: ['revenue'],
+              aliases: ['doanh thu'],
+              overridden: false,
+            },
+          ],
+          columns: [
+            {
+              table_name: 'fact_sales',
+              table_label: 'Fact Sales',
+              table_description: 'Sales rows',
+              column_name: 'channel',
+              label: 'Channel',
+              description: 'Sales channel',
+              dtype: 'str',
+              required: false,
+              overridden: false,
+            },
+          ],
+          metric_override_count: 0,
+          column_override_count: 0,
+          notes: [],
+        }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          org_id: 'alpha-logistics',
+          template_slug: 'commerce_logistics',
+          metrics: [
+            {
+              name: 'revenue_by_channel',
+              label: 'Doanh thu theo kenh ban hang',
+              description: 'Da override',
+              formula_expression: 'SUM(s.revenue) FROM fact_sales s GROUP BY s.channel',
+              grain: 'month',
+              owner: 'Revenue Ops',
+              tags: ['revenue', 'channel'],
+              aliases: ['doanh thu', 'kenh ban'],
+              overridden: true,
+            },
+          ],
+          columns: [
+            {
+              table_name: 'fact_sales',
+              table_label: 'Fact Sales',
+              table_description: 'Sales rows',
+              column_name: 'channel',
+              label: 'Kenh ban hang',
+              description: 'Kenh doanh thu chinh',
+              dtype: 'str',
+              required: false,
+              overridden: true,
+            },
+          ],
+          metric_override_count: 1,
+          column_override_count: 1,
+          notes: [],
+        }),
+      } as Response);
+
+    const definitions = await getCurrentOrgDefinitions();
+    const updated = await updateCurrentOrgDefinitions({
+      metrics: [
+        {
+          name: 'revenue_by_channel',
+          label: 'Doanh thu theo kenh ban hang',
+          description: 'Da override',
+          owner: 'Revenue Ops',
+          tags: ['revenue', 'channel'],
+          aliases: ['doanh thu', 'kenh ban'],
+        },
+      ],
+      columns: [
+        {
+          tableName: 'fact_sales',
+          columnName: 'channel',
+          label: 'Kenh ban hang',
+          description: 'Kenh doanh thu chinh',
+        },
+      ],
+    });
+
+    expect(definitions.template_slug).toBe('commerce_logistics');
+    expect(updated.metric_override_count).toBe(1);
+    expect(updated.columns[0].overridden).toBe(true);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      '/api/orgs/current/definitions',
+      expect.objectContaining({ method: 'PATCH' }),
+    );
   });
 });

@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 import asyncio
@@ -10,18 +10,60 @@ import logging
 import uuid
 import inspect
 import re
+import tempfile
 from datetime import datetime, timedelta
+from pathlib import Path
 from statistics import mean
 from typing import Any
 from collections import deque, defaultdict
 
 from config import settings
+from auth import AuthPrincipal, resolve_request_principal
+from billing import (
+    billing_status,
+    create_checkout_session_scaffold,
+    create_portal_session_scaffold,
+    select_billing_plan,
+)
+from billing_webhooks import parse_billing_event, process_billing_event, verify_stripe_signature
+from definitions_store import get_org_definitions, update_org_definitions
+from org_store import add_org_member, create_org_with_admin, get_org, list_org_members, update_org_dataset_state, update_org_profile
+from plan_enforcement import query_limit_status, seat_limit_status
+from privacy_ops import delete_org_bundle, export_org_bundle, pii_mask_payload
+from template_catalog import apply_template_to_org, template_catalog
+from import_preview import preview_import_source
+from data_uploader import import_excel
 from schemas import (
+    AuthPostSignupRequest,
+    AuthStatusResponse,
+    BillingStatusResponse,
+    BillingPlanSelectionRequest,
+    BillingPlanSelectionResponse,
+    BillingCheckoutSessionRequest,
+    BillingCheckoutSessionResponse,
+    BillingPortalSessionRequest,
+    BillingPortalSessionResponse,
+    BillingWebhookResponse,
     ChatSessionDetail,
     ChatSessionListResponse,
     ChatSessionRenameRequest,
     ChatSessionSummary,
     ChatSessionUpsertRequest,
+    OrgMemberCreateRequest,
+    OrgProfileUpdateRequest,
+    OrgDataExportResponse,
+    OrgDeleteResponse,
+    OrgMemberRecord,
+    OrgSummaryResponse,
+    OrgTemplateApplyRequest,
+    OrgTemplateApplyResponse,
+    OrgUsageResponse,
+    DataImportPreviewResponse,
+    DataImportCommitResponse,
+    OrgDefinitionsResponse,
+    OrgDefinitionsUpdateRequest,
+    PrivacyMaskRequest,
+    PrivacyMaskResponse,
     FeedbackRequest,
     FeedbackResponse,
     LogsResponse,
@@ -34,6 +76,7 @@ from schemas import (
     RagSearchHit,
     RagSearchRequest,
     RagSearchResponse,
+    TemplateCatalogResponse,
     TaskRequest,
     ActionItem,
     InsightResponse,
@@ -43,6 +86,7 @@ from schemas import (
 )
 import sqlite3
 from mock_data import init_db
+from sqlite_migrations import run_migrations
 from mdm import mdm_resolver
 from data_connector import build_data_connector
 from learning_store import (
@@ -78,6 +122,9 @@ from observability import (
     utcnow_iso,
 )
 from operational_store import OperationalStore, operations_store_type
+from request_context import RequestContext, reset_request_context, set_request_context
+from usage_metrics import org_usage_summary
+from workspace_dataset import build_dataset_db_path, resolve_workspace_db_path
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +159,23 @@ NOISY_SUGGESTION_PATTERN = re.compile(
     r"^(ok|oke|yes|no|uh|um|hi|hello|xin\s*chào|chào|test|123+|\.{2,}|[-_ ]+)$",
     flags=re.IGNORECASE,
 )
+
+
+@app.middleware("http")
+async def request_context_middleware(request: Request, call_next):
+    principal = resolve_request_principal(request)
+    request.state.auth_principal = principal
+    ctx = RequestContext(
+        org_id=(principal.org_id if principal else (str(request.headers.get(settings.AUTH_ORG_HEADER) or "default").strip() or "default")),
+        user_id=(principal.user_id if principal else (str(request.headers.get(settings.AUTH_USER_HEADER) or settings.DEFAULT_USER_ID).strip() or "anonymous")),
+        role=(principal.role if principal else str(request.headers.get(settings.AUTH_ROLE_HEADER) or settings.DEFAULT_USER_ROLE).strip()),
+        department=(principal.department if principal else str(request.headers.get(settings.AUTH_DEPARTMENT_HEADER) or "").strip()),
+    )
+    token = set_request_context(ctx)
+    try:
+        return await call_next(request)
+    finally:
+        reset_request_context(token)
 
 
 def _ops_store() -> OperationalStore:
@@ -196,6 +260,17 @@ def _ensure_feedback_tables() -> None:
 
 
 def _get_pilot_user(request: Request) -> dict[str, str]:
+    principal = getattr(request.state, "auth_principal", None)
+    if isinstance(principal, AuthPrincipal):
+        role = str(principal.role or settings.DEFAULT_USER_ROLE).strip() or settings.DEFAULT_USER_ROLE
+        if role not in FINANCE_ROLES and role.lower() not in {"admin", "analyst", "viewer"}:
+            raise HTTPException(status_code=403, detail="Invalid pilot role")
+        return {
+            "user_id": principal.user_id,
+            "role": role,
+            "department": principal.department,
+            "org_id": principal.org_id,
+        }
     raw_user = request.headers.get(settings.AUTH_USER_HEADER)
     if settings.AUTH_ENABLED and not str(raw_user or "").strip():
         raise HTTPException(status_code=401, detail="Missing pilot user header")
@@ -204,7 +279,8 @@ def _get_pilot_user(request: Request) -> dict[str, str]:
     if role not in FINANCE_ROLES:
         raise HTTPException(status_code=403, detail="Invalid pilot role")
     department = str(request.headers.get(settings.AUTH_DEPARTMENT_HEADER) or "").strip()
-    return {"user_id": user_id or "anonymous", "role": role, "department": department}
+    org_id = str(request.headers.get(settings.AUTH_ORG_HEADER) or "default").strip() or "default"
+    return {"user_id": user_id or "anonymous", "role": role, "department": department, "org_id": org_id}
 
 
 def _verify_api_key(request: Request) -> None:
@@ -229,6 +305,7 @@ async def _build_access_context(request: Request) -> dict[str, Any]:
         "user_id": user["user_id"],
         "role": user["role"],
         "department": user.get("department", ""),
+        "org_id": user.get("org_id", "default"),
         "rbac_enabled": bool(settings.RBAC_ENABLED and user["role"] != "Admin"),
         "policy": policy,
     }
@@ -324,6 +401,7 @@ def _append_audit_log(
 
     _ops_store().append_audit_log(
         {
+            "tenant_id": str(access_context.get("org_id") or "default"),
             "query_id": query_id,
             "user_id": str(access_context.get("user_id") or "anonymous"),
             "user_role": str(access_context.get("role") or ""),
@@ -353,6 +431,7 @@ def _promote_recent_feedback_sync() -> int:
         promoted = 0
         for row in rows:
             promote_feedback_example_postgres(
+                tenant_id=str(row.get("tenant_id") or "default"),
                 query_id=str(row["query_id"]),
                 question=str(row["question"]),
                 sql=str(row["sql"]),
@@ -484,6 +563,47 @@ def _enforce_public_demo_query_quota(request: Request) -> None:
         status_code=429,
         detail="Demo đang nhận nhiều yêu cầu. Vui lòng thử lại sau ít phút.",
     )
+
+
+def _raise_plan_limit_http(payload: dict[str, Any]) -> None:
+    raise HTTPException(
+        status_code=403,
+        detail={
+            "detail": str(payload.get("detail") or "Workspace limit reached"),
+            "code": str(payload.get("code") or "plan_limit"),
+            "message": str(payload.get("message") or ""),
+            "dimension": str(payload.get("dimension") or ""),
+            "limit": int(payload.get("limit") or 0),
+            "current": int(payload.get("current") or 0),
+            "org_id": str(payload.get("org_id") or ""),
+            "notes": list(payload.get("notes") or []),
+            "options": list(payload.get("options") or []),
+        },
+    )
+
+
+def _enforce_workspace_query_limit(
+    *,
+    req: QueryRequest,
+    access_context: dict[str, Any],
+    query_id: str,
+) -> None:
+    payload = query_limit_status(str(access_context.get("org_id") or ""))
+    if payload.get("allowed"):
+        return
+    _append_audit_log(
+        query_id=query_id,
+        access_context=access_context,
+        session_id=req.session_id,
+        question=req.question,
+        sql="",
+        tables_used=[],
+        row_count=0,
+        duration_ms=0,
+        status="blocked_plan_limit",
+        error=str(payload.get("message") or payload.get("detail") or "Query limit reached"),
+    )
+    _raise_plan_limit_http(payload)
 
 
 def _reject_public_demo_admin_access() -> None:
@@ -1315,6 +1435,10 @@ async def _run_pipeline_with_access(
     return await run_pipeline(question, db_path, conversation_context=followup_context)
 
 
+def _resolve_query_db_path(access_context: dict[str, Any]) -> str:
+    return resolve_workspace_db_path(DB_PATH, str(access_context.get("org_id") or "default"))
+
+
 def _read_recent_logs(limit: int) -> list[dict]:
     if limit <= 0 or not os.path.exists(settings.LOG_FILE):
         return []
@@ -1460,6 +1584,7 @@ def _save_feedback_sync(req: FeedbackRequest, request: Request) -> FeedbackRespo
     user_id = str(request.headers.get(settings.AUTH_USER_HEADER) or settings.DEFAULT_USER_ID).strip() or "anonymous"
     _ops_store().save_feedback(
         {
+            "tenant_id": str(request.headers.get(settings.AUTH_ORG_HEADER) or "default").strip() or "default",
             "query_id": query_id,
             "session_id": session_hash,
             "question": str(log_item.get("question") or ""),
@@ -1473,6 +1598,7 @@ def _save_feedback_sync(req: FeedbackRequest, request: Request) -> FeedbackRespo
     if req.rating == "up" and settings.ENABLE_FEWSHOT_RETRIEVAL:
         if str(settings.LEARNING_STORE or "").strip().lower() == "postgres":
             promote_feedback_example_postgres(
+                tenant_id=str(request.headers.get(settings.AUTH_ORG_HEADER) or "default").strip() or "default",
                 query_id=query_id,
                 question=str(log_item.get("question") or ""),
                 sql=str(log_item.get("sql") or ""),
@@ -1484,6 +1610,7 @@ def _save_feedback_sync(req: FeedbackRequest, request: Request) -> FeedbackRespo
             try:
                 promote_feedback_example(
                     conn,
+                    tenant_id=str(request.headers.get(settings.AUTH_ORG_HEADER) or "default").strip() or "default",
                     query_id=query_id,
                     question=str(log_item.get("question") or ""),
                     sql=str(log_item.get("sql") or ""),
@@ -1500,6 +1627,7 @@ async def startup_event():
     settings.validate_runtime_settings()
     settings.validate_required_settings()
     await init_db(DB_PATH)
+    await asyncio.to_thread(run_migrations, DB_PATH)
     await asyncio.to_thread(_ensure_pilot_tables)
     if str(settings.LEARNING_STORE or "").strip().lower() == "postgres":
         await asyncio.to_thread(ensure_postgres_learning_tables)
@@ -1522,6 +1650,355 @@ async def shutdown_event():
 @app.get("/api/health")
 async def health():
     return {"status": "ok"}
+
+
+@app.get("/api/auth/status", response_model=AuthStatusResponse)
+async def auth_status(request: Request):
+    principal = getattr(request.state, "auth_principal", None)
+    if isinstance(principal, AuthPrincipal):
+        return AuthStatusResponse(
+            authenticated=True,
+            auth_enabled=bool(settings.AUTH_ENABLED),
+            auth_mode=str(settings.AUTH_MODE or "header"),
+            source=principal.source,
+            user_id=principal.user_id,
+            role=principal.role,
+            department=principal.department,
+            org_id=principal.org_id,
+            email=principal.email,
+        )
+    return AuthStatusResponse(
+        authenticated=False,
+        auth_enabled=bool(settings.AUTH_ENABLED),
+        auth_mode=str(settings.AUTH_MODE or "header"),
+        source="anonymous",
+        user_id="",
+        role="",
+        department="",
+        org_id="default",
+        email="",
+    )
+
+
+@app.post("/api/auth/post-signup", response_model=OrgSummaryResponse)
+async def auth_post_signup(req: AuthPostSignupRequest, request: Request):
+    _verify_api_key(request)
+    org = await asyncio.to_thread(
+        create_org_with_admin,
+        user_id=req.user_id,
+        user_email=str(req.email or ""),
+        org_id=str(req.org_id or ""),
+        org_name=str(req.org_name or ""),
+        industry=req.industry,
+        role=req.role,
+        plan=req.plan,
+    )
+    return OrgSummaryResponse(**org)
+
+
+@app.get("/api/billing/catalog", response_model=BillingStatusResponse)
+async def billing_catalog():
+    return BillingStatusResponse(**billing_status())
+
+
+@app.post("/api/orgs/current/billing/selection", response_model=BillingPlanSelectionResponse)
+async def current_org_billing_selection(req: BillingPlanSelectionRequest, request: Request):
+    access_context = await _build_access_context(request)
+    try:
+        payload = await asyncio.to_thread(
+            select_billing_plan,
+            org_id=str(access_context.get("org_id") or "default"),
+            plan_slug=req.plan,
+            currency=req.currency,
+            cycle=req.cycle,
+            start_trial=bool(req.start_trial),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return BillingPlanSelectionResponse(**payload)
+
+
+@app.post("/api/orgs/current/billing/checkout-session", response_model=BillingCheckoutSessionResponse)
+async def current_org_checkout_session(req: BillingCheckoutSessionRequest, request: Request):
+    access_context = await _build_access_context(request)
+    try:
+        payload = await asyncio.to_thread(
+            create_checkout_session_scaffold,
+            org_id=str(access_context.get("org_id") or "default"),
+            plan_slug=req.plan,
+            currency=req.currency,
+            cycle=req.cycle,
+            success_url=str(req.success_url or ""),
+            cancel_url=str(req.cancel_url or ""),
+            start_trial=bool(req.start_trial),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return BillingCheckoutSessionResponse(**payload)
+
+
+@app.post("/api/orgs/current/billing/portal-session", response_model=BillingPortalSessionResponse)
+async def current_org_portal_session(req: BillingPortalSessionRequest, request: Request):
+    access_context = await _build_access_context(request)
+    try:
+        payload = await asyncio.to_thread(
+            create_portal_session_scaffold,
+            org_id=str(access_context.get("org_id") or "default"),
+            return_url=str(req.return_url or ""),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return BillingPortalSessionResponse(**payload)
+
+
+@app.get("/api/templates/catalog", response_model=TemplateCatalogResponse)
+async def templates_catalog():
+    return TemplateCatalogResponse(templates=template_catalog())
+
+
+@app.post("/api/billing/webhook", response_model=BillingWebhookResponse)
+async def billing_webhook(request: Request):
+    raw_body = await request.body()
+    endpoint_secret = str(settings.STRIPE_WEBHOOK_SECRET or "").strip()
+    if endpoint_secret:
+        verify_stripe_signature(
+            raw_body,
+            str(request.headers.get("Stripe-Signature") or ""),
+            endpoint_secret,
+        )
+    event = parse_billing_event(raw_body)
+    result = process_billing_event(event)
+    return BillingWebhookResponse(**result)
+
+
+@app.get("/api/orgs/current", response_model=OrgSummaryResponse)
+async def current_org(request: Request):
+    access_context = await _build_access_context(request)
+    org = await asyncio.to_thread(get_org, str(access_context.get("org_id") or "default"))
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    return OrgSummaryResponse(**org)
+
+
+@app.patch("/api/orgs/current", response_model=OrgSummaryResponse)
+async def update_current_org(req: OrgProfileUpdateRequest, request: Request):
+    access_context = await _build_access_context(request)
+    org = await asyncio.to_thread(
+        update_org_profile,
+        org_id=str(access_context.get("org_id") or "default"),
+        org_name=str(req.org_name or "") if req.org_name is not None else None,
+        industry=str(req.industry or "") if req.industry is not None else None,
+        company_size=str(req.company_size or "") if req.company_size is not None else None,
+        country=str(req.country or "") if req.country is not None else None,
+        phone=str(req.phone or "") if req.phone is not None else None,
+        onboarding_completed=req.onboarding_completed,
+    )
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    return OrgSummaryResponse(**org)
+
+
+@app.get("/api/orgs/current/usage", response_model=OrgUsageResponse)
+async def current_org_usage(request: Request):
+    access_context = await _build_access_context(request)
+    usage = await asyncio.to_thread(org_usage_summary, str(access_context.get("org_id") or "default"))
+    return OrgUsageResponse(**usage)
+
+
+@app.get("/api/orgs/current/members", response_model=list[OrgMemberRecord])
+async def current_org_members(request: Request):
+    access_context = await _build_access_context(request)
+    members = await asyncio.to_thread(list_org_members, str(access_context.get("org_id") or "default"))
+    return [OrgMemberRecord(**member) for member in members]
+
+
+@app.post("/api/orgs/current/members", response_model=OrgMemberRecord)
+async def create_current_org_member(req: OrgMemberCreateRequest, request: Request):
+    access_context = await _build_access_context(request)
+    org_id = str(access_context.get("org_id") or "default")
+    seat_payload = seat_limit_status(org_id, prospective_user_id=req.user_id)
+    if not seat_payload.get("allowed"):
+        _raise_plan_limit_http(seat_payload)
+    member = await asyncio.to_thread(
+        add_org_member,
+        org_id=org_id,
+        user_id=req.user_id,
+        user_email=str(req.user_email or ""),
+        role=req.role,
+        invited_by=str(access_context.get("user_id") or ""),
+    )
+    return OrgMemberRecord(**member)
+
+
+@app.post("/api/orgs/current/template", response_model=OrgTemplateApplyResponse)
+async def apply_current_org_template(req: OrgTemplateApplyRequest, request: Request):
+    access_context = await _build_access_context(request)
+    try:
+        payload = await asyncio.to_thread(
+            apply_template_to_org,
+            org_id=str(access_context.get("org_id") or "default"),
+            template_slug=req.template_slug,
+            bootstrap_sample_corpus=bool(req.bootstrap_sample_corpus),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return OrgTemplateApplyResponse(**payload)
+
+
+@app.post("/api/orgs/current/data/import-preview", response_model=DataImportPreviewResponse)
+async def current_org_data_import_preview(
+    request: Request,
+    file: UploadFile = File(...),
+):
+    access_context = await _build_access_context(request)
+    org = await asyncio.to_thread(get_org, str(access_context.get("org_id") or "default"))
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    raw = await file.read()
+    filename = str(file.filename or "upload.xlsx").strip() or "upload.xlsx"
+
+    with tempfile.TemporaryDirectory(prefix="orca-import-preview-") as temp_dir:
+        temp_path = Path(temp_dir) / filename
+        temp_path.write_bytes(raw)
+        try:
+            payload = await asyncio.to_thread(
+                preview_import_source,
+                source_path=temp_path,
+                template=str(org.get("industry") or "heavy_industry"),
+                file_name=filename,
+                file_size_bytes=len(raw),
+                plan=str(org.get("plan") or "trial"),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return DataImportPreviewResponse(**payload)
+
+
+@app.post("/api/orgs/current/data/import", response_model=DataImportCommitResponse)
+async def current_org_data_import(
+    request: Request,
+    file: UploadFile = File(...),
+):
+    access_context = await _build_access_context(request)
+    org_id = str(access_context.get("org_id") or "default")
+    org = await asyncio.to_thread(get_org, org_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    if str(settings.DATA_CONNECTOR or "").strip().lower() != "sqlite":
+        raise HTTPException(status_code=501, detail="Full import commit is currently implemented for SQLite workspaces only.")
+
+    raw = await file.read()
+    filename = str(file.filename or "upload.xlsx").strip() or "upload.xlsx"
+    template_slug = str(org.get("industry") or "heavy_industry")
+
+    with tempfile.TemporaryDirectory(prefix="orca-import-commit-") as temp_dir:
+        temp_path = Path(temp_dir) / filename
+        temp_path.write_bytes(raw)
+        try:
+            preview = await asyncio.to_thread(
+                preview_import_source,
+                source_path=temp_path,
+                template=template_slug,
+                file_name=filename,
+                file_size_bytes=len(raw),
+                plan=str(org.get("plan") or "trial"),
+            )
+            dataset_db_path = build_dataset_db_path(org_id, template_slug, utcnow().strftime("%Y%m%d%H%M%S"))
+            result = await asyncio.to_thread(
+                import_excel,
+                temp_path,
+                dataset_db_path,
+                template=template_slug,
+                replace=True,
+                backup=False,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    updated_org = await asyncio.to_thread(
+        update_org_dataset_state,
+        org_id=org_id,
+        active_import_batch_id=result.batch_id,
+        active_sqlite_db_path=result.db_path,
+        active_import_source_path=result.source_path,
+        active_imported_at=utcnow_iso(),
+    )
+    await mdm_resolver.load_from_db(result.db_path)
+    return DataImportCommitResponse(
+        org=OrgSummaryResponse(**(updated_org or org)),
+        batch_id=result.batch_id,
+        file_name=filename,
+        file_size_bytes=len(raw),
+        template_slug=template_slug,
+        imported_tables=result.tables,
+        warnings=result.warnings,
+        activated=True,
+        notes=[
+            "Imported data was written into an org-isolated SQLite mart.",
+            "Subsequent SQLite queries for this workspace now resolve against the imported mart automatically.",
+            *preview.get("notes", []),
+        ],
+    )
+
+
+@app.get("/api/orgs/current/definitions", response_model=OrgDefinitionsResponse)
+async def current_org_definitions(request: Request):
+    access_context = await _build_access_context(request)
+    org_id = str(access_context.get("org_id") or "default")
+    org = await asyncio.to_thread(get_org, org_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    payload = await asyncio.to_thread(
+        get_org_definitions,
+        org_id,
+        str(org.get("industry") or "heavy_industry"),
+    )
+    return OrgDefinitionsResponse(**payload)
+
+
+@app.patch("/api/orgs/current/definitions", response_model=OrgDefinitionsResponse)
+async def update_current_org_definitions(req: OrgDefinitionsUpdateRequest, request: Request):
+    access_context = await _build_access_context(request)
+    org_id = str(access_context.get("org_id") or "default")
+    org = await asyncio.to_thread(get_org, org_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    payload = await asyncio.to_thread(
+        update_org_definitions,
+        org_id=org_id,
+        template_slug=str(org.get("industry") or "heavy_industry"),
+        metric_updates=[item.model_dump(exclude_none=False) for item in req.metrics],
+        column_updates=[item.model_dump(exclude_none=False) for item in req.columns],
+    )
+    return OrgDefinitionsResponse(**payload)
+
+
+@app.get("/api/orgs/current/export", response_model=OrgDataExportResponse)
+async def current_org_export(request: Request, mask_pii: bool = False):
+    access_context = await _build_access_context(request)
+    export = await asyncio.to_thread(
+        export_org_bundle,
+        org_id=str(access_context.get("org_id") or "default"),
+        mask_pii=bool(mask_pii),
+    )
+    return OrgDataExportResponse(**export)
+
+
+@app.delete("/api/orgs/current", response_model=OrgDeleteResponse)
+async def current_org_delete(request: Request):
+    access_context = await _build_access_context(request)
+    deleted = await asyncio.to_thread(
+        delete_org_bundle,
+        org_id=str(access_context.get("org_id") or "default"),
+    )
+    return OrgDeleteResponse(**deleted)
+
+
+@app.post("/api/privacy/mask", response_model=PrivacyMaskResponse)
+async def privacy_mask(req: PrivacyMaskRequest):
+    payload = pii_mask_payload(req.text, placeholder=req.placeholder)
+    return PrivacyMaskResponse(**payload)
 
 
 @app.get("/api/ops/summary")
@@ -1641,6 +2118,7 @@ async def query(req: QueryRequest, request: Request):
     _check_rate_limit(req, client_ip)
     query_id = _new_query_id()
     access_context = await _build_access_context(request)
+    _enforce_workspace_query_limit(req=req, access_context=access_context, query_id=query_id)
     start = time.time()
     trace_id = begin_trace(req.question, req.session_id)
     trace_token = activate_trace(trace_id)
@@ -1691,9 +2169,11 @@ async def query(req: QueryRequest, request: Request):
             raise HTTPException(status_code=409, detail=_clarification_prompt_from_ambiguity(ambiguity))
 
         sql_started = time.perf_counter()
+        query_db_path = _resolve_query_db_path(access_context)
+        await mdm_resolver.load_from_db(query_db_path)
         try:
             res = await asyncio.wait_for(
-                _run_pipeline_with_access(req.question, DB_PATH, followup_context, access_context),
+                _run_pipeline_with_access(req.question, query_db_path, followup_context, access_context),
                 timeout=max(float(settings.SQL_PIPELINE_TIMEOUT_SECONDS), 1.0),
             )
         except asyncio.TimeoutError as exc:
@@ -1858,6 +2338,7 @@ async def query_stream(req: QueryRequest, request: Request):
     _check_rate_limit(req, client_ip)
     query_id = _new_query_id()
     access_context = await _build_access_context(request)
+    _enforce_workspace_query_limit(req=req, access_context=access_context, query_id=query_id)
 
     async def event_generator():
         start = time.time()
@@ -1934,9 +2415,11 @@ async def query_stream(req: QueryRequest, request: Request):
                 return
 
             sql_started = time.perf_counter()
+            query_db_path = _resolve_query_db_path(access_context)
+            await mdm_resolver.load_from_db(query_db_path)
             try:
                 res = await asyncio.wait_for(
-                    _run_pipeline_with_access(req.question, DB_PATH, followup_context, access_context),
+                    _run_pipeline_with_access(req.question, query_db_path, followup_context, access_context),
                     timeout=max(float(settings.SQL_PIPELINE_TIMEOUT_SECONDS), 1.0),
                 )
             except asyncio.TimeoutError as exc:

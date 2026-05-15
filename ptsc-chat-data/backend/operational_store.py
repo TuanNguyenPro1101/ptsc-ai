@@ -8,6 +8,7 @@ from typing import Any
 
 from config import settings
 from observability import utcnow, utcnow_iso
+from request_context import get_current_org_id
 
 
 def operations_database_url() -> str:
@@ -37,6 +38,11 @@ def _row_to_dict(row: Any) -> dict[str, Any]:
     return dict(row) if row is not None else {}
 
 
+def _current_tenant_id() -> str:
+    tenant_id = str(get_current_org_id() or "").strip()
+    return tenant_id or "default"
+
+
 @dataclass
 class OperationalStore:
     db_path: str
@@ -58,6 +64,7 @@ class OperationalStore:
                 """
                 CREATE TABLE IF NOT EXISTS feedback (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    tenant_id TEXT NOT NULL DEFAULT 'default',
                     query_id TEXT NOT NULL,
                     session_id TEXT NOT NULL,
                     question TEXT NOT NULL DEFAULT '',
@@ -71,6 +78,7 @@ class OperationalStore:
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_query_id ON feedback(query_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_created_at ON feedback(created_at)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_tenant_created ON feedback(tenant_id, created_at)")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS pilot_user_policy (
@@ -88,6 +96,7 @@ class OperationalStore:
                 """
                 CREATE TABLE IF NOT EXISTS audit_log (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    tenant_id TEXT NOT NULL DEFAULT 'default',
                     query_id TEXT NOT NULL,
                     user_id TEXT NOT NULL,
                     user_role TEXT NOT NULL,
@@ -113,6 +122,7 @@ class OperationalStore:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_query_id ON audit_log(query_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_user_created ON audit_log(user_id, created_at)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_created_at ON audit_log(created_at)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_tenant_created ON audit_log(tenant_id, created_at)")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS demo_ip_usage (
@@ -135,6 +145,7 @@ class OperationalStore:
                 """
                 CREATE TABLE IF NOT EXISTS feedback (
                     id BIGSERIAL PRIMARY KEY,
+                    tenant_id TEXT NOT NULL DEFAULT 'default',
                     query_id TEXT NOT NULL,
                     session_id TEXT NOT NULL,
                     question TEXT NOT NULL DEFAULT '',
@@ -148,6 +159,7 @@ class OperationalStore:
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_query_id ON feedback(query_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_created_at ON feedback(created_at)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_tenant_created ON feedback(tenant_id, created_at)")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS pilot_user_policy (
@@ -165,6 +177,7 @@ class OperationalStore:
                 """
                 CREATE TABLE IF NOT EXISTS audit_log (
                     id BIGSERIAL PRIMARY KEY,
+                    tenant_id TEXT NOT NULL DEFAULT 'default',
                     query_id TEXT NOT NULL,
                     user_id TEXT NOT NULL,
                     user_role TEXT NOT NULL,
@@ -190,6 +203,7 @@ class OperationalStore:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_query_id ON audit_log(query_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_user_created ON audit_log(user_id, created_at)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_created_at ON audit_log(created_at)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_tenant_created ON audit_log(tenant_id, created_at)")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS demo_ip_usage (
@@ -228,6 +242,7 @@ class OperationalStore:
 
     def append_audit_log(self, row: dict[str, Any]) -> None:
         payload = {
+            "tenant_id": row.get("tenant_id", _current_tenant_id()),
             "query_id": row.get("query_id", ""),
             "user_id": row.get("user_id", "anonymous"),
             "user_role": row.get("user_role", ""),
@@ -267,26 +282,30 @@ class OperationalStore:
         qid = str(query_id or "").strip()
         if not qid:
             return {}
+        tenant_id = _current_tenant_id()
         sql = """
-            SELECT query_id, session_id, question, sql, tables_used, row_count,
+            SELECT tenant_id, query_id, session_id, question, sql, tables_used, row_count,
                    duration_ms, connector, status, error,
                    decision_mode, llm_tier, prompt_tokens, completion_tokens,
                    estimated_cost_usd, cache_layer, created_at
-            FROM audit_log WHERE query_id = {placeholder} ORDER BY id DESC LIMIT 1
+            FROM audit_log
+            WHERE query_id = {placeholder} AND tenant_id = {placeholder}
+            ORDER BY id DESC LIMIT 1
         """
         if self.is_postgres:
             with _postgres_connect() as conn:
-                row = conn.execute(sql.format(placeholder="%s"), (qid,)).fetchone()
+                row = conn.execute(sql.format(placeholder="%s"), (qid, tenant_id)).fetchone()
         else:
             conn = _sqlite_connect(self.db_path)
             try:
-                row = conn.execute(sql.format(placeholder="?"), (qid,)).fetchone()
+                row = conn.execute(sql.format(placeholder="?"), (qid, tenant_id)).fetchone()
             finally:
                 conn.close()
         return _row_to_dict(row)
 
     def save_feedback(self, row: dict[str, Any]) -> None:
         payload = {
+            "tenant_id": row.get("tenant_id", _current_tenant_id()),
             "query_id": row.get("query_id", ""),
             "session_id": row.get("session_id", ""),
             "question": row.get("question", ""),
@@ -313,6 +332,7 @@ class OperationalStore:
 
     def feedback_summary(self) -> dict[str, int | float]:
         empty = {"feedback_total": 0, "feedback_positive": 0, "feedback_negative": 0, "feedback_positive_rate": 0.0}
+        tenant_id = _current_tenant_id()
         try:
             if self.is_postgres:
                 with _postgres_connect() as conn:
@@ -322,7 +342,10 @@ class OperationalStore:
                                SUM(CASE WHEN rating = 'up' THEN 1 ELSE 0 END) AS positive,
                                SUM(CASE WHEN rating = 'down' THEN 1 ELSE 0 END) AS negative
                         FROM feedback
+                        WHERE tenant_id = %s
                         """
+                        ,
+                        (tenant_id,),
                     ).fetchone()
             else:
                 conn = _sqlite_connect(self.db_path)
@@ -333,7 +356,9 @@ class OperationalStore:
                                SUM(CASE WHEN rating = 'up' THEN 1 ELSE 0 END) AS positive,
                                SUM(CASE WHEN rating = 'down' THEN 1 ELSE 0 END) AS negative
                         FROM feedback
-                        """
+                        WHERE tenant_id = ?
+                        """,
+                        (tenant_id,),
                     ).fetchone()
                 finally:
                     conn.close()
@@ -360,37 +385,71 @@ class OperationalStore:
             "cache_layer_counts": {},
         }
         now = utcnow()
+        tenant_id = _current_tenant_id()
         today_cutoff = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat() + "Z"
         seven_day_cutoff = (now - timedelta(days=7)).isoformat() + "Z"
         try:
             if self.is_postgres:
-                return self._cost_summary_postgres(out, today_cutoff, seven_day_cutoff)
-            return self._cost_summary_sqlite(out, today_cutoff, seven_day_cutoff)
+                return self._cost_summary_postgres(out, today_cutoff, seven_day_cutoff, tenant_id)
+            return self._cost_summary_sqlite(out, today_cutoff, seven_day_cutoff, tenant_id)
         except Exception:
             return out
 
-    def _cost_summary_sqlite(self, out: dict[str, Any], today_cutoff: str, seven_day_cutoff: str) -> dict[str, Any]:
+    def query_usage_summary(self, *, since: str | None = None) -> dict[str, Any]:
+        cutoff = str(since or "").strip() or utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat() + "Z"
+        tenant_id = _current_tenant_id()
+        out = {
+            "queries_this_month": 0,
+            "cache_hits_this_month": 0,
+        }
+        query = """
+            SELECT COUNT(*) AS total_queries,
+                   SUM(CASE WHEN COALESCE(cache_layer, '') NOT IN ('', 'none') THEN 1 ELSE 0 END) AS cache_hits
+            FROM audit_log
+            WHERE created_at >= {placeholder}
+              AND tenant_id = {placeholder}
+              AND status = 'success'
+        """
+        try:
+            if self.is_postgres:
+                with _postgres_connect() as conn:
+                    row = conn.execute(query.format(placeholder="%s"), (cutoff, tenant_id)).fetchone()
+            else:
+                conn = _sqlite_connect(self.db_path)
+                try:
+                    row = conn.execute(query.format(placeholder="?"), (cutoff, tenant_id)).fetchone()
+                finally:
+                    conn.close()
+        except Exception:
+            return out
+        if not row:
+            return out
+        out["queries_this_month"] = int(row["total_queries"] or 0)
+        out["cache_hits_this_month"] = int(row["cache_hits"] or 0)
+        return out
+
+    def _cost_summary_sqlite(self, out: dict[str, Any], today_cutoff: str, seven_day_cutoff: str, tenant_id: str) -> dict[str, Any]:
         conn = _sqlite_connect(self.db_path)
         try:
             today_row = conn.execute(
-                "SELECT COALESCE(SUM(estimated_cost_usd), 0) AS total_cost, COUNT(*) AS total_queries FROM audit_log WHERE created_at >= ?",
-                (today_cutoff,),
+                "SELECT COALESCE(SUM(estimated_cost_usd), 0) AS total_cost, COUNT(*) AS total_queries FROM audit_log WHERE created_at >= ? AND tenant_id = ?",
+                (today_cutoff, tenant_id),
             ).fetchone()
-            self._fill_cost_rows(out, conn, today_row, today_cutoff, seven_day_cutoff, "?")
+            self._fill_cost_rows(out, conn, today_row, today_cutoff, seven_day_cutoff, tenant_id, "?")
         finally:
             conn.close()
         return out
 
-    def _cost_summary_postgres(self, out: dict[str, Any], today_cutoff: str, seven_day_cutoff: str) -> dict[str, Any]:
+    def _cost_summary_postgres(self, out: dict[str, Any], today_cutoff: str, seven_day_cutoff: str, tenant_id: str) -> dict[str, Any]:
         with _postgres_connect() as conn:
             today_row = conn.execute(
-                "SELECT COALESCE(SUM(estimated_cost_usd), 0) AS total_cost, COUNT(*) AS total_queries FROM audit_log WHERE created_at >= %s",
-                (today_cutoff,),
+                "SELECT COALESCE(SUM(estimated_cost_usd), 0) AS total_cost, COUNT(*) AS total_queries FROM audit_log WHERE created_at >= %s AND tenant_id = %s",
+                (today_cutoff, tenant_id),
             ).fetchone()
-            self._fill_cost_rows(out, conn, today_row, today_cutoff, seven_day_cutoff, "%s")
+            self._fill_cost_rows(out, conn, today_row, today_cutoff, seven_day_cutoff, tenant_id, "%s")
         return out
 
-    def _fill_cost_rows(self, out: dict[str, Any], conn: Any, today_row: Any, today_cutoff: str, seven_day_cutoff: str, ph: str) -> None:
+    def _fill_cost_rows(self, out: dict[str, Any], conn: Any, today_row: Any, today_cutoff: str, seven_day_cutoff: str, tenant_id: str, ph: str) -> None:
         if today_row:
             cost_today = float(today_row["total_cost"] or 0.0)
             queries_today = int(today_row["total_queries"] or 0)
@@ -398,8 +457,8 @@ class OperationalStore:
             out["cost_per_query_today"] = round(cost_today / queries_today, 8) if queries_today else 0.0
 
         row = conn.execute(
-            f"SELECT COALESCE(SUM(estimated_cost_usd), 0) AS total_cost FROM audit_log WHERE created_at >= {ph}",
-            (seven_day_cutoff,),
+            f"SELECT COALESCE(SUM(estimated_cost_usd), 0) AS total_cost FROM audit_log WHERE created_at >= {ph} AND tenant_id = {ph}",
+            (seven_day_cutoff, tenant_id),
         ).fetchone()
         if row:
             out["cost_total_usd_7d"] = round(float(row["total_cost"] or 0.0), 6)
@@ -409,38 +468,40 @@ class OperationalStore:
                 f"""
                 SELECT COALESCE(NULLIF(llm_tier, ''), 'untiered') AS tier,
                        COALESCE(SUM(estimated_cost_usd), 0) AS cost
-                FROM audit_log WHERE created_at >= {ph}
+                FROM audit_log WHERE created_at >= {ph} AND tenant_id = {ph}
                 GROUP BY tier
                 """,
-                (cutoff,),
+                (cutoff, tenant_id),
             ).fetchall()
             out[key] = {row["tier"]: round(float(row["cost"] or 0.0), 6) for row in rows}
 
         rows = conn.execute(
             f"""
             SELECT COALESCE(NULLIF(decision_mode, ''), 'unset') AS mode, COUNT(*) AS n
-            FROM audit_log WHERE created_at >= {ph}
+            FROM audit_log WHERE created_at >= {ph} AND tenant_id = {ph}
             GROUP BY mode
             """,
-            (seven_day_cutoff,),
+            (seven_day_cutoff, tenant_id),
         ).fetchall()
         out["decision_mode_counts"] = {row["mode"]: int(row["n"]) for row in rows}
 
         rows = conn.execute(
             f"""
             SELECT COALESCE(NULLIF(cache_layer, ''), 'none') AS layer, COUNT(*) AS n
-            FROM audit_log WHERE created_at >= {ph}
+            FROM audit_log WHERE created_at >= {ph} AND tenant_id = {ph}
             GROUP BY layer
             """,
-            (seven_day_cutoff,),
+            (seven_day_cutoff, tenant_id),
         ).fetchall()
         out["cache_layer_counts"] = {row["layer"]: int(row["n"]) for row in rows}
 
     def recent_positive_feedback(self, limit: int = 500) -> list[dict[str, Any]]:
+        tenant_id = _current_tenant_id()
         query = """
-            SELECT f.query_id, f.question, f.sql, f.user_id
+            SELECT f.tenant_id, f.query_id, f.question, f.sql, f.user_id
             FROM feedback f
             WHERE f.rating = 'up'
+              AND f.tenant_id = {tenant_placeholder}
               AND COALESCE(f.question, '') <> ''
               AND COALESCE(f.sql, '') <> ''
             ORDER BY f.id DESC
@@ -448,11 +509,17 @@ class OperationalStore:
         """
         if self.is_postgres:
             with _postgres_connect() as conn:
-                rows = conn.execute(query.format(limit="%s"), (int(limit),)).fetchall()
+                rows = conn.execute(
+                    query.format(limit="%s", tenant_placeholder="%s"),
+                    (tenant_id, int(limit)),
+                ).fetchall()
         else:
             conn = _sqlite_connect(self.db_path)
             try:
-                rows = conn.execute(query.format(limit="?"), (int(limit),)).fetchall()
+                rows = conn.execute(
+                    query.format(limit="?", tenant_placeholder="?"),
+                    (tenant_id, int(limit)),
+                ).fetchall()
             finally:
                 conn.close()
         return [dict(row) for row in rows]
