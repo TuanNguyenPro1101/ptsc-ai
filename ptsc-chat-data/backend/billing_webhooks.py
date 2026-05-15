@@ -10,7 +10,8 @@ from typing import Any
 from fastapi import HTTPException
 
 from config import settings
-from org_store import find_org_by_billing_refs, update_org_billing_state
+from billing import SubscriptionStateMachine
+from org_store import find_org_by_billing_refs, update_org_billing_state, get_org
 
 # In-memory dedup for Stripe webhook replay protection.
 # Stripe guarantees at-least-once delivery — guard against double-processing.
@@ -101,13 +102,19 @@ def process_billing_event(event: dict[str, Any]) -> dict[str, Any]:
 
     updates: dict[str, Any] = {}
 
+    # Load current org billing_status to drive state machine transitions (C3.7)
+    current_org = get_org(org_id) or {}
+    current_billing_status = str(current_org.get("billing_status") or "trialing").strip()
+    ssm = SubscriptionStateMachine(current_billing_status)
+
     if event_type == "checkout.session.completed":
+        new_status = ssm.apply_checkout_completed()
         updates = {
             "stripe_customer_id": str(obj.get("customer") or ""),
             "stripe_subscription_id": str(obj.get("subscription") or ""),
             "billing_email": str(((obj.get("customer_details") or {}) if isinstance(obj.get("customer_details"), dict) else {}).get("email") or ""),
             "billing_currency": str(obj.get("currency") or "").upper() or None,
-            "billing_status": "checkout_completed",
+            "billing_status": new_status,
         }
     elif event_type in {"customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted"}:
         items = ((obj.get("items") or {}) if isinstance(obj.get("items"), dict) else {}).get("data") or []
@@ -117,11 +124,13 @@ def process_billing_event(event: dict[str, Any]) -> dict[str, Any]:
             price = first.get("price") if isinstance(first.get("price"), dict) else {}
             price_id = str(price.get("id") or "").strip()
         plan = _plan_from_price_id(price_id)
+        stripe_status = str(obj.get("status") or "").strip()
+        new_status = ssm.apply_stripe_status(stripe_status) if stripe_status else current_billing_status
         updates = {
             "stripe_customer_id": str(obj.get("customer") or ""),
             "stripe_subscription_id": str(obj.get("id") or ""),
             "billing_currency": str(obj.get("currency") or "").upper() or None,
-            "billing_status": str(obj.get("status") or "").strip() or "active",
+            "billing_status": new_status,
         }
         if plan:
             updates["plan"] = plan

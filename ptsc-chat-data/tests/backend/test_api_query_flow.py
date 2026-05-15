@@ -854,6 +854,8 @@ def test_public_demo_stream_sanitizes_table_and_done_events(tmp_path: Path) -> N
 
 
 def test_public_demo_errors_are_standardized() -> None:
+    import sqlite3 as _sqlite3
+
     original_openai_key = main.settings.OPENAI_API_KEY
     original_auth_enabled = main.settings.AUTH_ENABLED
     original_public_demo_mode = main.settings.PUBLIC_DEMO_MODE
@@ -867,6 +869,16 @@ def test_public_demo_errors_are_standardized() -> None:
     main.settings.RATE_LIMIT_ENABLED = True
     main.settings.RATE_LIMIT_WINDOW_SECONDS = 60
     main.settings.RATE_LIMIT_MAX_REQUESTS = 1
+    # Reset demo-IP quota in the real DB and in-process rate-limit dict so the
+    # test is idempotent across repeated runs (quota otherwise accumulates).
+    try:
+        conn = _sqlite3.connect(main.DB_PATH)
+        conn.execute("DELETE FROM demo_ip_usage WHERE client_ip = '203.0.113.20'")
+        conn.commit()
+        conn.close()
+    except Exception:
+        pass
+    main._RATE_LIMIT_EVENTS.clear()
 
     try:
         with TestClient(main.app) as client:

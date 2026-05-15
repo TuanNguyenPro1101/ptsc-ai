@@ -9,6 +9,111 @@ from config import settings
 from org_store import get_org, update_org_billing_state
 
 
+# ─── C3.7 — Subscription state machine ───────────────────────────────────────
+
+#  State diagram:
+#  trialing ──(trial expires)──► trial_ended ──(payment added)──► active
+#  trialing ──(payment added)──► active
+#  active   ──(payment fails)──► past_due ──(dunning fails)──► suspended ──► deleted
+#  any      ──(explicit cancel)──► canceled
+
+_READ_ONLY_STATUSES: frozenset[str] = frozenset({
+    "trial_ended",
+    "past_due",
+    "suspended",
+})
+
+_ACTIVE_STATUSES: frozenset[str] = frozenset({
+    "trialing",
+    "trial",
+    "active",
+    "checkout_completed",
+})
+
+# Valid transitions: {current_status: {stripe_event_status: new_billing_status}}
+_TRANSITIONS: dict[str, dict[str, str]] = {
+    "trialing": {
+        "active": "active",
+        "past_due": "past_due",
+        "canceled": "canceled",
+        "unpaid": "trial_ended",
+        "incomplete_expired": "trial_ended",
+    },
+    "trial_ended": {
+        "active": "active",
+        "checkout_completed": "active",
+    },
+    "active": {
+        "past_due": "past_due",
+        "canceled": "canceled",
+    },
+    "past_due": {
+        "active": "active",
+        "canceled": "canceled",
+        "unpaid": "suspended",
+    },
+    "suspended": {
+        "active": "active",
+        "canceled": "deleted",
+    },
+    "canceled": {},
+    "deleted": {},
+}
+
+
+class SubscriptionStateMachine:
+    """C3.7 — Trial → paid lifecycle state transitions.
+
+    Usage::
+        ssm = SubscriptionStateMachine(current_billing_status)
+        new_status = ssm.apply_stripe_status(stripe_subscription_status)
+        if ssm.is_read_only:
+            raise HTTPException(402, detail="Subscription required")
+    """
+
+    def __init__(self, billing_status: str) -> None:
+        self._status = str(billing_status or "trialing").strip()
+
+    @property
+    def status(self) -> str:
+        return self._status
+
+    @property
+    def is_read_only(self) -> bool:
+        return self._status in _READ_ONLY_STATUSES
+
+    @property
+    def is_active(self) -> bool:
+        return self._status in _ACTIVE_STATUSES
+
+    def apply_stripe_status(self, stripe_status: str) -> str:
+        """Return new billing_status given a Stripe subscription status.
+
+        Returns the current status unchanged if the transition is not in the
+        allowed graph (unknown events are ignored rather than crashing).
+        """
+        stripe_s = str(stripe_status or "").strip().lower()
+        transitions = _TRANSITIONS.get(self._status, {})
+        new_status = transitions.get(stripe_s, self._status)
+        self._status = new_status
+        return new_status
+
+    def apply_checkout_completed(self) -> str:
+        """Payment method added / checkout completed → attempt → active."""
+        transitions = _TRANSITIONS.get(self._status, {})
+        new_status = transitions.get("checkout_completed", transitions.get("active", "active"))
+        self._status = new_status
+        return new_status
+
+
+def is_subscription_active(billing_status: str) -> bool:
+    return str(billing_status or "").strip() in _ACTIVE_STATUSES
+
+
+def is_subscription_read_only(billing_status: str) -> bool:
+    return str(billing_status or "").strip() in _READ_ONLY_STATUSES
+
+
 _BASE_PLANS: list[dict[str, Any]] = [
     {
         "slug": "starter",

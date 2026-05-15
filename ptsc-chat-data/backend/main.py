@@ -610,6 +610,27 @@ def _enforce_workspace_query_limit(
     _raise_plan_limit_http(payload)
 
 
+def _enforce_subscription_active(access_context: dict[str, Any]) -> None:
+    """C3.7 — Raise HTTP 402 when org is in read-only billing state."""
+    org_id = str(access_context.get("org_id") or "").strip()
+    if not org_id or org_id == "default":
+        return  # demo/unauthenticated — let through
+    try:
+        from org_store import get_org as _get_org
+        from billing import is_subscription_read_only
+        org = _get_org(org_id) or {}
+        billing_status = str(org.get("billing_status") or "").strip()
+        if billing_status and is_subscription_read_only(billing_status):
+            raise HTTPException(
+                status_code=402,
+                detail="Subscription required — thời gian dùng thử đã hết. Vui lòng thêm phương thức thanh toán.",
+            )
+    except HTTPException:
+        raise
+    except Exception:
+        pass  # don't block on lookup errors
+
+
 def _reject_public_demo_admin_access() -> None:
     if settings.PUBLIC_DEMO_MODE and settings.PUBLIC_DEMO_BLOCK_ADMIN_ENDPOINTS:
         raise HTTPException(status_code=404, detail="Not found")
@@ -2277,6 +2298,7 @@ async def query(req: QueryRequest, request: Request):
     query_id = _new_query_id()
     access_context = await _build_access_context(request)
     _enforce_workspace_query_limit(req=req, access_context=access_context, query_id=query_id)
+    await asyncio.to_thread(_enforce_subscription_active, access_context)
     start = time.time()
     trace_id = begin_trace(req.question, req.session_id)
     trace_token = activate_trace(trace_id)
@@ -2497,6 +2519,7 @@ async def query_stream(req: QueryRequest, request: Request):
     query_id = _new_query_id()
     access_context = await _build_access_context(request)
     _enforce_workspace_query_limit(req=req, access_context=access_context, query_id=query_id)
+    await asyncio.to_thread(_enforce_subscription_active, access_context)
 
     async def event_generator():
         start = time.time()
