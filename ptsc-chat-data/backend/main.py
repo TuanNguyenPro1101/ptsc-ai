@@ -1837,7 +1837,7 @@ async def shutdown_event():
     from postgres_pool import close_all_pools
     await asyncio.to_thread(close_all_pools)
 
-@app.get("/api/health")
+@app.api_route("/api/health", methods=["GET", "HEAD"])
 async def health():
     return {"status": "ok"}
 
