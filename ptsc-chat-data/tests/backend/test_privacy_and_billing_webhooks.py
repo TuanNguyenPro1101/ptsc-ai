@@ -72,7 +72,7 @@ def test_org_export_and_delete_flow_in_sqlite(tmp_path) -> None:
 
             export_res = client.get(
                 "/api/orgs/current/export?mask_pii=true",
-                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "delete-me"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "delete-me", "X-PTSC-Role": "Admin"},
             )
             assert export_res.status_code == 200
             export_payload = export_res.json()
@@ -82,7 +82,7 @@ def test_org_export_and_delete_flow_in_sqlite(tmp_path) -> None:
 
             delete_res = client.delete(
                 "/api/orgs/current",
-                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "delete-me"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "delete-me", "X-PTSC-Role": "Admin"},
             )
             assert delete_res.status_code == 200
             delete_payload = delete_res.json()

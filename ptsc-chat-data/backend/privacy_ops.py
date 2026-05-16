@@ -265,27 +265,25 @@ def _delete_sqlite_bundle(org_id: str) -> dict[str, Any]:
 
 
 def _delete_postgres_bundle(org_id: str) -> dict[str, Any]:
-    from tenant_provisioner import drop_tenant
-
-    deleted_counts: dict[str, int] = {}
+    # SEC-12.1 / P4: soft-delete — set deleted_at instead of hard-deleting immediately.
+    # Cron job (cron_cleanup.py) hard-deletes orgs where deleted_at < NOW() - 30 days.
+    from datetime import datetime, timezone
+    now_iso = datetime.now(timezone.utc).isoformat()
     with _postgres_connect() as conn:
-        for table_name in _SCOPED_PUBLIC_TABLES:
-            cursor = conn.execute(
-                f"DELETE FROM public.{table_name} WHERE tenant_id = %s",
-                (org_id,),
-            )
-            deleted_counts[table_name] = int(cursor.rowcount or 0)
-        cursor = conn.execute("DELETE FROM public.org_members WHERE org_id = %s", (org_id,))
-        deleted_counts["org_members"] = int(cursor.rowcount or 0)
-    drop_tenant(org_id)
-    deleted_counts["tenant_schema"] = 1
+        cursor = conn.execute(
+            "UPDATE public.orgs SET deleted_at = %s WHERE org_id = %s AND deleted_at IS NULL",
+            (now_iso, org_id),
+        )
+        updated = int(cursor.rowcount or 0)
     return {
         "org_id": org_id,
         "data_connector": "postgres",
         "deleted": True,
-        "deleted_counts": deleted_counts,
+        "soft_deleted": True,
+        "grace_period_days": 30,
+        "deleted_counts": {"orgs": updated},
         "notes": [
-            "Tenant schema was dropped.",
-            "Tenant-scoped public support tables were deleted.",
+            "Org soft-deleted (deleted_at set). Data will be permanently removed after 30 days.",
+            "To cancel deletion within the grace period, set deleted_at = NULL.",
         ],
     }

@@ -188,6 +188,8 @@ def _llm_detect(text: str) -> list[Span]:
     except ImportError:
         return []
 
+    from config import settings
+
     client = OpenAI()
     prompt = (
         "You are a PII detector. Given the following text, return a JSON array of objects "
@@ -196,7 +198,7 @@ def _llm_detect(text: str) -> list[Span]:
         "Return only valid JSON, no explanation.\n\nText:\n" + text
     )
     resp = client.chat.completions.create(
-        model="gpt-4o-mini",
+        model=settings.SAVING_MODEL,
         messages=[{"role": "user", "content": prompt}],
         max_tokens=512,
         temperature=0,

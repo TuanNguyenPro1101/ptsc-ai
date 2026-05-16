@@ -13,10 +13,11 @@ from config import settings
 from observability import utcnow_iso
 from billing import SubscriptionStateMachine
 from org_store import find_org_by_billing_refs, update_org_billing_state, get_org
+import rate_limit
 
-# In-memory dedup for Stripe webhook replay protection.
-# Stripe guarantees at-least-once delivery — guard against double-processing.
-# For multi-process deployments, replace with a DB-backed idempotency_keys table.
+# In-memory dedup — fallback for single-process dev/test when Redis is unavailable.
+# In production (REDIS_URL set), rate_limit.is_duplicate_stripe_event() handles
+# cross-worker dedup via Redis SET NX. SEC-4.1 / P2.
 _processed_event_ids: set[str] = set()
 _event_id_lock = threading.Lock()
 
@@ -72,8 +73,9 @@ def process_billing_event(event: dict[str, Any]) -> dict[str, Any]:
     event_type = str(event.get("type") or "").strip()
 
     if event_id:
-        with _event_id_lock:
-            if event_id in _processed_event_ids:
+        if rate_limit.has_redis():
+            # Distributed dedup via Redis SET NX — cross-worker safe (SEC-4.1 / P2)
+            if rate_limit.is_duplicate_stripe_event(event_id):
                 _append_webhook_audit(
                     event_id=event_id,
                     event_type=event_type,
@@ -82,7 +84,19 @@ def process_billing_event(event: dict[str, Any]) -> dict[str, Any]:
                     reason="duplicate_event_id",
                 )
                 return {"processed": False, "event_type": event_type, "reason": "duplicate_event_id", "event_id": event_id}
-            _processed_event_ids.add(event_id)
+        else:
+            # In-memory fallback for single-process environments (dev/test without Redis)
+            with _event_id_lock:
+                if event_id in _processed_event_ids:
+                    _append_webhook_audit(
+                        event_id=event_id,
+                        event_type=event_type,
+                        org_id="default",
+                        status="ignored",
+                        reason="duplicate_event_id",
+                    )
+                    return {"processed": False, "event_type": event_type, "reason": "duplicate_event_id", "event_id": event_id}
+                _processed_event_ids.add(event_id)
 
     data = event.get("data") if isinstance(event.get("data"), dict) else {}
     obj = data.get("object") if isinstance(data.get("object"), dict) else {}

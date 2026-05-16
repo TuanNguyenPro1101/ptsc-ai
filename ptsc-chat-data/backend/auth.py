@@ -236,7 +236,9 @@ def resolve_request_principal(request: Request) -> AuthPrincipal | None:
         except HTTPException as exc:
             bearer_error = exc
 
-    if auth_mode in {"header", "hybrid"}:
+    if auth_mode in {"header", "hybrid"} and not settings.PRODUCTION_MODE:
+        # Defense-in-depth: config validator already rejects header/hybrid in PRODUCTION_MODE,
+        # but this guard ensures the header path is never reached even if settings are misconfigured.
         header_principal = principal_from_headers(request)
         if header_principal is not None:
             return header_principal

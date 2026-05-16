@@ -245,6 +245,13 @@ class Settings(BaseSettings):
             if trace_store != "jsonl":
                 raise ValueError("PRODUCTION_MODE requires TRACE_STORE=jsonl")
 
+            auth_mode_val = str(self.AUTH_MODE or "").strip().lower()
+            if auth_mode_val in {"header", "hybrid"}:
+                raise ValueError(
+                    "PRODUCTION_MODE requires AUTH_MODE=jwt; "
+                    "header and hybrid modes allow header spoofing and are not permitted in production"
+                )
+
             db_path = str(self.DB_PATH or "").strip().lower()
             if data_connector != "postgres" and db_path in {":memory:", "file::memory:"}:
                 raise ValueError("PRODUCTION_MODE requires DB_PATH to be a persistent file path")

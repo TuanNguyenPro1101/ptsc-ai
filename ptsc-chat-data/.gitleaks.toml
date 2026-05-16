@@ -1,0 +1,27 @@
+# Gitleaks configuration
+# Allowlist entries for known-safe patterns in this repo (test fixtures, docs, examples).
+# SEC ref: P5 — pre-commit secret scanning.
+
+title = "PTSC AI Gitleaks Config"
+
+[allowlist]
+description = "Ignore test fixtures, example keys, and documentation placeholders"
+
+paths = [
+    # Test fixtures may contain fake/dummy credentials
+    '''^tests/''',
+    # Documentation may reference placeholder keys for illustration
+    '''^docs/''',
+    # Example env file contains placeholders only — never real secrets
+    '''\.env\.example$''',
+    # Demo seed SQL/JSON may contain synthetic data
+    '''infra/postgres/init/''',
+]
+
+regexes = [
+    # Placeholder patterns used in docs and env examples
+    '''your[-_]?(api[-_]?key|secret|token|password)[-_]?here''',
+    '''sk-\.\.\.|sk-proj-\.\.\.|pk_test_\.\.\.|rk_test_\.\.\.|whsec_\.\.\.|re_\.\.\.|eyJ\.\.\.|supabase-anon-key''',
+    # Railway reference variable syntax is not a real secret
+    '''\$\{\{[^}]+\}\}''',
+]

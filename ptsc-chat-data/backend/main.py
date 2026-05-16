@@ -146,6 +146,7 @@ from request_context import RequestContext, reset_request_context, set_request_c
 from usage_metrics import org_usage_summary
 from workspace_dataset import build_dataset_db_path, resolve_workspace_db_path
 from fusion import fuse_responses, run_hybrid_pipelines
+import rate_limit
 
 logger = logging.getLogger(__name__)
 
@@ -519,9 +520,12 @@ async def _audit_retention_loop() -> None:
         await asyncio.sleep(max(int(settings.AUDIT_RETENTION_INTERVAL_SECONDS or 1), 60))
 
 
-def _rate_limit_key(req: QueryRequest, client_host: str | None) -> str:
+def _rate_limit_key(req: QueryRequest, client_host: str | None, *, user_id: str | None = None) -> str:
     if settings.PUBLIC_DEMO_MODE:
         return f"ip:{str(client_host or 'unknown').strip()}"
+    # SEC-7.2: prefer JWT user_id to prevent session_id rotation bypass
+    if user_id:
+        return f"user:{user_id}"
     session = str(req.session_id or "").strip()
     if session:
         return f"session:{session}"
@@ -529,25 +533,17 @@ def _rate_limit_key(req: QueryRequest, client_host: str | None) -> str:
 
 
 def _check_bucket_rate_limit(key: str, *, window_seconds: float, max_requests: int, detail: str) -> None:
-    now = time.time()
-    bucket = _RATE_LIMIT_EVENTS[key]
-
-    while bucket and (now - bucket[0]) > window_seconds:
-        bucket.popleft()
-
-    if len(bucket) >= max_requests:
+    if not rate_limit.allow(key, max_requests=max_requests, window_sec=int(window_seconds)):
         raise HTTPException(status_code=429, detail=detail)
 
-    bucket.append(now)
 
-
-def _check_rate_limit(req: QueryRequest, client_host: str | None) -> None:
+def _check_rate_limit(req: QueryRequest, client_host: str | None, *, user_id: str | None = None) -> None:
     if not settings.RATE_LIMIT_ENABLED:
         return
 
     window = float(settings.RATE_LIMIT_WINDOW_SECONDS)
     max_requests = int(settings.RATE_LIMIT_MAX_REQUESTS)
-    key = _rate_limit_key(req, client_host)
+    key = _rate_limit_key(req, client_host, user_id=user_id)
     _check_bucket_rate_limit(
         f"query:{key}",
         window_seconds=window,
@@ -2340,6 +2336,9 @@ async def put_current_org_semantic(req: SemanticOverrideSaveRequest, request: Re
 @app.get("/api/orgs/current/export", response_model=OrgDataExportResponse)
 async def current_org_export(request: Request, mask_pii: bool = False):
     access_context = await _build_access_context(request)
+    # SEC-12.1 / P4: only admins may export full org data
+    if str(access_context.get("role") or "").strip().lower() not in {"admin", "owner"}:
+        raise HTTPException(status_code=403, detail="Only admins can export org data")
     export = await asyncio.to_thread(
         export_org_bundle,
         org_id=str(access_context.get("org_id") or "default"),
@@ -2351,6 +2350,9 @@ async def current_org_export(request: Request, mask_pii: bool = False):
 @app.delete("/api/orgs/current", response_model=OrgDeleteResponse)
 async def current_org_delete(request: Request):
     access_context = await _build_access_context(request)
+    # SEC-12.1 / P4: only admins may delete org data
+    if str(access_context.get("role") or "").strip().lower() not in {"admin", "owner"}:
+        raise HTTPException(status_code=403, detail="Only admins can delete org data")
     deleted = await asyncio.to_thread(
         delete_org_bundle,
         org_id=str(access_context.get("org_id") or "default"),
@@ -2492,9 +2494,9 @@ async def rag_search(req: RagSearchRequest, request: Request):
 async def query(req: QueryRequest, request: Request):
     client_ip = _extract_forwarded_ip(request)
     _enforce_public_demo_query_quota(request)
-    _check_rate_limit(req, client_ip)
     query_id = _new_query_id()
     access_context = await _build_access_context(request)
+    _check_rate_limit(req, client_ip, user_id=str(access_context.get("user_id") or ""))
     _enforce_workspace_query_limit(req=req, access_context=access_context, query_id=query_id)
     await asyncio.to_thread(_enforce_subscription_active, access_context)
     start = time.time()
@@ -2725,9 +2727,9 @@ async def query(req: QueryRequest, request: Request):
 async def query_stream(req: QueryRequest, request: Request):
     client_ip = _extract_forwarded_ip(request)
     _enforce_public_demo_query_quota(request)
-    _check_rate_limit(req, client_ip)
     query_id = _new_query_id()
     access_context = await _build_access_context(request)
+    _check_rate_limit(req, client_ip, user_id=str(access_context.get("user_id") or ""))
     _enforce_workspace_query_limit(req=req, access_context=access_context, query_id=query_id)
     await asyncio.to_thread(_enforce_subscription_active, access_context)
 

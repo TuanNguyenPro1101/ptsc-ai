@@ -13,6 +13,8 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import Any
 
+from pii import mask as _pii_mask
+
 
 # ---------------------------------------------------------------------------
 # C5.1 — Intent ambiguity detector
@@ -173,7 +175,7 @@ def fuse_responses(
     rag_passages = _summarise_rag(result.rag_answer)
 
     prompt = _FUSION_PROMPT_TEMPLATE.format(
-        question=question,
+        question=_pii_mask(question),  # NĐ13 / P3: mask PII before sending to OpenAI
         sql_summary=sql_summary,
         rag_passages=rag_passages,
     )

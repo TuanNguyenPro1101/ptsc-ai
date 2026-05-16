@@ -11,6 +11,7 @@ from pydantic import BaseModel, ValidationError
 
 from config import settings
 from observability import record_llm_usage
+from pii import mask as _pii_mask
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
@@ -217,6 +218,8 @@ async def generate_structured_output(
     force_mode: str | None = None,
     force_model: str | None = None,
 ) -> T:
+    # NĐ13 / P3: strip PII from user question before it leaves the system
+    user_prompt = _pii_mask(user_prompt)
     started = time.perf_counter()
     selected_model, work_mode = _select_model_for_kind(kind, user_prompt, force_mode=force_mode)
     if force_model:
@@ -289,6 +292,8 @@ async def generate_structured_output(
         raise RuntimeError(f"Structured output call failed for kind={kind}: {e}")
 
 async def generate_sql(system_prompt: str, user_prompt: str) -> str:
+    # NĐ13 / P3: strip PII from user question before it leaves the system
+    user_prompt = _pii_mask(user_prompt)
     started = time.perf_counter()
     selected_model, work_mode = _select_model_for_kind("sql", user_prompt)
     try:
@@ -337,6 +342,8 @@ async def generate_sql(system_prompt: str, user_prompt: str) -> str:
 async def generate_insight(system_prompt: str, user_prompt: str, force_mode: str | None = None) -> dict:
     if not settings.OPENAI_API_KEY:
         return {"summary": "Thiếu API Key", "trends": [], "anomalies": [], "causes": [], "actions": [], "confidence": 0.0, "data_sources": []}
+    # NĐ13 / P3: strip PII from user question before it leaves the system
+    user_prompt = _pii_mask(user_prompt)
     started = time.perf_counter()
     selected_model, work_mode = _select_model_for_kind("insight", user_prompt, force_mode=force_mode)
     try:
