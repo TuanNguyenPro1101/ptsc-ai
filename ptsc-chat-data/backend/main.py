@@ -301,10 +301,10 @@ def _get_pilot_user(request: Request) -> dict[str, str]:
 
 
 def _verify_api_key(request: Request) -> None:
-    expected = str(settings.PTSC_API_KEY or "").strip()
+    expected = str(settings.APP_API_KEY or "").strip()
     if not expected:
         return
-    header_name = str(settings.PTSC_API_KEY_HEADER or "X-PTSC-Key").strip() or "X-PTSC-Key"
+    header_name = str(settings.APP_API_KEY_HEADER or "X-App-Key").strip() or "X-App-Key"
     provided = str(request.headers.get(header_name) or "").strip()
     if provided != expected:
         raise HTTPException(status_code=401, detail="Invalid or missing pilot API key")

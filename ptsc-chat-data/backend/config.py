@@ -54,8 +54,8 @@ class Settings(BaseSettings):
     PUBLIC_DEMO_BLOCK_ADMIN_ENDPOINTS: bool = True
     AUTH_ENABLED: bool = False
     AUTH_MODE: str = "header"
-    PTSC_API_KEY: str = ""
-    PTSC_API_KEY_HEADER: str = "X-PTSC-Key"
+    APP_API_KEY: str = ""
+    APP_API_KEY_HEADER: str = "X-App-Key"
     DEFAULT_USER_ID: str = "anonymous"
     DEFAULT_USER_ROLE: str = "Finance Viewer"
     AUTH_USER_HEADER: str = "X-PTSC-User"
@@ -187,8 +187,8 @@ class Settings(BaseSettings):
         if auth_mode in {"jwt", "hybrid"} and str(self.AUTH_JWT_ISSUER or "").strip() and not str(self.AUTH_JWT_SECRET or "").strip():
             raise ValueError("AUTH_MODE jwt/hybrid with AUTH_JWT_ISSUER requires AUTH_JWT_SECRET")
 
-        if self.AUTH_ENABLED and self.PRODUCTION_MODE and not str(self.PTSC_API_KEY or "").strip():
-            raise ValueError("PRODUCTION_MODE with AUTH_ENABLED requires PTSC_API_KEY")
+        if self.AUTH_ENABLED and self.PRODUCTION_MODE and not str(self.APP_API_KEY or "").strip():
+            raise ValueError("PRODUCTION_MODE with AUTH_ENABLED requires APP_API_KEY")
 
         operations_store = str(self.OPERATIONS_STORE or "").strip().lower()
         if operations_store not in {"sqlite", "postgres"}:
