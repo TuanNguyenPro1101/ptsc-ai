@@ -8,6 +8,7 @@ RUN groupadd -r appuser && useradd -r -g appuser appuser
 WORKDIR /app/backend
 COPY --from=builder /install /usr/local
 COPY backend/ .
+RUN mkdir -p /app/.cache /app/backend/.cache && chown -R appuser:appuser /app/.cache /app/backend/.cache
 USER appuser
 EXPOSE 8010
 CMD ["sh", "-c", "uvicorn main:app --host 0.0.0.0 --port ${PORT:-8010}"]
