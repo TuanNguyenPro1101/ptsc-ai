@@ -626,6 +626,7 @@ class TemplateCatalogResponse(BaseModel):
 class OrgTemplateApplyRequest(BaseModel):
     template_slug: str = Field(..., min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")
     bootstrap_sample_corpus: bool = False
+    mode: str = Field(default="keep", pattern=r"^(fresh|keep)$")
 
 
 class OrgTemplateApplyResponse(BaseModel):

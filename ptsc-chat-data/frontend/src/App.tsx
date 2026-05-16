@@ -9,6 +9,8 @@ import { UpgradeBanner } from './components/UpgradeBanner';
 import { UsageDashboard } from './components/UsageDashboard';
 import { CookieConsentBanner, useCookieConsent } from './components/CookieConsent';
 import { LoginPage } from './components/LoginPage';
+import LandingPage from './pages/LandingPage';
+import PublicInfoPage from './pages/PublicInfoPage';
 import { getCurrentOrg, getCurrentOrgUsage } from './api';
 import { supabase, isSupabaseConfigured } from './lib/supabase';
 import type { OrgSummaryResponse, OrgUsageResponse } from './types';
@@ -24,18 +26,18 @@ const AUTH_ENABLED = String(import.meta.env.VITE_AUTH_ENABLED || 'false').trim()
 export default function App() {
   const { consent, accept: acceptCookies } = useCookieConsent();
   const { user, loading: authLoading } = useAuth();
-
-  // Auth gate: only when VITE_AUTH_ENABLED=true and Supabase is configured
-  if (AUTH_ENABLED && isSupabaseConfigured) {
-    if (authLoading) {
-      return (
-        <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas,#f8fbfd)]">
-          <Loader2 className="h-8 w-8 animate-spin text-cyan-600" />
-        </div>
-      );
-    }
-    if (!user) return <LoginPage />;
-  }
+  const [showLogin, setShowLogin] = useState(false);
+  const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
+  const isEnglishRoute = pathname === '/en' || pathname.startsWith('/en/');
+  const isSignupRoute = pathname === '/signup' || pathname === '/en/signup';
+  const isMarketingRoute = pathname === '/' || pathname === '/pricing' || pathname === '/en' || pathname === '/en/pricing';
+  const landingSection = pathname === '/pricing' || pathname === '/en/pricing' ? 'pricing' : undefined;
+  const publicInfoPage = (
+    pathname === '/security' || pathname === '/en/security' ? 'security'
+    : pathname === '/privacy' || pathname === '/en/privacy' ? 'privacy'
+    : pathname === '/terms' || pathname === '/en/terms' ? 'terms'
+    : null
+  );
   const [isMobileChatOpen, setIsMobileChatOpen] = useState(false);
   const [workspaceOrg, setWorkspaceOrg] = useState<OrgSummaryResponse | null>(null);
   const [workspaceUsage, setWorkspaceUsage] = useState<OrgUsageResponse | null>(null);
@@ -102,6 +104,66 @@ export default function App() {
     if (!hasWorkspaceContext) return;
     loadWorkspaceState().catch(() => undefined);
   }, [hasWorkspaceContext]);
+
+  if (isSignupRoute) {
+    return (
+      <>
+        <LoginPage />
+        {consent === null && <CookieConsentBanner onAccept={acceptCookies} />}
+      </>
+    );
+  }
+
+  if (isMarketingRoute) {
+    return (
+      <>
+        {showLogin ? (
+          <LoginPage />
+        ) : (
+          <LandingPage
+            initialLang={isEnglishRoute ? 'en' : 'vi'}
+            initialSection={landingSection}
+            onCta={() => { window.location.href = isEnglishRoute ? '/en/signup' : '/signup'; }}
+            onSignIn={() => setShowLogin(true)}
+          />
+        )}
+        {consent === null && <CookieConsentBanner onAccept={acceptCookies} />}
+      </>
+    );
+  }
+
+  if (publicInfoPage) {
+    return (
+      <>
+        {showLogin ? (
+          <LoginPage />
+        ) : (
+          <PublicInfoPage
+            page={publicInfoPage}
+            lang={isEnglishRoute ? 'en' : 'vi'}
+            onCta={() => { window.location.href = isEnglishRoute ? '/en/signup' : '/signup'; }}
+            onSignIn={() => setShowLogin(true)}
+          />
+        )}
+        {consent === null && <CookieConsentBanner onAccept={acceptCookies} />}
+      </>
+    );
+  }
+
+  // Auth gate: only when VITE_AUTH_ENABLED=true and Supabase is configured
+  if (AUTH_ENABLED && isSupabaseConfigured) {
+    if (authLoading) {
+      return (
+        <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas,#f8fbfd)]">
+          <Loader2 className="h-8 w-8 animate-spin text-cyan-600" />
+        </div>
+      );
+    }
+    if (!user) {
+      if (showLogin) return <LoginPage />;
+      return <LandingPage onCta={() => setShowLogin(true)} onSignIn={() => setShowLogin(true)} />;
+    }
+  }
 
   return (
     <div className="app-shell flex w-full h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] font-sans overflow-hidden print:h-auto print:overflow-visible print:bg-white flex-col">
@@ -260,7 +322,7 @@ export default function App() {
             <div className="flex-1 flex items-center justify-center p-8">
               <div className="text-center max-w-2xl w-full orca-card p-8">
                 <div className="mx-auto mb-5 flex items-center justify-center">
-                  <img src="/logo-orca.jpg" alt="ORCA" className="h-20 w-20 rounded-full object-cover" />
+                  <img src="/logo-orca.png" alt="ORCA" className="h-20 w-20 rounded-full object-cover" />
                 </div>
                 <h3 className="text-lg font-bold text-slate-900">ORCA Intelligence | Analytics & Insights</h3>
                 <p className="mt-2 text-sm text-slate-600 leading-relaxed">

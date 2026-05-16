@@ -6,7 +6,9 @@ from typing import Any
 
 from config import settings
 from document_store import ingest_document
-from org_store import update_org_profile
+from observability import utcnow_iso
+from org_store import reset_org_dataset_state, update_org_profile
+from request_context import get_current_org_id, get_current_user_id, get_current_user_role
 
 _TEMPLATES_DIR = Path(__file__).resolve().parents[1] / "templates"
 _DISPLAY_NAMES = {
@@ -145,9 +147,23 @@ def apply_template_to_org(
     org_id: str,
     template_slug: str,
     bootstrap_sample_corpus: bool = False,
+    mode: str = "keep",
 ) -> dict[str, Any]:
     if not template_exists(template_slug):
         raise ValueError(f"Unknown template slug: {template_slug}")
+    mode = "fresh" if str(mode or "keep").strip() == "fresh" else "keep"
+
+    from org_store import get_org as _get_org
+    existing_org = _get_org(org_id)
+    old_template = str((existing_org or {}).get("industry") or "unknown")
+
+    if mode == "fresh":
+        if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+            from tenant_provisioner import reset_tenant_schema
+
+            reset_tenant_schema(org_id, industry=template_slug)
+        else:
+            reset_org_dataset_state(org_id=org_id)
 
     org = update_org_profile(org_id=org_id, industry=template_slug)
     if not org:
@@ -163,6 +179,19 @@ def apply_template_to_org(
     notes = [
         "Starter questions and KPI metadata are available immediately for frontend onboarding.",
     ]
+
+    if mode == "fresh":
+        notes.append(
+            f"Mode=fresh: tenant dataset/schema reset. Old template: {old_template} → new: {template_slug}."
+        )
+        notes.append(
+            "User data (org members, billing, feedback) is preserved. Uploaded data and cached queries are reset."
+        )
+    else:
+        notes.append(
+            f"Mode=keep: metrics and sample corpus swapped (old: {old_template} → new: {template_slug}). "
+            "Previously uploaded data is retained — queries may fail if schema differs from new template."
+        )
     if bootstrap_sample_corpus:
         if not settings.ENABLE_RAG:
             notes.append("Sample corpus bootstrap skipped because ENABLE_RAG is disabled.")
@@ -184,6 +213,16 @@ def apply_template_to_org(
     else:
         notes.append("Sample corpus ingestion is available later via bootstrap_sample_corpus=true.")
 
+    try:
+        _append_template_change_audit(
+            org_id=org_id,
+            old_template=old_template,
+            new_template=template_slug,
+            mode=mode,
+        )
+    except Exception:
+        pass
+
     return {
         "org": org,
         "template": get_template_detail(template_slug),
@@ -191,3 +230,28 @@ def apply_template_to_org(
         "ingested_documents": ingested_documents,
         "notes": notes,
     }
+
+
+def _append_template_change_audit(*, org_id: str, old_template: str, new_template: str, mode: str) -> None:
+    from operational_store import OperationalStore
+
+    store = OperationalStore(settings.DB_PATH)
+    store.ensure_tables()
+    store.append_audit_log(
+        {
+            "tenant_id": org_id or get_current_org_id(),
+            "query_id": f"template_switch:{org_id}:{utcnow_iso()}",
+            "user_id": get_current_user_id(),
+            "user_role": get_current_user_role(),
+            "session_id": "template_switch",
+            "question": f"template_switch old={old_template} new={new_template} mode={mode}",
+            "sql": "",
+            "tables_used": ["orgs"],
+            "row_count": 1,
+            "duration_ms": 0,
+            "connector": "template_catalog",
+            "status": "ok",
+            "decision_mode": mode,
+            "created_at": utcnow_iso(),
+        }
+    )

@@ -475,6 +475,7 @@ export async function getCurrentOrgUsage(): Promise<OrgUsageResponse> {
 export async function applyCurrentOrgTemplate(
   templateSlug: string,
   bootstrapSampleCorpus = false,
+  mode: 'fresh' | 'keep' = 'keep',
 ): Promise<OrgTemplateApplyResponse> {
   const res = await apiFetch('/orgs/current/template', {
     method: 'POST',
@@ -482,6 +483,7 @@ export async function applyCurrentOrgTemplate(
     body: JSON.stringify({
       template_slug: templateSlug,
       bootstrap_sample_corpus: bootstrapSampleCorpus,
+      mode,
     }),
   });
   if (!res.ok) throw new Error(await parseErrorMessage(res));

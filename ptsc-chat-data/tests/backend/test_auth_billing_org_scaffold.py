@@ -39,6 +39,7 @@ def test_auth_status_accepts_hybrid_bearer_token(tmp_path) -> None:
     original_secret = main.settings.AUTH_JWT_SECRET
     original_issuer = main.settings.AUTH_JWT_ISSUER
     original_audience = main.settings.AUTH_JWT_AUDIENCE
+    original_supabase_url = main.settings.SUPABASE_URL
 
     main.DB_PATH = str(tmp_path / "auth_status.db")
     main.settings.DB_PATH = main.DB_PATH
@@ -48,6 +49,7 @@ def test_auth_status_accepts_hybrid_bearer_token(tmp_path) -> None:
     main.settings.AUTH_JWT_SECRET = "super-secret"
     main.settings.AUTH_JWT_ISSUER = "https://example.supabase.co/auth/v1"
     main.settings.AUTH_JWT_AUDIENCE = "authenticated"
+    main.settings.SUPABASE_URL = ""  # force HS256 path, not JWKS
 
     token = _hs256_token(
         "super-secret",
@@ -84,26 +86,27 @@ def test_auth_status_accepts_hybrid_bearer_token(tmp_path) -> None:
         main.settings.AUTH_JWT_SECRET = original_secret
         main.settings.AUTH_JWT_ISSUER = original_issuer
         main.settings.AUTH_JWT_AUDIENCE = original_audience
+        main.settings.SUPABASE_URL = original_supabase_url
 
 
 def test_post_signup_creates_org_and_member_in_sqlite(tmp_path) -> None:
     original_db_path = main.DB_PATH
     original_settings_db_path = main.settings.DB_PATH
     original_api_key = main.settings.OPENAI_API_KEY
-    original_ptsc_key = main.settings.PTSC_API_KEY
+    original_ptsc_key = main.settings.APP_API_KEY
     original_connector = main.settings.DATA_CONNECTOR
 
     main.DB_PATH = str(tmp_path / "signup.db")
     main.settings.DB_PATH = main.DB_PATH
     main.settings.OPENAI_API_KEY = "sk-test-key"
-    main.settings.PTSC_API_KEY = "local-secret"
+    main.settings.APP_API_KEY = "local-secret"
     main.settings.DATA_CONNECTOR = "sqlite"
 
     try:
         with TestClient(main.app) as client:
             create_res = client.post(
                 "/api/auth/post-signup",
-                headers={"X-PTSC-Key": "local-secret"},
+                headers={"X-App-Key": "local-secret"},
                 json={
                     "user_id": "alice@example.com",
                     "email": "alice@example.com",
@@ -119,14 +122,14 @@ def test_post_signup_creates_org_and_member_in_sqlite(tmp_path) -> None:
 
             org_res = client.get(
                 "/api/orgs/current",
-                headers={"X-PTSC-Org-Id": "acme-epc", "X-PTSC-Key": "local-secret"},
+                headers={"X-PTSC-Org-Id": "acme-epc", "X-App-Key": "local-secret"},
             )
             assert org_res.status_code == 200
             assert org_res.json()["org_name"] == "Acme EPC"
 
             members_res = client.get(
                 "/api/orgs/current/members",
-                headers={"X-PTSC-Org-Id": "acme-epc", "X-PTSC-Key": "local-secret"},
+                headers={"X-PTSC-Org-Id": "acme-epc", "X-App-Key": "local-secret"},
             )
             assert members_res.status_code == 200
             members = members_res.json()
@@ -137,7 +140,7 @@ def test_post_signup_creates_org_and_member_in_sqlite(tmp_path) -> None:
         main.DB_PATH = original_db_path
         main.settings.DB_PATH = original_settings_db_path
         main.settings.OPENAI_API_KEY = original_api_key
-        main.settings.PTSC_API_KEY = original_ptsc_key
+        main.settings.APP_API_KEY = original_ptsc_key
         main.settings.DATA_CONNECTOR = original_connector
 
 
@@ -158,7 +161,7 @@ def test_billing_catalog_exposes_default_plan_matrix(tmp_path) -> None:
             assert payload["trial_days"] == 14
             assert len(payload["catalog"]) == 3
             assert payload["catalog"][0]["slug"] == "starter"
-            assert len(payload["catalog"][0]["prices"]) == 4
+            assert len(payload["catalog"][0]["prices"]) == 2  # USD only (monthly + yearly); VND deferred
     finally:
         main.DB_PATH = original_db_path
         main.settings.DB_PATH = original_settings_db_path

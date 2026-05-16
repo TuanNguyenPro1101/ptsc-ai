@@ -60,14 +60,14 @@ def test_workspace_import_commit_creates_isolated_sqlite_mart(tmp_path) -> None:
     original_db_path = main.DB_PATH
     original_settings_db_path = main.settings.DB_PATH
     original_api_key = main.settings.OPENAI_API_KEY
-    original_ptsc_key = main.settings.PTSC_API_KEY
+    original_ptsc_key = main.settings.APP_API_KEY
     original_connector = main.settings.DATA_CONNECTOR
     original_dataset_dir = main.settings.TENANT_DATASET_DIR
 
     main.DB_PATH = str(tmp_path / "workspace_import_commit.db")
     main.settings.DB_PATH = main.DB_PATH
     main.settings.OPENAI_API_KEY = "sk-test-key"
-    main.settings.PTSC_API_KEY = "local-secret"
+    main.settings.APP_API_KEY = "local-secret"
     main.settings.DATA_CONNECTOR = "sqlite"
     main.settings.TENANT_DATASET_DIR = str(tmp_path / "tenant_datasets")
 
@@ -75,7 +75,7 @@ def test_workspace_import_commit_creates_isolated_sqlite_mart(tmp_path) -> None:
         with TestClient(main.app) as client:
             create_res = client.post(
                 "/api/auth/post-signup",
-                headers={"X-PTSC-Key": "local-secret"},
+                headers={"X-App-Key": "local-secret"},
                 json={
                     "user_id": "owner@commerce.com",
                     "email": "owner@commerce.com",
@@ -90,7 +90,7 @@ def test_workspace_import_commit_creates_isolated_sqlite_mart(tmp_path) -> None:
 
             import_res = client.post(
                 "/api/orgs/current/data/import",
-                headers={"X-PTSC-Key": "local-secret", "X-PTSC-Org-Id": "commerce-org"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "commerce-org"},
                 files={"file": ("commerce.xlsx", _commerce_workbook_bytes(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
             )
             assert import_res.status_code == 200
@@ -118,6 +118,6 @@ def test_workspace_import_commit_creates_isolated_sqlite_mart(tmp_path) -> None:
         main.DB_PATH = original_db_path
         main.settings.DB_PATH = original_settings_db_path
         main.settings.OPENAI_API_KEY = original_api_key
-        main.settings.PTSC_API_KEY = original_ptsc_key
+        main.settings.APP_API_KEY = original_ptsc_key
         main.settings.DATA_CONNECTOR = original_connector
         main.settings.TENANT_DATASET_DIR = original_dataset_dir

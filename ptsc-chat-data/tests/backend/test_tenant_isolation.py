@@ -37,7 +37,9 @@ def test_query_cache_is_tenant_scoped() -> None:
         assert get_query_cache(query)["tenant"] == "alpha"
 
 
-def test_operational_store_reads_are_tenant_scoped(tmp_path) -> None:
+def test_operational_store_reads_are_tenant_scoped(tmp_path, monkeypatch) -> None:
+    from config import settings as _settings
+    monkeypatch.setattr(_settings, "OPERATIONS_STORE", "sqlite")
     store = OperationalStore(str(tmp_path / "ops.db"))
     store.ensure_tables()
 

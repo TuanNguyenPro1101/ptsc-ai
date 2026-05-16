@@ -199,12 +199,16 @@ def create_checkout_session(
 
     secret_key = str(settings.STRIPE_SECRET_KEY or "").strip()
     if not secret_key:
-        # Scaffold mode — no real Stripe call
         return {
-            "org_id": org_id,
-            "checkout_url": None,
+            "org": org,
+            "selected_price": price,
+            "mode": "config_required",
             "session_id": f"scaffold_{uuid4().hex[:16]}",
-            "mode": "scaffold",
+            "checkout_url": None,
+            "success_url": resolved_success,
+            "cancel_url": resolved_cancel,
+            "missing_config": ["STRIPE_SECRET_KEY"],
+            "next_action": "configure_stripe",
             "notes": ["STRIPE_SECRET_KEY not configured — returning scaffold response."],
         }
 
@@ -261,14 +265,16 @@ def create_portal_session(*, org_id: str, return_url: str = "") -> dict[str, Any
     secret_key  = str(settings.STRIPE_SECRET_KEY or "").strip()
 
     if not secret_key or not customer_id:
-        missing = []
-        if not secret_key:   missing.append("STRIPE_SECRET_KEY")
-        if not customer_id:  missing.append("stripe_customer_id")
+        missing_config = []
+        if not secret_key:   missing_config.append("STRIPE_SECRET_KEY")
+        if not customer_id:  missing_config.append("stripe_customer_id")
         return {
             "org_id": org_id,
             "portal_url": None,
-            "mode": "scaffold",
-            "missing": missing,
+            "mode": "config_required",
+            "return_url": resolved_return,
+            "missing_config": missing_config,
+            "next_action": "configure_stripe",
         }
 
     stripe = _stripe_client()

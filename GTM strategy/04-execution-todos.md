@@ -64,6 +64,18 @@ How-to
 - F1–F8: tất cả Fast Track features
 - Template #2 Commerce, Template #3 Real Estate (chỉ có schema design trong doc, chưa có file)
 
+> **Note (May 2026 update):** Devs đã vượt xa snapshot này. Per audit ngày 2026-05-16, backend ~90% done, all 3 templates 100% done với eval suites passing. Xem chi tiết trong [Part E §0 Status update](#status-update-may-2026-after-audit). Status table per-task chưa được sync — sẽ refresh trong sprint cleanup.
+
+---
+
+## 🎯 Active Sprint — SMB Self-Serve Launch (next 6–8 weeks)
+
+Sprint hiện tại không phải full 6-month plan trong Sequencing section. **Goal:** đưa 20+ SMB self-serve customers (bao gồm Luxta — cơ khí chế tạo + B2B) lên production trong 6–8 tuần. Skip phần work không cần cho hand-recruited self-serve scale (full Next.js website, EN i18n, docs site công khai).
+
+→ **Tasks chi tiết: [Part E — SMB Self-Serve Sprint](#part-e--smb-self-serve-sprint-15-tasks-68-weeks)** ở cuối doc.
+
+→ Full plan bên dưới (Parts A–D) vẫn giữ nguyên — sẽ resume sau soft launch.
+
 ---
 
 ## Standards Registry (referenced throughout)
@@ -1365,6 +1377,416 @@ Acceptance criteria
 
 ---
 
+# PART E — SMB Self-Serve Sprint (15 tasks · 6–8 weeks)
+
+**Context:** Active sprint to launch 20+ SMB customers (full self-serve, including Luxta cơ khí chế tạo + B2B). Replaces Sequencing §Month 1–6 calendar as the immediate execution path. Resume the broader 6-month plan after soft launch (target: end of Tuần 8).
+
+**Scope decisions vs full Fast Track plan:**
+- ✅ **Keep:** Stripe live + webhook wiring, F1.5 email lifecycle (essential for self-serve), F2.3/F2.4 template UX (recovery from wrong choice), F3 polish (first-30-min experience), production deploy + monitoring
+- ⏸ **Defer to post-launch:** Full Next.js C6 marketing site, F7 i18n EN, F8 public docs site, advanced UX in F3 (PK/FK mapping UI), 30-day trend chart in F6
+- 🚫 **Skip for SMB:** Deep Track tasks (D1–D9 — separate budget), Marketplace template (Year 2)
+
+**Effort summary:** ~20 engineering days + 1 week legal (parallel) = 6–8 calendar weeks with 1.5–2 engineers.
+
+> **UI design spec:** Tất cả task có yếu tố visual (S8/S10/S12 + wizard refactor) reference **[05-ui-design-port-plan.md](05-ui-design-port-plan.md)** — file đó là source of truth cho design system tokens (palette/typography), landing page layout, onboarding 7-step flow, và 8 UI-x locked decisions (palette ORCA Navy, contact info, locale routing, v.v.). Sprint tasks dưới đây chỉ giữ phần **sprint-specific work** (backend wiring, infrastructure, sprint risks) — không duplicate UI detail.
+
+## Status update (May 2026, after audit)
+
+Per audit dated 2026-05-16 (file: `/Users/zik/.claude/plans/devs-th-c-hi-n-giggly-popcorn.md`), branch `v7-fast-track` has shipped 18 commits with explicit task IDs. State of dependencies cho sprint này:
+
+| Sprint dependency | Status | Notes |
+|---|---|---|
+| C1 multi-tenancy (S1, S5 need it) | ✅ Done | tenant_provisioner.py + RequestContext + 4/4 isolation tests pass |
+| C2 backend auth (S1, S12 need it) | ✅ Done | JWT verifier + JWKS + Supabase wired |
+| C3 Stripe billing scaffold (S1, S2, S3 need it) | ✅ Done (scaffold) | webhook handler exists in `billing_webhooks.py` — chỉ cần wire route |
+| C4 semantic layer (Luxta customization S14 need it) | ✅ Done | tenant overrides + multi-template loader |
+| C5 hybrid fusion (S14 quality eval) | ✅ Done | uses `gpt-4o-mini` — verify accuracy với Luxta data |
+| C7 compliance (S6 need privacy text, S7 need security headers) | ✅ Done backend; legal text TBD | PII module + cookie banner + security headers shipped |
+| F1.1–F1.4 signup wizard (S12 needs page extraction) | ✅ Done | trong `WorkspaceSetupPanel.tsx` |
+| F2.1 template cards (S8, S9, S10 extend) | ✅ Done | trong `WorkspaceSetupPanel.tsx:650–709` |
+| F3.1 basic upload (S13 polishes) | 🟡 Partial | basic file input — chưa có react-dropzone |
+| F4 KPI editor (S14 customizations need this) | ✅ Done | full editor + auto-suggest + diff modal |
+| F5 trial banner + read-only (S3 verify) | ✅ Done | TrialBanner.tsx + lockedReason logic |
+| F6 usage dashboard + upgrade banner (no sprint task) | ✅ Done | UsageDashboard.tsx + UpgradeBanner.tsx |
+| Templates #1/#2/#3 + evals (S14 uses #1 for Luxta) | ✅ Done 100% | all eval 10/10 PASS, hybrid 15/15 PASS |
+
+**No blockers** — sprint can start immediately.
+
+---
+
+## Phase 1 — Critical path (Weeks 1–2, ~10 engineering days)
+
+### S1 — Wire Stripe webhook → main.py routes
+**Owner:** Tech (Backend) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Depends on:** C3.3 (handler exists in `backend/billing_webhooks.py`) **Standards applied:** PCI-DSS-A, OWASP-T10 #8
+
+Acceptance criteria
+- [ ] `POST /api/webhooks/stripe` route registered in `backend/main.py`
+- [ ] Handler `billing_webhooks.handle_stripe_webhook` invoked
+- [ ] Stripe-Signature verification working with live webhook secret (rejects unsigned + replayed)
+- [ ] All 6 event types handled: `customer.subscription.created/updated/deleted`, `customer.subscription.trial_will_end`, `invoice.payment_failed`, `invoice.paid`
+- [ ] Idempotency dedup via in-memory `_processed_event_ids` works (test: replay same event → no double-processing). Migrate to DB table if multi-process worker setup
+- [ ] Audit log records every webhook event with `tenant_id`
+
+How-to
+1. Open [backend/main.py](../ptsc-chat-data/backend/main.py) — find existing `app.include_router` block
+2. Import: `from billing_webhooks import handle_stripe_webhook`
+3. Add route: `app.add_api_route("/api/webhooks/stripe", handle_stripe_webhook, methods=["POST"])`
+4. Configure webhook URL in Stripe Dashboard: `https://api.<domain>/api/webhooks/stripe` + copy signing secret to `STRIPE_WEBHOOK_SECRET` env
+5. Local dev test: `stripe listen --forward-to localhost:8000/api/webhooks/stripe`, then `stripe trigger customer.subscription.created`
+6. Verify `org_store` updates `orgs.plan` correctly after each event type
+
+### S2 — Create Stripe coupon "PILOT6MO"
+**Owner:** Business (Finance/PM) **Status:** ⚪ Not started **Effort:** 30 min
+**Depends on:** C3.1 (Stripe products in live mode) **Standards applied:** —
+
+Acceptance criteria
+- [ ] Coupon created in Stripe Dashboard live mode
+- [ ] ID: `PILOT6MO` (uppercase, easy to communicate by email)
+- [ ] Type: 100% off
+- [ ] Duration: Repeating, 6 months
+- [ ] Max redemptions: 20 (cap leakage)
+- [ ] `allow_promotion_codes: true` enabled in Checkout session config
+- [ ] Tested: applied via Stripe Checkout test mode with Test card `4242...` shows $0 invoice for first 6 months
+- [ ] Redemption tracking sheet: link in `docs/runbook/billing.md` (Google Sheet or Notion table)
+
+How-to
+1. Stripe Dashboard → Products → Coupons → "+ New coupon"
+2. Set fields per AC above
+3. Test in test mode first; verify `customer.subscription.created` webhook payload includes `discount` block
+4. Switch to live mode, create same coupon
+5. Document in runbook: who can hand out the code (PM only), max usage, expiry strategy
+
+### S3 — End-to-end Stripe live test (5 scenarios)
+**Owner:** Tech (Backend) + Business (PM) **Status:** ⚪ Not started **Effort:** 1 day
+**Depends on:** S1, S2, C3.2 (Checkout integration) **Standards applied:** PCI-DSS-A
+
+Acceptance criteria — all 5 scenarios pass in Stripe test mode using Stripe Clock:
+- [ ] **Scenario A — Free pilot:** signup → enter `PILOT6MO` → Stripe creates subscription with discount → `org.plan` set correctly → fast-forward 6 months in Stripe Clock → auto-charges full price
+- [ ] **Scenario B — Paid trial:** signup (no code) → 14-day trial active → add card on day 13 → Stripe activates subscription → `org.plan` transitions `trial → active`
+- [ ] **Scenario C — Trial without card:** signup → 14-day trial → no card added → Day 14 trigger → `org.plan = trial_ended` → read-only mode active (verify F5.2 lock)
+- [ ] **Scenario D — Payment fails:** card declines → dunning email triggers → 3 retries over 7 days → `org.plan = past_due` → eventually `canceled`
+- [ ] **Scenario E — Cancellation:** customer cancels via Customer Portal → `cancel_at_period_end = true` → at period end, transitions to `canceled` → grace period (7 days read-only) → `suspended`
+- [ ] All 5 scenarios documented in `docs/runbook/billing-test-plan.md` with screenshots
+- [ ] Demo gold standard `python scripts/verify_demo_9q_local.py` still 9/9 PASS
+
+How-to
+1. Stripe Dashboard → switch to Test mode
+2. Use Stripe test cards: `4242 4242 4242 4242` (success), `4000 0000 0000 0341` (always decline)
+3. Use Stripe Clock for time-advance simulation
+4. Run each scenario, capture screenshots, document in runbook
+5. **Switch to live mode only after all 5 pass.** Do a $0.01 sanity transaction in live mode before announcing.
+
+### S4 — Triage 27 backend test failures
+**Owner:** Tech (Backend) **Status:** ⚪ Not started **Effort:** 1–2 days
+**Depends on:** — **Standards applied:** —
+
+Acceptance criteria
+- [ ] Run `pytest tests/backend -q --tb=short` → identify each failing test
+- [ ] For each failure, classify: **(a)** endpoint not yet wired in main.py, **(b)** test obsolete after refactor, **(c)** actual bug
+- [ ] Category (a): wire endpoint into `main.py` routes; verify pass
+- [ ] Category (b): delete test (or refactor) with commit message explaining why
+- [ ] Category (c): file bug in tracker, fix, verify pass
+- [ ] After triage: 528/528 pass OR remaining failures have `pytest.mark.xfail(reason="...")` with documented reason
+- [ ] CI gate updated: PR cannot merge with red tests; remove any `--ignore` or `-k "not failing"` flags hiding failures
+- [ ] Verify `python scripts/verify_demo_9q_local.py` still passes 9/9
+
+How-to
+1. `pytest tests/backend -q --tb=short 2>&1 | tee /tmp/test-failures.txt`
+2. Grep failures: `grep "FAILED" /tmp/test-failures.txt` — known clusters: `test_auth_status_accepts_hybrid_bearer_token`, `test_org_definitions_follow_template_and_persist_overrides`, `test_billing_*`, `test_plan_enforcement`
+3. For each: read test, understand intent, check if production code path exists in source
+4. Most failures are likely category (a) — finish the wiring (S1 covers Stripe; do same for auth_status, org_definitions, plan_enforcement endpoints)
+
+### S5 — Production deploy infrastructure
+**Owner:** Tech (DevOps) **Status:** ✅ Infra code done — awaiting cloud provisioning **Effort:** 1 day
+**Depends on:** Open Decision #1 (domain name resolved) **Standards applied:** SOC2 CC7.1, ISO27001 A.12.6
+
+Acceptance criteria
+- [ ] Domain registered + DNS configured (decision #1, default `orcaai.io`)
+- [ ] Subdomains: `app.<domain>` (frontend), `api.<domain>` (backend), `status.<domain>` (status page)
+- [ ] Production Postgres provisioned (Cloud SQL or equivalent: private IP, daily backups, 7-day point-in-time recovery, automated minor version upgrades)
+- [ ] Production Supabase project (separate project from staging — never share auth schema across envs)
+- [ ] Production Stripe account in **live mode** with webhook signing secret in production secrets
+- [ ] Production OpenAI API key with monthly spend cap configured ($X — confirm with PM)
+- [ ] All secrets in 1Password vault (or GCP Secret Manager / AWS Secrets Manager) — none in committed code or `.env` files
+- [ ] Backend deployed to GCP Cloud Run (or equivalent) with auto-scale: min=1, max=10 instances
+- [ ] Frontend deployed to Vercel production environment (link existing `frontend/.vercel/project.json`)
+- [ ] HTTPS only, HSTS preload (C7.7 already enforces — verify in production)
+- [ ] Health check `GET /api/health` returns 200 from public DNS
+- [ ] Smoke test: provision test tenant, run 1 query end-to-end, delete tenant. All <5 minutes.
+
+How-to
+1. Cloud SQL: PostgreSQL 16, private IP, automated backups (retention 7 days), enable PITR
+2. Run all DB migrations against production: `infra/postgres/init/*.sql` in order (the 005 multi-tenant cols migration must run)
+3. GCP Cloud Run: deploy backend image with env vars from Secret Manager
+4. Vercel: production env vars (`VITE_API_BASE_URL=https://api.<domain>`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`)
+5. DNS: A/CNAME records per subdomain; verify SSL auto-provisioned (Vercel + Cloud Run handle this)
+6. `curl https://api.<domain>/api/health` → 200
+
+### S6 — Privacy Policy + ToS + DPA publish
+**Owner:** Business (Legal counsel + PM) **Status:** ⚪ Not started **Effort:** 1 week (calendar — mostly legal turnaround)
+**Depends on:** — **Standards applied:** NĐ13, GDPR-A17, GDPR-A20
+
+Acceptance criteria
+- [ ] Privacy Policy covers NĐ13 Art.9 user rights (access, rectification, erasure, portability) + categories of data, purposes, retention
+- [ ] ToS covers SaaS standard: uptime targets (default 99.5%), liability cap (12-month fee cap), IP ownership, termination terms, governing law VN, dispute resolution forum (recommend VIAC)
+- [ ] DPA template ready for B2B customers requesting one (most VN SMB won't ask but enterprise will)
+- [ ] All published at `/privacy`, `/terms`, `/dpa`, `/cookies` on production domain
+- [ ] Footer links from all public + auth pages
+- [ ] VN-licensed legal counsel sign-off (PDF stored in legal vault — proof of professional review)
+- [ ] Bilingual VN + EN published (VN authoritative; EN for international customers later)
+
+How-to
+1. Engage VN-licensed firm — recommend LNT & Partners, Vilaf, or YKVN
+2. Brief: SaaS B2B, Vietnamese language, processes business data uploaded by customers (not consumer PII focused)
+3. Budget: 30–80M VND for templates
+4. Legal turnaround typically 2 weeks — start NOW even if other tasks are sprint week 4
+5. Publish as MDX/markdown pages in frontend repo
+
+### S7 — Sentry + uptime monitoring
+**Owner:** Tech (DevOps) **Status:** ✅ Code done — DSN config pending cloud deploy **Effort:** 0.5 day
+**Depends on:** S5 (production deployed) **Standards applied:** SOC2 CC7.2
+
+Acceptance criteria
+- [x] Sentry installed: backend (`sentry-sdk[fastapi]`) + frontend (`@sentry/react`)
+- [x] Both tag events with `org_id` from `request_context` for tenant filtering
+- [x] Production-only DSN (env-gated — no noise in dev when `SENTRY_DSN` not set)
+- [ ] Alert rules configured in Sentry dashboard (post cloud deploy)
+- [ ] Uptime monitoring (UptimeRobot free tier or Better Stack): pings `/api/health` every 1 min from 3 regions
+- [ ] Status page (statuspage.io free tier) configured at `status.<domain>` with components: API, Frontend, Database
+- [x] On-call rotation defined (1 person initially) + escalation policy in `docs/runbook/oncall.md`
+
+How-to
+1. sentry.io: create 2 projects (backend, frontend), get DSNs
+2. Backend: add `sentry-sdk[fastapi]` to requirements; init in `main.py` startup with `before_send` hook adding `org_id` tag
+3. Frontend: `npm install @sentry/react`; init in `main.tsx`; call `Sentry.setUser({ org_id })` after auth
+4. UptimeRobot: HTTP monitor for `/api/health`, 1-min interval, alert via email + webhook to Slack
+5. Status page: register components, test incident creation flow
+
+### S8 — F2.3 template preview modal (minimal)
+**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 1 day
+**Depends on:** F2.1 (template cards exist) + **[05 Phase 1](05-ui-design-port-plan.md#phase-1--design-system-extraction-1-day)** (design tokens applied) **Standards applied:** WCAG
+
+Acceptance criteria
+- [ ] Each template card has `[Preview]` button alongside "Use this template"
+- [ ] Modal content + visual fidelity per **[05 P3.3](05-ui-design-port-plan.md#p33--apply-visual-tokens-to-existing-step-components)** (template step visual spec from `onboarding.jsx:242-280 StepTemplate`)
+- [ ] Functional requirements: full KPI list (12–13), full 10 starter questions, list of corpus docs với link xem full text
+- [ ] Modal closeable X / ESC / backdrop click; focus trap implemented
+- [ ] "Use this template" CTA in modal triggers same ingestion as card-level button
+- [ ] Lazy-load: content fetched only when modal opens
+
+How-to
+1. Create `frontend/src/components/TemplatePreviewModal.tsx` (~150 LOC)
+2. Reuse modal pattern from F4.4 diff modal (`WorkspaceSetupPanel.tsx:1129-1221`)
+3. Fetch from existing `/api/templates/{slug}` endpoint
+4. Schema visualization deferred (text-only v1)
+
+### S9 — F2.4 switch template flow
+**Owner:** Tech (Frontend + Backend) **Status:** ⚪ Not started **Effort:** 1 day
+**Depends on:** F2.2 (template ingestion endpoint) **Standards applied:** —
+
+Acceptance criteria
+- [ ] Settings page route `/dashboard/settings/template` (admin role only — gated via existing role check)
+- [ ] Page shows current template + "Change template" button
+- [ ] Click → modal warning: "Schema mới có thể không tương thích với data đã upload"
+- [ ] 2 radio options: **"Keep my data (advanced)"** / **"Start fresh (recommended)"**
+- [ ] Confirmation requires typing the org slug (prevent accidental clicks)
+- [ ] Backend `POST /api/orgs/{org_id}/template` extended with `mode: "fresh" | "keep"`
+- [ ] **"fresh" mode:** drop schema → re-provision (`provision_tenant`) → re-ingest selected template → preserve `users`, `org_members`, `orgs.stripe_customer_id`, `feedback`
+- [ ] **"keep" mode:** swap `metrics.yml` + sample_corpus only; warn user about likely query failures
+- [ ] Audit log records change with old + new template
+
+How-to
+1. Frontend: new route + settings page (~80 LOC)
+2. Backend: extend existing endpoint logic in `main.py` template handler
+3. Test: provision tenant with Heavy → run 1 query → switch to Commerce (fresh) → verify clean state
+4. Test: provision tenant with Heavy → switch to Commerce (keep) → verify warning shown
+
+### S10 — Financial card "⚠ Regulated" badge + contact-sales modal
+**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Depends on:** F2.1 **Standards applied:** NĐ13 (sensitive data routing)
+
+Apply on **2 surfaces:**
+1. **Landing page** Industries section → covered by [05 P2.3](05-ui-design-port-plan.md#p23--landingpage-with-6-sections) (executed via S12)
+2. **Onboarding wizard** template selection step (this task)
+
+Acceptance criteria
+- [ ] Financial card (wizard) shows badge: **"⚠ Regulated — Contact sales for production use"**
+- [ ] Click "Use this template" on Financial → modal: "Industry này cần triển khai Enterprise. [Contact sales]"
+- [ ] **Contact info per [05 UI-5 locked decision](05-ui-design-port-plan.md#locked-decisions-pm-approved-2026-05-16):** Email `brian.nguyen@thegeng.com` · Phone `+84 347 670 303` (mailto + tel links)
+- [ ] Sandbox escape: if user proceeds, uploads auto-tagged `sensitive=true` + PII masking enforced
+- [ ] Production data upload blocked for `org.industry == 'financial_services' AND org.plan != 'enterprise'`
+- [ ] Consistent visual + copy with landing page Financial card (S12 / file 05)
+
+How-to
+1. Add `regulated: boolean` field to template metadata — `templates/<slug>/metadata.json` or hardcoded list in frontend
+2. Frontend: render badge + intercept "Use this template" click on Financial card → modal with contact links
+3. Backend: enforce sandbox mode in template ingestion endpoint
+
+---
+
+## Phase 2 — Self-serve enablers (Weeks 3–4, ~10 engineering days)
+
+### S11 — F1.5 Email lifecycle (welcome + 4 lifecycle emails)
+**Owner:** Business (Marketing copy) + Tech (Backend) **Status:** ⚪ Not started **Effort:** 3 days
+**Depends on:** C2.1 (Supabase auth), F1.4 (plan selection wired) **Standards applied:** CAN-SPAM, Luật Quảng cáo Art.7, NĐ13
+
+Acceptance criteria
+- [ ] Resend account created, domain verified (DKIM, SPF, DMARC records on `<domain>`), API key in production secrets
+- [ ] 5 email templates designed and approved by marketing:
+  - **Welcome** (immediate after email verify): brand intro + "Get started in 30 seconds" CTA + link to first walkthrough video (S15)
+  - **Day 3:** "Đã thử query đầu chưa?" + 3 starter questions specific to selected industry template + link to docs
+  - **Day 7:** usage stats (queries run, time saved) + ROI estimate + upgrade nudge (**skip if `org.discount_code == 'PILOT6MO'`**)
+  - **Day 11:** "Trial kết thúc sau 3 ngày" + Add Payment Method CTA (skip if pilot)
+  - **Day 14:** "Trial đã kết thúc" + read-only mode notice + upgrade CTA + 1-question cancel-reason survey (skip if pilot)
+- [ ] All emails include: unsubscribe link (CAN-SPAM + Luật QC Art.7), physical sender address, clear sender identification
+- [ ] Triggered by Inngest cron job (daily) querying `orgs.created_at + N days`
+- [ ] Free pilot orgs (discount applied) skip Day 11 + Day 14 (still get Welcome, Day 3, Day 7)
+- [ ] Unsubscribe writes `users.marketing_opt_in = false`; transactional emails (password reset, billing) still sent regardless
+- [ ] Unit tests: each template renders correctly, send dry-run works, opt-out respected
+
+How-to
+1. Sign up resend.com, verify `<domain>` (add DNS records)
+2. Sign up inngest.com (free tier OK for MVP)
+3. Marketing writes copy in `templates/emails/{welcome,day3,day7,day11,day14}.md` (markdown source for review/edit)
+4. Tech: new file `backend/notifications.py` (~120 LOC) wraps Resend SDK with typed function per template
+5. Inngest function `daily_email_lifecycle` in `backend/jobs/email_lifecycle.py`: query orgs by `created_at` age, send appropriate template, log to audit_log
+6. Test: create test org with backdated `created_at`, manually trigger Inngest function, verify email arrives
+7. A/B test 2 subject line variants per email at launch (PostHog feature flag if available, otherwise random 50/50 split)
+
+### S12 — Public signup page (extend Vite app) — execute per file 05
+**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 3 days (P1 1d + P2 2d)
+**Depends on:** C2.3 (LoginPage exists) **Standards applied:** WCAG, SEO basics
+
+→ **Full spec in [05-ui-design-port-plan.md](05-ui-design-port-plan.md)** — execute Phase 1 (design system extraction) + Phase 2 (landing/pricing/signup pages). All hero copy, layout, sections, contact info, locale routing, mobile fallback đã được lock trong file 05 (8 UI-x decisions).
+
+Sprint-specific deliverables (verification only — design + copy in file 05):
+- [ ] [05 Phase 1](05-ui-design-port-plan.md#phase-1--design-system-extraction-1-day) complete: design tokens in `tailwind.config.js`, Google Fonts loaded, logo replaced
+- [ ] [05 Phase 2](05-ui-design-port-plan.md#phase-2--landing-page-sprint-s12-2-days) complete: `/`, `/signup`, `/pricing` accessible without auth
+- [ ] Redirect to `/dashboard` if already logged in
+- [ ] Sitemap.xml + robots.txt generated as build step
+- [ ] Vercel `vercel.json`: security headers (C7.7 already done) + cache headers for static assets
+- [ ] PR caveat: Vite SSR limited → Lighthouse SEO will be lower than Next.js. Full SEO blocked on C6 (deferred post-launch)
+
+Nothing else here — open file 05 for exact tasks.
+
+### S13 — F3 upload wizard polish
+**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 2 days
+**Depends on:** F3.1 (basic input exists) **Standards applied:** WCAG, ISO29500
+
+Acceptance criteria
+- [ ] Replace basic `<input type="file">` with `react-dropzone` drag-drop area
+- [ ] Per-file progress bar during upload (use upload XHR progress event)
+- [ ] **Plan limit check before upload starts** (not after — avoid wasted bandwidth) — show inline error if exceeded
+- [ ] Error report enhanced: row numbers shown per error, fix suggestions for common cases ("Try YYYY-MM-DD for dates", "Column 'value' must be numeric, found '12,500.00' — check decimal separator")
+- [ ] **"Use sample data" toggle button** (loads `templates/<industry>/sample_data.sql` server-side — instant productivity for users without Excel ready)
+- [ ] WCAG: keyboard navigable (tab to dropzone, Space/Enter to open file picker), screen reader announces upload progress
+
+How-to
+1. `npm install react-dropzone` in frontend
+2. Refactor F3.1 component in `WorkspaceSetupPanel.tsx:711–791` to use Dropzone API
+3. Backend: new endpoint `POST /api/orgs/{org_id}/sample-data` to load sample_data.sql for current template
+4. Improve error messages from `data_uploader.py` validators — add `suggested_fix` field to validation result
+5. Test with screen reader (VoiceOver on macOS)
+
+### S14 — Pilot data smoke test với Luxta
+**Owner:** Tech (Backend) + Business (CSM with Luxta) **Status:** ⚪ Not started **Effort:** 1 day
+**Depends on:** S5 (production deployed), F4 (KPI editor — done) **Standards applied:** —
+
+Acceptance criteria
+- [ ] Sample 1 quarter data from Luxta obtained (anonymized acceptable: customer names → C001..C0NN, project names → P001..P0NN)
+- [ ] Data uploaded to Heavy Industry template via F3 upload wizard (S13 polish welcome but not strictly required)
+- [ ] Run all 10 starter questions + 5 hybrid questions → ≥80% accuracy on intent + correct numbers (verified manually by Luxta data team rep)
+- [ ] Identify gaps: which custom KPIs missing? (likely candidates: OEE, defect_rate, lead_time, on_hand_inventory). Which column descriptions need adjustment for cơ khí specifics?
+- [ ] Customizations added via F4 KPI editor (no code change) — verify they work end-to-end
+- [ ] Document customizations + lessons in `docs/customers/luxta-onboarding-notes.md` (anonymized)
+- [ ] Decision: stay on Heavy Industry template OR open ticket to build "Mechanical Manufacturing" sub-template
+
+How-to
+1. Schedule call with Luxta data team — request 1 quarter (Q1 2026) of: orders/projects, billing/invoices, customer master, BOM/cost ledger
+2. Anonymize before upload (script in `scripts/anonymize_pilot_data.py` if not exists yet — write 1-time)
+3. Map Luxta columns → Heavy Industry schema (manual mapping; in production this would be F3.2 schema preview)
+4. Provision tenant `org_luxta_pilot`, upload, run questions, log accuracy
+5. Add custom KPIs via UI: OEE = (planned_runtime - downtime) / planned_runtime; defect_rate = defects / total_produced; lead_time = ship_date - order_date
+6. Test custom KPIs with hybrid questions
+
+### S15 — 5 walkthrough videos (≤90 seconds each)
+**Owner:** Business (Marketing + CSM) **Status:** ⚪ Not started **Effort:** 2 days
+**Depends on:** S5 (production accessible for screen recording) **Standards applied:** WCAG (transcripts)
+
+Acceptance criteria
+- [ ] 5 videos recorded, edited, uploaded:
+  - **1. Signup + first 30 seconds** — from landing page click to first query rendered
+  - **2. Choose template + customize** — template selection + F4 KPI editor walkthrough
+  - **3. Upload Excel + first query** — drag-drop, validation pass, ask question
+  - **4. KPI editor walkthrough** — adding a custom KPI, editing description, seeing it in answers
+  - **5. Invite team** — admin invites analyst, role permissions
+- [ ] Each ≤90 seconds, VN voiceover, EN subtitles (auto-generated then human-edited)
+- [ ] Hosted on Loom or YouTube (unlisted) — share link embeddable
+- [ ] Transcripts published as accessible HTML (WCAG: video alternative for users who can't hear/see)
+- [ ] Embedded in Welcome email (S11) and dashboard onboarding tooltips
+- [ ] Reviewed by 2 internal viewers before publish — ensure clarity for users new to BI tools
+
+How-to
+1. Use Tella or Loom for screen recording with built-in editing
+2. Voiceover: ElevenLabs VN voice (~$5/video) OR hire VN voice artist via Voices.com (~$200/video full edit)
+3. Captions: YouTube auto-generates VN, then human-edit; export EN translation
+4. Add to F8.1 docs site once C6 launches (post-sprint)
+
+---
+
+## Phase 3 — Soft launch (Weeks 5–6)
+
+Not engineering tasks — business execution checklist:
+
+- [ ] **Tuần 5 Day 1:** Luxta live on production with `PILOT6MO` code; CSM does 1-hour walkthrough call
+- [ ] **Tuần 5 Day 3:** Onboard 2nd design partner (industry: Heavy Industry or Commerce)
+- [ ] **Tuần 5 Day 5:** Daily standup review of Sentry alerts + Stripe webhook health
+- [ ] **Tuần 6:** Recruit 5–10 more SMB pilots through warm channels; mix of paid + free codes
+- [ ] **End of Tuần 6:** Activation rate ≥60% (defined: ≥5 queries in week 1) — if below, debug onboarding friction
+
+## Phase 4 — Scale (Weeks 7–8)
+
+- [ ] Recruit to 20+ paying or piloting customers
+- [ ] Iterate based on Sentry data + customer feedback (collect via in-app NPS prompt at Day 14)
+- [ ] **Begin C6 marketing site work** — at this point self-serve growth requires SEO traffic, justifies Next.js investment
+- [ ] Retrospective: what worked, what didn't, plan next sprint (likely Deep Track foundations OR Fast Track v2 features)
+
+---
+
+## Sprint risks (specific to 20+ self-serve)
+
+1. **27 test failures** — must triage before Phase 1 done (S4). Auth/billing wiring incomplete = paid users blocked or bypass plan limits.
+
+2. **Tenant isolation under load** — `test_tenant_isolation` only has 4 tests. With 20+ concurrent tenants, race conditions in `postgres_pool.acquire(org_id)` `SET search_path` could leak data. **Add load test (Locust/k6 with 50 concurrent users → assert 0 cross-tenant leak)** before Tuần 5 Luxta go-live.
+
+3. **Demo DB vs production DB confusion** — `mock_data.init_db` no-op when DB exists (per CLAUDE.md). Production must use `provision_tenant` per org, never seed mock data. Add a hard runtime check: refuse to start if `DATA_CONNECTOR=postgres` AND `mock_data` import attempted.
+
+4. **Customer support flow unspecified** — bugs from 20+ customers go where? Setup `support@<domain>` → Help Scout (1 day). Establish triage SLA: <8 business hours first response.
+
+5. **No on-call rotation** — Stripe webhook fail at 3am → who responds? Setup PagerDuty (or minimum: Sentry alert → Telegram channel monitored by 1 person).
+
+6. **`gpt-4o-mini` fusion accuracy** — Vietnamese narrative quality with real SMB data unverified. Before Luxta go-live (S14), test 20 hybrid questions through both `gpt-4o-mini` and `gpt-4o` on Luxta data; if mini scores <80% on Luxta-specific scenarios, switch to `gpt-4o` for fusion only (cost ~10× higher but quality matters for retention).
+
+7. **Promo code abuse** — `PILOT6MO` capped at 20 redemptions but no email-domain restriction. Risk: someone shares code on Reddit. Mitigation: max_redemptions hard limit at Stripe + manual review of redemptions weekly.
+
+---
+
+## Sprint open decisions
+
+| # | Decision | Default | Owner | Deadline |
+|---|---|---|---|---|
+| S-D1 | Final domain name | `orcaai.io` | PM | Tuần 1 Day 1 |
+| S-D2 | Stripe pilot code amount + duration | `PILOT6MO` (100% off, 6 months, 20 redemptions) | Finance | Tuần 1 Day 1 |
+| S-D3 | OpenAI monthly spend cap (production) | $500/mo to start, alert at $400 | PM + Tech Lead | Tuần 1 Day 2 |
+| S-D4 | On-call escalation channel | Telegram channel monitored by Tech Lead | Tech Lead | Tuần 1 Day 5 |
+| S-D5 | Help desk vendor | Help Scout free trial → decide after 1 month | CSM | Tuần 2 Day 1 |
+| S-D6 | Legal counsel for S6 | LNT & Partners (recommended) | PM | Tuần 1 Day 3 — decision blocks S6 timeline |
+| S-D7 | `gpt-4o-mini` vs `gpt-4o` for fusion | mini for now; switch if Luxta eval <80% (S14) | Tech Lead | Tuần 4 Day 5 (post-S14) |
+| S-D8 | If Heavy Industry template doesn't fit Luxta, build "Mechanical Manufacturing" sub-template? | Stay on Heavy + customize via F4 | Tech Lead + CSM | Tuần 4 Day 5 (post-S14) |
+
+---
+
 # Sequencing & Critical Path (6-month plan)
 
 ```
@@ -1507,6 +1929,7 @@ Per CLAUDE.md: NEVER amend or `--no-verify`. If pre-commit hook fails, fix the i
 - Website: [02-fast-track-website-plan.md](02-fast-track-website-plan.md)
 - Templates: [03-industry-templates-catalog.md](03-industry-templates-catalog.md)
 - This todo: [04-execution-todos.md](04-execution-todos.md)
+- **UI design port:** [05-ui-design-port-plan.md](05-ui-design-port-plan.md) — source of truth cho mọi UI work
 - Tech rollout: [ptsc-chat-data/docs/ptsc-rollout-roadmap.md](../ptsc-chat-data/docs/ptsc-rollout-roadmap.md)
 
 **Tracker rhythm (suggested):**

@@ -9,20 +9,23 @@ if str(BACKEND_DIR) not in sys.path:
 
 import main
 from operational_store import OperationalStore
+from org_store import get_org, update_org_dataset_state
 
 
 def test_template_catalog_and_usage_summary_are_org_scoped(tmp_path) -> None:
     original_db_path = main.DB_PATH
     original_settings_db_path = main.settings.DB_PATH
     original_api_key = main.settings.OPENAI_API_KEY
-    original_ptsc_key = main.settings.PTSC_API_KEY
+    original_ptsc_key = main.settings.APP_API_KEY
     original_connector = main.settings.DATA_CONNECTOR
+    original_ops_store = main.settings.OPERATIONS_STORE
 
     main.DB_PATH = str(tmp_path / "template_usage.db")
     main.settings.DB_PATH = main.DB_PATH
     main.settings.OPENAI_API_KEY = "sk-test-key"
-    main.settings.PTSC_API_KEY = "local-secret"
+    main.settings.APP_API_KEY = "local-secret"
     main.settings.DATA_CONNECTOR = "sqlite"
+    main.settings.OPERATIONS_STORE = "sqlite"
 
     try:
         with TestClient(main.app) as client:
@@ -36,7 +39,7 @@ def test_template_catalog_and_usage_summary_are_org_scoped(tmp_path) -> None:
 
             create_alpha = client.post(
                 "/api/auth/post-signup",
-                headers={"X-PTSC-Key": "local-secret"},
+                headers={"X-App-Key": "local-secret"},
                 json={
                     "user_id": "owner@alpha.com",
                     "email": "owner@alpha.com",
@@ -51,7 +54,7 @@ def test_template_catalog_and_usage_summary_are_org_scoped(tmp_path) -> None:
 
             create_beta = client.post(
                 "/api/auth/post-signup",
-                headers={"X-PTSC-Key": "local-secret"},
+                headers={"X-App-Key": "local-secret"},
                 json={
                     "user_id": "owner@beta.com",
                     "email": "owner@beta.com",
@@ -66,7 +69,7 @@ def test_template_catalog_and_usage_summary_are_org_scoped(tmp_path) -> None:
 
             apply_res = client.post(
                 "/api/orgs/current/template",
-                headers={"X-PTSC-Key": "local-secret", "X-PTSC-Org-Id": "alpha-logistics"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "alpha-logistics"},
                 json={"template_slug": "commerce_logistics", "bootstrap_sample_corpus": False},
             )
             assert apply_res.status_code == 200
@@ -77,14 +80,14 @@ def test_template_catalog_and_usage_summary_are_org_scoped(tmp_path) -> None:
 
             add_member_one = client.post(
                 "/api/orgs/current/members",
-                headers={"X-PTSC-Key": "local-secret", "X-PTSC-Org-Id": "alpha-logistics"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "alpha-logistics"},
                 json={"user_id": "analyst@alpha.com", "user_email": "analyst@alpha.com", "role": "analyst"},
             )
             assert add_member_one.status_code == 200
 
             add_member_two = client.post(
                 "/api/orgs/current/members",
-                headers={"X-PTSC-Key": "local-secret", "X-PTSC-Org-Id": "alpha-logistics"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "alpha-logistics"},
                 json={"user_id": "viewer@alpha.com", "user_email": "viewer@alpha.com", "role": "viewer"},
             )
             assert add_member_two.status_code == 200
@@ -145,7 +148,7 @@ def test_template_catalog_and_usage_summary_are_org_scoped(tmp_path) -> None:
 
             usage_res = client.get(
                 "/api/orgs/current/usage",
-                headers={"X-PTSC-Key": "local-secret", "X-PTSC-Org-Id": "alpha-logistics"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "alpha-logistics"},
             )
             assert usage_res.status_code == 200
             usage = usage_res.json()
@@ -160,5 +163,78 @@ def test_template_catalog_and_usage_summary_are_org_scoped(tmp_path) -> None:
         main.DB_PATH = original_db_path
         main.settings.DB_PATH = original_settings_db_path
         main.settings.OPENAI_API_KEY = original_api_key
-        main.settings.PTSC_API_KEY = original_ptsc_key
+        main.settings.APP_API_KEY = original_ptsc_key
         main.settings.DATA_CONNECTOR = original_connector
+        main.settings.OPERATIONS_STORE = original_ops_store
+
+
+def test_template_switch_fresh_resets_dataset_pointers_in_sqlite(tmp_path) -> None:
+    original_db_path = main.DB_PATH
+    original_settings_db_path = main.settings.DB_PATH
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_ptsc_key = main.settings.APP_API_KEY
+    original_connector = main.settings.DATA_CONNECTOR
+    original_ops_store = main.settings.OPERATIONS_STORE
+
+    main.DB_PATH = str(tmp_path / "template_fresh_reset.db")
+    main.settings.DB_PATH = main.DB_PATH
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.APP_API_KEY = "local-secret"
+    main.settings.DATA_CONNECTOR = "sqlite"
+    main.settings.OPERATIONS_STORE = "sqlite"
+
+    try:
+        with TestClient(main.app) as client:
+            create_res = client.post(
+                "/api/auth/post-signup",
+                headers={"X-App-Key": "local-secret"},
+                json={
+                    "user_id": "owner@fresh.com",
+                    "email": "owner@fresh.com",
+                    "org_name": "Fresh Reset Org",
+                    "org_id": "fresh-reset-org",
+                    "industry": "heavy_industry",
+                    "role": "admin",
+                    "plan": "trial",
+                },
+            )
+            assert create_res.status_code == 200
+
+            update_org_dataset_state(
+                org_id="fresh-reset-org",
+                active_import_batch_id="batch_001",
+                active_sqlite_db_path="/tmp/fresh-reset-org.db",
+                active_import_source_path="/tmp/upload.xlsx",
+                active_imported_at="2026-05-16T00:00:00Z",
+            )
+            seeded = get_org("fresh-reset-org")
+            assert seeded is not None
+            assert seeded["active_import_batch_id"] == "batch_001"
+
+            apply_res = client.post(
+                "/api/orgs/current/template",
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "fresh-reset-org"},
+                json={
+                    "template_slug": "commerce_logistics",
+                    "bootstrap_sample_corpus": False,
+                    "mode": "fresh",
+                },
+            )
+            assert apply_res.status_code == 200
+            payload = apply_res.json()
+            assert payload["org"]["industry"] == "commerce_logistics"
+            assert any("Mode=fresh" in note for note in payload["notes"])
+
+            updated = get_org("fresh-reset-org")
+            assert updated is not None
+            assert updated["active_import_batch_id"] is None
+            assert updated["active_sqlite_db_path"] is None
+            assert updated["active_import_source_path"] is None
+            assert updated["active_imported_at"] is None
+    finally:
+        main.DB_PATH = original_db_path
+        main.settings.DB_PATH = original_settings_db_path
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.APP_API_KEY = original_ptsc_key
+        main.settings.DATA_CONNECTOR = original_connector
+        main.settings.OPERATIONS_STORE = original_ops_store

@@ -46,7 +46,7 @@ export function LoginPage() {
     <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas,#f8fbfd)] p-4">
       <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-8 shadow-xl">
         <div className="mb-6 text-center">
-          <img src="/logo-orca.jpg" alt="ORCA" className="mx-auto mb-4 h-14 w-14 rounded-full object-cover" />
+          <img src="/logo-orca.png" alt="ORCA" className="mx-auto mb-4 h-14 w-14 rounded-full object-cover" />
           <h1 className="text-xl font-bold text-slate-900">ORCA Intelligence</h1>
           <p className="mt-1 text-sm text-slate-500">Analytics & Insights</p>
         </div>

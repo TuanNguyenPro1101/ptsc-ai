@@ -140,6 +140,40 @@ def drop_tenant(org_id: str, database_url: str | None = None) -> None:
         conn.commit()
 
 
+def reset_tenant_schema(org_id: str, industry: str = "heavy_industry", database_url: str | None = None) -> None:
+    """Drop and recreate only the tenant data schema, preserving public org rows.
+
+    This supports template switching in "fresh" mode: uploaded tenant data is
+    removed, while org profile, members, billing refs, and feedback remain in
+    public tables.
+    """
+    import logging
+    from config import settings
+
+    _safe_org_id(org_id)
+
+    if str(getattr(settings, "DATA_CONNECTOR", "") or "").strip().lower() == "sqlite":
+        logging.getLogger(__name__).warning(
+            "reset_tenant_schema('%s') skipped — SQLite mode does not support per-tenant schemas.",
+            org_id,
+        )
+        return
+
+    from postgres_pool import get_pool
+
+    url = database_url or settings.DATABASE_URL
+    if not url:
+        raise RuntimeError("reset_tenant_schema requires a Postgres DATABASE_URL")
+
+    schema = _schema_name(org_id)
+    pool = get_pool(url)
+    with pool.connection() as conn:
+        conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+        conn.commit()
+
+    provision_tenant(org_id, industry=industry, database_url=url)
+
+
 def tenant_exists(org_id: str, database_url: str | None = None) -> bool:
     """Return True if the tenant schema exists in Postgres.
 

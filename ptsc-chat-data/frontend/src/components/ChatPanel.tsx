@@ -54,7 +54,7 @@ export function ChatPanel({
       <div className="flex-none p-4 border-b border-slate-100 flex items-center justify-between bg-[var(--accent-navy)] text-white">
         <div className="flex items-center min-w-0">
           <img
-            src="/logo-orca.jpg"
+            src="/logo-orca.png"
             alt="ORCA logo"
             className="mr-3 h-10 w-10 rounded-full bg-white object-cover p-0.5 shadow-sm"
           />

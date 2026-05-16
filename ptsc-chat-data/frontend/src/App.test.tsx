@@ -6,8 +6,16 @@ const { mockUseChat } = vi.hoisted(() => ({
   mockUseChat: vi.fn(),
 }));
 
+const { mockUseAuth } = vi.hoisted(() => ({
+  mockUseAuth: vi.fn(),
+}));
+
 vi.mock('./hooks/useChat', () => ({
   useChat: mockUseChat,
+}));
+
+vi.mock('./hooks/useAuth', () => ({
+  useAuth: mockUseAuth,
 }));
 
 vi.mock('./components/ChatPanel', () => ({
@@ -16,6 +24,23 @@ vi.mock('./components/ChatPanel', () => ({
 
 vi.mock('./components/ResultPanel', () => ({
   ResultPanel: () => <div data-testid="result-panel">result panel</div>,
+}));
+
+vi.mock('./components/CookieConsent', () => ({
+  CookieConsentBanner: () => <div data-testid="cookie-consent">cookie consent</div>,
+  useCookieConsent: () => ({ consent: 'accepted', accept: vi.fn() }),
+}));
+
+vi.mock('./pages/LandingPage', () => ({
+  default: () => <div data-testid="landing-page">landing page</div>,
+}));
+
+vi.mock('./pages/PublicInfoPage', () => ({
+  default: () => <div data-testid="public-info-page">public info page</div>,
+}));
+
+vi.mock('./components/LoginPage', () => ({
+  LoginPage: () => <div data-testid="login-page">login page</div>,
 }));
 
 import App from './App';
@@ -42,6 +67,12 @@ const RESULT_DATA = {
 
 describe('App responsive shell', () => {
   beforeEach(() => {
+    window.history.pushState({}, '', '/dashboard');
+    mockUseAuth.mockReturnValue({
+      user: null,
+      session: null,
+      loading: false,
+    });
     mockUseChat.mockReturnValue({
       messages: [
         { id: '1', role: 'user', content: 'hello', createdAt: '2026-05-13T00:00:00.000Z' },
@@ -132,5 +163,32 @@ describe('App responsive shell', () => {
     expect(openButton.className).toContain('bg-cyan-50');
     expect(openButton.querySelector('.animate-spin')).not.toBeNull();
     expect(openButton.querySelector('.animate-ping')).not.toBeNull();
+  });
+
+  it('renders the marketing landing page at the public root route', () => {
+    window.history.pushState({}, '', '/');
+
+    render(<App />);
+
+    expect(screen.getByTestId('landing-page')).toBeInTheDocument();
+    expect(screen.queryByTestId('chat-panel')).not.toBeInTheDocument();
+  });
+
+  it('renders the signup page on /signup', () => {
+    window.history.pushState({}, '', '/signup');
+
+    render(<App />);
+
+    expect(screen.getByTestId('login-page')).toBeInTheDocument();
+    expect(screen.queryByTestId('landing-page')).not.toBeInTheDocument();
+  });
+
+  it('renders public info content on /security', () => {
+    window.history.pushState({}, '', '/security');
+
+    render(<App />);
+
+    expect(screen.getByTestId('public-info-page')).toBeInTheDocument();
+    expect(screen.queryByTestId('chat-panel')).not.toBeInTheDocument();
   });
 });

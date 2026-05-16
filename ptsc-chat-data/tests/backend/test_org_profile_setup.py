@@ -14,20 +14,20 @@ def test_current_org_profile_can_be_updated_and_marked_complete(tmp_path) -> Non
     original_db_path = main.DB_PATH
     original_settings_db_path = main.settings.DB_PATH
     original_api_key = main.settings.OPENAI_API_KEY
-    original_ptsc_key = main.settings.PTSC_API_KEY
+    original_ptsc_key = main.settings.APP_API_KEY
     original_connector = main.settings.DATA_CONNECTOR
 
     main.DB_PATH = str(tmp_path / "org_profile.db")
     main.settings.DB_PATH = main.DB_PATH
     main.settings.OPENAI_API_KEY = "sk-test-key"
-    main.settings.PTSC_API_KEY = "local-secret"
+    main.settings.APP_API_KEY = "local-secret"
     main.settings.DATA_CONNECTOR = "sqlite"
 
     try:
         with TestClient(main.app) as client:
             create_res = client.post(
                 "/api/auth/post-signup",
-                headers={"X-PTSC-Key": "local-secret"},
+                headers={"X-App-Key": "local-secret"},
                 json={
                     "user_id": "owner@example.com",
                     "email": "owner@example.com",
@@ -42,7 +42,7 @@ def test_current_org_profile_can_be_updated_and_marked_complete(tmp_path) -> Non
 
             update_res = client.patch(
                 "/api/orgs/current",
-                headers={"X-PTSC-Key": "local-secret", "X-PTSC-Org-Id": "setup-org"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "setup-org"},
                 json={
                     "org_name": "Setup Org Updated",
                     "company_size": "50-200",
@@ -62,5 +62,5 @@ def test_current_org_profile_can_be_updated_and_marked_complete(tmp_path) -> Non
         main.DB_PATH = original_db_path
         main.settings.DB_PATH = original_settings_db_path
         main.settings.OPENAI_API_KEY = original_api_key
-        main.settings.PTSC_API_KEY = original_ptsc_key
+        main.settings.APP_API_KEY = original_ptsc_key
         main.settings.DATA_CONNECTOR = original_connector

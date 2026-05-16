@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useDropzone } from 'react-dropzone';
+import TemplatePreviewModal from './TemplatePreviewModal';
+import SwitchTemplateModal from './SwitchTemplateModal';
+import ContactSalesModal from './ContactSalesModal';
+import WizardSidebar from './WizardSidebar';
+
+const REGULATED_SLUGS = new Set(['financial_services']);
 import {
   applyCurrentOrgTemplate,
   autoSuggestColumnDescription,
@@ -13,7 +20,6 @@ import {
   selectCurrentOrgPlan,
   updateCurrentOrgDefinitions,
   updateCurrentOrgProfile,
-  updateCurrentOrgVnTax,
 } from '../api';
 import type {
   BillingCheckoutSessionResponse,
@@ -35,6 +41,16 @@ interface WorkspaceSetupPanelProps {
   onSendStarterQuestion: (question: string) => void;
 }
 
+const WIZARD_STEPS = [
+  { name: 'Tài khoản', sub: 'Đã đăng nhập' },
+  { name: 'Tổ chức', sub: 'Thông tin công ty' },
+  { name: 'Gói dịch vụ', sub: 'Chọn plan phù hợp' },
+  { name: 'Template ngành', sub: 'KPI + tài liệu mẫu' },
+  { name: 'Upload dữ liệu', sub: 'Excel hoặc sample corpus' },
+  { name: 'Tùy chỉnh KPI', sub: 'Override definitions' },
+  { name: 'Câu hỏi đầu tiên', sub: 'Thử ORCA ngay' },
+];
+
 const COMPANY_SIZE_OPTIONS = ['1-50', '50-200', '200-1,000', '1,000+'];
 const PLAN_OPTIONS = [
   { slug: 'starter', label: 'Starter', accent: 'border-cyan-200 bg-cyan-50' },
@@ -52,11 +68,12 @@ export function WorkspaceSetupPanel({
   onWorkspaceRefresh,
   onSendStarterQuestion,
 }: WorkspaceSetupPanelProps) {
+  const [currentStep, setCurrentStep] = useState(0);
   const [templates, setTemplates] = useState<TemplateCatalogEntry[]>([]);
   const [members, setMembers] = useState<OrgMemberRecord[]>([]);
   const [definitions, setDefinitions] = useState<OrgDefinitionsResponse | null>(null);
   const [loadingTemplates, setLoadingTemplates] = useState(false);
-  const [loadingMembers, setLoadingMembers] = useState(false);
+  const [_loadingMembers, setLoadingMembers] = useState(false);
   const [definitionsLoading, setDefinitionsLoading] = useState(false);
   const [actionMessage, setActionMessage] = useState('');
   const [actionError, setActionError] = useState('');
@@ -68,6 +85,9 @@ export function WorkspaceSetupPanel({
   const [autoSuggestLoading, setAutoSuggestLoading] = useState(false);
   const [bootstrapSampleCorpus, setBootstrapSampleCorpus] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState(org.industry || 'heavy_industry');
+  const [previewTemplate, setPreviewTemplate] = useState<TemplateCatalogEntry | null>(null);
+  const [switchTarget, setSwitchTarget] = useState<TemplateCatalogEntry | null>(null);
+  const [contactSalesTemplate, setContactSalesTemplate] = useState<TemplateCatalogEntry | null>(null);
   const [selectedMetricName, setSelectedMetricName] = useState('');
   const [selectedColumnEntry, setSelectedColumnEntry] = useState('');
   const [profile, setProfile] = useState({
@@ -98,17 +118,11 @@ export function WorkspaceSetupPanel({
   const [portalPreview, setPortalPreview] = useState<BillingPortalSessionResponse | null>(null);
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importLoading, setImportLoading] = useState(false);
+  const [importProgress, setImportProgress] = useState(0);
+  const [useSampleData, setUseSampleData] = useState(false);
   const [importPreview, setImportPreview] = useState<DataImportPreviewResponse | null>(null);
   const [importCommit, setImportCommit] = useState<DataImportCommitResponse | null>(null);
   const [showDiffModal, setShowDiffModal] = useState(false);
-  const [vnTax, setVnTax] = useState({
-    companyLegalName: org.vn_company_legal_name || '',
-    taxCode: org.vn_tax_code || '',
-    taxAddress: org.vn_tax_address || '',
-    vatRate: String(org.vn_vat_rate ?? 10),
-    invoiceEmail: org.vn_invoice_email || '',
-  });
-  const [vnTaxLoading, setVnTaxLoading] = useState(false);
 
   useEffect(() => {
     setProfile({
@@ -118,13 +132,6 @@ export function WorkspaceSetupPanel({
       phone: org.phone || '',
     });
     setSelectedTemplate(org.industry || 'heavy_industry');
-    setVnTax({
-      companyLegalName: org.vn_company_legal_name || '',
-      taxCode: org.vn_tax_code || '',
-      taxAddress: org.vn_tax_address || '',
-      vatRate: String(org.vn_vat_rate ?? 10),
-      invoiceEmail: org.vn_invoice_email || '',
-    });
   }, [org]);
 
   useEffect(() => {
@@ -192,6 +199,18 @@ export function WorkspaceSetupPanel({
     };
   }, [org.org_id, org.industry]);
 
+  const onDrop = useCallback((accepted: File[]) => {
+    if (accepted[0]) { setImportFile(accepted[0]); setImportPreview(null); }
+  }, []);
+  const { getRootProps, getInputProps, isDragActive } = useDropzone({
+    onDrop,
+    accept: { 'text/csv': ['.csv'], 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'], 'application/vnd.ms-excel.sheet.macroEnabled.12': ['.xlsm'] },
+    multiple: false,
+    disabled: importLoading || useSampleData,
+  });
+
+  const atDocLimit = usage.usage.rag_docs_uploaded >= usage.limits.rag_doc_limit && usage.limits.rag_doc_limit > 0;
+
   const currentTemplate = templates.find((item) => item.slug === selectedTemplate) || null;
   const selectedMetric = useMemo(
     () => definitions?.metrics.find((item) => item.name === selectedMetricName) || definitions?.metrics[0] || null,
@@ -233,7 +252,15 @@ export function WorkspaceSetupPanel({
     Boolean(org.vn_tax_code),
     Boolean(org.onboarding_completed_at),
   ];
-  const completedSteps = setupSteps.filter(Boolean).length;
+  const completedIndices = new Set<number>([
+    0, // Tài khoản — always done (user is authenticated)
+    ...(setupSteps[0] || setupSteps[6] ? [1] : []),  // Tổ chức
+    ...(setupSteps[1] ? [2] : []),                    // Gói dịch vụ
+    ...(setupSteps[2] ? [3] : []),                    // Template
+    ...(setupSteps[3] ? [4] : []),                    // Upload
+    ...(setupSteps[4] ? [5] : []),                    // KPI
+    ...(setupSteps[7] ? [6] : []),                    // Câu hỏi đầu tiên
+  ]);
 
   async function handleSaveProfile() {
     setProfileLoading(true);
@@ -252,27 +279,6 @@ export function WorkspaceSetupPanel({
       setActionError(error instanceof Error ? error.message : 'Không thể lưu thông tin workspace.');
     } finally {
       setProfileLoading(false);
-    }
-  }
-
-  async function handleSaveVnTax() {
-    setVnTaxLoading(true);
-    setActionError('');
-    setActionMessage('');
-    try {
-      await updateCurrentOrgVnTax({
-        vnCompanyLegalName: vnTax.companyLegalName || null,
-        vnTaxCode: vnTax.taxCode || null,
-        vnTaxAddress: vnTax.taxAddress || null,
-        vnVatRate: vnTax.vatRate ? Number(vnTax.vatRate) : null,
-        vnInvoiceEmail: vnTax.invoiceEmail || null,
-      });
-      await Promise.resolve(onWorkspaceRefresh());
-      setActionMessage('Đã lưu thông tin thuế & hóa đơn.');
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Không thể lưu thông tin thuế.');
-    } finally {
-      setVnTaxLoading(false);
     }
   }
 
@@ -308,12 +314,18 @@ export function WorkspaceSetupPanel({
     }
   }
 
-  async function handleApplyTemplate(slug: string) {
+  async function handleApplyTemplate(slug: string, mode: 'fresh' | 'keep' = 'keep') {
+    // If switching away from an existing template, show confirmation modal first
+    if (selectedTemplate && selectedTemplate !== slug && !switchTarget) {
+      const target = templates.find((t) => t.slug === slug);
+      if (target) { setSwitchTarget(target); return; }
+    }
+    setSwitchTarget(null);
     setTemplateLoading(slug);
     setActionError('');
     setActionMessage('');
     try {
-      const response = await applyCurrentOrgTemplate(slug, bootstrapSampleCorpus);
+      const response = await applyCurrentOrgTemplate(slug, bootstrapSampleCorpus, mode);
       setSelectedTemplate(response.template.slug);
       await Promise.resolve(onWorkspaceRefresh());
       setActionMessage(`Đã áp dụng template ${response.template.name}.`);
@@ -346,17 +358,29 @@ export function WorkspaceSetupPanel({
     }
   }
 
+  function startProgressAnimation() {
+    setImportProgress(0);
+    const tick = setInterval(() => {
+      setImportProgress((p) => (p < 85 ? p + Math.random() * 12 : p));
+    }, 300);
+    return () => { clearInterval(tick); setImportProgress(100); };
+  }
+
   async function handlePreviewImport() {
     if (!importFile) return;
     setImportLoading(true);
     setActionError('');
     setActionMessage('');
+    const stop = startProgressAnimation();
     try {
       const preview = await previewCurrentOrgImport(importFile);
+      stop();
       setImportPreview(preview);
       setActionMessage('Đã tạo preview cho file upload.');
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Không thể preview file upload.');
+      stop();
+      const msg = error instanceof Error ? error.message : 'Không thể preview file.';
+      setActionError(`Upload failed: ${msg}`);
     } finally {
       setImportLoading(false);
     }
@@ -364,16 +388,40 @@ export function WorkspaceSetupPanel({
 
   async function handleCommitImport() {
     if (!importFile) return;
+    if (atDocLimit) { setActionError(`Đã đạt giới hạn ${usage.limits.rag_doc_limit} tài liệu. Nâng gói để upload thêm.`); return; }
     setImportLoading(true);
     setActionError('');
     setActionMessage('');
+    const stop = startProgressAnimation();
     try {
       const payload = await commitCurrentOrgImport(importFile);
+      stop();
       setImportCommit(payload);
       await Promise.resolve(onWorkspaceRefresh());
       setActionMessage('Đã import dữ liệu vào workspace và kích hoạt mart riêng.');
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Không thể import dữ liệu vào workspace.');
+      stop();
+      const msg = error instanceof Error ? error.message : 'Không thể import dữ liệu vào workspace.';
+      setActionError(`Import failed: ${msg}`);
+    } finally {
+      setImportLoading(false);
+    }
+  }
+
+  async function handleLoadSampleData() {
+    if (!selectedTemplate) return;
+    setImportLoading(true);
+    setActionError('');
+    setActionMessage('');
+    const stop = startProgressAnimation();
+    try {
+      await applyCurrentOrgTemplate(selectedTemplate, true, 'keep');
+      stop();
+      await Promise.resolve(onWorkspaceRefresh());
+      setActionMessage('Đã tải sample corpus cho template vào workspace.');
+    } catch (error) {
+      stop();
+      setActionError(error instanceof Error ? error.message : 'Không thể tải sample corpus.');
     } finally {
       setImportLoading(false);
     }
@@ -502,19 +550,24 @@ export function WorkspaceSetupPanel({
   }
 
   return (
+    <>
     <section className="rounded-[28px] border border-slate-200 bg-[linear-gradient(135deg,#ffffff_0%,#f5fbff_48%,#eef8f7_100%)] p-5 shadow-[0_24px_50px_-36px_rgba(16,36,59,0.5)]">
-      <div className="flex flex-col gap-4 border-b border-slate-200 pb-4 lg:flex-row lg:items-end lg:justify-between">
+      <div className="flex items-center justify-between border-b border-slate-200 pb-4">
         <div>
-          <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-cyan-700">Workspace Setup</p>
-          <h3 className="mt-1 text-xl font-bold text-slate-900">Tự phục vụ onboarding cho Fast Track</h3>
-          <p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-600">
-            Hoàn thiện thông tin tổ chức, chọn gói, áp dụng template, chỉnh semantic definitions và mời team ngay trong app hiện tại.
-          </p>
+          <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-cyan-700">Workspace Setup · Bước {currentStep + 1}/{WIZARD_STEPS.length}</p>
+          <h3 className="mt-0.5 text-lg font-bold text-slate-900">{WIZARD_STEPS[currentStep].name}</h3>
+          <p className="mt-0.5 text-sm text-slate-500">{WIZARD_STEPS[currentStep].sub}</p>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm shadow-sm">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">Progress</p>
-          <p className="mt-1 text-2xl font-bold text-slate-900">{completedSteps}/8</p>
-          <p className="text-xs text-slate-600">Các bước đã chạm tới</p>
+        <div className="flex gap-1">
+          {WIZARD_STEPS.map((_, i) => (
+            <button
+              key={i}
+              type="button"
+              onClick={() => setCurrentStep(i)}
+              className={`h-2 rounded-full transition-all ${currentStep === i ? 'w-6 bg-slate-900' : completedIndices.has(i) ? 'w-2 bg-emerald-400' : 'w-2 bg-slate-200'}`}
+              aria-label={`Bước ${i + 1}`}
+            />
+          ))}
         </div>
       </div>
 
@@ -524,12 +577,41 @@ export function WorkspaceSetupPanel({
         </div>
       )}
 
-      <div className="mt-5 grid gap-4 xl:grid-cols-2">
+      <div className="mt-5 flex gap-8">
+        <WizardSidebar steps={WIZARD_STEPS} activeIndex={currentStep} completedIndices={completedIndices} />
+        <div className="flex-1 min-w-0 flex flex-col gap-4">
+        {currentStep === 0 && (
         <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Step 1</p>
-              <h4 className="text-base font-bold text-slate-900">Org setup</h4>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Bước 1 · Tài khoản</p>
+              <h4 className="text-base font-bold text-slate-900">Tài khoản đã sẵn sàng</h4>
+            </div>
+            <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-semibold text-emerald-800">
+              Active
+            </span>
+          </div>
+          <div className="mt-4 grid gap-3 md:grid-cols-2">
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
+              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-500">Workspace</p>
+              <p className="mt-1 text-sm font-semibold text-slate-900">{org.org_name || 'Workspace'}</p>
+              <p className="mt-0.5 break-all text-xs text-slate-500">{org.org_id}</p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
+              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-500">Billing status</p>
+              <p className="mt-1 text-sm font-semibold text-slate-900">{org.billing_status || 'trialing'}</p>
+              <p className="mt-0.5 text-xs text-slate-500">Đi tiếp để hoàn thiện tổ chức, plan và template.</p>
+            </div>
+          </div>
+        </article>
+        )}
+
+        {currentStep === 1 && (
+        <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Bước 1 · Tổ chức</p>
+              <h4 className="text-base font-bold text-slate-900">Thông tin công ty</h4>
             </div>
             <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700">
               {org.onboarding_completed_at ? 'Saved' : 'Draft'}
@@ -583,12 +665,14 @@ export function WorkspaceSetupPanel({
             {profileLoading ? 'Đang lưu...' : 'Lưu thông tin workspace'}
           </button>
         </article>
+        )}
 
+        {currentStep === 2 && (
         <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Step 2</p>
-              <h4 className="text-base font-bold text-slate-900">Plan selection</h4>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Bước 2 · Gói dịch vụ</p>
+              <h4 className="text-base font-bold text-slate-900">Chọn plan phù hợp</h4>
             </div>
             <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
               {usage.plan}
@@ -646,8 +730,10 @@ export function WorkspaceSetupPanel({
             </div>
           )}
         </article>
+        )}
 
-        <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm xl:col-span-2">
+        {currentStep === 3 && (
+        <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
             <div>
               <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Step 3</p>
@@ -668,23 +754,40 @@ export function WorkspaceSetupPanel({
               <p className="text-sm text-slate-500">Đang tải template catalog...</p>
             ) : templates.map((template) => {
               const active = selectedTemplate === template.slug;
+              const regulated = REGULATED_SLUGS.has(template.slug);
               return (
                 <div key={template.slug} className={`rounded-2xl border p-4 ${active ? 'border-cyan-300 bg-cyan-50/70' : 'border-slate-200 bg-slate-50/70'}`}>
-                  <p className="text-base font-bold text-slate-900">{template.name}</p>
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="text-base font-bold text-slate-900">{template.name}</p>
+                    {regulated && (
+                      <span className="flex-shrink-0 rounded-full border border-amber-300 bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-700">
+                        ⚠ Regulated
+                      </span>
+                    )}
+                  </div>
                   <p className="mt-1 text-sm text-slate-600">{template.metric_count} KPIs · {template.sample_doc_count} sample docs</p>
                   <div className="mt-3 space-y-1 text-xs text-slate-600">
                     {template.starter_questions.slice(0, 2).map((question) => (
                       <p key={question}>• {question}</p>
                     ))}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleApplyTemplate(template.slug)}
-                    disabled={templateLoading !== '' && templateLoading !== template.slug}
-                    className="mt-4 rounded-xl bg-slate-900 px-3 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {templateLoading === template.slug ? 'Đang áp dụng...' : active ? 'Current template' : 'Use this template'}
-                  </button>
+                  <div className="mt-4 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewTemplate(template)}
+                      className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50"
+                    >
+                      Preview
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => regulated ? setContactSalesTemplate(template) : handleApplyTemplate(template.slug)}
+                      disabled={!regulated && templateLoading !== '' && templateLoading !== template.slug}
+                      className="rounded-xl bg-slate-900 px-3 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {regulated ? 'Contact sales' : templateLoading === template.slug ? 'Đang áp dụng...' : active ? 'Current template' : 'Use this template'}
+                    </button>
+                  </div>
                 </div>
               );
             })}
@@ -707,55 +810,149 @@ export function WorkspaceSetupPanel({
             </div>
           )}
         </article>
+        )}
 
+        {currentStep === 4 && (
         <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Step 4</p>
-              <h4 className="text-base font-bold text-slate-900">Upload preview</h4>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Bước 4 · Upload dữ liệu</p>
+              <h4 className="text-base font-bold text-slate-900">Upload dữ liệu</h4>
             </div>
-            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700">
-              {currentTemplate?.assets.excel_template || 'template file ready'}
-            </span>
+            <div className="flex items-center gap-2">
+              <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${atDocLimit ? 'bg-rose-100 text-rose-700' : 'bg-slate-100 text-slate-700'}`}>
+                {usage.usage.rag_docs_uploaded}/{usage.limits.rag_doc_limit} docs
+              </span>
+            </div>
           </div>
-          <p className="mt-3 text-sm leading-relaxed text-slate-600">
-            Kiểm tra nhanh shape của CSV/XLSX theo template hiện tại trước khi wiring full import commit.
-          </p>
-          {selectedTemplate && (
-            <a
-              href={`${String(import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000').replace(/\/$/, '')}/api/templates/${selectedTemplate}/excel`}
-              download={`orca_template_${selectedTemplate}.xlsx`}
-              className="mt-2 inline-flex items-center gap-1 text-xs text-cyan-700 underline underline-offset-2 hover:text-cyan-900"
-            >
-              Tải xuống template Excel cho {selectedTemplate}
-            </a>
+
+          {atDocLimit && (
+            <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm text-rose-700">
+              Đã đạt giới hạn {usage.limits.rag_doc_limit} tài liệu của gói hiện tại. Nâng lên Growth hoặc Business để upload thêm.
+            </div>
           )}
-          <div className="mt-4 flex flex-col gap-3 md:flex-row md:items-center">
-            <input
-              type="file"
-              accept=".csv,.xlsx,.xlsm"
-              onChange={(event) => setImportFile(event.target.files?.[0] || null)}
-              className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700"
-            />
-            <div className="flex gap-2">
+
+          <div className="mt-4 flex items-center justify-between">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-slate-700">
+              <span className="relative inline-flex h-5 w-9 items-center">
+                <input
+                  type="checkbox"
+                  className="sr-only"
+                  checked={useSampleData}
+                  onChange={(e) => { setUseSampleData(e.target.checked); setImportFile(null); setImportPreview(null); }}
+                  disabled={importLoading}
+                />
+                <span className={`absolute inset-0 rounded-full transition ${useSampleData ? 'bg-cyan-500' : 'bg-slate-200'}`} />
+                <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${useSampleData ? 'translate-x-4' : ''}`} />
+              </span>
+              Use template sample corpus
+            </label>
+            {selectedTemplate && !useSampleData && (
+              <a
+                href={`${String(import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000').replace(/\/$/, '')}/api/templates/${selectedTemplate}/excel`}
+                download={`orca_template_${selectedTemplate}.xlsx`}
+                className="text-xs text-cyan-700 underline underline-offset-2 hover:text-cyan-900"
+              >
+                Download template ↓
+              </a>
+            )}
+          </div>
+
+          {useSampleData ? (
+            <div className="mt-4 rounded-2xl border border-cyan-200 bg-cyan-50 p-4">
+              <p className="text-sm font-semibold text-cyan-900">Template sample corpus</p>
+              <p className="mt-1 text-xs text-cyan-700">
+                Tải {currentTemplate?.sample_doc_count ?? 0} tài liệu mẫu từ template <strong>{currentTemplate?.name || selectedTemplate}</strong> vào workspace — không cần upload file.
+              </p>
               <button
                 type="button"
-                onClick={handlePreviewImport}
-                disabled={!importFile || importLoading}
-                className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+                onClick={handleLoadSampleData}
+                disabled={importLoading || !selectedTemplate}
+                className="mt-3 rounded-xl bg-cyan-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-700 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {importLoading ? 'Đang xử lý...' : 'Preview upload'}
-              </button>
-              <button
-                type="button"
-                onClick={handleCommitImport}
-                disabled={!importFile || importLoading}
-                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-800 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                Import to workspace
+                {importLoading ? 'Đang tải...' : 'Load sample corpus'}
               </button>
             </div>
-          </div>
+          ) : (
+            <>
+              <div
+                {...getRootProps()}
+                className={`mt-4 flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed px-4 py-8 text-center transition ${
+                  isDragActive
+                    ? 'border-cyan-400 bg-cyan-50'
+                    : importFile
+                    ? 'border-emerald-300 bg-emerald-50'
+                    : atDocLimit
+                    ? 'cursor-not-allowed border-slate-200 bg-slate-50 opacity-60'
+                    : 'border-slate-300 bg-slate-50 hover:border-cyan-300 hover:bg-cyan-50/40'
+                }`}
+              >
+                <input {...getInputProps()} />
+                {importFile ? (
+                  <>
+                    <span className="text-2xl">📄</span>
+                    <p className="text-sm font-semibold text-slate-800">{importFile.name}</p>
+                    <p className="text-xs text-slate-500">{(importFile.size / 1024).toFixed(1)} KB · click or drag to replace</p>
+                  </>
+                ) : isDragActive ? (
+                  <>
+                    <span className="text-2xl">📂</span>
+                    <p className="text-sm font-semibold text-cyan-700">Drop file here</p>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-2xl">⬆</span>
+                    <p className="text-sm font-semibold text-slate-700">Drag & drop CSV or XLSX here</p>
+                    <p className="text-xs text-slate-500">or click to browse · max {usage.limits.rag_doc_limit} docs on this plan</p>
+                  </>
+                )}
+              </div>
+
+              {importLoading && (
+                <div className="mt-3">
+                  <div className="mb-1 flex items-center justify-between text-xs text-slate-500">
+                    <span>{importFile?.name}</span>
+                    <span>{Math.round(importProgress)}%</span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                    <div
+                      className="h-full rounded-full bg-cyan-500 transition-all duration-300"
+                      style={{ width: `${importProgress}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="mt-3 flex gap-2">
+                <button
+                  type="button"
+                  onClick={handlePreviewImport}
+                  disabled={!importFile || importLoading}
+                  className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {importLoading ? 'Uploading...' : 'Preview'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCommitImport}
+                  disabled={!importFile || importLoading || atDocLimit}
+                  className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-800 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  Import to workspace
+                </button>
+                {importFile && !importLoading && (
+                  <button
+                    type="button"
+                    onClick={() => { setImportFile(null); setImportPreview(null); }}
+                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-500 transition hover:text-slate-700"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+
           {importPreview && (
             <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
               <p className="font-semibold text-slate-900">
@@ -770,13 +967,15 @@ export function WorkspaceSetupPanel({
                 ))}
               </div>
               {importPreview.missing_tables.length > 0 && (
-                <p className="mt-3 text-xs text-amber-700">Missing tables: {importPreview.missing_tables.join(', ')}</p>
+                <p className="mt-3 text-xs text-amber-700">
+                  ⚠ Missing tables: {importPreview.missing_tables.join(', ')} — file may be incomplete for this template.
+                </p>
               )}
             </div>
           )}
           {(importCommit || org.active_import_batch_id) && (
             <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
-              <p className="font-semibold">Active imported mart</p>
+              <p className="font-semibold">✓ Active imported mart</p>
               <p className="mt-1 text-xs">
                 Batch: {importCommit?.batch_id || org.active_import_batch_id}
                 {org.active_imported_at ? ` · ${org.active_imported_at.slice(0, 19).replace('T', ' ')}` : ''}
@@ -789,11 +988,13 @@ export function WorkspaceSetupPanel({
             </div>
           )}
         </article>
+        )}
 
+        {currentStep === 5 && (
         <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Step 5</p>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Bước 5 · Tùy chỉnh KPI</p>
               <h4 className="text-base font-bold text-slate-900">Custom definitions</h4>
             </div>
             <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700">
@@ -972,17 +1173,39 @@ export function WorkspaceSetupPanel({
             </div>
           )}
         </article>
+        )}
 
+        {currentStep === 6 && (
         <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Step 6</p>
-              <h4 className="text-base font-bold text-slate-900">Invite team</h4>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Bước 6 · Câu hỏi đầu tiên</p>
+              <h4 className="text-base font-bold text-slate-900">Câu hỏi đầu tiên</h4>
             </div>
-            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700">
-              {usage.usage.seats_used}/{usage.limits.seat_limit} seats
-            </span>
+            {org.onboarding_completed_at && (
+              <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-semibold text-emerald-800">Hoàn tất</span>
+            )}
           </div>
+          <p className="mt-3 text-sm leading-relaxed text-slate-600">
+            Thử một câu hỏi mẫu để kiểm tra dữ liệu, rồi mời thêm thành viên nếu cần.
+          </p>
+          {currentTemplate && currentTemplate.starter_questions && currentTemplate.starter_questions.length > 0 && (
+            <div className="mt-4">
+              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Câu hỏi gợi ý</p>
+              <div className="flex flex-wrap gap-2">
+                {currentTemplate.starter_questions.slice(0, 4).map((q: string, qi: number) => (
+                  <button
+                    key={qi}
+                    type="button"
+                    onClick={() => navigator.clipboard?.writeText(q)}
+                    className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700 transition hover:border-cyan-300 hover:bg-cyan-50 hover:text-cyan-800"
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="mt-4 flex flex-col gap-3 md:flex-row">
             <input
               value={memberDraft.email}
@@ -990,141 +1213,48 @@ export function WorkspaceSetupPanel({
               placeholder="teammate@company.com"
               className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none transition focus:border-cyan-400"
             />
-            <select
-              value={memberDraft.role}
-              onChange={(event) => setMemberDraft((prev) => ({ ...prev, role: event.target.value as 'admin' | 'analyst' | 'viewer' }))}
-              className="rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none transition focus:border-cyan-400"
-            >
-              <option value="viewer">Viewer</option>
-              <option value="analyst">Analyst</option>
-              <option value="admin">Admin</option>
-            </select>
             <button
               type="button"
               onClick={handleInviteMember}
               disabled={memberLoading}
               className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {memberLoading ? 'Đang mời...' : 'Add member'}
+              {memberLoading ? 'Đang mời...' : 'Mời thành viên'}
             </button>
           </div>
-          <div className="mt-4 space-y-2 text-sm">
-            {loadingMembers ? (
-              <p className="text-slate-500">Đang tải thành viên...</p>
-            ) : members.map((member) => (
-              <div key={member.user_id} className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
-                <div>
-                  <p className="font-medium text-slate-900">{member.user_email || member.user_id}</p>
-                  <p className="text-xs text-slate-500">{member.role}</p>
-                </div>
-                <span className="text-xs text-slate-500">{member.joined_at.slice(0, 10)}</span>
-              </div>
-            ))}
-          </div>
-        </article>
-
-        <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Step 7</p>
-              <h4 className="text-base font-bold text-slate-900">Thông tin thuế & hóa đơn</h4>
-            </div>
-            <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${org.vn_tax_code ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700'}`}>
-              {org.vn_tax_code ? 'Đã lưu' : 'Chưa điền'}
-            </span>
-          </div>
-          <p className="mt-3 text-sm leading-relaxed text-slate-600">
-            Điền đầy đủ thông tin pháp lý để chuẩn bị xuất hóa đơn VAT theo NĐ 123/2020/NĐ-CP. Chức năng xuất hóa đơn sẽ mở trong giai đoạn tiếp theo.
-          </p>
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Tên công ty (pháp lý)</label>
-              <input
-                type="text"
-                value={vnTax.companyLegalName}
-                onChange={(e) => setVnTax((v) => ({ ...v, companyLegalName: e.target.value }))}
-                placeholder="CÔNG TY CP..."
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 placeholder-slate-400 focus:border-cyan-400 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Mã số thuế (MST)</label>
-              <input
-                type="text"
-                value={vnTax.taxCode}
-                onChange={(e) => setVnTax((v) => ({ ...v, taxCode: e.target.value }))}
-                placeholder="0123456789"
-                maxLength={13}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 placeholder-slate-400 focus:border-cyan-400 focus:outline-none"
-              />
-              <p className="mt-0.5 text-[11px] text-slate-500">10 hoặc 13 chữ số</p>
-            </div>
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Địa chỉ đăng ký thuế</label>
-              <input
-                type="text"
-                value={vnTax.taxAddress}
-                onChange={(e) => setVnTax((v) => ({ ...v, taxAddress: e.target.value }))}
-                placeholder="Số nhà, đường, quận/huyện, tỉnh/thành phố"
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 placeholder-slate-400 focus:border-cyan-400 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Thuế suất VAT</label>
-              <select
-                value={vnTax.vatRate}
-                onChange={(e) => setVnTax((v) => ({ ...v, vatRate: e.target.value }))}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-cyan-400 focus:outline-none"
-              >
-                <option value="0">0% — Miễn thuế</option>
-                <option value="8">8% — Giảm theo NQ 43</option>
-                <option value="10">10% — Tiêu chuẩn</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Email nhận hóa đơn</label>
-              <input
-                type="email"
-                value={vnTax.invoiceEmail}
-                onChange={(e) => setVnTax((v) => ({ ...v, invoiceEmail: e.target.value }))}
-                placeholder="ketoan@congty.vn"
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 placeholder-slate-400 focus:border-cyan-400 focus:outline-none"
-              />
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={handleSaveVnTax}
-            disabled={vnTaxLoading}
-            className="mt-4 rounded-xl bg-cyan-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-700 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {vnTaxLoading ? 'Đang lưu...' : 'Lưu thông tin thuế'}
-          </button>
-        </article>
-
-        <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Step 8</p>
-              <h4 className="text-base font-bold text-slate-900">Go live</h4>
-            </div>
-            <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${org.onboarding_completed_at ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700'}`}>
-              {org.onboarding_completed_at ? 'Completed' : 'Pending'}
-            </span>
-          </div>
-          <p className="mt-3 text-sm leading-relaxed text-slate-600">
-            Khi các bước trên ổn, đánh dấu onboarding hoàn tất để team biết workspace đã sẵn sàng cho self-serve activation.
-          </p>
           <button
             type="button"
             onClick={handleMarkCompleted}
             disabled={profileLoading}
-            className="mt-4 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
+            className="mt-4 w-full rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {profileLoading ? 'Đang cập nhật...' : 'Mark onboarding complete'}
+            {profileLoading ? 'Đang cập nhật...' : 'Hoàn tất onboarding ✓'}
           </button>
         </article>
+        )}
+
+        {/* Back / Next navigation */}
+        <div className="mt-4 flex justify-between border-t border-slate-100 pt-4">
+          <button
+            type="button"
+            onClick={() => setCurrentStep((s) => Math.max(0, s - 1))}
+            disabled={currentStep === 0}
+            className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-40"
+          >
+            ← Quay lại
+          </button>
+          {currentStep < WIZARD_STEPS.length - 1 && (
+            <button
+              type="button"
+              onClick={() => setCurrentStep((s) => Math.min(WIZARD_STEPS.length - 1, s + 1))}
+              className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800"
+            >
+              Tiếp theo →
+            </button>
+          )}
+        </div>
       </div>
+    </div>
 
       {showDiffModal && definitions && (
         <div
@@ -1220,5 +1350,31 @@ export function WorkspaceSetupPanel({
         </div>
       )}
     </section>
+    {previewTemplate && (
+      <TemplatePreviewModal
+        template={previewTemplate}
+        isApplied={selectedTemplate === previewTemplate.slug}
+        applying={templateLoading === previewTemplate.slug}
+        onSelect={handleApplyTemplate}
+        onClose={() => setPreviewTemplate(null)}
+      />
+    )}
+    {switchTarget && (
+      <SwitchTemplateModal
+        currentTemplate={currentTemplate}
+        nextTemplate={switchTarget}
+        orgSlug={org.org_id}
+        applying={templateLoading === switchTarget.slug}
+        onConfirm={(mode) => handleApplyTemplate(switchTarget.slug, mode)}
+        onClose={() => setSwitchTarget(null)}
+      />
+    )}
+    {contactSalesTemplate && (
+      <ContactSalesModal
+        templateName={contactSalesTemplate.name}
+        onClose={() => setContactSalesTemplate(null)}
+      />
+    )}
+  </>
   );
 }

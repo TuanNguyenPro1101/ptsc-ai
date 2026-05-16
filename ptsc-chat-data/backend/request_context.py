@@ -42,6 +42,11 @@ def get_current_user_id(default: str = "anonymous") -> str:
     return user_id or default
 
 
+def get_current_user_role(default: str = "") -> str:
+    role = str(get_request_context().role or "").strip()
+    return role or default
+
+
 @contextmanager
 def request_context_scope(ctx: RequestContext) -> Iterator[RequestContext]:
     token = set_request_context(ctx)

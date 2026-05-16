@@ -18,6 +18,20 @@ from typing import Any
 from collections import deque, defaultdict
 
 from config import settings
+
+# Sentry — init before app creation so all errors are captured
+if settings.SENTRY_DSN:
+    import sentry_sdk
+    from sentry_sdk.integrations.fastapi import FastApiIntegration
+    from sentry_sdk.integrations.starlette import StarletteIntegration
+    sentry_sdk.init(
+        dsn=settings.SENTRY_DSN,
+        environment=settings.SENTRY_ENVIRONMENT,
+        traces_sample_rate=settings.SENTRY_TRACES_SAMPLE_RATE,
+        integrations=[StarletteIntegration(), FastApiIntegration()],
+        before_send=lambda event, hint: event,
+    )
+
 from auth import AuthPrincipal, resolve_request_principal
 from billing import (
     billing_status,
@@ -189,6 +203,10 @@ async def request_context_middleware(request: Request, call_next):
         department=(principal.department if principal else str(request.headers.get(settings.AUTH_DEPARTMENT_HEADER) or "").strip()),
     )
     token = set_request_context(ctx)
+    if settings.SENTRY_DSN:
+        import sentry_sdk as _sentry
+        _sentry.set_tag("org_id", ctx.org_id)
+        _sentry.set_user({"id": ctx.user_id, "org_id": ctx.org_id})
     try:
         return await call_next(request)
     finally:
@@ -1949,6 +1967,7 @@ async def download_template_excel(industry: str):
 
 
 @app.post("/api/billing/webhook", response_model=BillingWebhookResponse)
+@app.post("/api/webhooks/stripe", response_model=BillingWebhookResponse)
 async def billing_webhook(request: Request):
     raw_body = await request.body()
     endpoint_secret = str(settings.STRIPE_WEBHOOK_SECRET or "").strip()
@@ -2048,6 +2067,7 @@ async def apply_current_org_template(req: OrgTemplateApplyRequest, request: Requ
             org_id=str(access_context.get("org_id") or "default"),
             template_slug=req.template_slug,
             bootstrap_sample_corpus=bool(req.bootstrap_sample_corpus),
+            mode=str(req.mode or "keep"),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

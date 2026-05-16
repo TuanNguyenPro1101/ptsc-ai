@@ -29,6 +29,7 @@ def test_purge_audit_log_drops_rows_older_than_retention_days(tmp_path, monkeypa
     db_file = tmp_path / "ptsc.db"
     monkeypatch.setattr(backend_main, "DB_PATH", str(db_file))
     monkeypatch.setattr(backend_main.settings, "AUDIT_RETENTION_DAYS", 30)
+    monkeypatch.setattr(backend_main.settings, "OPERATIONS_STORE", "sqlite")
 
     backend_main._ensure_pilot_tables()
 
@@ -50,6 +51,7 @@ def test_purge_is_noop_when_retention_disabled(tmp_path, monkeypatch) -> None:
     db_file = tmp_path / "ptsc.db"
     monkeypatch.setattr(backend_main, "DB_PATH", str(db_file))
     monkeypatch.setattr(backend_main.settings, "AUDIT_RETENTION_DAYS", 0)
+    monkeypatch.setattr(backend_main.settings, "OPERATIONS_STORE", "sqlite")
 
     backend_main._ensure_pilot_tables()
     with sqlite3.connect(db_file) as conn:

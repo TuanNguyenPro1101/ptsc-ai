@@ -107,6 +107,9 @@ class Settings(BaseSettings):
     SUPABASE_URL: str = ""
     SUPABASE_ANON_KEY: str = ""
     SUPABASE_SERVICE_ROLE_KEY: str = ""
+    SENTRY_DSN: str = ""
+    SENTRY_ENVIRONMENT: str = "production"
+    SENTRY_TRACES_SAMPLE_RATE: float = 0.1
     TENANT_OVERRIDE_DIR: str = "./tenant_overrides"
     TENANT_DATASET_DIR: str = "./tenant_datasets"
     INTENT_MODEL: str = "gpt-5.4-nano-2026-03-17"

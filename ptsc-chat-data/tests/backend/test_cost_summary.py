@@ -37,6 +37,7 @@ def _seed_audit_row(conn: sqlite3.Connection, *, query_id: str, llm_tier: str, c
 def test_cost_summary_aggregates_today_and_7d_by_tier(tmp_path, monkeypatch) -> None:
     db_file = tmp_path / "ptsc_audit.db"
     monkeypatch.setattr(backend_main, "DB_PATH", str(db_file))
+    monkeypatch.setattr(backend_main.settings, "OPERATIONS_STORE", "sqlite")
     backend_main._ensure_pilot_tables()
 
     with sqlite3.connect(db_file) as conn:
@@ -77,6 +78,7 @@ def test_cost_summary_aggregates_today_and_7d_by_tier(tmp_path, monkeypatch) -> 
 def test_cost_summary_returns_zeros_when_audit_empty(tmp_path, monkeypatch) -> None:
     db_file = tmp_path / "ptsc_empty.db"
     monkeypatch.setattr(backend_main, "DB_PATH", str(db_file))
+    monkeypatch.setattr(backend_main.settings, "OPERATIONS_STORE", "sqlite")
     backend_main._ensure_pilot_tables()
 
     summary = backend_main._get_cost_summary_sync()

@@ -588,6 +588,46 @@ def update_org_dataset_state(
     return get_org(org_id)
 
 
+def reset_org_dataset_state(*, org_id: str) -> dict[str, Any] | None:
+    """Clear the active imported mart pointers for a fresh template switch."""
+    ensure_org_tables()
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        with _postgres_connect() as conn:
+            conn.execute(
+                """
+                UPDATE public.orgs
+                SET active_import_batch_id = NULL,
+                    active_sqlite_db_path = NULL,
+                    active_import_source_path = NULL,
+                    active_imported_at = NULL,
+                    updated_at = now()
+                WHERE org_id = %s
+                """,
+                (org_id,),
+            )
+        return get_org(org_id)
+
+    conn = _sqlite_connect()
+    try:
+        ensure_org_tables_sqlite(conn)
+        conn.execute(
+            """
+            UPDATE orgs
+            SET active_import_batch_id = NULL,
+                active_sqlite_db_path = NULL,
+                active_import_source_path = NULL,
+                active_imported_at = NULL,
+                updated_at = ?
+            WHERE org_id = ?
+            """,
+            (utcnow_iso(), org_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return get_org(org_id)
+
+
 def find_org_by_billing_refs(*, stripe_customer_id: str = "", stripe_subscription_id: str = "") -> dict[str, Any] | None:
     ensure_org_tables()
     customer = str(stripe_customer_id or "").strip()

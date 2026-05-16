@@ -69,6 +69,8 @@ def test_api_query_returns_non_empty_rows_with_db_seed(tmp_path: Path) -> None:
     original_db_path = main.DB_PATH
     original_openai_key = main.settings.OPENAI_API_KEY
     original_auth_enabled = main.settings.AUTH_ENABLED
+    original_ops_store = main.settings.OPERATIONS_STORE
+    original_data_connector = main.settings.DATA_CONNECTOR
 
     sql_engine.generate_sql = fake_generate_sql
     main.generate_insight_payload = fake_insight
@@ -76,6 +78,8 @@ def test_api_query_returns_non_empty_rows_with_db_seed(tmp_path: Path) -> None:
     main.DB_PATH = db_path
     main.settings.OPENAI_API_KEY = "sk-test-key"
     main.settings.AUTH_ENABLED = False
+    main.settings.OPERATIONS_STORE = "sqlite"
+    main.settings.DATA_CONNECTOR = "sqlite"
     main.session_context_store.clear_session(session_id)
 
     try:
@@ -136,6 +140,8 @@ def test_api_query_returns_non_empty_rows_with_db_seed(tmp_path: Path) -> None:
         main.DB_PATH = original_db_path
         main.settings.OPENAI_API_KEY = original_openai_key
         main.settings.AUTH_ENABLED = original_auth_enabled
+        main.settings.OPERATIONS_STORE = original_ops_store
+        main.settings.DATA_CONNECTOR = original_data_connector
 
 
 def test_api_query_requires_user_header_when_auth_enabled(tmp_path: Path) -> None:
@@ -164,12 +170,12 @@ def test_api_query_requires_pilot_key_when_configured(tmp_path: Path) -> None:
     original_db_path = main.DB_PATH
     original_openai_key = main.settings.OPENAI_API_KEY
     original_auth_enabled = main.settings.AUTH_ENABLED
-    original_ptsc_key = main.settings.PTSC_API_KEY
+    original_ptsc_key = main.settings.APP_API_KEY
 
     main.DB_PATH = str(tmp_path / "ptsc_demo.db")
     main.settings.OPENAI_API_KEY = "sk-test-key"
     main.settings.AUTH_ENABLED = False
-    main.settings.PTSC_API_KEY = "local-secret"
+    main.settings.APP_API_KEY = "local-secret"
 
     try:
         with TestClient(main.app) as client:
@@ -182,14 +188,14 @@ def test_api_query_requires_pilot_key_when_configured(tmp_path: Path) -> None:
             ok = client.post(
                 "/api/query",
                 json={"question": "xin chao", "session_id": "session_key_ok"},
-                headers={"X-PTSC-Key": "local-secret"},
+                headers={"X-App-Key": "local-secret"},
             )
             assert ok.status_code == 200
     finally:
         main.DB_PATH = original_db_path
         main.settings.OPENAI_API_KEY = original_openai_key
         main.settings.AUTH_ENABLED = original_auth_enabled
-        main.settings.PTSC_API_KEY = original_ptsc_key
+        main.settings.APP_API_KEY = original_ptsc_key
 
 
 def test_api_query_returns_409_for_ambiguous_generic_followup() -> None:
@@ -406,6 +412,7 @@ def test_public_demo_quota_limits_requests_per_forwarded_ip(tmp_path: Path) -> N
     original_public_demo_limit = main.settings.PUBLIC_DEMO_MAX_REQUESTS_PER_IP
     original_rate_limit_enabled = main.settings.RATE_LIMIT_ENABLED
     original_enable_rag = main.settings.ENABLE_RAG
+    original_ops_store = main.settings.OPERATIONS_STORE
 
     main.run_pipeline = fake_run_pipeline
     main.generate_insight_payload = fake_insight
@@ -416,6 +423,7 @@ def test_public_demo_quota_limits_requests_per_forwarded_ip(tmp_path: Path) -> N
     main.settings.PUBLIC_DEMO_MAX_REQUESTS_PER_IP = 2
     main.settings.RATE_LIMIT_ENABLED = False
     main.settings.ENABLE_RAG = False
+    main.settings.OPERATIONS_STORE = "sqlite"
 
     try:
         with TestClient(main.app) as client:
@@ -444,6 +452,7 @@ def test_public_demo_quota_limits_requests_per_forwarded_ip(tmp_path: Path) -> N
         main.settings.PUBLIC_DEMO_MAX_REQUESTS_PER_IP = original_public_demo_limit
         main.settings.RATE_LIMIT_ENABLED = original_rate_limit_enabled
         main.settings.ENABLE_RAG = original_enable_rag
+        main.settings.OPERATIONS_STORE = original_ops_store
 
 
 def test_public_demo_blocks_logs_and_evals_endpoints(tmp_path: Path) -> None:

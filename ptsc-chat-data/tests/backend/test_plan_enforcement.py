@@ -29,14 +29,14 @@ def test_seat_limit_blocks_extra_member_invite(tmp_path) -> None:
     original_db_path = main.DB_PATH
     original_settings_db_path = main.settings.DB_PATH
     original_api_key = main.settings.OPENAI_API_KEY
-    original_ptsc_key = main.settings.PTSC_API_KEY
+    original_ptsc_key = main.settings.APP_API_KEY
     original_connector = main.settings.DATA_CONNECTOR
     original_pricing_catalog = usage_metrics.pricing_catalog
 
     main.DB_PATH = str(tmp_path / "seat_limit.db")
     main.settings.DB_PATH = main.DB_PATH
     main.settings.OPENAI_API_KEY = "sk-test-key"
-    main.settings.PTSC_API_KEY = "local-secret"
+    main.settings.APP_API_KEY = "local-secret"
     main.settings.DATA_CONNECTOR = "sqlite"
     usage_metrics.pricing_catalog = _tiny_catalog
 
@@ -44,7 +44,7 @@ def test_seat_limit_blocks_extra_member_invite(tmp_path) -> None:
         with TestClient(main.app) as client:
             create_res = client.post(
                 "/api/auth/post-signup",
-                headers={"X-PTSC-Key": "local-secret"},
+                headers={"X-App-Key": "local-secret"},
                 json={
                     "user_id": "owner@example.com",
                     "email": "owner@example.com",
@@ -59,7 +59,7 @@ def test_seat_limit_blocks_extra_member_invite(tmp_path) -> None:
 
             invite_res = client.post(
                 "/api/orgs/current/members",
-                headers={"X-PTSC-Key": "local-secret", "X-PTSC-Org-Id": "seat-bound"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "seat-bound"},
                 json={"user_id": "new@example.com", "user_email": "new@example.com", "role": "viewer"},
             )
             assert invite_res.status_code == 403
@@ -72,7 +72,7 @@ def test_seat_limit_blocks_extra_member_invite(tmp_path) -> None:
         main.DB_PATH = original_db_path
         main.settings.DB_PATH = original_settings_db_path
         main.settings.OPENAI_API_KEY = original_api_key
-        main.settings.PTSC_API_KEY = original_ptsc_key
+        main.settings.APP_API_KEY = original_ptsc_key
         main.settings.DATA_CONNECTOR = original_connector
         usage_metrics.pricing_catalog = original_pricing_catalog
 
@@ -81,22 +81,24 @@ def test_query_limit_blocks_additional_queries_before_pipeline(tmp_path) -> None
     original_db_path = main.DB_PATH
     original_settings_db_path = main.settings.DB_PATH
     original_api_key = main.settings.OPENAI_API_KEY
-    original_ptsc_key = main.settings.PTSC_API_KEY
+    original_ptsc_key = main.settings.APP_API_KEY
     original_connector = main.settings.DATA_CONNECTOR
+    original_ops_store = main.settings.OPERATIONS_STORE
     original_pricing_catalog = usage_metrics.pricing_catalog
 
     main.DB_PATH = str(tmp_path / "query_limit.db")
     main.settings.DB_PATH = main.DB_PATH
     main.settings.OPENAI_API_KEY = "sk-test-key"
-    main.settings.PTSC_API_KEY = "local-secret"
+    main.settings.APP_API_KEY = "local-secret"
     main.settings.DATA_CONNECTOR = "sqlite"
+    main.settings.OPERATIONS_STORE = "sqlite"
     usage_metrics.pricing_catalog = _tiny_catalog
 
     try:
         with TestClient(main.app) as client:
             create_res = client.post(
                 "/api/auth/post-signup",
-                headers={"X-PTSC-Key": "local-secret"},
+                headers={"X-App-Key": "local-secret"},
                 json={
                     "user_id": "owner@example.com",
                     "email": "owner@example.com",
@@ -130,7 +132,7 @@ def test_query_limit_blocks_additional_queries_before_pipeline(tmp_path) -> None
 
             query_res = client.post(
                 "/api/query",
-                headers={"X-PTSC-Key": "local-secret", "X-PTSC-Org-Id": "query-bound"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "query-bound"},
                 json={"question": "Top 5 dự án", "session_id": "sess_limit"},
             )
             assert query_res.status_code == 403
@@ -143,6 +145,7 @@ def test_query_limit_blocks_additional_queries_before_pipeline(tmp_path) -> None
         main.DB_PATH = original_db_path
         main.settings.DB_PATH = original_settings_db_path
         main.settings.OPENAI_API_KEY = original_api_key
-        main.settings.PTSC_API_KEY = original_ptsc_key
+        main.settings.APP_API_KEY = original_ptsc_key
         main.settings.DATA_CONNECTOR = original_connector
+        main.settings.OPERATIONS_STORE = original_ops_store
         usage_metrics.pricing_catalog = original_pricing_catalog

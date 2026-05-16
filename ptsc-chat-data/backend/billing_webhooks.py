@@ -10,6 +10,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from config import settings
+from observability import utcnow_iso
 from billing import SubscriptionStateMachine
 from org_store import find_org_by_billing_refs, update_org_billing_state, get_org
 
@@ -73,6 +74,13 @@ def process_billing_event(event: dict[str, Any]) -> dict[str, Any]:
     if event_id:
         with _event_id_lock:
             if event_id in _processed_event_ids:
+                _append_webhook_audit(
+                    event_id=event_id,
+                    event_type=event_type,
+                    org_id="default",
+                    status="ignored",
+                    reason="duplicate_event_id",
+                )
                 return {"processed": False, "event_type": event_type, "reason": "duplicate_event_id", "event_id": event_id}
             _processed_event_ids.add(event_id)
 
@@ -88,11 +96,13 @@ def process_billing_event(event: dict[str, Any]) -> dict[str, Any]:
         org_id = str((org or {}).get("org_id") or "").strip()
 
     if not org_id:
-        return {
+        result = {
             "processed": False,
             "event_type": event_type,
             "reason": "org_not_resolved",
         }
+        _append_webhook_audit(event_id=event_id, event_type=event_type, org_id="default", status="ignored", reason="org_not_resolved")
+        return result
 
     updates: dict[str, Any] = {}
 
@@ -110,7 +120,12 @@ def process_billing_event(event: dict[str, Any]) -> dict[str, Any]:
             "billing_currency": str(obj.get("currency") or "").upper() or None,
             "billing_status": new_status,
         }
-    elif event_type in {"customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted"}:
+    elif event_type in {
+        "customer.subscription.created",
+        "customer.subscription.updated",
+        "customer.subscription.deleted",
+        "customer.subscription.trial_will_end",
+    }:
         items = ((obj.get("items") or {}) if isinstance(obj.get("items"), dict) else {}).get("data") or []
         price_id = ""
         if isinstance(items, list) and items:
@@ -119,6 +134,8 @@ def process_billing_event(event: dict[str, Any]) -> dict[str, Any]:
             price_id = str(price.get("id") or "").strip()
         plan = _plan_from_price_id(price_id)
         stripe_status = str(obj.get("status") or "").strip()
+        if event_type == "customer.subscription.trial_will_end" and not stripe_status:
+            stripe_status = "trialing"
         new_status = ssm.apply_stripe_status(stripe_status) if stripe_status else current_billing_status
         updates = {
             "stripe_customer_id": str(obj.get("customer") or ""),
@@ -128,21 +145,33 @@ def process_billing_event(event: dict[str, Any]) -> dict[str, Any]:
         }
         if plan:
             updates["plan"] = plan
+    elif event_type in {"invoice.payment_failed", "invoice.paid"}:
+        new_status = ssm.apply_stripe_status("past_due" if event_type == "invoice.payment_failed" else "active")
+        updates = {
+            "stripe_customer_id": str(obj.get("customer") or ""),
+            "stripe_subscription_id": str(obj.get("subscription") or ""),
+            "billing_currency": str(obj.get("currency") or "").upper() or None,
+            "billing_status": new_status,
+        }
     else:
-        return {
+        result = {
             "processed": False,
             "event_type": event_type,
             "reason": "event_type_ignored",
         }
+        _append_webhook_audit(event_id=event_id, event_type=event_type, org_id=org_id, status="ignored", reason="event_type_ignored")
+        return result
 
     updated = update_org_billing_state(org_id=org_id, **updates)
-    return {
+    result = {
         "processed": True,
         "event_type": event_type,
         "event_id": event_id,
         "org_id": org_id,
         "applied": updated,
     }
+    _append_webhook_audit(event_id=event_id, event_type=event_type, org_id=org_id, status="ok")
+    return result
 
 
 def parse_billing_event(raw_body: bytes) -> dict[str, Any]:
@@ -153,3 +182,31 @@ def parse_billing_event(raw_body: bytes) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="Billing webhook payload must be a JSON object")
     return payload
+
+
+def _append_webhook_audit(*, event_id: str, event_type: str, org_id: str, status: str, reason: str = "") -> None:
+    try:
+        from operational_store import OperationalStore
+
+        store = OperationalStore(settings.DB_PATH)
+        store.ensure_tables()
+        store.append_audit_log(
+            {
+                "tenant_id": org_id or "default",
+                "query_id": event_id or f"stripe_webhook:{event_type}:{utcnow_iso()}",
+                "user_id": "stripe",
+                "user_role": "system",
+                "session_id": "stripe_webhook",
+                "question": event_type,
+                "sql": "",
+                "tables_used": ["orgs"],
+                "row_count": 1 if status == "ok" else 0,
+                "duration_ms": 0,
+                "connector": "stripe",
+                "status": status,
+                "error": reason or None,
+                "created_at": utcnow_iso(),
+            }
+        )
+    except Exception:
+        pass

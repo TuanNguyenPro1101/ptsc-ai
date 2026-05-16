@@ -129,8 +129,61 @@ PTSC_API_KEY=<shared-local-secret>
 
 Phase 0 → Phase 3 plan, KPIs, owner gating decisions: [ptsc-rollout-roadmap.md](ptsc-rollout-roadmap.md).
 
+## Full Stack Docker Deploy (Production)
+
+```bash
+# 1. Copy and fill in real secrets
+cp .env.production.example .env
+# edit .env → set OPENAI_API_KEY, DATABASE_URL, STRIPE_*, SUPABASE_*, SENTRY_DSN
+
+# 2. Run DB migrations against production Postgres
+psql $DATABASE_URL < infra/postgres/init/001_learning_store.sql
+psql $DATABASE_URL < infra/postgres/init/002_fna_schema.sql
+psql $DATABASE_URL < infra/postgres/init/003_audit_extensions.sql
+psql $DATABASE_URL < infra/postgres/init/004_rag_documents.sql
+psql $DATABASE_URL < infra/postgres/init/005_multi_tenant_columns.sql
+
+# 3. Build and start all services
+docker compose up -d --build
+
+# 4. Verify
+curl https://api.<domain>/api/health   # → {"status":"ok"}
+curl https://app.<domain>/health       # → ok  (nginx)
+
+# 5. Run smoke test
+source .venv/bin/activate
+python scripts/production_smoke.py --base-url https://api.<domain>
+```
+
+### Vercel (frontend alternative to Docker)
+
+```bash
+cd frontend
+vercel --prod
+# Set env vars in Vercel dashboard: VITE_API_BASE_URL, VITE_AUTH_ENABLED,
+# VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY, VITE_SENTRY_DSN
+```
+
+### Rollback procedure
+
+```bash
+# Backend (Cloud Run)
+gcloud run services update-traffic orca-backend --to-revisions=PREV=100
+
+# Frontend (Vercel)
+vercel rollback
+
+# Docker Compose
+docker compose up -d --build --no-deps backend  # rebuild only backend
+```
+
+### Health check endpoint
+
+`GET /api/health` returns `{"status": "ok"}` — used by load balancers, UptimeRobot, and Docker healthcheck.
+
 ## Related
 
 - [API.md](API.md) — endpoint surface to gate at the proxy
 - [DATABASE.md](DATABASE.md) — DB requirements
+- [runbook/oncall.md](runbook/oncall.md) — on-call rotation + alert playbook
 - [troubleshooting/common-errors.md](troubleshooting/common-errors.md) — startup validation failures

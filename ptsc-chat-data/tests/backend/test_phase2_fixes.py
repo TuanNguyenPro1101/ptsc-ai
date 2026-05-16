@@ -96,7 +96,9 @@ def test_demo_screen1_project_customer_debt_sequence(tmp_path: Path) -> None:
     _run(init_db(db_path))
 
     original_demo_mode = sql_engine.settings.DEMO_SCRIPT_MODE
+    original_data_connector = sql_engine.settings.DATA_CONNECTOR
     sql_engine.settings.DEMO_SCRIPT_MODE = False
+    sql_engine.settings.DATA_CONNECTOR = "sqlite"
     store = SessionContextStore(max_turns=8, max_rows=100, max_values=50)
     session_id = "demo_screen1"
 
@@ -152,6 +154,7 @@ def test_demo_screen1_project_customer_debt_sequence(tmp_path: Path) -> None:
         assert all(float(row["unpaid_pct"]) > 30 for row in q3_result["rows"])
     finally:
         sql_engine.settings.DEMO_SCRIPT_MODE = original_demo_mode
+        sql_engine.settings.DATA_CONNECTOR = original_data_connector
 
 
 def test_demo_screens_2_and_3_sql_shapes(tmp_path: Path) -> None:
@@ -160,7 +163,9 @@ def test_demo_screens_2_and_3_sql_shapes(tmp_path: Path) -> None:
     cache.clear()
 
     original_demo_mode = sql_engine.settings.DEMO_SCRIPT_MODE
+    original_data_connector = sql_engine.settings.DATA_CONNECTOR
     sql_engine.settings.DEMO_SCRIPT_MODE = True
+    sql_engine.settings.DATA_CONNECTOR = "sqlite"
 
     q4 = "D\u1ef1 \u00e1n n\u00e0o c\u00f3 chi ph\u00ed t\u0103ng \u0111\u1ed9t bi\u1ebfn tr\u00ean 20% so v\u1edbi th\u00e1ng tr\u01b0\u1edbc trong 6 th\u00e1ng qua?"
     q5 = "D\u1ef1 \u00e1n n\u00e0o \u0111ang tr\u1ec5 ti\u1ebfn \u0111\u1ed9 tr\u00ean 15% nh\u01b0ng v\u1eabn \u0111\u01b0\u1ee3c billing b\u00ecnh th\u01b0\u1eddng \u2014 t\u1ee9c l\u00e0 \u0111ang billing kh\u00f4ng t\u01b0\u01a1ng x\u1ee9ng v\u1edbi th\u1ef1c t\u1ebf thi c\u00f4ng?"
@@ -210,6 +215,7 @@ def test_demo_screens_2_and_3_sql_shapes(tmp_path: Path) -> None:
         assert len(q9_result["rows"]) == 5
     finally:
         sql_engine.settings.DEMO_SCRIPT_MODE = original_demo_mode
+        sql_engine.settings.DATA_CONNECTOR = original_data_connector
 
 
 def test_non_demo_contract_detail_flow_stays_generic(tmp_path: Path) -> None:
@@ -664,11 +670,14 @@ def test_temporal_refinement_followup_keeps_previous_employee_semantics(tmp_path
             "ORDER BY revenue DESC LIMIT 20"
         )
 
+    original_data_connector = sql_engine.settings.DATA_CONNECTOR
     sql_engine.generate_sql = fake_generate_sql
+    sql_engine.settings.DATA_CONNECTOR = "sqlite"
     try:
         q2_result = _run(sql_engine.run_pipeline(q2, db_path, conversation_context=q2_context))
     finally:
         sql_engine.generate_sql = original_generate_sql
+        sql_engine.settings.DATA_CONNECTOR = original_data_connector
 
     lower_sql_q2 = q2_result["sql"].lower()
     lower_cols_q2 = {str(col).lower() for col in q2_result["columns"]}
@@ -684,7 +693,12 @@ def test_pipeline_detail_asset_stays_on_asset_schema(tmp_path: Path) -> None:
     _run(init_db(db_path))
     cache.clear()
 
-    result = _run(sql_engine.run_pipeline("chi tiet tinh hinh tai san", db_path))
+    original_data_connector = sql_engine.settings.DATA_CONNECTOR
+    sql_engine.settings.DATA_CONNECTOR = "sqlite"
+    try:
+        result = _run(sql_engine.run_pipeline("chi tiet tinh hinh tai san", db_path))
+    finally:
+        sql_engine.settings.DATA_CONNECTOR = original_data_connector
     planner = result.get("planner") or {}
     sql_lower = str(result.get("sql", "")).lower()
 
@@ -699,7 +713,12 @@ def test_pipeline_detail_employee_stays_on_employee_schema(tmp_path: Path) -> No
     _run(init_db(db_path))
     cache.clear()
 
-    result = _run(sql_engine.run_pipeline("chi tiet danh sach nhan su", db_path))
+    original_data_connector = sql_engine.settings.DATA_CONNECTOR
+    sql_engine.settings.DATA_CONNECTOR = "sqlite"
+    try:
+        result = _run(sql_engine.run_pipeline("chi tiet danh sach nhan su", db_path))
+    finally:
+        sql_engine.settings.DATA_CONNECTOR = original_data_connector
     planner = result.get("planner") or {}
     sql_lower = str(result.get("sql", "")).lower()
 

@@ -1,11 +1,64 @@
 @import "tailwindcss";
 
 @theme {
+  /* ── ORCA Navy palette (locked brand default) ── */
+  --color-canvas: #f3efe7;
+  --color-paper: #ffffff;
+  --color-paper-soft: #faf7f1;
+  --color-rail: #0c1e33;
+  --color-rail-soft: #0f2540;
+  --color-ink: #0c1a2c;
+  --color-ink-mid: #3a4a60;
+  --color-ink-soft: #6c7a8a;
+  --color-ink-faint: #98a5b4;
+  --color-line: #e3dccf;
+  --color-line-soft: #edeadf;
+  --color-line-strong: #c9bfac;
+
+  /* Brand accent */
+  --color-orca-amber: #f2c14e;
+  --color-orca-amber-ink: #3a2a05;
+
+  /* Semantic */
+  --color-cyan: #0b8da8;
+  --color-cyan-soft: #cfe9ef;
+  --color-emerald: #0f8a5b;
+  --color-emerald-soft: #d3ebdd;
+  --color-coral: #c44a3f;
+  --color-coral-soft: #f4d6cd;
+  --color-violet: #6857c0;
+  --color-violet-soft: #e0dcf4;
+
+  /* Data viz scale */
+  --color-viz-1: #0c1e33;
+  --color-viz-2: #0b8da8;
+  --color-viz-3: #0f8a5b;
+  --color-viz-4: #c08a2a;
+  --color-viz-5: #c44a3f;
+  --color-viz-6: #6857c0;
+
+  /* Legacy — keep to avoid breaking existing components */
   --color-ptsc-navy: #113a5c;
-  --font-sans: "Manrope", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+
+  /* Typography */
+  --font-sans: "Manrope", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Newsreader", "Source Serif Pro", "IBM Plex Serif", serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", monospace;
+
+  /* Border radius */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  /* Shadows */
+  --shadow-card: 0 1px 0 rgba(12, 26, 44, 0.04), 0 8px 24px -18px rgba(12, 26, 44, 0.25);
+  --shadow-panel: 0 1px 0 rgba(12, 26, 44, 0.04), 0 24px 48px -36px rgba(12, 26, 44, 0.35);
 }
 
 :root {
+  /* Legacy CSS vars — keep for backward compat with existing components */
   --bg-canvas: #eef3f7;
   --bg-panel: #ffffff;
   --bg-soft: #f7fafc;

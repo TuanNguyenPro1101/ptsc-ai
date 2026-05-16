@@ -35,20 +35,22 @@ def test_org_export_and_delete_flow_in_sqlite(tmp_path) -> None:
     original_db_path = main.DB_PATH
     original_settings_db_path = main.settings.DB_PATH
     original_api_key = main.settings.OPENAI_API_KEY
-    original_ptsc_key = main.settings.PTSC_API_KEY
+    original_ptsc_key = main.settings.APP_API_KEY
     original_connector = main.settings.DATA_CONNECTOR
+    original_ops_store = main.settings.OPERATIONS_STORE
 
     main.DB_PATH = str(tmp_path / "privacy_export.db")
     main.settings.DB_PATH = main.DB_PATH
     main.settings.OPENAI_API_KEY = "sk-test-key"
-    main.settings.PTSC_API_KEY = "local-secret"
+    main.settings.APP_API_KEY = "local-secret"
     main.settings.DATA_CONNECTOR = "sqlite"
+    main.settings.OPERATIONS_STORE = "sqlite"
 
     try:
         with TestClient(main.app) as client:
             create_res = client.post(
                 "/api/auth/post-signup",
-                headers={"X-PTSC-Key": "local-secret"},
+                headers={"X-App-Key": "local-secret"},
                 json={
                     "user_id": "owner@example.com",
                     "email": "owner@example.com",
@@ -63,14 +65,14 @@ def test_org_export_and_delete_flow_in_sqlite(tmp_path) -> None:
 
             query_res = client.post(
                 "/api/query",
-                headers={"X-PTSC-Key": "local-secret", "X-PTSC-Org-Id": "delete-me"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "delete-me"},
                 json={"question": "billing chậm theo tháng", "session_id": "sess_delete_me"},
             )
             assert query_res.status_code == 200
 
             export_res = client.get(
                 "/api/orgs/current/export?mask_pii=true",
-                headers={"X-PTSC-Key": "local-secret", "X-PTSC-Org-Id": "delete-me"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "delete-me"},
             )
             assert export_res.status_code == 200
             export_payload = export_res.json()
@@ -80,7 +82,7 @@ def test_org_export_and_delete_flow_in_sqlite(tmp_path) -> None:
 
             delete_res = client.delete(
                 "/api/orgs/current",
-                headers={"X-PTSC-Key": "local-secret", "X-PTSC-Org-Id": "delete-me"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "delete-me"},
             )
             assert delete_res.status_code == 200
             delete_payload = delete_res.json()
@@ -89,22 +91,23 @@ def test_org_export_and_delete_flow_in_sqlite(tmp_path) -> None:
 
             org_res = client.get(
                 "/api/orgs/current",
-                headers={"X-PTSC-Key": "local-secret", "X-PTSC-Org-Id": "delete-me"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "delete-me"},
             )
             assert org_res.status_code == 404
     finally:
         main.DB_PATH = original_db_path
         main.settings.DB_PATH = original_settings_db_path
         main.settings.OPENAI_API_KEY = original_api_key
-        main.settings.PTSC_API_KEY = original_ptsc_key
+        main.settings.APP_API_KEY = original_ptsc_key
         main.settings.DATA_CONNECTOR = original_connector
+        main.settings.OPERATIONS_STORE = original_ops_store
 
 
 def test_billing_webhook_updates_org_billing_state(tmp_path) -> None:
     original_db_path = main.DB_PATH
     original_settings_db_path = main.settings.DB_PATH
     original_api_key = main.settings.OPENAI_API_KEY
-    original_ptsc_key = main.settings.PTSC_API_KEY
+    original_ptsc_key = main.settings.APP_API_KEY
     original_connector = main.settings.DATA_CONNECTOR
     original_webhook_secret = main.settings.STRIPE_WEBHOOK_SECRET
     original_price = main.settings.STRIPE_PRICE_GROWTH_USD_MONTHLY
@@ -112,7 +115,7 @@ def test_billing_webhook_updates_org_billing_state(tmp_path) -> None:
     main.DB_PATH = str(tmp_path / "billing_webhook.db")
     main.settings.DB_PATH = main.DB_PATH
     main.settings.OPENAI_API_KEY = "sk-test-key"
-    main.settings.PTSC_API_KEY = "local-secret"
+    main.settings.APP_API_KEY = "local-secret"
     main.settings.DATA_CONNECTOR = "sqlite"
     main.settings.STRIPE_WEBHOOK_SECRET = "whsec_test"
     main.settings.STRIPE_PRICE_GROWTH_USD_MONTHLY = "price_growth_monthly"
@@ -121,7 +124,7 @@ def test_billing_webhook_updates_org_billing_state(tmp_path) -> None:
         with TestClient(main.app) as client:
             create_res = client.post(
                 "/api/auth/post-signup",
-                headers={"X-PTSC-Key": "local-secret"},
+                headers={"X-App-Key": "local-secret"},
                 json={
                     "user_id": "billing@example.com",
                     "email": "billing@example.com",
@@ -135,6 +138,7 @@ def test_billing_webhook_updates_org_billing_state(tmp_path) -> None:
             assert create_res.status_code == 200
 
             event = {
+                "id": "evt_subscription_updated",
                 "type": "customer.subscription.updated",
                 "data": {
                     "object": {
@@ -168,11 +172,63 @@ def test_billing_webhook_updates_org_billing_state(tmp_path) -> None:
             assert payload["applied"]["plan"] == "growth"
             assert payload["applied"]["billing_status"] == "active"
             assert payload["applied"]["stripe_customer_id"] == "cus_123"
+
+            failed_event = {
+                "id": "evt_invoice_failed",
+                "type": "invoice.payment_failed",
+                "data": {
+                    "object": {
+                        "id": "in_failed",
+                        "customer": "cus_123",
+                        "subscription": "sub_123",
+                        "currency": "usd",
+                    }
+                },
+            }
+            raw = json.dumps(failed_event).encode("utf-8")
+            webhook_res = client.post(
+                "/api/billing/webhook",
+                data=raw,
+                headers={
+                    "Content-Type": "application/json",
+                    "Stripe-Signature": _stripe_signature(raw, "whsec_test"),
+                },
+            )
+            assert webhook_res.status_code == 200
+            payload = webhook_res.json()
+            assert payload["processed"] is True
+            assert payload["applied"]["billing_status"] == "past_due"
+
+            paid_event = {
+                "id": "evt_invoice_paid",
+                "type": "invoice.paid",
+                "data": {
+                    "object": {
+                        "id": "in_paid",
+                        "customer": "cus_123",
+                        "subscription": "sub_123",
+                        "currency": "usd",
+                    }
+                },
+            }
+            raw = json.dumps(paid_event).encode("utf-8")
+            webhook_res = client.post(
+                "/api/billing/webhook",
+                data=raw,
+                headers={
+                    "Content-Type": "application/json",
+                    "Stripe-Signature": _stripe_signature(raw, "whsec_test"),
+                },
+            )
+            assert webhook_res.status_code == 200
+            payload = webhook_res.json()
+            assert payload["processed"] is True
+            assert payload["applied"]["billing_status"] == "active"
     finally:
         main.DB_PATH = original_db_path
         main.settings.DB_PATH = original_settings_db_path
         main.settings.OPENAI_API_KEY = original_api_key
-        main.settings.PTSC_API_KEY = original_ptsc_key
+        main.settings.APP_API_KEY = original_ptsc_key
         main.settings.DATA_CONNECTOR = original_connector
         main.settings.STRIPE_WEBHOOK_SECRET = original_webhook_secret
         main.settings.STRIPE_PRICE_GROWTH_USD_MONTHLY = original_price

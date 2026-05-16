@@ -173,7 +173,8 @@ def test_query_request_accepts_valid_payload() -> None:
     assert req.session_id == "session_123"
 
 
-def test_execute_sql_query_maps_schema_operational_error_to_value_error(tmp_path: Path) -> None:
+def test_execute_sql_query_maps_schema_operational_error_to_value_error(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "DATA_CONNECTOR", "sqlite")
     db_path = tmp_path / "guardrails_schema_error.db"
     conn = sqlite3.connect(db_path)
     try:
@@ -187,6 +188,7 @@ def test_execute_sql_query_maps_schema_operational_error_to_value_error(tmp_path
 
 
 def test_execute_sql_query_interrupts_when_timeout_exceeded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "DATA_CONNECTOR", "sqlite")
     original_timeout = settings.SQL_TIMEOUT_SECONDS
     original_steps = settings.SQL_PROGRESS_HANDLER_STEPS
     monkeypatch.setattr(settings, "SQL_TIMEOUT_SECONDS", 0.001)

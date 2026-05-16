@@ -14,7 +14,7 @@ def test_billing_selection_checkout_and_portal_scaffolds(tmp_path) -> None:
     original_db_path = main.DB_PATH
     original_settings_db_path = main.settings.DB_PATH
     original_api_key = main.settings.OPENAI_API_KEY
-    original_ptsc_key = main.settings.PTSC_API_KEY
+    original_ptsc_key = main.settings.APP_API_KEY
     original_connector = main.settings.DATA_CONNECTOR
     original_app_base_url = main.settings.APP_BASE_URL
     original_price = main.settings.STRIPE_PRICE_GROWTH_USD_MONTHLY
@@ -23,7 +23,7 @@ def test_billing_selection_checkout_and_portal_scaffolds(tmp_path) -> None:
     main.DB_PATH = str(tmp_path / "billing_flow.db")
     main.settings.DB_PATH = main.DB_PATH
     main.settings.OPENAI_API_KEY = "sk-test-key"
-    main.settings.PTSC_API_KEY = "local-secret"
+    main.settings.APP_API_KEY = "local-secret"
     main.settings.DATA_CONNECTOR = "sqlite"
     main.settings.APP_BASE_URL = "http://localhost:5173"
     main.settings.STRIPE_PRICE_GROWTH_USD_MONTHLY = "price_growth_monthly"
@@ -33,7 +33,7 @@ def test_billing_selection_checkout_and_portal_scaffolds(tmp_path) -> None:
         with TestClient(main.app) as client:
             create_res = client.post(
                 "/api/auth/post-signup",
-                headers={"X-PTSC-Key": "local-secret"},
+                headers={"X-App-Key": "local-secret"},
                 json={
                     "user_id": "billing@example.com",
                     "email": "billing@example.com",
@@ -48,7 +48,7 @@ def test_billing_selection_checkout_and_portal_scaffolds(tmp_path) -> None:
 
             selection_res = client.post(
                 "/api/orgs/current/billing/selection",
-                headers={"X-PTSC-Key": "local-secret", "X-PTSC-Org-Id": "billing-flow-org"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "billing-flow-org"},
                 json={"plan": "growth", "currency": "USD", "cycle": "monthly", "start_trial": True},
             )
             assert selection_res.status_code == 200
@@ -59,7 +59,7 @@ def test_billing_selection_checkout_and_portal_scaffolds(tmp_path) -> None:
 
             checkout_res = client.post(
                 "/api/orgs/current/billing/checkout-session",
-                headers={"X-PTSC-Key": "local-secret", "X-PTSC-Org-Id": "billing-flow-org"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "billing-flow-org"},
                 json={"plan": "growth", "currency": "USD", "cycle": "monthly"},
             )
             assert checkout_res.status_code == 200
@@ -71,7 +71,7 @@ def test_billing_selection_checkout_and_portal_scaffolds(tmp_path) -> None:
 
             portal_res = client.post(
                 "/api/orgs/current/billing/portal-session",
-                headers={"X-PTSC-Key": "local-secret", "X-PTSC-Org-Id": "billing-flow-org"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "billing-flow-org"},
                 json={},
             )
             assert portal_res.status_code == 200
@@ -83,7 +83,7 @@ def test_billing_selection_checkout_and_portal_scaffolds(tmp_path) -> None:
         main.DB_PATH = original_db_path
         main.settings.DB_PATH = original_settings_db_path
         main.settings.OPENAI_API_KEY = original_api_key
-        main.settings.PTSC_API_KEY = original_ptsc_key
+        main.settings.APP_API_KEY = original_ptsc_key
         main.settings.DATA_CONNECTOR = original_connector
         main.settings.APP_BASE_URL = original_app_base_url
         main.settings.STRIPE_PRICE_GROWTH_USD_MONTHLY = original_price
