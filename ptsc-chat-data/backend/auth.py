@@ -17,6 +17,29 @@ from config import settings
 _jwks_keys: list[dict[str, Any]] = []
 _jwks_fetched_at: float = 0.0
 _JWKS_TTL = 3600.0
+_HEADER_FALLBACKS = {
+    "X-App-Key": "X-PTSC-Key",
+    "X-App-User": "X-PTSC-User",
+    "X-App-Role": "X-PTSC-Role",
+    "X-App-Department": "X-PTSC-Department",
+    "X-App-Org-Id": "X-PTSC-Org-Id",
+}
+_REVERSE_HEADER_FALLBACKS = {value: key for key, value in _HEADER_FALLBACKS.items()}
+
+
+def get_header_value(request: Request, header_name: str, default: str | None = None) -> str | None:
+    configured = str(header_name or "").strip()
+    value = request.headers.get(configured) if configured else None
+    if value is not None:
+        return value
+
+    fallback = _HEADER_FALLBACKS.get(configured) or _REVERSE_HEADER_FALLBACKS.get(configured)
+    if fallback:
+        value = request.headers.get(fallback)
+        if value is not None:
+            return value
+
+    return default
 
 
 def _fetch_jwks(*, force: bool = False) -> list[dict[str, Any]]:
@@ -187,10 +210,10 @@ def principal_from_claims(claims: dict[str, Any]) -> AuthPrincipal:
 
 
 def principal_from_headers(request: Request) -> AuthPrincipal | None:
-    user_id = str(request.headers.get(settings.AUTH_USER_HEADER) or "").strip()
-    role = str(request.headers.get(settings.AUTH_ROLE_HEADER) or settings.DEFAULT_USER_ROLE).strip()
-    department = str(request.headers.get(settings.AUTH_DEPARTMENT_HEADER) or "").strip()
-    org_id = str(request.headers.get(settings.AUTH_ORG_HEADER) or "default").strip() or "default"
+    user_id = str(get_header_value(request, settings.AUTH_USER_HEADER, "") or "").strip()
+    role = str(get_header_value(request, settings.AUTH_ROLE_HEADER, settings.DEFAULT_USER_ROLE) or "").strip()
+    department = str(get_header_value(request, settings.AUTH_DEPARTMENT_HEADER, "") or "").strip()
+    org_id = str(get_header_value(request, settings.AUTH_ORG_HEADER, "default") or "default").strip() or "default"
     if not user_id:
         return None
     return AuthPrincipal(
