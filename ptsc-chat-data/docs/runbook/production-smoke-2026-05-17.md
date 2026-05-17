@@ -55,31 +55,20 @@ If `SMOKE_STRIPE_WEBHOOK_SECRET` is not set, the Stripe section is skipped with 
 | `SMOKE_DB_PATH` | _(empty)_ | Path to SQLite DB for direct audit_log assertions; skip if not set |
 | `SMOKE_STRIPE_WEBHOOK_SECRET` | _(empty)_ | Stripe webhook signing secret for idempotency test |
 
-## Current baseline (local SQLite, 2026-05-17)
-
-```
-RESULT: 11/13 PASS  2 FAIL
-Known findings:
-  - data_import: HTTP 400 "could not convert string to float: '(optional)'"
-    → templates/heavy_industry/excel_template.xlsx is a documentation
-      template with placeholder text; needs a real-data fixture for smoke.
-      Tracked: backlog task "smoke fixture for data_import" (not P0).
-  - audit_prune: HTTP 403
-    → ORCA case-normalization bug. Header role "Admin" (capitalized)
-      passes _get_pilot_user (FINANCE_ROLES set), but audit_prune endpoint
-      checks {"admin", "owner"} lowercase. Real governance gap — fix in
-      a separate PR: normalize role comparison across all admin endpoints.
-```
-
-**Baseline rule:** if a future smoke run drops BELOW 11/13, treat as regression. If it improves to 12/13 or 13/13, update this baseline.
-
-### Target output after the 2 known bugs are fixed
+## Current baseline (local SQLite, 2026-05-18)
 
 ```
 RESULT: 13/13 PASS  0 FAIL
 ```
 
-Exit code `0` = all pass. Non-zero = at least one failure (signal that something newly broke vs the documented baseline).
+Exit code `0` = all pass. Non-zero = at least one failure (signal regression).
+
+### Baseline history
+
+| Date | Result | Notes |
+|---|---|---|
+| 2026-05-18 | 13/13 | Both initial findings fixed: data_uploader tolerates `(optional)/(required)` placeholders; `audit_prune` uses lowercase role comparison. |
+| 2026-05-17 | 11/13 | First clean run after CTO fix of script bugs. Surfaced 2 real ORCA bugs (since fixed). |
 
 ## On failure — diagnose by step
 

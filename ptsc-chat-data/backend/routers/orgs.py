@@ -438,7 +438,7 @@ async def current_org_delete(request: Request):
 async def current_org_audit_prune(request: Request, dry_run: bool = False):
     """C7.6 — Prune audit_log rows older than the org's retention window (floor: 90 days)."""
     access_context = await _build_access_context(request)
-    if str((access_context or {}).get("role") or "") not in {"admin", "owner"}:
+    if str((access_context or {}).get("role") or "").strip().lower() not in {"admin", "owner"}:
         raise HTTPException(status_code=403, detail="Admin role required to prune audit log.")
     result = await asyncio.to_thread(
         prune_audit_log,

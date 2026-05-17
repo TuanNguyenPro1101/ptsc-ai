@@ -177,13 +177,27 @@ def _text(row: dict[str, Any], column: str, default: str = "") -> str:
     return str(value).strip()
 
 
+_NUMERIC_PLACEHOLDERS = {
+    "(optional)", "(tùy chọn)", "(tuy chon)",
+    "(required)", "(bắt buộc)", "(bat buoc)",
+    "(example)", "(ví dụ)", "(vi du)",
+    "n/a", "na", "tbd", "tba", "--", "-", "?",
+}
+
+
 def _number(row: dict[str, Any], column: str, default: float = 0.0) -> float:
     value = row.get(column)
     if value in {None, ""}:
         return default
     if isinstance(value, (int, float)):
         return float(value)
-    return float(str(value).replace(",", "").strip())
+    text = str(value).strip()
+    # Excel templates ship with placeholder rows users are expected to delete.
+    # Treat known placeholder strings as missing (return default) rather than
+    # crashing the whole import with "could not convert string to float".
+    if text.lower() in _NUMERIC_PLACEHOLDERS:
+        return default
+    return float(text.replace(",", ""))
 
 
 def _date(row: dict[str, Any], column: str, default: str = "2024-01-01") -> str:
