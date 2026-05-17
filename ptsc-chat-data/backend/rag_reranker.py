@@ -33,22 +33,11 @@ _DOC_TYPE_VI = {
     "document": "Tài liệu",
 }
 
-_SYSTEM_PROMPT = (
-    "Bạn là chuyên gia đánh giá độ liên quan tài liệu nội bộ doanh nghiệp dầu khí (PTSC). "
-    "Nhiệm vụ duy nhất: xếp hạng các đoạn tài liệu theo mức độ trả lời được câu hỏi của người dùng. "
-    "Chỉ trả về JSON array gồm các index (0-based), từ liên quan nhất đến ít nhất. Không giải thích."
+from prompts.rag import (  # noqa: F401
+    RAG_RERANK_PROMPT_VERSION,
+    RAG_RERANK_SYSTEM_PROMPT as _SYSTEM_PROMPT,
+    RAG_RERANK_USER_PROMPT as _RERANK_PROMPT,
 )
-
-_RERANK_PROMPT = """\
-Câu hỏi: {question}
-
-Các đoạn tài liệu (tổng {n} đoạn):
-{chunks_text}
-
-Trả về JSON array các index 0-based, xếp từ liên quan nhất đến ít nhất.
-Ví dụ nếu có 3 đoạn: [2, 0, 1]
-
-JSON array:"""
 
 
 def _format_chunks(hits: list[dict]) -> str:
