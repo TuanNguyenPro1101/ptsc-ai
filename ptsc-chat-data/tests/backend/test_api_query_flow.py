@@ -9,6 +9,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import main
+import rate_limit
 import sql_engine
 from conversation_context import SessionContextStore
 
@@ -27,6 +28,7 @@ def reset_demo_runtime_settings():
     main.settings.PUBLIC_DEMO_MODE = False
     main.settings.PUBLIC_DEMO_BLOCK_ADMIN_ENDPOINTS = True
     main._RATE_LIMIT_EVENTS.clear()
+    rate_limit._fallback_buckets.clear()
 
     try:
         yield
@@ -40,6 +42,7 @@ def reset_demo_runtime_settings():
         main.settings.FEEDBACK_RATE_LIMIT_WINDOW_SECONDS = original_feedback_rate_limit_window
         main.settings.FEEDBACK_RATE_LIMIT_MAX_REQUESTS = original_feedback_rate_limit_max
         main._RATE_LIMIT_EVENTS.clear()
+        rate_limit._fallback_buckets.clear()
 
 
 def test_api_query_returns_non_empty_rows_with_db_seed(tmp_path: Path) -> None:
@@ -728,6 +731,9 @@ def test_public_demo_query_response_uses_sanitized_schema(tmp_path: Path) -> Non
     original_openai_key = main.settings.OPENAI_API_KEY
     original_auth_enabled = main.settings.AUTH_ENABLED
     original_public_demo_mode = main.settings.PUBLIC_DEMO_MODE
+    original_ops_store = main.settings.OPERATIONS_STORE
+    original_rate_limit_enabled = main.settings.RATE_LIMIT_ENABLED
+    original_demo_quota = main.settings.PUBLIC_DEMO_MAX_REQUESTS_PER_IP
 
     main.run_pipeline = fake_run_pipeline
     main.generate_insight_payload = fake_insight
@@ -736,6 +742,13 @@ def test_public_demo_query_response_uses_sanitized_schema(tmp_path: Path) -> Non
     main.settings.OPENAI_API_KEY = "sk-test-key"
     main.settings.AUTH_ENABLED = False
     main.settings.PUBLIC_DEMO_MODE = True
+    main.settings.OPERATIONS_STORE = "sqlite"
+    # Disable rate limit + bump demo quota so accumulated in-process state from
+    # prior tests does not produce a spurious 429 here.
+    main.settings.RATE_LIMIT_ENABLED = False
+    main.settings.PUBLIC_DEMO_MAX_REQUESTS_PER_IP = 999999
+    main._RATE_LIMIT_EVENTS.clear()
+    import rate_limit as _rl; _rl._fallback_buckets.clear()
 
     try:
         with TestClient(main.app) as client:
@@ -775,6 +788,9 @@ def test_public_demo_query_response_uses_sanitized_schema(tmp_path: Path) -> Non
         main.settings.OPENAI_API_KEY = original_openai_key
         main.settings.AUTH_ENABLED = original_auth_enabled
         main.settings.PUBLIC_DEMO_MODE = original_public_demo_mode
+        main.settings.OPERATIONS_STORE = original_ops_store
+        main.settings.RATE_LIMIT_ENABLED = original_rate_limit_enabled
+        main.settings.PUBLIC_DEMO_MAX_REQUESTS_PER_IP = original_demo_quota
 
 
 def test_public_demo_stream_sanitizes_table_and_done_events(tmp_path: Path) -> None:
@@ -815,6 +831,9 @@ def test_public_demo_stream_sanitizes_table_and_done_events(tmp_path: Path) -> N
     original_openai_key = main.settings.OPENAI_API_KEY
     original_auth_enabled = main.settings.AUTH_ENABLED
     original_public_demo_mode = main.settings.PUBLIC_DEMO_MODE
+    original_ops_store = main.settings.OPERATIONS_STORE
+    original_rate_limit_enabled = main.settings.RATE_LIMIT_ENABLED
+    original_demo_quota = main.settings.PUBLIC_DEMO_MAX_REQUESTS_PER_IP
 
     main.run_pipeline = fake_run_pipeline
     main.generate_insight_payload = fake_insight
@@ -823,6 +842,13 @@ def test_public_demo_stream_sanitizes_table_and_done_events(tmp_path: Path) -> N
     main.settings.OPENAI_API_KEY = "sk-test-key"
     main.settings.AUTH_ENABLED = False
     main.settings.PUBLIC_DEMO_MODE = True
+    main.settings.OPERATIONS_STORE = "sqlite"
+    # Disable rate limit + bump demo quota so accumulated in-process state from
+    # prior tests does not produce a spurious 429 here.
+    main.settings.RATE_LIMIT_ENABLED = False
+    main.settings.PUBLIC_DEMO_MAX_REQUESTS_PER_IP = 999999
+    main._RATE_LIMIT_EVENTS.clear()
+    import rate_limit as _rl; _rl._fallback_buckets.clear()
 
     try:
         with TestClient(main.app) as client:
@@ -860,6 +886,9 @@ def test_public_demo_stream_sanitizes_table_and_done_events(tmp_path: Path) -> N
         main.settings.OPENAI_API_KEY = original_openai_key
         main.settings.AUTH_ENABLED = original_auth_enabled
         main.settings.PUBLIC_DEMO_MODE = original_public_demo_mode
+        main.settings.OPERATIONS_STORE = original_ops_store
+        main.settings.RATE_LIMIT_ENABLED = original_rate_limit_enabled
+        main.settings.PUBLIC_DEMO_MAX_REQUESTS_PER_IP = original_demo_quota
 
 
 def test_public_demo_errors_are_standardized() -> None:
