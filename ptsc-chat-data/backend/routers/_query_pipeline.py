@@ -1,0 +1,719 @@
+"""Query pipeline orchestration: deterministic insight fallback, hybrid SQL+RAG,
+RAG-only document lookup, postprocess merge.
+
+Used by query.py. Re-exported from `main.py` for backward-compat
+(`main._run_pipeline_with_access`).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import json
+import logging
+import re
+import time
+from typing import Any
+
+from config import settings
+from document_store import search_documents
+from fusion import fuse_responses, run_hybrid_pipelines
+from insight import (
+    _fallback_chart_configs,
+    build_deterministic_insight_payload,
+    generate_chart_configs,
+    generate_insight_payload,
+)
+from observability import finalize_trace, record_stage_latency
+from rag_reranker import rerank as rag_rerank
+from request_intent import RequestIntentDecision
+from routers._audit import _append_audit_log, _append_query_log
+from semantic import field_labels
+from sql_engine import run_pipeline
+from units import build_unit_metadata, metric_family_for_column
+from workspace_dataset import resolve_workspace_db_path
+
+from schemas import (
+    ActionItem,
+    ChartConfig,
+    InsightResponse,
+    ObservabilitySummary,
+    QueryRequest,
+    QueryResponse,
+    RagSearchHit,
+)
+
+logger = logging.getLogger(__name__)
+
+
+_ENTITY_TYPE_VI: dict[str, str] = {
+    "project": "nhóm dự án",
+    "contract": "nhóm hợp đồng",
+    "customer": "nhóm khách hàng",
+    "asset": "nhóm tài sản",
+    "vendor": "nhà cung cấp",
+    "work_package": "gói công việc",
+    "employee": "nhân sự",
+    "business_unit": "đơn vị kinh doanh",
+    "service_type": "loại dịch vụ",
+}
+
+
+def _entity_vi_label(entity_type: str) -> str:
+    return _ENTITY_TYPE_VI.get(entity_type.strip().lower(), entity_type)
+
+
+def _clarification_prompt_from_ambiguity(ambiguity: dict[str, Any]) -> str:
+    candidates = ambiguity.get("candidates") or []
+    labels = [_entity_vi_label(str(item.get("entity_type", "")).strip()) for item in candidates[:3] if item.get("entity_type")]
+    if labels:
+        joined = ", ".join(labels)
+        return f"Câu hỏi chưa đủ rõ — hệ thống tìm thấy nhiều nhóm liên quan. Bạn muốn phân tích theo: {joined}?"
+    return "Câu hỏi chưa đủ rõ. Bạn muốn xem theo nhóm dự án, khách hàng hay hợp đồng?"
+
+
+def _clarification_detail_from_ambiguity(ambiguity: dict[str, Any]) -> dict[str, Any]:
+    options: list[dict[str, Any]] = []
+    for idx, item in enumerate((ambiguity.get("candidates") or [])[:3]):
+        entity_type = str(item.get("entity_type", "")).strip()
+        vi_label = _entity_vi_label(entity_type) if entity_type else f"Lựa chọn {idx + 1}"
+        options.append(
+            {
+                "id": str(item.get("entity_set_id") or entity_type or idx + 1),
+                "label": vi_label,
+                "entity_type": entity_type or None,
+                "confidence": float(item.get("confidence", 0.0) or 0.0),
+            }
+        )
+    return {"detail": _clarification_prompt_from_ambiguity(ambiguity), "options": options}
+
+
+def _collect_insight_text(insight: InsightResponse | None) -> str:
+    if not isinstance(insight, InsightResponse):
+        return ""
+    parts: list[str] = [str(insight.summary or "")]
+    parts.extend(str(item or "") for item in (insight.trends or []))
+    parts.extend(str(item or "") for item in (insight.anomalies or []))
+    parts.extend(str(item or "") for item in (insight.causes or []))
+    for action in insight.actions or []:
+        if getattr(action, "title", None):
+            parts.append(str(action.title))
+    return " ".join(part for part in parts if part).strip()
+
+
+def _build_missing_data_insight(data_gap: dict[str, Any] | None) -> InsightResponse:
+    gap = data_gap or {}
+    requested_metric = str(gap.get("requested_metric") or "").strip()
+    missing_fields = [str(item).strip() for item in (gap.get("missing_fields") or []) if str(item).strip()]
+    available_metrics = [str(item).strip() for item in (gap.get("available_metrics") or []) if str(item).strip()]
+    suggestions = [str(item).strip() for item in (gap.get("suggested_questions") or []) if str(item).strip()]
+
+    labels = field_labels([requested_metric, *available_metrics]) if requested_metric or available_metrics else {}
+    requested_label = labels.get(requested_metric, requested_metric or "chỉ số yêu cầu")
+    available_labels = [labels.get(metric, metric) for metric in available_metrics]
+
+    missing_summary = (
+        f"Không đủ dữ liệu phù hợp để trả lời chính xác theo chỉ số '{requested_label}'."
+        if requested_label
+        else "Không đủ dữ liệu phù hợp để trả lời chính xác câu hỏi này."
+    )
+    detail = (
+        f"Thiếu các trường bắt buộc: {', '.join(missing_fields)}."
+        if missing_fields
+        else "Thiếu một số trường bắt buộc trong payload hiện tại."
+    )
+    available_text = (
+        f"Dữ liệu hiện có gần nhất: {', '.join(available_labels[:5])}."
+        if available_labels
+        else "Dữ liệu hiện có chưa có chỉ số tương đương rõ ràng."
+    )
+
+    actions = [
+        ActionItem(
+            title=suggestion,
+            type="task",
+            priority="medium",
+        )
+        for suggestion in suggestions[:3]
+    ]
+
+    return InsightResponse(
+        summary=missing_summary,
+        trends=[detail, available_text],
+        anomalies=[],
+        causes=["Hệ thống đã dừng suy diễn proxy để tránh trả lời lệch intent metric."],
+        actions=actions,
+        confidence=0.8,
+        data_sources=[],
+    )
+
+
+def _compute_postprocess_quality(
+    *,
+    insight: InsightResponse | None,
+    charts: list[ChartConfig] | None,
+    request_intent: RequestIntentDecision | None,
+    data_gap: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    text = _collect_insight_text(insight)
+    lowered = text.lower()
+    is_analytics = not request_intent or request_intent.request_intent == "analytics_query"
+    has_placeholder = lowered in {"đang phân tích dữ liệu...", "dang phan tich du lieu..."}
+    has_malformed_number = bool(re.search(r"(\d+\.\d+%[,\.]\d)|(%\d{3,})", text))
+    has_missing_data_guard = bool(re.search(r"chưa thể|không đủ|không có dữ liệu|không thể trả lời", lowered))
+
+    mixed_unit_single_axis = 0
+    for chart in charts or []:
+        if chart.type not in {"bar", "line", "area"}:
+            continue
+        families = {
+            ("percent" if metric_family_for_column(key) in {"ratio", "percentage"} else metric_family_for_column(key))
+            for key in (chart.y_keys or [])
+        }
+        if len(families) > 1:
+            mixed_unit_single_axis += 1
+
+    critical_failures = []
+    if is_analytics and has_placeholder:
+        critical_failures.append("insight_placeholder")
+    if has_malformed_number:
+        critical_failures.append("malformed_number")
+    if mixed_unit_single_axis > 0:
+        critical_failures.append("mixed_unit_single_axis")
+    if data_gap:
+        critical_failures.append("missing_data_controlled_fallback")
+
+    return {
+        "is_analytics": is_analytics,
+        "has_placeholder_insight": has_placeholder,
+        "has_malformed_number": has_malformed_number,
+        "has_missing_data_guard": has_missing_data_guard,
+        "mixed_unit_single_axis_count": mixed_unit_single_axis,
+        "has_data_gap": bool(data_gap),
+        "requested_metric": (data_gap or {}).get("requested_metric", ""),
+        "critical_failures": critical_failures,
+    }
+
+
+def _has_renderable_insight(insight: InsightResponse | None) -> bool:
+    if not isinstance(insight, InsightResponse):
+        return False
+    summary = str(insight.summary or "").strip()
+    if not summary:
+        return False
+    lowered = summary.lower()
+    return lowered not in {
+        "đang phân tích dữ liệu...",
+        "dang phan tich du lieu...",
+    }
+
+
+async def _resolve_postprocess_results(
+    *,
+    question: str,
+    sql: str,
+    rows: list[dict[str, Any]],
+    columns: list[str],
+    tables_used: list[str],
+) -> tuple[InsightResponse, list[ChartConfig]]:
+    labels_map = field_labels(columns)
+    fallback_charts = _fallback_chart_configs(question, rows, columns, labels_map)
+    fallback_insight = build_deterministic_insight_payload(question, rows, columns, tables_used)
+    timeout = max(float(settings.STREAM_POSTPROCESS_TIMEOUT_SECONDS), 1.0)
+
+    async def _resolve_insight() -> InsightResponse:
+        started = time.perf_counter()
+        try:
+            generated = await asyncio.wait_for(
+                generate_insight_payload(question, sql, rows, tables_used),
+                timeout=timeout,
+            )
+            if isinstance(generated, InsightResponse):
+                return generated if _has_renderable_insight(generated) else fallback_insight
+            if isinstance(generated, dict):
+                candidate = InsightResponse(**generated)
+                return candidate if _has_renderable_insight(candidate) else fallback_insight
+            return fallback_insight
+        except Exception:
+            logger.exception("Insight postprocess failed; falling back to deterministic insight")
+            return fallback_insight
+        finally:
+            record_stage_latency("insight", int((time.perf_counter() - started) * 1000))
+
+    async def _resolve_charts() -> list[ChartConfig]:
+        started = time.perf_counter()
+        try:
+            generated = await asyncio.wait_for(
+                generate_chart_configs(question, sql, rows, columns, tables_used),
+                timeout=timeout,
+            )
+            charts: list[ChartConfig] = []
+            for item in generated or []:
+                if isinstance(item, ChartConfig):
+                    charts.append(item)
+                elif isinstance(item, dict):
+                    charts.append(ChartConfig(**item))
+            return charts or fallback_charts
+        except Exception:
+            logger.exception("Chart postprocess failed; falling back to deterministic charts")
+            return fallback_charts
+        finally:
+            record_stage_latency("charts", int((time.perf_counter() - started) * 1000))
+
+    insight, charts = await asyncio.gather(_resolve_insight(), _resolve_charts())
+    if not _has_renderable_insight(insight):
+        insight = fallback_insight
+    return insight, charts
+
+
+def _sse_envelope(event: str, data: dict) -> str:
+    payload = {"event": event, "data": data}
+    return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+def _build_direct_query_response(
+    req: QueryRequest,
+    decision: RequestIntentDecision,
+    message: str,
+    latency_ms: int,
+    query_id: str,
+    access_context: dict[str, Any] | None = None,
+) -> QueryResponse:
+    insight = InsightResponse(
+        summary=message,
+        trends=[],
+        anomalies=[],
+        causes=[],
+        actions=[],
+        confidence=decision.confidence,
+        data_sources=[],
+    )
+    return QueryResponse(
+        query_id=query_id,
+        question=req.question,
+        sql="",
+        columns=[],
+        column_labels={},
+        rows=[],
+        charts=[],
+        chart_config=None,
+        entity_resolutions=[],
+        cached=False,
+        latency_ms=latency_ms,
+        insight=insight,
+        query_mode=decision.request_intent,
+        planner=None,
+        observability=None,
+        debug_metadata=None,
+        request_intent=decision,
+        direct_response=message,
+        unit_metadata={},
+        user_id=str((access_context or {}).get("user_id") or ""),
+        user_role=str((access_context or {}).get("role") or ""),
+        decision={
+            "mode": "auto",
+            "confidence": decision.confidence,
+            "explanation": decision.reason,
+            "options": decision.suggested_questions[:3],
+        },
+        response_type="direct",
+    )
+
+
+def _build_rag_query_response(
+    req: QueryRequest,
+    decision: RequestIntentDecision,
+    hits: list[dict[str, Any]],
+    latency_ms: int,
+    query_id: str,
+    access_context: dict[str, Any] | None = None,
+) -> QueryResponse:
+    """Build a `document_lookup` response that surfaces RAG hits as the answer.
+
+    Phase 2 carve-out: this is *retrieval-only* — no LLM synthesis or hybrid
+    SQL+RAG fusion (T3.21 stays in Phase 3). Frontend renders citations from
+    `rag_hits` directly; `direct_response` carries the human summary.
+    """
+    if hits:
+        head = hits[0]
+        title = head.get("title", "")
+        page = head.get("page")
+        section = head.get("section") or ""
+        loc = f"trang {page}" if page else section
+        message = (
+            f"Đã tìm thấy {len(hits)} đoạn tài liệu liên quan, dẫn đầu là "
+            f"'{title}' ({loc}). Bấm vào trích dẫn bên dưới để mở nguồn."
+        )
+    else:
+        message = (
+            "Chưa tìm thấy đoạn tài liệu nào khớp trong kho RAG hiện tại. "
+            "Bạn có thể thử lại với từ khóa cụ thể hơn (số hợp đồng, tên quy chế)."
+        )
+    insight = InsightResponse(
+        summary=message,
+        trends=[],
+        anomalies=[],
+        causes=[],
+        actions=[],
+        confidence=decision.confidence,
+        data_sources=[h.get("title", "") for h in hits[:3]],
+    )
+    rag_hits = [RagSearchHit(**h) for h in hits]
+    return QueryResponse(
+        query_id=query_id,
+        question=req.question,
+        sql="",
+        columns=[],
+        column_labels={},
+        rows=[],
+        charts=[],
+        chart_config=None,
+        entity_resolutions=[],
+        cached=False,
+        latency_ms=latency_ms,
+        insight=insight,
+        query_mode="document_lookup",
+        planner=None,
+        observability=None,
+        debug_metadata=None,
+        request_intent=decision,
+        direct_response=message,
+        unit_metadata={},
+        user_id=str((access_context or {}).get("user_id") or ""),
+        user_role=str((access_context or {}).get("role") or ""),
+        decision={
+            "mode": "auto",
+            "confidence": decision.confidence,
+            "explanation": "Routed to RAG document store (Phase 2 retrieval-only).",
+            "options": [],
+        },
+        rag_hits=rag_hits,
+        response_type="rag",
+    )
+
+
+def _build_debug_metadata(followup_context: dict[str, Any] | None, sql: str) -> dict[str, Any]:
+    resolved = (followup_context or {}).get("resolved_reference") or {}
+    ambiguity = (followup_context or {}).get("ambiguity") or None
+    focus_dimension = str((followup_context or {}).get("focus_dimension", "")).strip()
+    focus_values = (followup_context or {}).get("focus_values") or []
+    preview_values = (followup_context or {}).get("preview_focus_values") or focus_values[:8]
+    source_scope_payload = resolved.get("source_scope") if isinstance(resolved, dict) else {}
+    anchor_scope_payload = resolved.get("anchor_scope") if isinstance(resolved, dict) else {}
+
+    def _scope_snapshot(payload: dict[str, Any] | None) -> dict[str, Any]:
+        scope = payload if isinstance(payload, dict) else {}
+        scope_ids = scope.get("scope_ids") or []
+        scope_values = scope.get("scope_values") or []
+        preview = scope.get("preview") or []
+        if not isinstance(preview, list):
+            preview = []
+        if not preview:
+            base_preview = scope_ids if isinstance(scope_ids, list) and scope_ids else scope_values
+            preview = [str(v) for v in base_preview[:8]] if isinstance(base_preview, list) else []
+
+        count = len(scope_ids) if isinstance(scope_ids, list) and scope_ids else (len(scope_values) if isinstance(scope_values, list) else 0)
+        return {
+            "entity_type": str(scope.get("entity_type", "")).strip() or None,
+            "entity_set_id": str(scope.get("entity_set_id", "")).strip() or None,
+            "key_field": str(scope.get("key_field", "")).strip() or None,
+            "value_field": str(scope.get("value_field", "")).strip() or None,
+            "count": int(count),
+            "preview": [str(v) for v in preview[:8]],
+        }
+
+    answer_scope = {
+        "source_entity_type": str(resolved.get("source_entity_type", "")).strip() or None,
+        "source_entity_set_id": str(resolved.get("source_entity_set_id", "")).strip() or None,
+        "source_key_field": str(resolved.get("source_key_field", "")).strip() or (focus_dimension or None),
+        "source_values_count": len(focus_values) if isinstance(focus_values, list) else 0,
+        "source_values_preview": [str(v) for v in preview_values[:8]] if isinstance(preview_values, list) else [],
+        "target_entity_type": str(resolved.get("target_entity_type", "")).strip() or None,
+        "operation": str(resolved.get("operation", "")).strip() or None,
+    }
+
+    lineage = {
+        "source_turn_id": str(resolved.get("source_turn_id", "")).strip() or None,
+        "relationship_path": resolved.get("relationship_path") or [],
+        "must_preserve_source_columns": resolved.get("must_preserve_source_columns") or [],
+    }
+
+    filter_field = answer_scope.get("source_key_field")
+    sql_lower = (sql or "").lower()
+    filter_applied = {
+        "applied": bool(filter_field and filter_field.lower() in sql_lower),
+        "filter_field": filter_field,
+        "value_count": answer_scope.get("source_values_count", 0),
+        "sql_contains_filter_field": bool(filter_field and filter_field.lower() in sql_lower),
+    }
+
+    source_scope = _scope_snapshot(source_scope_payload if source_scope_payload else (followup_context or {}).get("current_focus"))
+    anchor_scope = _scope_snapshot(anchor_scope_payload if anchor_scope_payload else (followup_context or {}).get("root_anchor"))
+
+    filters_applied: list[dict[str, Any]] = []
+    for scope_role, scope in (("source_scope", source_scope), ("anchor_scope", anchor_scope)):
+        field = str(scope.get("key_field", "") or "").strip()
+        count = int(scope.get("count", 0) or 0)
+        if not field and count <= 0:
+            continue
+        contains_field = bool(field and field.lower() in sql_lower)
+        filters_applied.append(
+            {
+                "scope_role": scope_role,
+                "filter_field": field or None,
+                "value_count": count,
+                "sql_contains_filter_field": contains_field,
+                "applied": contains_field,
+            }
+        )
+
+    return {
+        "answer_scope": answer_scope,
+        "source_scope": source_scope,
+        "anchor_scope": anchor_scope,
+        "lineage": lineage,
+        "filter_applied": filter_applied,
+        "filters_applied": filters_applied,
+        "ambiguity": ambiguity,
+    }
+
+
+async def _handle_document_lookup(
+    *,
+    req: QueryRequest,
+    request_intent: RequestIntentDecision,
+    start: float,
+    trace_id: str,
+    query_id: str,
+    access_context: dict[str, Any] | None,
+    session_context_store: Any,
+) -> QueryResponse:
+    """Phase 2 RAG branch — retrieval-only, no LLM synthesis or SQL+RAG fusion."""
+    department = ""
+    scoped_projects: list[str] = []
+    if isinstance(access_context, dict):
+        department = str(access_context.get("department") or "").strip()
+        policy = access_context.get("policy") if isinstance(access_context.get("policy"), dict) else {}
+        if isinstance(policy, dict):
+            scoped_projects = [str(v) for v in (policy.get("project") or [])]
+
+    # B3: thread previous RAG doc ids to bias follow-ups like
+    # "trong hợp đồng đó, điều 5 nói gì?" toward the prior document set.
+    last_rag_ids: list[str] = []
+    try:
+        last_rag_ids = list(session_context_store.get_last_rag_doc_ids(req.session_id) or [])
+    except Exception:
+        last_rag_ids = []
+
+    hits = await asyncio.to_thread(
+        search_documents,
+        req.question,
+        top_k=settings.RAG_TOP_K,
+        doc_types=[],
+        department=department,
+        project_ids=scoped_projects,
+    )
+    # If a follow-up has prior RAG doc ids and the new search didn't hit any of
+    # them, fall back to those documents (Phase 2 carve-out: chunk-level RBAC
+    # is Phase 3; we trust that prior hits already passed the access filter).
+    if last_rag_ids and not any(h.get("doc_id") in last_rag_ids for h in hits):
+        prior = await asyncio.to_thread(
+            search_documents,
+            req.question,
+            top_k=settings.RAG_TOP_K,
+            doc_types=[],
+            department=department,
+            project_ids=scoped_projects,
+            threshold=0.0,
+        )
+        hits = [h for h in prior if h.get("doc_id") in last_rag_ids][: settings.RAG_TOP_K] or hits
+
+    if hits:
+        hits = await asyncio.to_thread(rag_rerank, req.question, hits)
+
+    latency = int((time.time() - start) * 1000)
+    observability = finalize_trace(trace_id, total_latency_ms=latency)
+    response = _build_rag_query_response(req, request_intent, hits, latency, query_id, access_context)
+    response.observability = ObservabilitySummary(**observability) if isinstance(observability, dict) else observability
+
+    # Persist RAG context for follow-ups (CTO-compliant: store doc/chunk IDs only,
+    # never raw chunk content).
+    try:
+        session_context_store.record_rag_turn(
+            session_id=req.session_id,
+            question=req.question,
+            doc_ids=[h.get("doc_id", "") for h in hits if h.get("doc_id")],
+            chunk_ids=[h.get("chunk_id", "") for h in hits if h.get("chunk_id")],
+        )
+    except Exception:
+        logger.exception("Failed to record RAG turn in conversation store")
+
+    _append_query_log(
+        req,
+        [],
+        latency,
+        False,
+        query_id=query_id,
+        query_mode="document_lookup",
+        observability=observability,
+        request_intent=request_intent,
+    )
+    _append_audit_log(
+        query_id=query_id,
+        access_context=access_context,
+        session_id=req.session_id,
+        question=req.question,
+        sql="",
+        tables_used=[h.get("doc_id", "") for h in hits[:5]],
+        row_count=len(hits),
+        duration_ms=latency,
+        status="success",
+    )
+    return response
+
+
+async def _run_pipeline_with_access(
+    question: str,
+    db_path: str,
+    followup_context: dict[str, Any] | None,
+    access_context: dict[str, Any],
+) -> dict[str, Any]:
+    signature = inspect.signature(run_pipeline)
+    if "access_context" in signature.parameters:
+        return await run_pipeline(
+            question,
+            db_path,
+            conversation_context=followup_context,
+            access_context=access_context,
+        )
+    return await run_pipeline(question, db_path, conversation_context=followup_context)
+
+
+def _resolve_query_db_path(access_context: dict[str, Any]) -> str:
+    return resolve_workspace_db_path(settings.DB_PATH, str(access_context.get("org_id") or "default"))
+
+
+async def _handle_hybrid_query(
+    *,
+    req: Any,
+    request_intent: Any,
+    start: float,
+    trace_id: str,
+    query_id: str,
+    access_context: dict[str, Any],
+    followup_context: dict[str, Any] | None,
+    query_db_path: str,
+    session_context_store: Any,
+) -> Any:
+    """C5.2 — Parallel SQL+RAG executor with C5.3 fusion narrative."""
+    sql_timeout = max(float(settings.SQL_PIPELINE_TIMEOUT_SECONDS), 1.0)
+
+    async def sql_runner(_q: str) -> dict[str, Any]:
+        return await _run_pipeline_with_access(_q, query_db_path, followup_context, access_context)
+
+    async def rag_runner(_q: str) -> dict[str, Any]:
+        department = str((access_context or {}).get("department") or "")
+        hits = await asyncio.to_thread(
+            search_documents, _q,
+            top_k=settings.RAG_TOP_K, doc_types=[], department=department, project_ids=[],
+        )
+        if hits:
+            hits = await asyncio.to_thread(rag_rerank, _q, hits)
+        return {
+            "hits": hits,
+            "passages": [
+                {"source": h.get("citation", h.get("title", "")), "content": h.get("content", ""), "doc_id": h.get("doc_id", "")}
+                for h in hits
+            ],
+        }
+
+    fusion = await run_hybrid_pipelines(
+        req.question, sql_runner=sql_runner, rag_runner=rag_runner,
+        sql_timeout=sql_timeout, rag_timeout=15.0,
+    )
+
+    if fusion.sql_answer and fusion.rag_answer:
+        fusion = await asyncio.to_thread(fuse_responses, req.question, fusion)
+
+    latency = int((time.time() - start) * 1000)
+    observability = finalize_trace(trace_id, total_latency_ms=latency)
+
+    # Degrade: SQL failed → RAG-only
+    if not fusion.sql_answer:
+        rag_hits_raw = (fusion.rag_answer or {}).get("hits", [])
+        response = _build_rag_query_response(req, request_intent, rag_hits_raw, latency, query_id, access_context)
+        response.observability = ObservabilitySummary(**observability) if isinstance(observability, dict) else observability
+        _append_query_log(req, [], latency, False, query_id=query_id, query_mode="hybrid_sql_rag_degraded",
+                          observability=observability, request_intent=request_intent)
+        _append_audit_log(query_id=query_id, access_context=access_context, session_id=req.session_id,
+                          question=req.question, sql="", tables_used=[], row_count=0, duration_ms=latency, status="degraded")
+        return response
+
+    res = fusion.sql_answer
+    insight, charts = await _resolve_postprocess_results(
+        question=req.question, sql=res["sql"], rows=res["rows"],
+        columns=res["columns"], tables_used=res.get("tables_used", []),
+    )
+    data_gap = res.get("data_gap") if isinstance(res.get("data_gap"), dict) else None
+    if data_gap:
+        insight = _build_missing_data_insight(data_gap)
+        charts = []
+
+    if fusion.narrative and insight:
+        rag_sources = [h.get("citation", "") for h in (fusion.rag_answer or {}).get("hits", [])[:3] if h.get("citation")]
+        insight = InsightResponse(
+            summary=fusion.narrative,
+            trends=insight.trends,
+            anomalies=insight.anomalies,
+            causes=insight.causes,
+            actions=insight.actions,
+            confidence=insight.confidence,
+            data_sources=list(insight.data_sources) + rag_sources,
+        )
+
+    rag_hits_raw = (fusion.rag_answer or {}).get("hits", []) if fusion.rag_answer else []
+    rag_hits = [RagSearchHit(**h) for h in rag_hits_raw]
+
+    response = QueryResponse(
+        query_id=query_id,
+        question=res["question"],
+        sql=res["sql"],
+        columns=res["columns"],
+        column_labels=res.get("column_labels") or field_labels(res["columns"]),
+        rows=res["rows"],
+        charts=charts,
+        chart_config=charts[0] if charts else None,
+        entity_resolutions=res.get("entity_resolutions", []),
+        cached=res.get("cached", False),
+        latency_ms=latency,
+        insight=insight,
+        query_mode="hybrid_sql_rag",
+        planner=res.get("planner"),
+        observability=None,
+        debug_metadata=_build_debug_metadata(followup_context, res["sql"]),
+        request_intent=request_intent,
+        unit_metadata=build_unit_metadata(res["rows"], res["columns"]),
+        user_id=str((access_context or {}).get("user_id") or ""),
+        user_role=str((access_context or {}).get("role") or ""),
+        decision=res.get("decision"),
+        rag_hits=rag_hits,
+        response_type="analytics",
+    )
+    response.observability = ObservabilitySummary(**observability) if isinstance(observability, dict) else observability
+
+    session_context_store.record_turn(
+        session_id=req.session_id, question=res["question"], sql=res["sql"],
+        columns=res["columns"], rows=res["rows"],
+        resolved_reference=(followup_context or {}).get("resolved_reference") if followup_context else None,
+        planner=res.get("planner") or {},
+    )
+    _append_query_log(req, res.get("tables_used", []), latency, res.get("cached", False),
+                      query_id=query_id, sql=res.get("sql", ""), query_mode="hybrid_sql_rag",
+                      observability=observability, request_intent=request_intent,
+                      postprocess_quality=_compute_postprocess_quality(insight=insight, charts=charts,
+                                                                       request_intent=request_intent, data_gap=data_gap))
+    _append_audit_log(query_id=query_id, access_context=access_context, session_id=req.session_id,
+                      question=req.question, sql=res.get("sql", ""), tables_used=res.get("tables_used", []),
+                      row_count=len(res.get("rows", []) or []), duration_ms=latency, status="success",
+                      observability=observability, decision=getattr(response, "decision", None))
+    return response

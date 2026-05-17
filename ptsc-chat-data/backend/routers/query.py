@@ -1,0 +1,555 @@
+"""Chat-to-data query endpoints: POST /api/query, /api/query/stream, /api/tasks, /api/rag/search.
+
+Pipeline orchestration lives in `routers/_query_pipeline.py`. Compat wrappers
+(`_run_pipeline_with_access`, `_resolve_postprocess_results`) stay in `main.py`
+because tests patch `main.run_pipeline`, `main.generate_insight_payload`,
+`main.generate_chart_configs` — handlers call those wrappers via lazy import.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import StreamingResponse
+
+from config import settings
+from document_store import search_documents
+from mdm import mdm_resolver
+from observability import (
+    abort_trace,
+    activate_trace,
+    begin_trace,
+    finalize_trace,
+    get_trace_summary,
+    record_stage_latency,
+    reset_trace,
+)
+from request_intent import build_direct_response, classify_request_intent
+from routers._audit import _append_audit_log, _append_query_log, _emit_runtime_alerts
+from routers._deps import (
+    _build_access_context,
+    _check_rate_limit,
+    _enforce_public_demo_query_quota,
+    _enforce_subscription_active,
+    _enforce_workspace_query_limit,
+    _extract_forwarded_ip,
+    _new_query_id,
+    _reject_public_demo_admin_access,
+)
+from routers._public import (
+    _map_runtime_error,
+    _mask_public_identifier_text,
+    _public_error_payload,
+    _public_http_exception,
+    _sanitize_public_column_labels,
+    _sanitize_public_columns,
+    _sanitize_public_insight,
+    _sanitize_public_request_intent,
+    _sanitize_public_rows,
+    _serialize_query_response,
+)
+from routers._query_pipeline import (
+    _build_debug_metadata,
+    _build_direct_query_response,
+    _build_missing_data_insight,
+    _clarification_detail_from_ambiguity,
+    _clarification_prompt_from_ambiguity,
+    _compute_postprocess_quality,
+    _resolve_query_db_path,
+    _sse_envelope,
+)
+from schemas import (
+    ObservabilitySummary,
+    PublicQueryResponse,
+    QueryRequest,
+    QueryResponse,
+    RagSearchRequest,
+    RagSearchResponse,
+    TaskRequest,
+)
+from semantic import field_labels
+from units import build_unit_metadata
+
+router = APIRouter()
+logger = logging.getLogger(__name__)
+
+
+@router.post("/api/rag/search", response_model=RagSearchResponse)
+async def rag_search(req: RagSearchRequest, request: Request):
+    if not settings.ENABLE_RAG:
+        raise HTTPException(status_code=503, detail="RAG is not enabled")
+    access_context = await _build_access_context(request)
+    department = req.department or str(access_context.get("department") or "")
+    policy = access_context.get("policy") if isinstance(access_context, dict) else {}
+    scoped_projects = req.project_ids or (policy or {}).get("project", [])
+    hits = await asyncio.to_thread(
+        search_documents,
+        req.question,
+        top_k=req.top_k,
+        doc_types=req.doc_types,
+        department=department,
+        project_ids=scoped_projects,
+    )
+    return RagSearchResponse(question=req.question, hits=hits)
+
+
+@router.post("/api/query", response_model=QueryResponse | PublicQueryResponse)
+async def query(req: QueryRequest, request: Request):
+    import main as _main  # compat wrappers + session_context_store live in main
+
+    client_ip = _extract_forwarded_ip(request)
+    _enforce_public_demo_query_quota(request)
+    query_id = _new_query_id()
+    access_context = await _build_access_context(request)
+    _check_rate_limit(req, client_ip, user_id=str(access_context.get("user_id") or ""))
+    _enforce_workspace_query_limit(req=req, access_context=access_context, query_id=query_id)
+    await asyncio.to_thread(_enforce_subscription_active, access_context)
+    start = time.time()
+    trace_id = begin_trace(req.question, req.session_id)
+    trace_token = activate_trace(trace_id)
+    from personas import set_current_persona_id, reset_current_persona_id
+    persona_token = set_current_persona_id(req.persona_id or "")
+    try:
+        request_intent = _main.classify_request_intent(req.question)
+        followup_context = _main.session_context_store.get_followup_context(req.session_id, req.question)
+
+        # C5.2: Hybrid mode — run SQL + RAG in parallel when intent straddles both
+        if request_intent.hybrid_mode and request_intent.request_intent in {"analytics_query", "document_lookup"}:
+            query_db_path = _resolve_query_db_path(access_context)
+            await mdm_resolver.load_from_db(query_db_path)
+            response = await _main._handle_hybrid_query(
+                req=req, request_intent=request_intent, start=start, trace_id=trace_id,
+                query_id=query_id, access_context=access_context,
+                followup_context=followup_context, query_db_path=query_db_path,
+            )
+            return _serialize_query_response(response)
+
+        if request_intent.request_intent == "document_lookup":
+            response = await _main._handle_document_lookup(
+                req=req,
+                request_intent=request_intent,
+                start=start,
+                trace_id=trace_id,
+                query_id=query_id,
+                access_context=access_context,
+            )
+            return _serialize_query_response(response)
+        if request_intent.request_intent != "analytics_query":
+            message = build_direct_response(request_intent)
+            latency = int((time.time() - start) * 1000)
+            observability = finalize_trace(trace_id, total_latency_ms=latency)
+            response = _build_direct_query_response(req, request_intent, message, latency, query_id, access_context)
+            response.observability = ObservabilitySummary(**observability) if isinstance(observability, dict) else observability
+            _append_query_log(
+                req, [], latency, False,
+                query_id=query_id, query_mode=request_intent.request_intent,
+                observability=observability, request_intent=request_intent,
+            )
+            _append_audit_log(
+                query_id=query_id, access_context=access_context, session_id=req.session_id,
+                question=req.question, sql="", tables_used=[], row_count=0,
+                duration_ms=latency, status="success",
+            )
+            return _serialize_query_response(response)
+
+        ambiguity = (followup_context or {}).get("ambiguity") or {}
+        if isinstance(ambiguity, dict) and ambiguity.get("requires_clarification"):
+            raise HTTPException(status_code=409, detail=_clarification_prompt_from_ambiguity(ambiguity))
+
+        sql_started = time.perf_counter()
+        query_db_path = _resolve_query_db_path(access_context)
+        await mdm_resolver.load_from_db(query_db_path)
+        try:
+            res = await asyncio.wait_for(
+                _main._run_pipeline_with_access(req.question, query_db_path, followup_context, access_context),
+                timeout=max(float(settings.SQL_PIPELINE_TIMEOUT_SECONDS), 1.0),
+            )
+        except asyncio.TimeoutError as exc:
+            raise RuntimeError("sql_pipeline_timeout") from exc
+        record_stage_latency("sql_pipeline", int((time.perf_counter() - sql_started) * 1000))
+
+        insight, charts = await _main._resolve_postprocess_results(
+            question=req.question,
+            sql=res["sql"],
+            rows=res["rows"],
+            columns=res["columns"],
+            tables_used=res.get("tables_used", []),
+        )
+        data_gap = res.get("data_gap") if isinstance(res.get("data_gap"), dict) else None
+        if data_gap:
+            insight = _build_missing_data_insight(data_gap)
+            charts = []
+
+        latency = int((time.time() - start) * 1000)
+        observability = finalize_trace(trace_id, total_latency_ms=latency)
+
+        response = QueryResponse(
+            query_id=query_id,
+            question=res["question"],
+            sql=res["sql"],
+            columns=res["columns"],
+            column_labels=res.get("column_labels") or field_labels(res["columns"]),
+            rows=res["rows"],
+            charts=charts,
+            chart_config=charts[0] if charts else None,
+            entity_resolutions=res["entity_resolutions"],
+            cached=res.get("cached", False),
+            latency_ms=latency,
+            insight=insight,
+            query_mode=res.get("query_mode"),
+            planner=res.get("planner"),
+            observability=observability,
+            debug_metadata=_build_debug_metadata(followup_context, res["sql"]),
+            request_intent=request_intent,
+            unit_metadata=build_unit_metadata(res["rows"], res["columns"]),
+            user_id=str(access_context.get("user_id") or ""),
+            user_role=str(access_context.get("role") or ""),
+            rbac_filters_applied=res.get("rbac_filters_applied", []),
+            decision=res.get("decision"),
+        )
+
+        _main.session_context_store.record_turn(
+            session_id=req.session_id,
+            question=res["question"],
+            sql=res["sql"],
+            columns=res["columns"],
+            rows=res["rows"],
+            resolved_reference=(followup_context or {}).get("resolved_reference") if followup_context else None,
+            planner=res.get("planner") or {},
+        )
+
+        _append_query_log(
+            req, res.get("tables_used", []), latency, res.get("cached", False),
+            query_id=query_id, sql=res.get("sql", ""), query_mode=res.get("query_mode"),
+            planner_profile=res.get("planner_profile"),
+            plan_violations=res.get("plan_violations", []),
+            correction_attempts=int(res.get("correction_attempts", 0) or 0),
+            correction_reasons=res.get("correction_reasons", []),
+            sql_generation_attempts=int(res.get("sql_generation_attempts", 0) or 0),
+            observability=observability, request_intent=request_intent,
+            postprocess_quality=_compute_postprocess_quality(
+                insight=insight, charts=charts, request_intent=request_intent, data_gap=data_gap,
+            ),
+        )
+        _append_audit_log(
+            query_id=query_id, access_context=access_context, session_id=req.session_id,
+            question=req.question, sql=res.get("sql", ""),
+            tables_used=res.get("tables_used", []),
+            row_count=len(res.get("rows", []) or []),
+            duration_ms=latency, status="success",
+            observability=observability, decision=getattr(response, "decision", None),
+            cache_layer=("cache" if res.get("from_cache") else (
+                "semantic_cache" if res.get("semantic_sql_cache_hit") else (
+                    "fewshot" if res.get("few_shot_examples_used") else ""
+                )
+            )),
+        )
+        _emit_runtime_alerts(
+            correction_attempts=int(res.get("correction_attempts", 0) or 0),
+            correction_reasons=res.get("correction_reasons", []),
+        )
+
+        return _serialize_query_response(response)
+    except ValueError as e:
+        abort_trace(trace_id)
+        _append_audit_log(
+            query_id=query_id, access_context=access_context, session_id=req.session_id,
+            question=req.question, sql="", tables_used=[], row_count=0,
+            duration_ms=int((time.time() - start) * 1000),
+            status="error", error=str(e),
+        )
+        raise _public_http_exception(HTTPException(status_code=400, detail=str(e)))
+    except HTTPException as exc:
+        abort_trace(trace_id)
+        raise _public_http_exception(exc)
+    except RuntimeError as e:
+        abort_trace(trace_id)
+        status_code, detail = _map_runtime_error(str(e))
+        logger.exception("LLM runtime failure while handling query")
+        _append_audit_log(
+            query_id=query_id, access_context=access_context, session_id=req.session_id,
+            question=req.question, sql="", tables_used=[], row_count=0,
+            duration_ms=int((time.time() - start) * 1000),
+            status="error", error=str(e),
+        )
+        raise _public_http_exception(HTTPException(status_code=status_code, detail=detail))
+    except Exception:
+        abort_trace(trace_id)
+        logger.exception("Unexpected error while handling query")
+        _append_audit_log(
+            query_id=query_id, access_context=access_context, session_id=req.session_id,
+            question=req.question, sql="", tables_used=[], row_count=0,
+            duration_ms=int((time.time() - start) * 1000),
+            status="error", error="Internal server error",
+        )
+        raise _public_http_exception(HTTPException(status_code=500, detail="Internal server error"))
+    finally:
+        reset_current_persona_id(persona_token)
+        reset_trace(trace_token)
+
+
+@router.post("/api/query/stream")
+async def query_stream(req: QueryRequest, request: Request):
+    import main as _main  # compat wrappers + session_context_store live in main
+
+    client_ip = _extract_forwarded_ip(request)
+    _enforce_public_demo_query_quota(request)
+    query_id = _new_query_id()
+    access_context = await _build_access_context(request)
+    _check_rate_limit(req, client_ip, user_id=str(access_context.get("user_id") or ""))
+    _enforce_workspace_query_limit(req=req, access_context=access_context, query_id=query_id)
+    await asyncio.to_thread(_enforce_subscription_active, access_context)
+
+    async def event_generator():
+        start = time.time()
+        trace_id = begin_trace(req.question, req.session_id)
+        trace_token = activate_trace(trace_id)
+        from personas import set_current_persona_id, reset_current_persona_id
+        persona_token = set_current_persona_id(req.persona_id or "")
+        try:
+            request_intent = _main.classify_request_intent(req.question)
+            sanitized_request_intent = _sanitize_public_request_intent(request_intent)
+            yield _sse_envelope(
+                "request_intent",
+                {
+                    "request_intent": (
+                        sanitized_request_intent.model_dump()
+                        if settings.PUBLIC_DEMO_MODE and sanitized_request_intent
+                        else request_intent.model_dump()
+                    )
+                },
+            )
+            followup_context = _main.session_context_store.get_followup_context(req.session_id, req.question)
+
+            # C5.2: Hybrid mode — parallel SQL+RAG via SSE done envelope
+            if request_intent.hybrid_mode and request_intent.request_intent in {"analytics_query", "document_lookup"}:
+                query_db_path = _resolve_query_db_path(access_context)
+                await mdm_resolver.load_from_db(query_db_path)
+                response = await _main._handle_hybrid_query(
+                    req=req, request_intent=request_intent, start=start, trace_id=trace_id,
+                    query_id=query_id, access_context=access_context,
+                    followup_context=followup_context, query_db_path=query_db_path,
+                )
+                yield _sse_envelope("message", {"message": response.direct_response or (response.insight.summary if response.insight else "")})
+                yield _sse_envelope("done", {"response": _serialize_query_response(response).model_dump()})
+                return
+
+            if request_intent.request_intent == "document_lookup":
+                response = await _main._handle_document_lookup(
+                    req=req, request_intent=request_intent, start=start, trace_id=trace_id,
+                    query_id=query_id, access_context=access_context,
+                )
+                yield _sse_envelope("message", {"message": response.direct_response or ""})
+                yield _sse_envelope("done", {"response": _serialize_query_response(response).model_dump()})
+                return
+            if request_intent.request_intent != "analytics_query":
+                message = build_direct_response(request_intent)
+                yield _sse_envelope("message", {"message": message})
+                latency = int((time.time() - start) * 1000)
+                observability = finalize_trace(trace_id, total_latency_ms=latency)
+                response = _build_direct_query_response(req, request_intent, message, latency, query_id, access_context)
+                response.observability = ObservabilitySummary(**observability) if isinstance(observability, dict) else observability
+                _append_query_log(
+                    req, [], latency, False,
+                    query_id=query_id, query_mode=request_intent.request_intent,
+                    observability=observability, request_intent=request_intent,
+                    postprocess_quality=_compute_postprocess_quality(
+                        insight=response.insight, charts=response.charts, request_intent=request_intent,
+                    ),
+                )
+                _append_audit_log(
+                    query_id=query_id, access_context=access_context, session_id=req.session_id,
+                    question=req.question, sql="", tables_used=[], row_count=0,
+                    duration_ms=latency, status="success",
+                )
+                yield _sse_envelope("done", {"response": _serialize_query_response(response).model_dump()})
+                return
+
+            ambiguity = (followup_context or {}).get("ambiguity") or {}
+            if isinstance(ambiguity, dict) and ambiguity.get("requires_clarification"):
+                yield _sse_envelope(
+                    "error",
+                    _public_error_payload(409, _clarification_prompt_from_ambiguity(ambiguity), options=_clarification_detail_from_ambiguity(ambiguity).get("options")),
+                )
+                return
+
+            sql_started = time.perf_counter()
+            query_db_path = _resolve_query_db_path(access_context)
+            await mdm_resolver.load_from_db(query_db_path)
+            try:
+                res = await asyncio.wait_for(
+                    _main._run_pipeline_with_access(req.question, query_db_path, followup_context, access_context),
+                    timeout=max(float(settings.SQL_PIPELINE_TIMEOUT_SECONDS), 1.0),
+                )
+            except asyncio.TimeoutError as exc:
+                raise RuntimeError("sql_pipeline_timeout") from exc
+            record_stage_latency("sql_pipeline", int((time.perf_counter() - sql_started) * 1000))
+            sql_stage_latency = int((time.time() - start) * 1000)
+
+            _main.session_context_store.record_turn(
+                session_id=req.session_id,
+                question=res["question"], sql=res["sql"],
+                columns=res["columns"], rows=res["rows"],
+                resolved_reference=(followup_context or {}).get("resolved_reference") if followup_context else None,
+                planner=res.get("planner") or {},
+            )
+
+            if settings.PUBLIC_DEMO_MODE:
+                table_payload: dict[str, Any] = {
+                    "query_id": query_id,
+                    "question": _mask_public_identifier_text(res["question"]),
+                    "columns": _sanitize_public_columns(res["columns"]),
+                    "column_labels": _sanitize_public_column_labels(res.get("column_labels") or field_labels(res["columns"])),
+                    "rows": _sanitize_public_rows(res["rows"]),
+                    "cached": res.get("cached", False),
+                    "latency_ms": sql_stage_latency,
+                    "query_mode": res.get("query_mode"),
+                    "request_intent": sanitized_request_intent.model_dump() if sanitized_request_intent else request_intent.model_dump(),
+                    "response_type": "analytics",
+                }
+            else:
+                table_payload = {
+                    "query_id": query_id,
+                    "question": res["question"],
+                    "columns": res["columns"],
+                    "column_labels": res.get("column_labels") or field_labels(res["columns"]),
+                    "rows": res["rows"],
+                    "cached": res.get("cached", False),
+                    "latency_ms": sql_stage_latency,
+                    "query_mode": res.get("query_mode"),
+                    "request_intent": request_intent.model_dump(),
+                    "response_type": "analytics",
+                }
+                table_payload.update(
+                    {
+                        "sql": res["sql"],
+                        "entity_resolutions": res["entity_resolutions"],
+                        "planner": res.get("planner"),
+                        "debug_metadata": _build_debug_metadata(followup_context, res["sql"]),
+                        "observability": get_trace_summary(trace_id, total_latency_ms=sql_stage_latency).model_dump(),
+                        "unit_metadata": {key: unit.model_dump() for key, unit in build_unit_metadata(res["rows"], res["columns"]).items()},
+                        "user_id": str(access_context.get("user_id") or ""),
+                        "user_role": str(access_context.get("role") or ""),
+                        "rbac_filters_applied": res.get("rbac_filters_applied", []),
+                        "decision": res.get("decision"),
+                    }
+                )
+            yield _sse_envelope("table", table_payload)
+
+            insight, charts = await _main._resolve_postprocess_results(
+                question=req.question, sql=res["sql"], rows=res["rows"],
+                columns=res["columns"], tables_used=res.get("tables_used", []),
+            )
+            data_gap = res.get("data_gap") if isinstance(res.get("data_gap"), dict) else None
+            if data_gap:
+                insight = _build_missing_data_insight(data_gap)
+                charts = []
+
+            streamed_insight = _sanitize_public_insight(insight) if settings.PUBLIC_DEMO_MODE else insight
+            yield _sse_envelope("insight", {"insight": streamed_insight.model_dump()})
+            chart_payload = {
+                "charts": [chart.model_dump() for chart in charts],
+                "chart_config": charts[0].model_dump() if charts else None,
+            }
+            yield _sse_envelope("charts", chart_payload)
+
+            latency = int((time.time() - start) * 1000)
+            observability = finalize_trace(trace_id, total_latency_ms=latency)
+            _append_query_log(
+                req, res.get("tables_used", []), latency, res.get("cached", False),
+                query_id=query_id, sql=res.get("sql", ""), query_mode=res.get("query_mode"),
+                planner_profile=res.get("planner_profile"),
+                plan_violations=res.get("plan_violations", []),
+                correction_attempts=int(res.get("correction_attempts", 0) or 0),
+                correction_reasons=res.get("correction_reasons", []),
+                sql_generation_attempts=int(res.get("sql_generation_attempts", 0) or 0),
+                observability=observability, request_intent=request_intent,
+                postprocess_quality=_compute_postprocess_quality(
+                    insight=insight, charts=charts, request_intent=request_intent, data_gap=data_gap,
+                ),
+            )
+            _append_audit_log(
+                query_id=query_id, access_context=access_context, session_id=req.session_id,
+                question=req.question, sql=res.get("sql", ""),
+                tables_used=res.get("tables_used", []),
+                row_count=len(res.get("rows", []) or []),
+                duration_ms=latency, status="success",
+                observability=observability, decision=res.get("decision"),
+                cache_layer=("cache" if res.get("from_cache") else (
+                    "semantic_cache" if res.get("semantic_sql_cache_hit") else (
+                        "fewshot" if res.get("few_shot_examples_used") else ""
+                    )
+                )),
+            )
+            _emit_runtime_alerts(
+                correction_attempts=int(res.get("correction_attempts", 0) or 0),
+                correction_reasons=res.get("correction_reasons", []),
+            )
+
+            done_response = QueryResponse(
+                query_id=query_id,
+                question=res["question"], sql=res["sql"],
+                columns=res["columns"],
+                column_labels=res.get("column_labels") or field_labels(res["columns"]),
+                rows=res["rows"], charts=charts,
+                chart_config=charts[0] if charts else None,
+                entity_resolutions=res["entity_resolutions"],
+                cached=res.get("cached", False),
+                latency_ms=latency, insight=insight,
+                query_mode=res.get("query_mode"), planner=res.get("planner"),
+                observability=observability,
+                debug_metadata=_build_debug_metadata(followup_context, res["sql"]),
+                request_intent=request_intent,
+                unit_metadata=build_unit_metadata(res["rows"], res["columns"]),
+                user_id=str(access_context.get("user_id") or ""),
+                user_role=str(access_context.get("role") or ""),
+                rbac_filters_applied=res.get("rbac_filters_applied", []),
+                decision=res.get("decision"),
+            )
+            yield _sse_envelope("done", {"response": _serialize_query_response(done_response).model_dump()})
+        except ValueError as e:
+            abort_trace(trace_id)
+            _append_audit_log(
+                query_id=query_id, access_context=access_context, session_id=req.session_id,
+                question=req.question, sql="", tables_used=[], row_count=0,
+                duration_ms=int((time.time() - start) * 1000),
+                status="error", error=str(e),
+            )
+            yield _sse_envelope("error", _public_error_payload(400, str(e)))
+        except RuntimeError as e:
+            abort_trace(trace_id)
+            status_code, detail = _map_runtime_error(str(e))
+            logger.exception("LLM runtime failure while streaming query")
+            _append_audit_log(
+                query_id=query_id, access_context=access_context, session_id=req.session_id,
+                question=req.question, sql="", tables_used=[], row_count=0,
+                duration_ms=int((time.time() - start) * 1000),
+                status="error", error=str(e),
+            )
+            yield _sse_envelope("error", _public_error_payload(status_code, detail))
+        except Exception:
+            abort_trace(trace_id)
+            logger.exception("Unexpected error while streaming query")
+            _append_audit_log(
+                query_id=query_id, access_context=access_context, session_id=req.session_id,
+                question=req.question, sql="", tables_used=[], row_count=0,
+                duration_ms=int((time.time() - start) * 1000),
+                status="error", error="Internal server error",
+            )
+            yield _sse_envelope("error", _public_error_payload(500, "Internal server error"))
+        finally:
+            reset_current_persona_id(persona_token)
+            reset_trace(trace_token)
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+
+@router.post("/api/tasks")
+async def create_task(req: TaskRequest):
+    _reject_public_demo_admin_access()
+    import uuid
+    return {"task_id": str(uuid.uuid4())[:8], "status": "created", "message": f"Tạo task thành công: {req.action.title}"}
