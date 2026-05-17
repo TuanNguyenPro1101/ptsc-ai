@@ -11,6 +11,7 @@ import { CookieConsentBanner, useCookieConsent } from './components/CookieConsen
 import { LoginPage } from './components/LoginPage';
 import LandingPage from './pages/LandingPage';
 import PublicInfoPage from './pages/PublicInfoPage';
+import LegalDocPage from './pages/LegalDocPage';
 import { getCurrentOrg, getCurrentOrgUsage } from './api';
 import { supabase, isSupabaseConfigured } from './lib/supabase';
 import type { OrgSummaryResponse, OrgUsageResponse } from './types';
@@ -38,6 +39,12 @@ export default function App() {
     : pathname === '/terms' || pathname === '/en/terms' ? 'terms'
     : null
   );
+  const legalDocPage = (
+    pathname === '/legal/privacy' ? 'privacy'
+    : pathname === '/legal/terms' ? 'terms'
+    : pathname === '/legal/dpa' ? 'dpa'
+    : null
+  ) as 'privacy' | 'terms' | 'dpa' | null;
   const [isMobileChatOpen, setIsMobileChatOpen] = useState(false);
   const [workspaceOrg, setWorkspaceOrg] = useState<OrgSummaryResponse | null>(null);
   const [workspaceUsage, setWorkspaceUsage] = useState<OrgUsageResponse | null>(null);
@@ -104,6 +111,10 @@ export default function App() {
     if (!hasWorkspaceContext) return;
     loadWorkspaceState().catch(() => undefined);
   }, [hasWorkspaceContext]);
+
+  if (legalDocPage) {
+    return <LegalDocPage doc={legalDocPage} />;
+  }
 
   if (isSignupRoute) {
     return (
