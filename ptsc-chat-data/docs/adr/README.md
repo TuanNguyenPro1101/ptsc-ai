@@ -68,10 +68,11 @@ What other options did we look at, and why did we reject them?
 | [ADR-010](ADR-010-decision-layer-confidence-routing.md) | Decision Layer confidence-based routing (auto / explain / clarify) | Accepted | 2026-05-17 |
 | [ADR-011](ADR-011-prompts-package.md) | Centralized `backend/prompts/` package, one prompt per file | Accepted | 2026-05-17 |
 | [ADR-012](ADR-012-planner-module-split.md) | Split `backend/planner.py` (2882→747 LOC) into 4 cohesive modules | Accepted | 2026-05-17 |
+| [ADR-013](ADR-013-main-router-split.md) | Split `backend/main.py` (3230→322 LOC) into 9 routers + 4 helper modules | Accepted | 2026-05-17 |
 
 ## Future ADRs to write (when the decisions arise)
 
-- Refactor of `main.py` → APIRouter per domain (planned for 2026-06)
 - Convert `build_deterministic_sql` dispatcher (724 LOC) to registry-based pattern (follow-up to ADR-012)
+- Remove `main.py` compat wrappers + lazy main imports once tests patch new module locations (follow-up to ADR-013)
 - Multi-tenant Postgres migration strategy (when single-tenant SQLite hits scale limits)
 - Hybrid prompt-cache + LLM tier routing tuning (deferred, requires production telemetry)
