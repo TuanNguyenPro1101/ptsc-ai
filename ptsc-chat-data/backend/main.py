@@ -97,6 +97,8 @@ from schemas import (
     RagSearchRequest,
     RagSearchResponse,
     TemplateCatalogResponse,
+    PersonaListResponse,
+    PersonaItem,
     TaskRequest,
     ActionItem,
     InsightResponse,
@@ -1942,6 +1944,19 @@ async def templates_catalog():
     return TemplateCatalogResponse(templates=template_catalog())
 
 
+@app.get("/api/templates/{template_slug}/personas", response_model=PersonaListResponse)
+async def list_template_personas(template_slug: str):
+    safe = str(template_slug or "").strip().lower()
+    if not safe or "/" in safe or ".." in safe:
+        raise HTTPException(status_code=400, detail="Invalid template slug")
+    from personas import load_personas
+
+    return PersonaListResponse(
+        template=safe,
+        personas=[PersonaItem(**p) for p in load_personas(safe)],
+    )
+
+
 @app.get("/api/templates/{industry}/excel")
 async def download_template_excel(industry: str):
     """Stream the Excel import template for a given industry template slug. F3.4."""
@@ -2502,6 +2517,8 @@ async def query(req: QueryRequest, request: Request):
     start = time.time()
     trace_id = begin_trace(req.question, req.session_id)
     trace_token = activate_trace(trace_id)
+    from personas import set_current_persona_id, reset_current_persona_id
+    persona_token = set_current_persona_id(req.persona_id or "")
     try:
         request_intent = classify_request_intent(req.question)
         followup_context = session_context_store.get_followup_context(req.session_id, req.question)
@@ -2720,6 +2737,7 @@ async def query(req: QueryRequest, request: Request):
         )
         raise _public_http_exception(HTTPException(status_code=500, detail="Internal server error"))
     finally:
+        reset_current_persona_id(persona_token)
         reset_trace(trace_token)
 
 
@@ -2737,6 +2755,8 @@ async def query_stream(req: QueryRequest, request: Request):
         start = time.time()
         trace_id = begin_trace(req.question, req.session_id)
         trace_token = activate_trace(trace_id)
+        from personas import set_current_persona_id, reset_current_persona_id
+        persona_token = set_current_persona_id(req.persona_id or "")
         try:
             request_intent = classify_request_intent(req.question)
             sanitized_request_intent = _sanitize_public_request_intent(request_intent)
@@ -3027,6 +3047,7 @@ async def query_stream(req: QueryRequest, request: Request):
             )
             yield _sse_envelope("error", _public_error_payload(500, "Internal server error"))
         finally:
+            reset_current_persona_id(persona_token)
             reset_trace(trace_token)
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")

@@ -1,4 +1,4 @@
-# PTSC AI RAG (Phase 2)
+# ORCA RAG (Phase 2)
 
 Phase 2 promotes the previously-T2.15 document retrieval pipeline from a
 standalone API to a first-class chat surface: `document_lookup` is now an
@@ -63,7 +63,7 @@ Supported formats: `.txt`, `.md`, `.pdf`, `.docx`.
 cd ptsc-chat-data
 .venv/bin/python scripts/ingest_rag_documents.py \
   --source docs/sample-rag \
-  --database-url postgresql://ptsc:ptsc@localhost:5432/ptsc_ai
+  --database-url postgresql://orca:orca@localhost:5432/orca_ai
 ```
 
 Optional access metadata (used at query time for document-level RBAC):
@@ -71,7 +71,7 @@ Optional access metadata (used at query time for document-level RBAC):
 ```bash
 .venv/bin/python scripts/ingest_rag_documents.py \
   --source ./pilot-docs \
-  --database-url postgresql://ptsc:ptsc@localhost:5432/ptsc_ai \
+  --database-url postgresql://orca:orca@localhost:5432/orca_ai \
   --department "Finance,PMO" \
   --project-ids "PRJ-001,PRJ-005"
 ```
@@ -121,7 +121,7 @@ Returns `RagSearchResponse` with hits including `citation` (e.g.
 
 ```env
 ENABLE_RAG=true
-RAG_DATABASE_URL=postgresql://ptsc:ptsc@localhost:5432/ptsc_ai
+RAG_DATABASE_URL=postgresql://orca:orca@localhost:5432/orca_ai
 RAG_EMBEDDING_MODEL=text-embedding-3-small
 RAG_EMBEDDING_BATCH_SIZE=64
 RAG_TOP_K=5

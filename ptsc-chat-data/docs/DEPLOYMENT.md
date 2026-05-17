@@ -10,9 +10,9 @@ Set these in `.env` before running production:
 - `CONVERSATION_STORE=redis`
 - `REDIS_URL=redis://<host>:6379/0`
 - `TRACE_STORE=jsonl`
-- `TRACE_LOG_FILE=/var/log/ptsc/query_traces.jsonl`
-- `LOG_FILE=/var/log/ptsc/query_log.jsonl`
-- `DB_PATH=/var/lib/ptsc/ptsc_demo.db`
+- `TRACE_LOG_FILE=/var/log/orca/query_traces.jsonl`
+- `LOG_FILE=/var/log/orca/query_log.jsonl`
+- `DB_PATH=/var/lib/orca/orca_demo.db`
 - `CORS_ORIGINS=https://<your-frontend-domain>`
 
 Startup validation (in [backend/config.py](../backend/config.py) `validate_runtime_settings`) rejects launch when `PRODUCTION_MODE=true` and any of the following are still unsafe:
@@ -82,15 +82,15 @@ Pilot learning-store settings:
 
 ```env
 DATA_CONNECTOR=postgres
-DATABASE_URL=postgresql://ptsc:ptsc@localhost:5432/ptsc_ai
+DATABASE_URL=postgresql://orca:orca@localhost:5432/orca_ai
 CONVERSATION_STORE=redis
 REDIS_URL=redis://localhost:6379/0
 OPERATIONS_STORE=postgres
-OPERATIONS_DATABASE_URL=postgresql://ptsc:ptsc@localhost:5432/ptsc_ai
+OPERATIONS_DATABASE_URL=postgresql://orca:orca@localhost:5432/orca_ai
 ENABLE_FEWSHOT_RETRIEVAL=true
 ENABLE_SEMANTIC_SQL_CACHE=true
 LEARNING_STORE=postgres
-LEARNING_DATABASE_URL=postgresql://ptsc:ptsc@localhost:5432/ptsc_ai
+LEARNING_DATABASE_URL=postgresql://orca:orca@localhost:5432/orca_ai
 ```
 
 The pgvector tables are initialized from `infra/postgres/init/001_learning_store.sql`, F&A mart tables from `002_fna_schema.sql`, and pilot operational tables (`feedback`, `pilot_user_policy`, `audit_log`) from `003_audit_extensions.sql`. SQLite is now only the offline demo / isolated unit-test fallback; local pilot testing should use Postgres for data, learning, RAG, audit, feedback, and RBAC policy.
@@ -99,35 +99,35 @@ Validate a pilot source before pointing the app at it:
 
 ```bash
 .venv/bin/python scripts/validate_fna_source.py --connector sqlite --db-path ./ptsc_pilot_fna.db --contract excel
-.venv/bin/python scripts/validate_fna_source.py --connector postgres --database-url postgresql://ptsc:ptsc@localhost:5432/ptsc_ai --contract excel
+.venv/bin/python scripts/validate_fna_source.py --connector postgres --database-url postgresql://orca:orca@localhost:5432/orca_ai --contract excel
 ```
 
 Seed local Postgres with mock F&A data:
 
 ```bash
-.venv/bin/python scripts/seed_postgres_fna.py --database-url postgresql://ptsc:ptsc@localhost:5432/ptsc_ai
-.venv/bin/python scripts/validate_fna_source.py --connector postgres --database-url postgresql://ptsc:ptsc@localhost:5432/ptsc_ai --contract mart
+.venv/bin/python scripts/seed_postgres_fna.py --database-url postgresql://orca:orca@localhost:5432/orca_ai
+.venv/bin/python scripts/validate_fna_source.py --connector postgres --database-url postgresql://orca:orca@localhost:5432/orca_ai --contract mart
 ```
 
 Ingest sample business documents for RAG:
 
 ```bash
-.venv/bin/python scripts/ingest_rag_documents.py --source docs/sample-rag --database-url postgresql://ptsc:ptsc@localhost:5432/ptsc_ai
-.venv/bin/python scripts/search_rag.py "điều khoản bảo lãnh thực hiện hợp đồng PVN" --database-url postgresql://ptsc:ptsc@localhost:5432/ptsc_ai
+.venv/bin/python scripts/ingest_rag_documents.py --source docs/sample-rag --database-url postgresql://orca:orca@localhost:5432/orca_ai
+.venv/bin/python scripts/search_rag.py "điều khoản bảo lãnh thực hiện hợp đồng PVN" --database-url postgresql://orca:orca@localhost:5432/orca_ai
 ```
 
 Enable the API endpoint:
 
 ```env
 ENABLE_RAG=true
-RAG_DATABASE_URL=postgresql://ptsc:ptsc@localhost:5432/ptsc_ai
+RAG_DATABASE_URL=postgresql://orca:orca@localhost:5432/orca_ai
 AUTH_ENABLED=true
-PTSC_API_KEY=<shared-local-secret>
+APP_API_KEY=<shared-local-secret>
 ```
 
 ## Rollout Roadmap
 
-Phase 0 → Phase 3 plan, KPIs, owner gating decisions: [ptsc-rollout-roadmap.md](ptsc-rollout-roadmap.md).
+Phased rollout plan, KPIs, owner gating decisions: [rollout-roadmap.md](rollout-roadmap.md). (Legacy reference: written during the PTSC pilot; still useful for phase-gate templates.)
 
 ## Full Stack Docker Deploy (Production)
 

@@ -99,9 +99,17 @@ def ensure_org_tables_sqlite(conn: sqlite3.Connection) -> None:
         "vn_company_legal_name": "TEXT",
         "vn_tax_code": "TEXT",
         "vn_tax_address": "TEXT",
-        "vn_vat_rate": "INTEGER DEFAULT 10",
+        # vn_vat_rate: REAL fraction (0.10 = 10%) per locked decision 2026-05-16.
+        # Legacy INTEGER column migrated to vn_vat_rate_int_legacy by migration 009.
+        "vn_vat_rate": "REAL NOT NULL DEFAULT 0.10",
         "vn_invoice_email": "TEXT",
         "audit_retention_days": "INTEGER NOT NULL DEFAULT 90",
+        # VAS overlay extension (Phase 2 — migration 008)
+        "vsic_code": "TEXT",
+        "ke_toan_chuan": "TEXT NOT NULL DEFAULT 'TT200'",
+        "fiscal_year_start": "TEXT NOT NULL DEFAULT '01-01'",
+        "base_currency": "TEXT NOT NULL DEFAULT 'VND'",
+        "loai_hinh_dn": "TEXT",
     }.items():
         if column_name not in existing:
             conn.execute(f"ALTER TABLE orgs ADD COLUMN {column_name} {ddl}")
@@ -152,9 +160,16 @@ def ensure_org_tables_postgres(conn: Any) -> None:
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS vn_company_legal_name TEXT")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS vn_tax_code TEXT")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS vn_tax_address TEXT")
-    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS vn_vat_rate INTEGER DEFAULT 10")
+    # vn_vat_rate: REAL fraction (0.10 = 10%) per locked decision 2026-05-16.
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS vn_vat_rate DOUBLE PRECISION DEFAULT 0.10")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS vn_invoice_email TEXT")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS audit_retention_days INTEGER NOT NULL DEFAULT 90")
+    # VAS overlay extension (Phase 2)
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS vsic_code TEXT")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS ke_toan_chuan TEXT NOT NULL DEFAULT 'TT200'")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS fiscal_year_start TEXT NOT NULL DEFAULT '01-01'")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS base_currency TEXT NOT NULL DEFAULT 'VND'")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS loai_hinh_dn TEXT")
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS public.org_members (
@@ -683,8 +698,10 @@ def update_org_vn_tax(
     org_id: str,
     vn_company_legal_name: str | None = None,
     vn_tax_code: str | None = None,
+    # vn_vat_rate: float now (was int). Old call sites passing int 10 will see
+    # the value treated as 10.0 (1000%); update call sites to pass 0.10 instead.
     vn_tax_address: str | None = None,
-    vn_vat_rate: int | None = None,
+    vn_vat_rate: float | None = None,
     vn_invoice_email: str | None = None,
 ) -> dict[str, Any] | None:
     ensure_org_tables()

@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://orcaai.io/sitemap.xml
+Sitemap: https://orca.thegeng.com/sitemap.xml

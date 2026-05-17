@@ -197,13 +197,17 @@ async function parseErrorMessage(res: Response): Promise<string> {
   return `Lỗi máy chủ (${res.status})`;
 }
 
-export async function askQuestion(question: string, sessionId: string): Promise<QueryResponse> {
+export async function askQuestion(
+  question: string,
+  sessionId: string,
+  personaId?: string,
+): Promise<QueryResponse> {
   let res: Response;
   try {
     res = await apiFetch('/query', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
-      body: JSON.stringify({ question, session_id: sessionId })
+      body: JSON.stringify({ question, session_id: sessionId, persona_id: personaId || undefined })
     });
   } catch (error) {
     throw error instanceof Error ? error : connectionError(error);
@@ -220,6 +224,7 @@ export async function askQuestionStream(
   question: string,
   sessionId: string,
   onEvent: (event: QueryStreamEvent) => void,
+  personaId?: string,
 ): Promise<QueryResponse> {
   const controller = new AbortController();
   const timeoutMs = getStreamTimeoutMs();
@@ -237,7 +242,7 @@ export async function askQuestionStream(
     res = await apiFetch('/query/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
-      body: JSON.stringify({ question, session_id: sessionId }),
+      body: JSON.stringify({ question, session_id: sessionId, persona_id: personaId || undefined }),
       signal: controller.signal,
     });
   } catch (error) {
@@ -412,6 +417,24 @@ export async function listTemplates(): Promise<TemplateCatalogEntry[]> {
   if (!res.ok) throw new Error(await parseErrorMessage(res));
   const payload = normalizeApiPayload(await res.json());
   return payload.templates || [];
+}
+
+export interface PersonaItem {
+  id: string;
+  label: string;
+  focus: string[];
+  narrative_style: string;
+  default_period: string | null;
+  default_metrics: string[];
+}
+
+export async function listPersonas(templateSlug: string): Promise<PersonaItem[]> {
+  const safe = encodeURIComponent(String(templateSlug || '').trim().toLowerCase());
+  if (!safe) return [];
+  const res = await apiFetch(`/templates/${safe}/personas`, { headers: pilotHeaders() });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  const payload = normalizeApiPayload(await res.json());
+  return (payload.personas || []) as PersonaItem[];
 }
 
 export async function getCurrentOrg(): Promise<OrgSummaryResponse> {

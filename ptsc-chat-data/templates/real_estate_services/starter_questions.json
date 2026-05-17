@@ -1,7 +1,8 @@
 {
-  "version": "1.0",
+  "version": "1.1",
   "template": "real_estate_services",
   "language": "vi",
+  "_comment": "UI showcase — 6 polished questions for new-user onboarding panel. For LLM training context see few_shot_examples.jsonl; for regression tests see eval_golden_set.jsonl.",
   "questions": [
     {
       "id": "Q1",
@@ -33,43 +34,16 @@
     },
     {
       "id": "Q5",
-      "text": "So sánh giá bán trung bình (ASP) của căn 2BR và 3BR trong 6 tháng gần nhất?",
-      "expected_intent": "analytics_query",
-      "expected_metric": "asp",
-      "expected_dim": "dim_unit"
-    },
-    {
-      "id": "Q6",
-      "text": "Tỷ lệ chuyển đổi từ booking sang hợp đồng tháng này là bao nhiêu, so với tháng trước?",
-      "expected_intent": "analytics_query",
-      "expected_metric": "conversion_rate",
-      "expected_dim": "fact_booking"
-    },
-    {
-      "id": "Q7",
-      "text": "Theo hợp đồng mua bán, điều kiện để khách hàng có thể chuyển nhượng hợp đồng cho người khác là gì?",
-      "expected_intent": "document_lookup",
-      "expected_doc_type": "contract"
-    },
-    {
-      "id": "Q8",
       "text": "Luật Kinh doanh BĐS 2023 quy định chủ đầu tư phải có bảo lãnh ngân hàng như thế nào trước khi mở bán?",
       "expected_intent": "document_lookup",
       "expected_doc_type": "regulation"
     },
     {
-      "id": "Q9",
+      "id": "Q6",
       "text": "Tăng trưởng doanh thu cùng điểm (SSS Growth) của chuỗi F&B so với cùng kỳ năm ngoái?",
       "expected_intent": "analytics_query",
       "expected_metric": "sss_growth",
       "expected_dim": "fact_revenue"
-    },
-    {
-      "id": "Q10",
-      "text": "Top 5 khách hàng VIP có CLV cao nhất, và tháng này họ có giao dịch gì không?",
-      "expected_intent": "analytics_query",
-      "expected_metric": "clv",
-      "expected_dim": "dim_customer"
     }
   ]
 }

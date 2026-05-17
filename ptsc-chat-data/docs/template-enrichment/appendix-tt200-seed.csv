@@ -1,0 +1,55 @@
+account_no,account_name_vi,account_name_en,parent_account_no,level,account_type,normal_balance,is_leaf,chuan,notes
+111,Tiền mặt,Cash on hand,,1,asset,debit,0,both,
+1111,Tiền Việt Nam,Cash in VND,111,2,asset,debit,1,both,
+1112,Tiền ngoại tệ,Cash in foreign currency,111,2,asset,debit,1,both,
+112,Tiền gửi ngân hàng,Cash in bank,,1,asset,debit,0,both,
+1121,Tiền Việt Nam gửi NH,Bank deposit VND,112,2,asset,debit,1,both,
+1122,Tiền ngoại tệ gửi NH,Bank deposit FX,112,2,asset,debit,1,both,
+131,Phải thu khách hàng,Accounts receivable,,1,asset,debit,1,both,Analytic dim: customer_id
+133,Thuế GTGT được khấu trừ,VAT input creditable,,1,asset,debit,0,both,
+1331,Thuế GTGT được khấu trừ hàng hóa dịch vụ,VAT input on goods and services,133,2,asset,debit,1,both,
+138,Phải thu khác,Other receivables,,1,asset,debit,1,both,
+152,Nguyên liệu vật liệu,Raw materials,,1,asset,debit,1,both,
+153,Công cụ dụng cụ,Tools and supplies,,1,asset,debit,1,both,
+154,Chi phí SXKD dở dang,Work in progress,,1,asset,debit,0,both,
+1541,CP SXKD dở dang - dự án EPC,WIP - EPC projects,154,2,asset,debit,1,both,Heavy industry
+1545,CP SXKD dở dang - BĐS,WIP - Real estate,154,2,asset,debit,1,both,Real estate
+156,Hàng hóa,Inventory goods,,1,asset,debit,0,both,Commerce
+1561,Giá mua hàng hóa,Inventory cost,156,2,asset,debit,1,both,
+1562,Chi phí thu mua hàng hóa,Inventory procurement cost,156,2,asset,debit,1,both,
+157,Hàng gửi đi bán,Consignment inventory,,1,asset,debit,1,both,
+211,Tài sản cố định hữu hình,Tangible fixed assets,,1,asset,debit,1,both,
+214,Hao mòn TSCĐ,Accumulated depreciation,,1,asset,credit,1,both,Contra-asset
+217,Bất động sản đầu tư,Investment property,,1,asset,debit,1,both,Real estate
+2147,Hao mòn BĐS đầu tư,Acc depreciation - investment property,214,2,asset,credit,1,both,Contra-asset
+244,Cầm cố ký cược ký quỹ,Deposits and pledges,,1,asset,debit,1,both,Heavy industry - bảo lãnh
+331,Phải trả người bán,Accounts payable,,1,liability,credit,1,both,Analytic dim: supplier_id
+333,Thuế và các khoản phải nộp NN,Taxes payable,,1,liability,credit,0,both,
+3331,Thuế GTGT phải nộp,VAT payable,333,2,liability,credit,0,both,
+33311,Thuế GTGT đầu ra,VAT output,3331,3,liability,credit,1,both,
+3334,Thuế thu nhập doanh nghiệp,Corporate income tax,333,2,liability,credit,1,both,
+3335,Thuế TNCN,Personal income tax,333,2,liability,credit,1,both,
+334,Phải trả người lao động,Payroll payable,,1,liability,credit,1,both,
+337,Thanh toán theo tiến độ HĐ xây dựng,Progress billing on construction contracts,,1,liability,credit,1,both,Heavy industry
+338,Phải trả phải nộp khác,Other payables,,1,liability,credit,0,both,
+3387,Doanh thu chưa thực hiện,Deferred revenue,338,2,liability,credit,1,both,Real estate
+352,Dự phòng phải trả,Provisions payable,,1,liability,credit,1,both,Heavy industry - bảo hành BG
+411,Vốn đầu tư của chủ sở hữu,Owner's equity contributed,,1,equity,credit,1,both,
+421,Lợi nhuận sau thuế chưa phân phối,Retained earnings,,1,equity,credit,1,both,
+511,Doanh thu bán hàng và CCDV,Revenue from sales and services,,1,revenue,credit,0,both,
+5111,Doanh thu bán hàng hóa,Revenue from goods,511,2,revenue,credit,0,both,
+51111,Doanh thu bán lẻ cửa hàng,Retail in-store revenue,5111,3,revenue,credit,1,both,Commerce
+51112,Doanh thu bán hàng online,Online sales revenue,5111,3,revenue,credit,1,both,Commerce
+51113,Doanh thu bán hàng marketplace,Marketplace revenue,5111,3,revenue,credit,1,both,Commerce
+5113,Doanh thu dịch vụ,Service revenue,511,2,revenue,credit,1,both,Heavy industry default
+5117,Doanh thu kinh doanh BĐS,Real estate revenue,511,2,revenue,credit,1,both,Real estate
+5118,Doanh thu hospitality F&B,Hospitality and F&B revenue,511,2,revenue,credit,1,both,Real estate services
+521,Các khoản giảm trừ doanh thu,Sales deductions,,1,revenue,debit,1,both,Contra-revenue
+632,Giá vốn hàng bán,Cost of goods sold,,1,expense,debit,1,both,
+635,Chi phí tài chính,Financial expenses,,1,expense,debit,1,both,
+641,Chi phí bán hàng,Selling expenses,,1,expense,debit,1,both,
+642,Chi phí quản lý doanh nghiệp,General and admin expenses,,1,expense,debit,1,both,
+711,Thu nhập khác,Other income,,1,revenue,credit,1,both,
+811,Chi phí khác,Other expenses,,1,expense,debit,1,both,
+821,Chi phí thuế TNDN,Corporate income tax expense,,1,expense,debit,1,both,
+911,Xác định kết quả kinh doanh,Income summary,,1,equity,debit,1,both,Period-end closing only

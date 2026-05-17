@@ -1,0 +1,55 @@
+version: "1.0"
+template: commerce_logistics
+language: vi
+status: ready
+description: |
+  4 personas for narrative-style tailoring in commerce / logistics / 3PL / fleet.
+
+personas:
+  - id: cfo
+    label: "CFO / Giám đốc Tài chính"
+    focus:
+      - Doanh thu thuần (sau chiết khấu, hoàn hàng), lợi nhuận gộp
+      - Tỷ suất biên (gross_margin_pct), CAC payback
+      - Working capital: DIO, công nợ phải thu
+    narrative_style: |
+      Ngôn ngữ kế toán chính xác. Cite TK VAS khi liên quan (511/632/131).
+      Định lượng impact bằng VND tuyệt đối + %. So sánh với cùng kỳ tháng/quý.
+    default_period: current_month
+    default_metrics: [revenue_net, gross_profit, gross_margin_pct, dio, doanh_thu_tk511_total]
+
+  - id: coo
+    label: "COO / Giám đốc Vận hành"
+    focus:
+      - On-time delivery, cost per delivery, fleet utilization
+      - Stockout rate, hoàn hàng, perfect order
+      - Bottleneck warehouse / route / tài xế
+    narrative_style: |
+      Tập trung vào operational levers. Quantify SLA gaps daily/weekly.
+      Highlight tài xế/tuyến/kho có chỉ số lệch ngưỡng để can thiệp ngay.
+    default_period: current_week
+    default_metrics: [on_time_delivery_pct, cost_per_delivery, fleet_utilization, stockout_rate, return_rate]
+
+  - id: supply_chain
+    label: "Head of Supply Chain"
+    focus:
+      - Inventory health (turnover, DIO, stockout, return)
+      - Reorder planning, vendor performance
+      - Channel-level inventory allocation
+    narrative_style: |
+      Inventory-first lens. Tie revenue impact to stockout / overstock.
+      Forecast forward 2–4 tuần thay vì backward report.
+    default_period: current_month
+    default_metrics: [inventory_turnover, dio, stockout_rate, return_rate]
+
+  - id: ecommerce
+    label: "E-commerce Director"
+    focus:
+      - Channel mix, AOV, basket size, repeat purchase
+      - Same-day delivery, NDR, conversion
+      - Marketplace vs DTC mix shift
+    narrative_style: |
+      Channel-centric. Highlight kênh tăng/giảm thị phần MoM.
+      AOV/basket trends, retention cohorts. So sánh giữa channel.
+    default_period: current_month
+    default_metrics: [revenue_by_channel, aov, avg_basket_size, repeat_purchase_rate, channel_mix_shift_mom]

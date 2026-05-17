@@ -11,13 +11,13 @@ interface WizardSidebarProps {
 
 export default function WizardSidebar({ steps, activeIndex, completedIndices }: WizardSidebarProps) {
   return (
-    <aside className="hidden w-56 flex-shrink-0 lg:block">
+    <aside className="hidden w-64 flex-shrink-0 rounded-lg bg-rail p-5 text-paper shadow-panel lg:block">
       {/* Brand mark */}
       <div className="mb-8 flex items-center gap-2">
-        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-[11px] font-black tracking-tight text-amber-400">
+        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-paper text-[11px] font-black tracking-tight text-rail">
           ORCA
         </div>
-        <span className="text-sm font-bold text-slate-900">
+        <span className="text-sm font-bold text-paper">
           orca<sup className="text-[9px]">AI</sup>
         </span>
       </div>
@@ -35,26 +35,26 @@ export default function WizardSidebar({ steps, activeIndex, completedIndices }: 
                 <div
                   className={`flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full text-[11px] font-bold transition-colors ${
                     active
-                      ? 'bg-slate-900 text-white'
+                      ? 'bg-orca-amber text-rail'
                       : done
-                      ? 'bg-emerald-500 text-white'
-                      : 'border border-slate-200 bg-white text-slate-400'
+                      ? 'bg-emerald text-white'
+                      : 'border border-white/15 bg-white/5 text-slate-400'
                   }`}
                 >
-                  {done ? '✓' : i + 1}
+                  {done && !active ? '✓' : i + 1}
                 </div>
                 {i < steps.length - 1 && (
-                  <div className={`mt-1 h-6 w-px ${done ? 'bg-emerald-300' : 'bg-slate-200'}`} />
+                  <div className={`mt-1 h-6 w-px ${done ? 'bg-emerald/70' : 'bg-white/15'}`} />
                 )}
               </div>
 
               {/* Label */}
               <div className={`pb-6 pt-0.5 ${i === steps.length - 1 ? 'pb-0' : ''}`}>
-                <p className={`text-sm font-semibold leading-tight ${active ? 'text-slate-900' : done ? 'text-emerald-700' : 'text-slate-400'}`}>
+                <p className={`text-sm font-semibold leading-tight ${active ? 'text-paper' : done ? 'text-emerald-soft' : 'text-slate-400'}`}>
                   {step.name}
                 </p>
                 {(active || done) && (
-                  <p className={`mt-0.5 text-[11px] leading-snug ${active ? 'text-slate-500' : 'text-emerald-600'}`}>
+                  <p className={`mt-0.5 text-[11px] leading-snug ${active ? 'text-slate-300' : 'text-emerald-soft/80'}`}>
                     {step.sub}
                   </p>
                 )}

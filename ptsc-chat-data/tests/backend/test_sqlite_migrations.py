@@ -27,7 +27,13 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
     finally:
         conn.close()
 
-    _ALL = ["001_tenant_id", "002_org_identity", "003_org_billing", "004_org_profile", "005_org_dataset", "006_semantic_and_retention", "007_tenant_semantic_overrides"]
+    _ALL = [
+        "001_tenant_id", "002_org_identity", "003_org_billing", "004_org_profile",
+        "005_org_dataset", "006_semantic_and_retention", "007_tenant_semantic_overrides",
+        # Phase 2 — VAS overlay
+        "008_orgs_vas_extension", "009_orgs_vat_rate_to_real",
+        "010_vas_overlay_tables", "011_vas_views",
+    ]
     assert run_migrations(db_path) == _ALL
     assert run_migrations(db_path) == []
 
@@ -58,6 +64,14 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         assert "org_id" in _columns(conn, "tenant_semantic_overrides")
         assert "version" in _columns(conn, "tenant_semantic_overrides")
         assert "override_yaml" in _columns(conn, "tenant_semantic_overrides")
+        # Phase 2 — VAS overlay
+        assert "vsic_code" in _columns(conn, "orgs")
+        assert "ke_toan_chuan" in _columns(conn, "orgs")
+        assert "fiscal_year_start" in _columns(conn, "orgs")
+        assert "base_currency" in _columns(conn, "orgs")
+        assert "loai_hinh_dn" in _columns(conn, "orgs")
+        assert "account_no" in _columns(conn, "dim_account")
+        assert "date" in _columns(conn, "dim_date")
 
         applied = conn.execute(
             "SELECT name FROM _schema_migrations ORDER BY name"

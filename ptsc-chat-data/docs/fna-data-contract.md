@@ -64,15 +64,15 @@ For Phase 2 readiness testing before a real Excel file or mart exists:
 ```bash
 cd ptsc-chat-data
 docker compose up -d redis postgres
-.venv/bin/python scripts/seed_postgres_fna.py --database-url postgresql://ptsc:ptsc@localhost:5432/ptsc_ai
-.venv/bin/python scripts/validate_fna_source.py --connector postgres --database-url postgresql://ptsc:ptsc@localhost:5432/ptsc_ai --contract mart
+.venv/bin/python scripts/seed_postgres_fna.py --database-url postgresql://orca:orca@localhost:5432/orca_ai
+.venv/bin/python scripts/validate_fna_source.py --connector postgres --database-url postgresql://orca:orca@localhost:5432/orca_ai --contract mart
 ```
 
 Then run the app against seeded Postgres:
 
 ```env
 DATA_CONNECTOR=postgres
-DATABASE_URL=postgresql://ptsc:ptsc@localhost:5432/ptsc_ai
+DATABASE_URL=postgresql://orca:orca@localhost:5432/orca_ai
 ```
 
 ## Minimum Excel Import Tables
@@ -104,7 +104,7 @@ Optional columns are accepted when present: `unit_code`, `operation_zone`, `cust
 
 `pilot_user_policy` stores row scopes:
 
-- `user_id`: pilot user id from `X-PTSC-User`.
+- `user_id`: pilot user id from the configured auth-user header (default `X-PTSC-User`, set via `AUTH_USER_HEADER` in `backend/config.py`).
 - `role`: one of `Finance Viewer`, `Finance Analyst`, `Admin`.
 - `scope_type`: `business_unit`, `customer`, or `project`.
 - `scope_value`: matching id value from the mart.
@@ -115,6 +115,6 @@ When `RBAC_ENABLED=true`, non-admin users with no matching policy get deny-all (
 
 Weekly reconciliation should compare:
 
-- PTSC AI answer SQL and row count from `audit_log`.
+- ORCA answer SQL and row count from `audit_log`.
 - KPI/date/source report chosen by F&A.
 - Expected value, actual value, variance, accepted tolerance, and reviewer.

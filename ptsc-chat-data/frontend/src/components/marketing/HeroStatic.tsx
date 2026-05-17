@@ -20,7 +20,8 @@ export default function HeroStatic({ lang }: Props) {
         className="w-full object-cover"
         width={448}
         height={280}
-        loading="lazy"
+        loading="eager"
+        decoding="async"
       />
       <div className="border-t border-slate-100 px-4 py-2.5 text-[11px] text-slate-500">
         {lang === 'vi'

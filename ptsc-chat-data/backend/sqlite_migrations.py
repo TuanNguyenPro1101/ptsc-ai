@@ -7,9 +7,13 @@ Called once at application startup (or from scripts) after init_db().
 """
 from __future__ import annotations
 
+import csv
 import sqlite3
 from pathlib import Path
 from typing import Callable
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[1]
+_SHARED_DIR = _PROJECT_ROOT / "templates" / "_shared"
 
 
 def _column_exists(conn: sqlite3.Connection, table: str, column: str) -> bool:
@@ -163,6 +167,205 @@ def _m006_org_semantic_and_retention(conn: sqlite3.Connection) -> None:
         _add_column_if_missing(conn, "orgs", column_name, definition)
 
 
+def _m008_orgs_vas_extension(conn: sqlite3.Connection) -> None:
+    """Phase 2 — VAS overlay extension columns on orgs table.
+
+    Adds VSIC industry code, accounting standard preference, fiscal year start,
+    base currency, and Vietnamese legal entity type fields.
+    """
+    if not _table_exists(conn, "orgs"):
+        return
+    for column_name, definition in {
+        "vsic_code": "TEXT",
+        "ke_toan_chuan": "TEXT NOT NULL DEFAULT 'TT200'",
+        "fiscal_year_start": "TEXT NOT NULL DEFAULT '01-01'",
+        "base_currency": "TEXT NOT NULL DEFAULT 'VND'",
+        "loai_hinh_dn": "TEXT",
+    }.items():
+        _add_column_if_missing(conn, "orgs", column_name, definition)
+
+
+def _m009_orgs_vat_rate_to_real(conn: sqlite3.Connection) -> None:
+    """Phase 2 — migrate orgs.vn_vat_rate from INTEGER (10) → REAL fraction (0.10).
+
+    Per locked decision 2026-05-16 #2: store VAT rate as a fraction so view
+    arithmetic simplifies to (1 + vn_vat_rate) instead of (1 + vn_vat_rate/100).
+
+    Strategy (safe under SQLite 3.25+):
+      1. Rename existing vn_vat_rate → vn_vat_rate_int_legacy (preserves data).
+      2. ADD new vn_vat_rate REAL with default 0.10.
+      3. UPDATE rows: vn_vat_rate = vn_vat_rate_int_legacy / 100.0 (where legacy not NULL).
+
+    The legacy column is kept for one release cycle for safe rollback; drop in a
+    later migration once we're confident no consumer reads from it.
+    """
+    if not _table_exists(conn, "orgs"):
+        return
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(orgs)").fetchall()}
+    # Already migrated if legacy column exists OR vn_vat_rate is REAL type
+    if "vn_vat_rate_int_legacy" in cols:
+        return
+    if "vn_vat_rate" not in cols:
+        # No existing column to migrate — fresh DB: just add as REAL
+        _add_column_if_missing(conn, "orgs", "vn_vat_rate", "REAL NOT NULL DEFAULT 0.10")
+        return
+
+    # Rename existing column (SQLite 3.25+; widely supported)
+    try:
+        conn.execute("ALTER TABLE orgs RENAME COLUMN vn_vat_rate TO vn_vat_rate_int_legacy")
+    except sqlite3.OperationalError:
+        # Older SQLite or unexpected — leave existing column alone and just add new alongside
+        # with a suffix; downstream consumers should update gradually.
+        _add_column_if_missing(conn, "orgs", "vn_vat_rate_real", "REAL NOT NULL DEFAULT 0.10")
+        conn.execute(
+            "UPDATE orgs SET vn_vat_rate_real = COALESCE(vn_vat_rate, 10) / 100.0"
+        )
+        return
+
+    _add_column_if_missing(conn, "orgs", "vn_vat_rate", "REAL NOT NULL DEFAULT 0.10")
+    conn.execute(
+        """
+        UPDATE orgs
+           SET vn_vat_rate = COALESCE(vn_vat_rate_int_legacy, 10) / 100.0
+         WHERE vn_vat_rate_int_legacy IS NOT NULL
+        """
+    )
+
+
+def _m010_vas_overlay_tables(conn: sqlite3.Connection) -> None:
+    """Phase 2 — create dim_account + dim_date and seed TT200/calendar data."""
+    overlay_sql_path = _SHARED_DIR / "vas_overlay.sql"
+    if not overlay_sql_path.exists():
+        return
+    conn.executescript(overlay_sql_path.read_text(encoding="utf-8"))
+
+    # Seed dim_account from TT200 CSV (idempotent via INSERT OR IGNORE)
+    accounts_csv = _SHARED_DIR / "seed" / "tt200_accounts.csv"
+    if accounts_csv.exists():
+        with accounts_csv.open("r", encoding="utf-8", newline="") as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO dim_account (
+                        account_no, account_name_vi, account_name_en,
+                        parent_account_no, level, account_type, normal_balance,
+                        is_leaf, chuan, notes
+                    )
+                    VALUES (
+                        :account_no, :account_name_vi, :account_name_en,
+                        NULLIF(:parent_account_no, ''), :level, :account_type,
+                        :normal_balance, :is_leaf, :chuan, NULLIF(:notes, '')
+                    )
+                    """,
+                    row,
+                )
+
+    # Seed dim_date (idempotent — INSERT OR IGNORE on PK)
+    dim_date_csv = _SHARED_DIR / "seed" / "dim_date_2020_2030.csv"
+    if dim_date_csv.exists():
+        with dim_date_csv.open("r", encoding="utf-8", newline="") as f:
+            reader = csv.DictReader(f)
+            batch: list[dict] = []
+            for row in reader:
+                batch.append(row)
+                if len(batch) >= 500:
+                    conn.executemany(
+                        """
+                        INSERT OR IGNORE INTO dim_date (
+                            date, day_of_week, day_of_month, day_of_year,
+                            week_of_year, month, quarter, year,
+                            fiscal_year, fiscal_period, is_weekend, is_holiday,
+                            ten_le, ngay_am
+                        )
+                        VALUES (
+                            :date, :day_of_week, :day_of_month, :day_of_year,
+                            :week_of_year, :month, :quarter, :year,
+                            :fiscal_year, :fiscal_period, :is_weekend, :is_holiday,
+                            NULLIF(:ten_le, ''), NULLIF(:ngay_am, '')
+                        )
+                        """,
+                        batch,
+                    )
+                    batch.clear()
+            if batch:
+                conn.executemany(
+                    """
+                    INSERT OR IGNORE INTO dim_date (
+                        date, day_of_week, day_of_month, day_of_year,
+                        week_of_year, month, quarter, year,
+                        fiscal_year, fiscal_period, is_weekend, is_holiday,
+                        ten_le, ngay_am
+                    )
+                    VALUES (
+                        :date, :day_of_week, :day_of_month, :day_of_year,
+                        :week_of_year, :month, :quarter, :year,
+                        :fiscal_year, :fiscal_period, :is_weekend, :is_holiday,
+                        NULLIF(:ten_le, ''), NULLIF(:ngay_am, '')
+                    )
+                    """,
+                    batch,
+                )
+
+
+def _m011_vas_views(conn: sqlite3.Connection) -> None:
+    """Phase 2 — install per-template journal-entry VIEW that matches the
+    tenant's industry, plus a thin `v_journal_entry_active` alias.
+
+    Single-tenant-per-DB (locked decision #3) means each DB has fact tables for
+    exactly ONE template. We therefore only create the matching view + alias —
+    NOT all three — because cross-template views would reference tables that
+    don't exist in this tenant's DB.
+
+    DROP + CREATE pattern makes this safe to re-run. Re-running on a tenant
+    whose industry changed (unusual) will also flip the alias correctly.
+    """
+    views_sql_path = _SHARED_DIR / "vas_views.sql"
+    if not views_sql_path.exists():
+        return
+
+    # Detect tenant's industry. Single-tenant-per-DB: pick the latest org row.
+    industry = "heavy_industry"  # safe default
+    if _table_exists(conn, "orgs"):
+        row = conn.execute(
+            "SELECT industry FROM orgs ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()
+        if row and row[0]:
+            industry = str(row[0]).strip()
+
+    # Parse vas_views.sql and extract only the CREATE VIEW we need plus the alias.
+    full_sql = views_sql_path.read_text(encoding="utf-8")
+
+    # Always drop everything first (safe re-run).
+    for view_name in (
+        "v_journal_entry_heavy_industry",
+        "v_journal_entry_commerce_logistics",
+        "v_journal_entry_real_estate_services",
+        "v_journal_entry_active",
+    ):
+        conn.execute(f"DROP VIEW IF EXISTS {view_name}")
+
+    # Pull the CREATE VIEW block for the tenant's industry only.
+    view_name = f"v_journal_entry_{industry}"
+    target_marker_start = f"CREATE VIEW IF NOT EXISTS {view_name} AS"
+    if target_marker_start not in full_sql:
+        # Unknown industry — skip view creation; ALLOWED_TABLES will simply
+        # find the views absent at query time and short-circuit gracefully.
+        return
+
+    start_idx = full_sql.index(target_marker_start)
+    # Block ends at the next standalone semicolon-terminated CREATE VIEW or at
+    # the end of file. We assume each CREATE VIEW block ends with a single
+    # semicolon on its own line followed by another CREATE VIEW or EOF.
+    end_marker = "\n\n\n-- "
+    end_search = full_sql.find(end_marker, start_idx)
+    block = full_sql[start_idx:end_search] if end_search != -1 else full_sql[start_idx:]
+    conn.executescript(block)
+
+    # Alias view for tenant-agnostic metric SQL (templates/_shared/vas_metrics.yml).
+    conn.execute(f"CREATE VIEW IF NOT EXISTS v_journal_entry_active AS SELECT * FROM {view_name}")
+
+
 _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_tenant_id", _m001_tenant_id),
     ("002_org_identity", _m002_org_identity),
@@ -171,6 +374,10 @@ _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("005_org_dataset", _m005_org_dataset),
     ("006_semantic_and_retention", _m006_org_semantic_and_retention),
     ("007_tenant_semantic_overrides", _m007_tenant_semantic_overrides),
+    ("008_orgs_vas_extension", _m008_orgs_vas_extension),
+    ("009_orgs_vat_rate_to_real", _m009_orgs_vat_rate_to_real),
+    ("010_vas_overlay_tables", _m010_vas_overlay_tables),
+    ("011_vas_views", _m011_vas_views),
 ]
 
 

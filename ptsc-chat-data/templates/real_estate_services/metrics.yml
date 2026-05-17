@@ -119,15 +119,16 @@ metrics:
   - name: pipeline_coverage
     label: Hệ số phủ pipeline bán hàng
     description: |
-      Tổng giá trị booking đang chờ xác nhận / mục tiêu doanh thu tháng.
+      Tổng giá trị booking đang chờ xác nhận / doanh thu thực tế 30 ngày gần nhất
+      (proxy cho monthly revenue target khi chưa có dim_target — placeholder ước lượng).
       Pipeline coverage ≥3x là tốt — đủ đệm để đạt mục tiêu dù tỷ lệ chuyển đổi thấp.
       Tính trên fact_booking với status = 'pending' hoặc 'confirmed'.
     formula:
       type: sql
-      expression: "ROUND(SUM(b.booking_amount) / NULLIF(0, 0), 2) FROM fact_booking b WHERE b.status IN ('pending', 'confirmed') AND b.booking_date >= date('now', '-30 days')"
+      expression: "ROUND(SUM(b.booking_amount) * 1.0 / NULLIF((SELECT SUM(r.amount) FROM fact_revenue r WHERE r.period_date >= date('now', '-30 days')), 0), 2) FROM fact_booking b WHERE b.status IN ('pending', 'confirmed') AND b.booking_date >= date('now', '-30 days')"
     grain: month
     owner: Sales Team
-    tags: [pipeline, forecast, sales]
+    tags: [pipeline, forecast, sales, estimate]
     aliases: [pipeline, pipeline coverage, phủ pipeline, booking pipeline]
 
   - name: conversion_rate
@@ -171,3 +172,44 @@ metrics:
     owner: F&B Operations
     tags: [fnb, cogs, margin, cost]
     aliases: [COGS%, food cost, beverage cost, giá vốn F&B, tỷ lệ giá vốn]
+
+  # ─── Phase A: Sales velocity & IFRS 15 ──────────────────────────────────────
+  - name: booking_to_sale_velocity_days
+    label: Thời gian trung bình từ booking đến hợp đồng (ngày)
+    description: |
+      AVG(contract_date − booking_date) cho các sale có booking_id. Phản ánh tốc độ
+      chốt khách. Velocity giảm ≈ funnel khoẻ; velocity tăng đột biến ≈ khách lưỡng lự.
+    formula:
+      type: sql
+      expression: "ROUND(AVG(julianday(s.contract_date) - julianday(b.booking_date)), 1) FROM fact_sales s JOIN fact_booking b ON s.booking_id = b.booking_id"
+    grain: month
+    owner: Sales Team
+    tags: [velocity, sales, funnel]
+    aliases: [booking to sale, velocity, thời gian chốt, sale velocity, chu kỳ booking]
+
+  - name: agent_productivity
+    label: Năng suất agent (deals & GMV)
+    description: |
+      Số deal distinct và tổng GMV (sale_price) theo agent, group theo tháng ký hợp đồng.
+      Cơ sở để xếp hạng agent, tính bonus và cân đối khối lượng giữa tier.
+    formula:
+      type: sql
+      expression: "COUNT(DISTINCT s.sale_id) FROM dim_agent a JOIN fact_sales s ON a.agent_id = s.agent_id GROUP BY a.agent_name, strftime('%Y-%m', s.contract_date)"
+    grain: month
+    owner: Sales Team
+    tags: [agent, productivity, sales]
+    aliases: [agent productivity, năng suất agent, deals per agent, hiệu suất môi giới]
+
+  - name: recognized_revenue_pct_completion
+    label: Doanh thu ghi nhận theo % hoàn thành (IFRS 15)
+    description: |
+      Doanh thu ghi nhận = SUM(sale_price × completion_pct). Tuân thủ IFRS 15
+      (5-step revenue recognition) và VAS TT200 §5117 cho hợp đồng bất động sản
+      hình thành trong tương lai.
+    formula:
+      type: sql
+      expression: "ROUND(SUM(s.sale_price * COALESCE(s.completion_pct, 0)), 0) FROM fact_sales s"
+    grain: month
+    owner: F&A Team
+    tags: [revenue, ifrs15, vas, recognition, real_estate]
+    aliases: [recognized revenue, doanh thu ghi nhận, IFRS 15 revenue, percent of completion, POC]

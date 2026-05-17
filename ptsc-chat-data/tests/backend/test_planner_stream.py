@@ -679,6 +679,7 @@ def test_query_stream_rate_limit_blocks_second_request() -> None:
     main.settings.RATE_LIMIT_WINDOW_SECONDS = 60
     main.settings.RATE_LIMIT_MAX_REQUESTS = 1
     main._RATE_LIMIT_EVENTS.clear()
+    import rate_limit as _rl; _rl._fallback_buckets.clear()
 
     try:
         with TestClient(main.app) as client:
@@ -702,3 +703,4 @@ def test_query_stream_rate_limit_blocks_second_request() -> None:
         main.settings.RATE_LIMIT_WINDOW_SECONDS = original_rate_limit_window
         main.settings.RATE_LIMIT_MAX_REQUESTS = original_rate_limit_max
         main._RATE_LIMIT_EVENTS.clear()
+        import rate_limit as _rl; _rl._fallback_buckets.clear()

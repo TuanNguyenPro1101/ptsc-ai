@@ -375,6 +375,21 @@ class StreamEnvelope(BaseModel):
 class QueryRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=500)
     session_id: str = Field(..., min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")
+    persona_id: Optional[str] = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class PersonaItem(BaseModel):
+    id: str
+    label: str
+    focus: list[str] = Field(default_factory=list)
+    narrative_style: str = ""
+    default_period: Optional[str] = None
+    default_metrics: list[str] = Field(default_factory=list)
+
+
+class PersonaListResponse(BaseModel):
+    template: str
+    personas: list[PersonaItem]
 
 class FeedbackRequest(BaseModel):
     query_id: str = Field(..., min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")
@@ -444,7 +459,8 @@ class OrgSummaryResponse(BaseModel):
     vn_company_legal_name: Optional[str] = None
     vn_tax_code: Optional[str] = None
     vn_tax_address: Optional[str] = None
-    vn_vat_rate: Optional[int] = None
+    # vn_vat_rate stored as REAL fraction (0.10 = 10%) per locked decision 2026-05-16.
+    vn_vat_rate: Optional[float] = None
     vn_invoice_email: Optional[str] = None
     audit_retention_days: Optional[int] = None
 
@@ -453,7 +469,8 @@ class VnTaxUpdateRequest(BaseModel):
     vn_company_legal_name: Optional[str] = Field(default=None, max_length=300)
     vn_tax_code: Optional[str] = Field(default=None, max_length=20)
     vn_tax_address: Optional[str] = Field(default=None, max_length=500)
-    vn_vat_rate: Optional[int] = Field(default=None, ge=0, le=100)
+    # VAT rate is a fraction (0 ≤ rate ≤ 1). 0.10 = 10%, 0.08 = 8%, 0.05 = 5%.
+    vn_vat_rate: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     vn_invoice_email: Optional[str] = Field(default=None, max_length=320)
 
 

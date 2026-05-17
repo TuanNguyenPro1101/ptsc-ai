@@ -174,3 +174,70 @@ metrics:
     owner: Marketing
     tags: [marketing, acquisition, optional]
     aliases: [CAC, customer acquisition cost, chi phí marketing]
+
+  # ─── Phase A: Revenue & profitability (no new tables) ───────────────────────
+  - name: revenue_net
+    label: Doanh thu thuần (sau chiết khấu & trả hàng)
+    description: |
+      Doanh thu sau khi trừ chiết khấu và loại bỏ đơn bị hoàn.
+      = SUM(revenue × (1 − discount_pct) × is_not_returned). Sát với VAS §511
+      (doanh thu thuần) hơn revenue gross.
+    formula:
+      type: sql
+      expression: "ROUND(SUM(s.revenue * (1 - COALESCE(s.discount_pct, 0)) * CASE WHEN s.is_returned = 1 THEN 0 ELSE 1 END), 0) FROM fact_sales s"
+    grain: month
+    owner: F&A Team
+    tags: [revenue, net, financial, core]
+    aliases: [net revenue, doanh thu thuần, revenue thuần, net sales]
+
+  - name: gross_profit
+    label: Lợi nhuận gộp (VND)
+    description: |
+      Lợi nhuận gộp tuyệt đối = doanh thu − giá vốn. Khác gross_margin_pct ở chỗ
+      trả về giá trị tiền (VND), tiện cho dashboard và so sánh tuyệt đối giữa kênh.
+    formula:
+      type: sql
+      expression: "SUM(s.revenue - s.cogs) FROM fact_sales s"
+    grain: month
+    owner: F&A Team
+    tags: [profit, financial, core]
+    aliases: [gross profit, lợi nhuận gộp, lãi gộp, GP]
+
+  - name: avg_basket_size
+    label: Số lượng item trung bình mỗi đơn
+    description: |
+      Average Basket Size = tổng quantity / số đơn distinct. Đo cross-sell hiệu quả.
+      Khác với AOV (giá trị); đây là số lượng item per order.
+    formula:
+      type: sql
+      expression: "ROUND(SUM(s.qty) * 1.0 / NULLIF(COUNT(DISTINCT s.order_id), 0), 2) FROM fact_sales s"
+    grain: month
+    owner: Sales Team
+    tags: [basket, sales, cross_sell]
+    aliases: [basket size, items per order, số item mỗi đơn, ABS]
+
+  - name: channel_mix_shift_mom
+    label: Dịch chuyển cơ cấu kênh tháng-trên-tháng
+    description: |
+      So sánh thị phần doanh thu của mỗi channel giữa tháng trước và tháng hiện tại.
+      Output 2 cột prev_share/curr_share — dấu hiệu sớm của chuyển dịch hành vi mua.
+    formula:
+      type: sql
+      expression: "WITH ch AS (SELECT channel, strftime('%Y-%m', order_date) AS ym, SUM(revenue) AS rev FROM fact_sales GROUP BY channel, ym), totals AS (SELECT ym, SUM(rev) AS total FROM ch GROUP BY ym), shares AS (SELECT ch.ym, ch.channel, ch.rev * 1.0 / t.total AS share FROM ch JOIN totals t USING (ym)) SELECT channel, MAX(CASE WHEN ym = strftime('%Y-%m', date('now','-1 month','start of month')) THEN share END) AS prev_share, MAX(CASE WHEN ym = strftime('%Y-%m', date('now','start of month')) THEN share END) AS curr_share FROM shares GROUP BY channel"
+    grain: month
+    owner: Sales Team
+    tags: [channel, mix, trend, mom]
+    aliases: [channel shift, dịch chuyển kênh, channel mix, cơ cấu kênh]
+
+  - name: driver_otd
+    label: Tỷ lệ giao đúng hạn theo tài xế
+    description: |
+      OTD per driver = đơn on-time / tổng đơn của từng tài xế (chỉ tính driver có ≥10 đơn).
+      Sắp xếp tăng dần để xác định driver cần coaching.
+    formula:
+      type: sql
+      expression: "ROUND(SUM(CASE WHEN fd.is_on_time = 1 THEN 1 ELSE 0 END) * 1.0 / NULLIF(COUNT(*), 0), 4) FROM fact_delivery fd JOIN fact_shipment fs ON fd.shipment_id = fs.shipment_id JOIN dim_driver d ON fs.driver_id = d.driver_id GROUP BY d.driver_name HAVING COUNT(*) >= 10"
+    grain: month
+    owner: Logistics
+    tags: [delivery, driver, otd, performance]
+    aliases: [driver OTD, tỷ lệ đúng hạn tài xế, on time by driver, OTD driver]

@@ -73,6 +73,9 @@ class Settings(BaseSettings):
     DECISION_CLARIFY_CONFIDENCE: float = 0.5
     ENABLE_FEWSHOT_RETRIEVAL: bool = False
     FEWSHOT_TOP_K: int = 3
+    # Phase 2 — VAS overlay (dim_account + dim_date + per-template journal views).
+    # Toggle if a tenant prefers to disable VAS-aligned reporting for any reason.
+    ENABLE_VAS_OVERLAY: bool = True
     ENABLE_SEMANTIC_SQL_CACHE: bool = False
     SEMANTIC_CACHE_SIMILARITY_THRESHOLD: float = 0.86
     LEARNING_STORE: str = "sqlite"

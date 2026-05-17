@@ -218,6 +218,7 @@ export default function App() {
             onDeleteSession={deleteSession}
             onNewChat={newChat}
             lockedReason={lockedReason}
+            templateSlug={String(workspaceOrg?.industry || '')}
           />
         </aside>
 
@@ -333,7 +334,7 @@ export default function App() {
             <div className="flex-1 flex items-center justify-center p-8">
               <div className="text-center max-w-2xl w-full orca-card p-8">
                 <div className="mx-auto mb-5 flex items-center justify-center">
-                  <img src="/logo-orca.png" alt="ORCA" className="h-20 w-20 rounded-full object-cover" />
+                  <img src="/assets/logo-orca-512.png" alt="ORCA" className="h-20 w-20 rounded-full object-cover" />
                 </div>
                 <h3 className="text-lg font-bold text-slate-900">ORCA Intelligence | Analytics & Insights</h3>
                 <p className="mt-2 text-sm text-slate-600 leading-relaxed">

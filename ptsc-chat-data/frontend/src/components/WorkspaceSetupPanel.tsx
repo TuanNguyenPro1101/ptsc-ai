@@ -551,7 +551,7 @@ export function WorkspaceSetupPanel({
 
   return (
     <>
-    <section className="rounded-[28px] border border-slate-200 bg-[linear-gradient(135deg,#ffffff_0%,#f5fbff_48%,#eef8f7_100%)] p-5 shadow-[0_24px_50px_-36px_rgba(16,36,59,0.5)]">
+    <section className="rounded-lg border border-line bg-paper p-5 shadow-panel">
       <div className="flex items-center justify-between border-b border-slate-200 pb-4">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-cyan-700">Workspace Setup · Bước {currentStep + 1}/{WIZARD_STEPS.length}</p>
@@ -564,7 +564,7 @@ export function WorkspaceSetupPanel({
               key={i}
               type="button"
               onClick={() => setCurrentStep(i)}
-              className={`h-2 rounded-full transition-all ${currentStep === i ? 'w-6 bg-slate-900' : completedIndices.has(i) ? 'w-2 bg-emerald-400' : 'w-2 bg-slate-200'}`}
+              className={`h-2 rounded-full transition-all ${currentStep === i ? 'w-6 bg-rail' : completedIndices.has(i) ? 'w-2 bg-emerald' : 'w-2 bg-line'}`}
               aria-label={`Bước ${i + 1}`}
             />
           ))}
@@ -610,7 +610,7 @@ export function WorkspaceSetupPanel({
         <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Bước 1 · Tổ chức</p>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Bước 2 · Tổ chức</p>
               <h4 className="text-base font-bold text-slate-900">Thông tin công ty</h4>
             </div>
             <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700">
@@ -671,7 +671,7 @@ export function WorkspaceSetupPanel({
         <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Bước 2 · Gói dịch vụ</p>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Bước 3 · Gói dịch vụ</p>
               <h4 className="text-base font-bold text-slate-900">Chọn plan phù hợp</h4>
             </div>
             <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
@@ -736,7 +736,7 @@ export function WorkspaceSetupPanel({
         <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Step 3</p>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Bước 4 · Template ngành</p>
               <h4 className="text-base font-bold text-slate-900">Industry template</h4>
             </div>
             <label className="inline-flex items-center gap-2 text-sm text-slate-700">
@@ -816,7 +816,7 @@ export function WorkspaceSetupPanel({
         <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Bước 4 · Upload dữ liệu</p>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Bước 5 · Upload dữ liệu</p>
               <h4 className="text-base font-bold text-slate-900">Upload dữ liệu</h4>
             </div>
             <div className="flex items-center gap-2">
@@ -994,7 +994,7 @@ export function WorkspaceSetupPanel({
         <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Bước 5 · Tùy chỉnh KPI</p>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Bước 6 · Tùy chỉnh KPI</p>
               <h4 className="text-base font-bold text-slate-900">Custom definitions</h4>
             </div>
             <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700">
@@ -1179,7 +1179,7 @@ export function WorkspaceSetupPanel({
         <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Bước 6 · Câu hỏi đầu tiên</p>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Bước 7 · Câu hỏi đầu tiên</p>
               <h4 className="text-base font-bold text-slate-900">Câu hỏi đầu tiên</h4>
             </div>
             {org.onboarding_completed_at && (
@@ -1197,7 +1197,7 @@ export function WorkspaceSetupPanel({
                   <button
                     key={qi}
                     type="button"
-                    onClick={() => navigator.clipboard?.writeText(q)}
+                    onClick={() => onSendStarterQuestion(q)}
                     className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700 transition hover:border-cyan-300 hover:bg-cyan-50 hover:text-cyan-800"
                   >
                     {q}
@@ -1247,7 +1247,7 @@ export function WorkspaceSetupPanel({
             <button
               type="button"
               onClick={() => setCurrentStep((s) => Math.min(WIZARD_STEPS.length - 1, s + 1))}
-              className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800"
+              className="rounded-xl bg-rail px-4 py-2 text-sm font-semibold text-orca-amber transition hover:bg-rail/90"
             >
               Tiếp theo →
             </button>

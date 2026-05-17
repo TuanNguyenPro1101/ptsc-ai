@@ -1,6 +1,6 @@
 # Quick Reference
 
-One-page cheat sheet. Detailed docs are linked from each section.
+One-page cheat sheet for ORCA. Detailed docs are linked from each section.
 
 ## Run
 
@@ -24,13 +24,14 @@ URLs: frontend http://localhost:5173 · backend http://127.0.0.1:8010/api/health
 
 ```bash
 cd ptsc-chat-data
-pytest tests/backend -q                    # backend
-cd frontend && npm run test:run            # frontend
+pytest tests/backend -q                    # backend (670 pass + 23 skip baseline)
+cd frontend && npm run test:run            # frontend (60 pass baseline)
 python scripts/verify_demo_9q_local.py     # V4 demo (9q)
 python scripts/verify_regression_15q.py    # quality gate regression (15q)
 python scripts/pre_demo_quality_gate.py --base-url http://127.0.0.1:8010
 python scripts/run_demo_15q.py             # legacy demo (15q)
 python scripts/production_smoke.py --base-url http://127.0.0.1:8010
+python scripts/check_schema_sync.py        # drift: templates ↔ semantic.py SCHEMA_DDL
 ```
 
 ## Build
@@ -50,7 +51,25 @@ cd ptsc-chat-data/backend && python -c "import asyncio; from mock_data import in
 
 ## Bust Query Cache
 
-Bump `CACHE_KEY_VERSION` in [backend/cache.py](../backend/cache.py) (current: `sql-v8-demo9-locked`), or delete `ptsc-chat-data/.cache/`.
+Bump `CACHE_KEY_VERSION` in [backend/cache.py](../backend/cache.py) (current: `sql-v20-phase5-personas`), or delete `ptsc-chat-data/.cache/`. The insight prompt has its own version (`INSIGHT_PROMPT_VERSION` in `backend/insight.py`, currently `insight-v7-persona-hint`) — bump when you change the system prompt.
+
+## Templates, KPIs, VAS, Personas
+
+| Concept | Where it lives |
+|---|---|
+| Industry templates | `templates/{heavy_industry, commerce_logistics, real_estate_services}/` — each ships `metrics.yml`, `personas.yml`, `schema.sql`, `starter_questions.json`, `few_shot_examples.jsonl`, `eval_golden_set.jsonl` |
+| Shared VAS overlay | `templates/_shared/vas_metrics.yml`, `vas_overlay.sql`, `vas_views.sql`, `seed/tt200_accounts.csv`, `seed/dim_date_2020_2030.csv` |
+| KPI catalog | 59 total: 21 heavy + 18 commerce + 15 real_estate + 5 shared VAS. Locked list: [template-enrichment/phase-a-kpi-lock.md](template-enrichment/phase-a-kpi-lock.md) |
+| Personas | 4 per template (12 total). Loaded by `backend/personas.py`. Endpoint `GET /api/templates/{slug}/personas`. Frontend dropdown writes `localStorage['ptsc_persona_id']` and sends as `persona_id` on `/api/query`/`/api/query/stream` |
+| Per-tenant accounting view | Migration 011 creates `v_journal_entry_<industry>` + alias `v_journal_entry_active` based on `orgs.industry` |
+
+## Seed Curated Few-Shots
+
+```bash
+cd ptsc-chat-data
+python scripts/seed_curated_few_shots.py --all --dry-run        # preview
+python scripts/seed_curated_few_shots.py --tenant <org_id>      # seed one tenant
+```
 
 ## Common Fixes
 
@@ -59,20 +78,22 @@ Bump `CACHE_KEY_VERSION` in [backend/cache.py](../backend/cache.py) (current: `s
 | Backend won't start, `OPENAI_API_KEY is required` | Set it in `ptsc-chat-data/.env` |
 | Backend won't start, `OPENAI_API_KEY format appears invalid` | Key must start with `sk-` |
 | Frontend can't reach backend | Check `VITE_API_BASE_URL` and `CORS_ORIGINS` |
-| Stale answer after planner change | Bump `CACHE_KEY_VERSION` or delete `.cache/` |
+| Stale answer after planner / KPI / persona change | Bump `CACHE_KEY_VERSION` or delete `.cache/` |
 | pytest temp errors on Windows | Already handled via `pytest.ini` `--basetemp=./.tmp/pytest_tmp`; ensure `.tmp/` is writable |
 | Mock data changes not visible | Delete `ptsc_demo.db` then restart backend (init_db is a no-op when file exists) |
+| `Disallowed table access` on a new template column | Add to `ALLOWED_TABLES` in `backend/semantic.py` AND update `SCHEMA_DDL`; then `python scripts/check_schema_sync.py` |
+| Persona dropdown empty in chat header | `templates/<industry>/personas.yml` must have at least one persona entry. Phase 5 ships 4 per template. |
 
 More: [troubleshooting/common-errors.md](troubleshooting/common-errors.md).
 
 ## Key Endpoints
 
-`POST /api/query` · `POST /api/query/stream` · `GET /api/logs` · `POST /api/evals/run` · `GET /api/health`
+`POST /api/query` · `POST /api/query/stream` · `GET /api/templates/catalog` · `GET /api/templates/{slug}/personas` · `GET /api/logs` · `POST /api/evals/run` · `GET /api/health`
 
 Full list: [API.md](API.md).
 
 ## Env Var Quick List
 
-`OPENAI_API_KEY` · `MODEL` · `DB_PATH` · `CACHE_DIR` · `CORS_ORIGINS` · `BACKEND_PORT` · `FRONTEND_PORT` · `CONVERSATION_STORE` · `REDIS_URL` · `PRODUCTION_MODE` · `RATE_LIMIT_ENABLED`
+`OPENAI_API_KEY` · `MODEL` · `DB_PATH` · `CACHE_DIR` · `CORS_ORIGINS` · `BACKEND_PORT` · `FRONTEND_PORT` · `CONVERSATION_STORE` · `REDIS_URL` · `PRODUCTION_MODE` · `RATE_LIMIT_ENABLED` · `ENABLE_VAS_OVERLAY` · `APP_API_KEY` (admin endpoints)
 
 Defaults: [.env.example](../.env.example). Production gating: [DEPLOYMENT.md](DEPLOYMENT.md).

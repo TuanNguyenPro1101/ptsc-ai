@@ -1,0 +1,122 @@
+version: "1.0"
+scope: shared_vas
+language: vi
+description: |
+  VAS accounting metrics computed against the per-template journal-entry view
+  v_journal_entry_active (defined in templates/_shared/vas_views.sql).
+
+  Only applies to tenants with ENABLE_VAS_OVERLAY enabled (Phase 2+).
+  Loaded by backend/metric_registry.py and merged into each template's metric set.
+
+metrics:
+  - name: doanh_thu_tk511_total
+    label: Tổng doanh thu TK 511 (VAS)
+    category: accounting_vas
+    standard_ref: "VAS TT200 §511"
+    description: |
+      Tổng credit của các tài khoản 511* (Doanh thu bán hàng và CCDV) trong kỳ.
+      Lấy từ view v_journal_entry_active. Khác với doanh thu operational ở chỗ
+      đã trừ VAT (chỉ ghi nhận phần net).
+    formula:
+      type: sql
+      expression: |
+        SELECT COALESCE(SUM(amount_vnd), 0) AS doanh_thu_tk511
+        FROM v_journal_entry_active
+        WHERE credit_account LIKE '511%'
+          AND posting_date BETWEEN :date_from AND :date_to
+    grain: month
+    owner: F&A
+    tags: [accounting, vas, revenue, tk511]
+    aliases: [TK511, doanh thu tk511, doanh thu kế toán]
+
+  - name: gia_von_tk632_total
+    label: Tổng giá vốn TK 632
+    category: accounting_vas
+    standard_ref: "VAS TT200 §632"
+    description: |
+      Tổng debit TK 632 (Giá vốn hàng bán) trong kỳ.
+    formula:
+      type: sql
+      expression: |
+        SELECT COALESCE(SUM(amount_vnd), 0) AS gia_von_tk632
+        FROM v_journal_entry_active
+        WHERE debit_account LIKE '632%'
+          AND posting_date BETWEEN :date_from AND :date_to
+    grain: month
+    owner: F&A
+    tags: [accounting, vas, cogs, tk632]
+    aliases: [TK632, gia von tk632, giá vốn kế toán]
+
+  - name: cong_no_phai_thu_tk131
+    label: Công nợ phải thu khách hàng TK 131
+    category: accounting_vas
+    standard_ref: "VAS TT200 §131"
+    description: |
+      Số dư TK 131 đến as_of_date = Σ(debit) − Σ(credit).
+      Số dương = khách hàng còn nợ. Tính theo lý thuyết hạch toán.
+    formula:
+      type: sql
+      expression: |
+        SELECT
+          SUM(CASE WHEN debit_account = '131' THEN amount_vnd ELSE 0 END) -
+          SUM(CASE WHEN credit_account = '131' THEN amount_vnd ELSE 0 END)
+          AS outstanding_ar_tk131
+        FROM v_journal_entry_active
+        WHERE posting_date <= :as_of_date
+    grain: snapshot
+    owner: F&A
+    tags: [accounting, vas, ar, tk131]
+    aliases: [TK131, công nợ phải thu, AR balance]
+
+  - name: thue_gtgt_phai_nop_ky
+    label: Thuế GTGT phải nộp trong kỳ
+    category: accounting_vas
+    standard_ref: "VAS TT200 §33311 vs §1331"
+    description: |
+      VAT đầu ra (TK 33311 credit) − VAT đầu vào được khấu trừ (TK 1331 debit).
+      Số dương = phải nộp NSNN; số âm = dư khấu trừ chuyển kỳ sau.
+    formula:
+      type: sql
+      expression: |
+        SELECT
+          (SELECT COALESCE(SUM(amount_vnd), 0) FROM v_journal_entry_active
+           WHERE credit_account = '33311'
+             AND posting_date BETWEEN :date_from AND :date_to)
+          -
+          (SELECT COALESCE(SUM(amount_vnd), 0) FROM v_journal_entry_active
+           WHERE debit_account = '1331'
+             AND posting_date BETWEEN :date_from AND :date_to)
+          AS vat_payable
+    grain: month
+    owner: F&A
+    tags: [accounting, vas, vat, tax]
+    aliases: [VAT phải nộp, thuế GTGT phải nộp, tax payable]
+
+  - name: doanh_thu_vas_vs_dieu_hanh
+    label: Chênh lệch doanh thu VAS vs điều hành
+    category: accounting_vas
+    description: |
+      Doanh thu VAS (TK 511*, net of VAT) so với doanh thu operational từ fact tables.
+      Chênh > 5% là dấu hiệu accounting và operational desync — cần audit.
+
+      Operational basis is template-dependent:
+        heavy_industry      → SUM(fact_project_finance.revenue)
+        commerce_logistics  → SUM(fact_sales.revenue) WHERE is_returned = 0
+        real_estate_services→ SUM(fact_sales.recognized_revenue + fact_revenue.amount WHERE type IN ('service','rental'))
+
+      The :ops_revenue_sql parameter is bound at planner time per the active
+      tenant's industry; if not provided the metric returns only the VAS leg.
+    formula:
+      type: sql
+      expression: |
+        WITH vas AS (
+          SELECT COALESCE(SUM(amount_vnd), 0) AS rev
+          FROM v_journal_entry_active
+          WHERE credit_account LIKE '511%'
+            AND posting_date BETWEEN :date_from AND :date_to
+        )
+        SELECT vas.rev AS vas_rev FROM vas
+    grain: month
+    owner: F&A
+    tags: [accounting, vas, reconciliation, audit]
+    aliases: [chênh lệch VAS, vas vs ops, reconciliation]

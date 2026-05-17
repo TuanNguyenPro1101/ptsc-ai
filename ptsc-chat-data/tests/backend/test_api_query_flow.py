@@ -887,7 +887,17 @@ def test_public_demo_errors_are_standardized() -> None:
         conn.close()
     except Exception:
         pass
+    # Also clean postgres demo_ip_usage when DATA_CONNECTOR=postgres
+    try:
+        import psycopg as _pg
+        from config import settings as _cfg
+        with _pg.connect(str(_cfg.DATABASE_URL)) as _pc:
+            _pc.execute("DELETE FROM demo_ip_usage WHERE client_ip = '203.0.113.20'")
+            _pc.commit()
+    except Exception:
+        pass
     main._RATE_LIMIT_EVENTS.clear()
+    import rate_limit as _rl; _rl._fallback_buckets.clear()
 
     try:
         with TestClient(main.app) as client:

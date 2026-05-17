@@ -10,6 +10,18 @@ interface TopNavProps {
 
 export default function TopNav({ lang, setLang, onCta, onSignIn, transparent }: TopNavProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const publicPrefix = lang === 'en' ? '/en' : '';
+  const pathname = typeof window !== 'undefined' ? window.location.pathname.replace(/\/+$/, '') || '/' : '/';
+  const isLandingRoute = pathname === '/' || pathname === '/pricing' || pathname === '/en' || pathname === '/en/pricing';
+  const homePath = lang === 'en' ? '/en/' : '/';
+  const sectionHref = (hash: string) => (isLandingRoute ? hash : `${homePath}${hash}`);
+  const mobileLinks = [
+    { href: sectionHref('#product'), label: lang === 'vi' ? 'Sản phẩm' : 'Product' },
+    { href: sectionHref('#industries'), label: lang === 'vi' ? 'Ngành' : 'Industries' },
+    { href: sectionHref('#trust'), label: lang === 'vi' ? 'Minh bạch' : 'Trust' },
+    { href: `${publicPrefix}/pricing`, label: lang === 'vi' ? 'Giá' : 'Pricing' },
+    { href: `${publicPrefix}/security`, label: lang === 'vi' ? 'Bảo mật' : 'Security' },
+  ];
 
   const navBg = transparent
     ? 'bg-transparent border-transparent'
@@ -30,20 +42,20 @@ export default function TopNav({ lang, setLang, onCta, onSignIn, transparent }: 
 
         {/* Desktop links */}
         <div className="hidden items-center gap-5 md:flex">
-          <a href="#product" className="text-sm text-slate-600 transition hover:text-ink">
+          <a href={sectionHref('#product')} className="text-sm text-slate-600 transition hover:text-ink">
             {lang === 'vi' ? 'Sản phẩm' : 'Product'}
           </a>
-          <a href="#industries" className="text-sm text-slate-600 transition hover:text-ink">
+          <a href={sectionHref('#industries')} className="text-sm text-slate-600 transition hover:text-ink">
             {lang === 'vi' ? 'Ngành' : 'Industries'}
           </a>
-          <a href="#trust" className="text-sm text-slate-600 transition hover:text-ink">
+          <a href={sectionHref('#trust')} className="text-sm text-slate-600 transition hover:text-ink">
             {lang === 'vi' ? 'Minh bạch' : 'Trust'}
           </a>
-          <a href="#pricing" className="text-sm text-slate-600 transition hover:text-ink">
+          <a href={`${publicPrefix}/pricing`} className="text-sm text-slate-600 transition hover:text-ink">
             {lang === 'vi' ? 'Giá' : 'Pricing'}
           </a>
-          <a href="#" className="text-sm text-slate-600 transition hover:text-ink">
-            Docs
+          <a href={`${publicPrefix}/security`} className="text-sm text-slate-600 transition hover:text-ink">
+            {lang === 'vi' ? 'Bảo mật' : 'Security'}
           </a>
         </div>
 
@@ -99,14 +111,14 @@ export default function TopNav({ lang, setLang, onCta, onSignIn, transparent }: 
       {menuOpen && (
         <div className="border-t border-slate-100 bg-paper px-5 pb-4 md:hidden">
           <div className="flex flex-col gap-3 pt-3">
-            {['#product', '#industries', '#trust', '#pricing'].map((href, i) => (
+            {mobileLinks.map((link) => (
               <a
-                key={href}
-                href={href}
+                key={link.href}
+                href={link.href}
                 onClick={() => setMenuOpen(false)}
                 className="text-sm font-medium text-slate-700"
               >
-                {['Product', 'Industries', 'Trust', 'Pricing'][i]}
+                {link.label}
               </a>
             ))}
             <div className="flex gap-2 pt-2">

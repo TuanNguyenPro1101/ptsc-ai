@@ -58,6 +58,14 @@ ALLOWED_TABLES = [
   "fact_purchase_order",
   "fact_manpower",
   "fact_asset_utilization",
+  "fact_ar_aging",
+  # VAS overlay (Phase 2) — shared across all templates when ENABLE_VAS_OVERLAY=True
+  "dim_account",
+  "dim_date",
+  "v_journal_entry_heavy_industry",
+  "v_journal_entry_commerce_logistics",
+  "v_journal_entry_real_estate_services",
+  "v_journal_entry_active",
 ]
 
 SCHEMA_DDL = """
@@ -221,6 +229,21 @@ CREATE TABLE IF NOT EXISTS fact_asset_utilization (
   operating_cost     REAL NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS fact_ar_aging (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+  customer_id        TEXT REFERENCES dim_customer,
+  project_id         TEXT REFERENCES dim_project,
+  as_of_date         DATE NOT NULL,
+  bucket             TEXT NOT NULL,
+  amount             REAL NOT NULL
+);
+"""
+
+# Application-tier schema (not part of any tenant template).
+# Tables here are app-level concerns (chat history, sessions) that exist in every
+# tenant DB but are not domain analytics tables. They are intentionally NOT mirrored
+# in templates/<slug>/schema.sql.
+APP_SCHEMA_DDL = """
 CREATE TABLE IF NOT EXISTS chat_sessions (
   id                 TEXT PRIMARY KEY,
   title              TEXT NOT NULL,

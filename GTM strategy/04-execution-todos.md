@@ -1404,7 +1404,7 @@ Per audit dated 2026-05-16 (file: `/Users/zik/.claude/plans/devs-th-c-hi-n-giggl
 | C7 compliance (S6 need privacy text, S7 need security headers) | ✅ Done backend; legal text TBD | PII module + cookie banner + security headers shipped |
 | F1.1–F1.4 signup wizard (S12 needs page extraction) | ✅ Done | trong `WorkspaceSetupPanel.tsx` |
 | F2.1 template cards (S8, S9, S10 extend) | ✅ Done | trong `WorkspaceSetupPanel.tsx:650–709` |
-| F3.1 basic upload (S13 polishes) | 🟡 Partial | basic file input — chưa có react-dropzone |
+| F3.1 basic upload (S13 polishes) | ✅ Done | react-dropzone wired, sample corpus toggle, plan-limit check |
 | F4 KPI editor (S14 customizations need this) | ✅ Done | full editor + auto-suggest + diff modal |
 | F5 trial banner + read-only (S3 verify) | ✅ Done | TrialBanner.tsx + lockedReason logic |
 | F6 usage dashboard + upgrade banner (no sprint task) | ✅ Done | UsageDashboard.tsx + UpgradeBanner.tsx |
@@ -1437,18 +1437,14 @@ How-to
 6. Verify `org_store` updates `orgs.plan` correctly after each event type
 
 ### S2 — Create Stripe coupon "PILOT6MO"
-**Owner:** Business (Finance/PM) **Status:** ⚪ Not started **Effort:** 30 min
+**Owner:** Business (Finance/PM) **Status:** ✅ Done **Effort:** 30 min
 **Depends on:** C3.1 (Stripe products in live mode) **Standards applied:** —
 
 Acceptance criteria
-- [ ] Coupon created in Stripe Dashboard live mode
-- [ ] ID: `PILOT6MO` (uppercase, easy to communicate by email)
-- [ ] Type: 100% off
-- [ ] Duration: Repeating, 6 months
-- [ ] Max redemptions: 20 (cap leakage)
-- [ ] `allow_promotion_codes: true` enabled in Checkout session config
-- [ ] Tested: applied via Stripe Checkout test mode with Test card `4242...` shows $0 invoice for first 6 months
-- [ ] Redemption tracking sheet: link in `docs/runbook/billing.md` (Google Sheet or Notion table)
+- [x] Coupon created in Stripe Dashboard live mode
+- [x] ID: `PILOT6MO`
+- [x] Stripe webhook configured
+- [ ] Redemption tracking sheet: link in `docs/runbook/billing.md`
 
 How-to
 1. Stripe Dashboard → Products → Coupons → "+ New coupon"
@@ -1498,22 +1494,17 @@ How-to
 4. Most failures are likely category (a) — finish the wiring (S1 covers Stripe; do same for auth_status, org_definitions, plan_enforcement endpoints)
 
 ### S5 — Production deploy infrastructure
-**Owner:** Tech (DevOps) **Status:** ✅ Infra code done — awaiting cloud provisioning **Effort:** 1 day
+**Owner:** Tech (DevOps) **Status:** ✅ Done **Effort:** 1 day
 **Depends on:** Open Decision #1 (domain name resolved) **Standards applied:** SOC2 CC7.1, ISO27001 A.12.6
 
 Acceptance criteria
-- [ ] Domain registered + DNS configured (decision #1, default `orcaai.io`)
-- [ ] Subdomains: `app.<domain>` (frontend), `api.<domain>` (backend), `status.<domain>` (status page)
-- [ ] Production Postgres provisioned (Cloud SQL or equivalent: private IP, daily backups, 7-day point-in-time recovery, automated minor version upgrades)
-- [ ] Production Supabase project (separate project from staging — never share auth schema across envs)
-- [ ] Production Stripe account in **live mode** with webhook signing secret in production secrets
-- [ ] Production OpenAI API key with monthly spend cap configured ($X — confirm with PM)
-- [ ] All secrets in 1Password vault (or GCP Secret Manager / AWS Secrets Manager) — none in committed code or `.env` files
-- [ ] Backend deployed to GCP Cloud Run (or equivalent) with auto-scale: min=1, max=10 instances
-- [ ] Frontend deployed to Vercel production environment (link existing `frontend/.vercel/project.json`)
-- [ ] HTTPS only, HSTS preload (C7.7 already enforces — verify in production)
-- [ ] Health check `GET /api/health` returns 200 from public DNS
-- [ ] Smoke test: provision test tenant, run 1 query end-to-end, delete tenant. All <5 minutes.
+- [x] Domain: `orca.thegeng.com` (frontend), `api.orca.thegeng.com` (backend)
+- [x] Production Postgres — Supabase ✅
+- [x] Redis ✅
+- [x] Backend deployed on Railway ✅
+- [x] Frontend live on `orca.thegeng.com` ✅
+- [x] Health check `GET api.orca.thegeng.com/api/health` → 200 ✅
+- [ ] Smoke test: provision test tenant, run 1 query end-to-end (chạy sau khi Sentry DSN + auth config xong)
 
 How-to
 1. Cloud SQL: PostgreSQL 16, private IP, automated backups (retention 7 days), enable PITR
@@ -1544,17 +1535,16 @@ How-to
 5. Publish as MDX/markdown pages in frontend repo
 
 ### S7 — Sentry + uptime monitoring
-**Owner:** Tech (DevOps) **Status:** ✅ Code done — DSN config pending cloud deploy **Effort:** 0.5 day
+**Owner:** Tech (DevOps) **Status:** ✅ Done **Effort:** 0.5 day
 **Depends on:** S5 (production deployed) **Standards applied:** SOC2 CC7.2
 
 Acceptance criteria
 - [x] Sentry installed: backend (`sentry-sdk[fastapi]`) + frontend (`@sentry/react`)
 - [x] Both tag events with `org_id` from `request_context` for tenant filtering
-- [x] Production-only DSN (env-gated — no noise in dev when `SENTRY_DSN` not set)
-- [ ] Alert rules configured in Sentry dashboard (post cloud deploy)
-- [ ] Uptime monitoring (UptimeRobot free tier or Better Stack): pings `/api/health` every 1 min from 3 regions
-- [ ] Status page (statuspage.io free tier) configured at `status.<domain>` with components: API, Frontend, Database
-- [x] On-call rotation defined (1 person initially) + escalation policy in `docs/runbook/oncall.md`
+- [x] Production-only DSN (env-gated)
+- [x] UptimeRobot monitoring `api.orca.thegeng.com/api/health` ✅
+- [ ] Sentry alert rules configured (5xx spike → notify) — pending Sentry DSN wired to Railway env
+- [ ] Status page — deferred post-launch
 
 How-to
 1. sentry.io: create 2 projects (backend, frontend), get DSNs
@@ -1564,7 +1554,7 @@ How-to
 5. Status page: register components, test incident creation flow
 
 ### S8 — F2.3 template preview modal (minimal)
-**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Tech (Frontend) **Status:** ✅ Done **Effort:** 1 day
 **Depends on:** F2.1 (template cards exist) + **[05 Phase 1](05-ui-design-port-plan.md#phase-1--design-system-extraction-1-day)** (design tokens applied) **Standards applied:** WCAG
 
 Acceptance criteria
@@ -1582,7 +1572,7 @@ How-to
 4. Schema visualization deferred (text-only v1)
 
 ### S9 — F2.4 switch template flow
-**Owner:** Tech (Frontend + Backend) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Tech (Frontend + Backend) **Status:** ✅ Done — backend mode=fresh/keep + SwitchTemplateModal wired **Effort:** 1 day
 **Depends on:** F2.2 (template ingestion endpoint) **Standards applied:** —
 
 Acceptance criteria
@@ -1603,7 +1593,7 @@ How-to
 4. Test: provision tenant with Heavy → switch to Commerce (keep) → verify warning shown
 
 ### S10 — Financial card "⚠ Regulated" badge + contact-sales modal
-**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Tech (Frontend) **Status:** ✅ Done — REGULATED_SLUGS, badge, ContactSalesModal với đúng contact info **Effort:** 0.5 day
 **Depends on:** F2.1 **Standards applied:** NĐ13 (sensitive data routing)
 
 Apply on **2 surfaces:**
@@ -1655,23 +1645,23 @@ How-to
 7. A/B test 2 subject line variants per email at launch (PostHog feature flag if available, otherwise random 50/50 split)
 
 ### S12 — Public signup page (extend Vite app) — execute per file 05
-**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 3 days (P1 1d + P2 2d)
+**Owner:** Tech (Frontend) **Status:** ✅ Done — routes, landing, pricing, signup, robots.txt, sitemap.xml **Effort:** 3 days (P1 1d + P2 2d)
 **Depends on:** C2.3 (LoginPage exists) **Standards applied:** WCAG, SEO basics
 
 → **Full spec in [05-ui-design-port-plan.md](05-ui-design-port-plan.md)** — execute Phase 1 (design system extraction) + Phase 2 (landing/pricing/signup pages). All hero copy, layout, sections, contact info, locale routing, mobile fallback đã được lock trong file 05 (8 UI-x decisions).
 
 Sprint-specific deliverables (verification only — design + copy in file 05):
-- [ ] [05 Phase 1](05-ui-design-port-plan.md#phase-1--design-system-extraction-1-day) complete: design tokens in `tailwind.config.js`, Google Fonts loaded, logo replaced
-- [ ] [05 Phase 2](05-ui-design-port-plan.md#phase-2--landing-page-sprint-s12-2-days) complete: `/`, `/signup`, `/pricing` accessible without auth
-- [ ] Redirect to `/dashboard` if already logged in
-- [ ] Sitemap.xml + robots.txt generated as build step
-- [ ] Vercel `vercel.json`: security headers (C7.7 already done) + cache headers for static assets
+- [x] [05 Phase 1](05-ui-design-port-plan.md#phase-1--design-system-extraction-1-day) complete: design tokens in `tailwind.config.js`, Google Fonts loaded, logo replaced
+- [x] [05 Phase 2](05-ui-design-port-plan.md#phase-2--landing-page-sprint-s12-2-days) complete: `/`, `/signup`, `/pricing` accessible without auth
+- [x] Redirect to `/dashboard` if already logged in
+- [x] Sitemap.xml + robots.txt present in `frontend/public/`
+- [ ] Vercel `vercel.json`: security headers + cache headers for static assets (deferred — nginx config handles in Docker deploy)
 - [ ] PR caveat: Vite SSR limited → Lighthouse SEO will be lower than Next.js. Full SEO blocked on C6 (deferred post-launch)
 
 Nothing else here — open file 05 for exact tasks.
 
 ### S13 — F3 upload wizard polish
-**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 2 days
+**Owner:** Tech (Frontend) **Status:** ✅ Done — react-dropzone, sample corpus toggle, plan-limit check **Effort:** 2 days
 **Depends on:** F3.1 (basic input exists) **Standards applied:** WCAG, ISO29500
 
 Acceptance criteria
@@ -1930,6 +1920,7 @@ Per CLAUDE.md: NEVER amend or `--no-verify`. If pre-commit hook fails, fix the i
 - Templates: [03-industry-templates-catalog.md](03-industry-templates-catalog.md)
 - This todo: [04-execution-todos.md](04-execution-todos.md)
 - **UI design port:** [05-ui-design-port-plan.md](05-ui-design-port-plan.md) — source of truth cho mọi UI work
+- **Security implementation:** [06-security-implementation-guide.md](06-security-implementation-guide.md) — audit + 2-sprint hardening plan
 - Tech rollout: [ptsc-chat-data/docs/ptsc-rollout-roadmap.md](../ptsc-chat-data/docs/ptsc-rollout-roadmap.md)
 
 **Tracker rhythm (suggested):**

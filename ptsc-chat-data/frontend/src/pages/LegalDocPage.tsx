@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { Loader2 } from 'lucide-react';
+import { syncLegalSeo } from '../lib/seo';
 
 type DocKey = 'privacy' | 'terms' | 'dpa';
 
@@ -16,6 +17,12 @@ const DOC_TITLES: Record<DocKey, string> = {
   dpa: 'Data Processing Agreement',
 };
 
+const DOC_DESCRIPTIONS: Record<DocKey, string> = {
+  privacy: 'Full ORCA AI privacy policy for customer and workspace data.',
+  terms: 'Full ORCA AI terms of service for customer use.',
+  dpa: 'ORCA AI data processing agreement for production deployments.',
+};
+
 interface Props {
   doc: DocKey;
 }
@@ -26,6 +33,7 @@ export default function LegalDocPage({ doc }: Props) {
   const [error, setError] = useState(false);
 
   useEffect(() => {
+    syncLegalSeo(`/legal/${doc}`, `ORCA AI ${DOC_TITLES[doc]}`, DOC_DESCRIPTIONS[doc]);
     setLoading(true);
     setError(false);
     fetch(DOC_FILES[doc])
@@ -43,7 +51,7 @@ export default function LegalDocPage({ doc }: Props) {
       <header className="border-b border-slate-200 bg-white sticky top-0 z-10">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-5 py-3">
           <a href="/" className="flex items-center gap-2 text-slate-900 hover:text-cyan-600 transition-colors">
-            <img src="/logo-orca.png" alt="ORCA" className="h-7 w-7 rounded-full object-cover" />
+            <img src="/assets/logo-orca-512.png" alt="ORCA" className="h-7 w-7 rounded-full object-cover" />
             <span className="text-sm font-bold">ORCA Intelligence</span>
           </a>
           <span className="text-slate-300">/</span>
@@ -131,8 +139,8 @@ export default function LegalDocPage({ doc }: Props) {
         <div className="mx-auto max-w-3xl flex flex-wrap items-center justify-between gap-2">
           <span>© 2026 The Geng Co., Ltd.</span>
           <div className="flex gap-4">
-            <a href="/legal/privacy" className="hover:text-slate-700 transition-colors">Privacy Policy</a>
-            <a href="/legal/terms" className="hover:text-slate-700 transition-colors">Terms of Service</a>
+            <a href="/privacy" className="hover:text-slate-700 transition-colors">Privacy Policy</a>
+            <a href="/terms" className="hover:text-slate-700 transition-colors">Terms of Service</a>
             <a href="/legal/dpa" className="hover:text-slate-700 transition-colors">DPA</a>
           </div>
         </div>

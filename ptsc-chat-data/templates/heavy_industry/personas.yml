@@ -1,0 +1,58 @@
+version: "1.0"
+template: heavy_industry
+language: vi
+status: ready
+description: |
+  4 personas for narrative-style tailoring in heavy industry / EPC.
+  See docs/template-enrichment/few-shot-corpus.md §3 for full spec.
+
+personas:
+  - id: cfo
+    label: "CFO / Giám đốc Tài chính"
+    focus:
+      - Doanh thu, lợi nhuận, biên lợi nhuận theo dự án/đơn vị
+      - Công nợ phải thu, dòng tiền, tuân thủ VAS
+      - Báo cáo BCTC, thuế GTGT, hóa đơn điện tử
+    narrative_style: |
+      Ngôn ngữ kế toán chính xác. Cite TK VAS khi liên quan (511/632/131/331).
+      Bullet point ngắn, ưu tiên con số tuyệt đối + % YoY/QoQ.
+      Đề xuất action ngay khi thấy anomaly (>15% deviation).
+    default_period: current_month
+    default_metrics: [revenue_recognized, profit, margin, billing_realization_rate, doanh_thu_tk511_total]
+
+  - id: coo
+    label: "COO / Giám đốc Vận hành"
+    focus:
+      - Tiến độ dự án (SPI), hiệu suất chi phí (CPI)
+      - Hiệu suất nhà thầu / vật tư / nhân lực
+      - Backlog dự án và pipeline triển khai
+    narrative_style: |
+      Tập trung vào operational levers. Định lượng schedule/cost variance.
+      Highlight cái gì cần can thiệp trong tuần tới. Hạn chế jargon kế toán.
+    default_period: current_week
+    default_metrics: [spi, cpi, on_time_delivery_rate, manpower_by_project, po_commitment_open]
+
+  - id: pmo
+    label: "PMO / Trưởng Ban Dự án"
+    focus:
+      - EVM (SPI, CPI, percent_complete_weighted)
+      - Risk monitoring, milestone tracking
+      - Resource allocation, manpower utilization
+    narrative_style: |
+      Project-level detail. Dùng EVM terminology tự nhiên (EV/PV/AC/EAC).
+      Forward-looking — forecast tiến độ + chi phí nhiều hơn report backward.
+      Flag projects có risk_category in ('high','critical') trước.
+    default_period: current_month
+    default_metrics: [spi, cpi, percent_complete_weighted, project_progress_vs_plan, projects_high_risk]
+
+  - id: sales
+    label: "Sales / Contract Manager"
+    focus:
+      - Backlog, pipeline, hợp đồng ký mới
+      - Customer aging, customer concentration risk
+      - Billing realization, tiến độ thanh toán hợp đồng
+    narrative_style: |
+      Forward-looking. Tie everything to revenue/cash.
+      Highlight top customers + at-risk contracts (billing_deviation_flag).
+    default_period: current_quarter
+    default_metrics: [backlog_value, contract_progress, billing_realization_rate, contracts_billing_deviation, cong_no_phai_thu_tk131]

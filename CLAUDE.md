@@ -1,34 +1,39 @@
-# PTSC AI
+# ORCA AI
 
-Chat-to-data analytics for PTSC (oil & gas). Vietnamese question → planned intent → guarded SQL on SQLite → rows + chart configs + narrative insight. Runtime is in [ptsc-chat-data/](ptsc-chat-data/).
+Multi-tenant chat-to-data analytics platform. Vietnamese question → planned intent → guarded SQL on SQLite (or Postgres per tenant) → rows + chart configs + narrative insight. Runtime is in [ptsc-chat-data/](ptsc-chat-data/) (the directory name is legacy from the first demo customer — do not rename without explicit confirmation since deploy/env paths depend on it).
+
+Three industry templates ship today: `heavy_industry` (EPC / oil & gas), `commerce_logistics` (retail / 3PL / fleet), `real_estate_services` (residential dev / hospitality / F&B / services). Each carries its own `schema.sql`, `metrics.yml`, `personas.yml`, `starter_questions.json`, `few_shot_examples.jsonl`, `eval_golden_set.jsonl`, and `sample_corpus/`. A shared `templates/_shared/` layer adds VAS TT200 overlay metrics + accounting views applied per tenant.
 
 ## Coding Principles
 
 These four rules apply to every task in this repo. They bias toward caution over speed — for trivial one-liners, use judgment.
 
 **1. Think Before Coding — don't assume, surface tradeoffs**
-Before implementing anything non-trivial: state assumptions explicitly. If multiple interpretations exist, present them — don't pick silently. If something is unclear, stop and ask. This codebase has many cascade points (prompt versions, SQL allowlist, cache keys, DB schema) where a wrong assumption buries itself for sessions.
+Before implementing anything non-trivial: state assumptions explicitly. If multiple interpretations exist, present them — don't pick silently. If something is unclear, stop and ask. This codebase has many cascade points (prompt versions, SQL allowlist, cache keys, DB schema, migration order) where a wrong assumption buries itself for sessions.
 
 **2. Simplicity First — minimum code that solves the problem**
 No features beyond what was asked. No abstractions for single-use code. No error handling for impossible scenarios. If 50 lines suffice, don't write 200. Ask: "would a senior engineer call this overcomplicated?" If yes, simplify.
 
 **3. Surgical Changes — touch only what you must, clean up only your own mess**
-Don't improve adjacent code, comments, or formatting. Don't refactor things that aren't broken. Match existing style even if you'd do it differently. If you notice unrelated dead code, mention it — don't delete it. Every changed line should trace directly to the request. This is especially important here: a stray edit to `semantic.py`, `cache.py`, or any LLM prompt file has silent correctness impact.
+Don't improve adjacent code, comments, or formatting. Don't refactor things that aren't broken. Match existing style even if you'd do it differently. If you notice unrelated dead code, mention it — don't delete it. Every changed line should trace directly to the request. This is especially important here: a stray edit to `semantic.py`, `cache.py`, any LLM prompt file, or a `templates/*/metrics.yml` has silent correctness impact.
 
 **4. Goal-Driven Execution — define success criteria, loop until verified**
-Transform tasks into verifiable goals: "fix the bug" → "write a test that reproduces it, then make it pass." For multi-step tasks, state a brief plan with a verify step for each. The demo scripts (`verify_demo_9q_local.py`) are the gold standard — pass those before calling a task done.
+Transform tasks into verifiable goals: "fix the bug" → "write a test that reproduces it, then make it pass." For multi-step tasks, state a brief plan with a verify step for each. The demo scripts (`verify_demo_9q_local.py`) plus `pytest tests/backend -q` are the gold standard — pass those before calling a task done.
 
 ## Tech Stack
 
-FastAPI · Python 3.10+ · aiosqlite · OpenAI SDK · Redis (optional, prod) · React 18 · Vite · TypeScript · Tailwind · Recharts · pytest · vitest
+FastAPI · Python 3.10+ · aiosqlite · OpenAI SDK · Redis (optional, prod) · React 18 · Vite · TypeScript · Tailwind · Recharts · pytest · vitest · Postgres connector (optional, multi-tenant prod)
 
 ## Critical Rules
 
 - **Demo DB is treated as frozen.** Don't reseed `ptsc-chat-data/ptsc_demo.db` without explicit confirmation — the demo scripts (`scripts/verify_demo_9q_local.py`, `scripts/run_demo_15q.py`) depend on stable seed values.
 - **`mock_data.init_db` is a no-op when the DB file exists.** To pick up changes to `mock_data.py`, delete the file *and* restart the backend.
-- **Bump `CACHE_KEY_VERSION`** in [ptsc-chat-data/backend/cache.py](ptsc-chat-data/backend/cache.py) whenever planner/SQL semantics change. Otherwise cached answers will hide the change.
-- **SQL allowlist is in [ptsc-chat-data/backend/semantic.py](ptsc-chat-data/backend/semantic.py)** (`ALLOWED_TABLES` + `SCHEMA_DDL`). Adding a column to `mock_data.py` without also updating `SCHEMA_DDL` will trip the validator.
+- **Bump `CACHE_KEY_VERSION`** in [ptsc-chat-data/backend/cache.py](ptsc-chat-data/backend/cache.py) whenever planner/SQL semantics, KPI formulas, or prompt versions change. Otherwise cached answers will hide the change.
+- **SQL allowlist is in [ptsc-chat-data/backend/semantic.py](ptsc-chat-data/backend/semantic.py)** (`ALLOWED_TABLES` + `SCHEMA_DDL`). Adding a column to a template `schema.sql` without also updating `SCHEMA_DDL` will trip the validator. Run `python scripts/check_schema_sync.py` to detect drift.
+- **`templates/*/schema.sql` is the source of truth.** `mock_data.py` and Excel importers seed data INTO these tables; they no longer declare structure.
 - **Pre-aggregate billing per contract/project** before joining `fact_contract_billing` to `dim_contract` — the direct join multiplies `SUM(contract_value)` by the number of installments. See `_build_business_unit_comparison_sql` in [ptsc-chat-data/backend/planner.py](ptsc-chat-data/backend/planner.py) for the canonical pattern.
+- **VAS overlay is per-tenant.** Migration 011 inspects `orgs.industry` and creates only the matching `v_journal_entry_<industry>` view + `v_journal_entry_active` alias. UNION ALL across all 3 templates would fail under the single-tenant-per-DB model (missing tables).
+- **Personas modulate narrative tone only, never SQL or numbers.** The persona hint flows into the insight prompt via `personas.persona_scope()` ContextVar set in the query handlers.
 - **Frontend lives in [ptsc-chat-data/frontend/](ptsc-chat-data/frontend/).** The root `/package.json` and `/src/` are an unrelated AI Studio scaffold — don't edit them.
 - **Never amend commits, never `--no-verify`, never force-push** without explicit user confirmation.
 
@@ -52,9 +57,11 @@ URLs: frontend http://localhost:5173 · backend health http://localhost:8000/api
 
 ```bash
 cd ptsc-chat-data
-pytest tests/backend -q                    # backend
-cd frontend && npm run test:run            # frontend
-python scripts/verify_demo_9q_local.py     # V4 demo (current)
+pytest tests/backend -q                    # backend (670 pass + 23 skip baseline)
+cd frontend && npm run test:run            # frontend (60 pass baseline)
+python scripts/verify_demo_9q_local.py     # 9-question demo regression
+python scripts/check_schema_sync.py        # template vs SCHEMA_DDL drift guard
+python scripts/seed_curated_few_shots.py --all --dry-run   # preview few-shot seeding
 ```
 
 ## Troubleshooting
@@ -63,9 +70,11 @@ python scripts/verify_demo_9q_local.py     # V4 demo (current)
 |---|---|
 | Backend won't start, `OPENAI_API_KEY is required` / `format appears invalid` | Set a real `sk-...` key in `ptsc-chat-data/.env` |
 | Mock data change not visible | Delete `ptsc-chat-data/ptsc_demo.db` then restart backend (init_db is no-op when file exists) |
-| Stale answer after planner/SQL change | Bump `CACHE_KEY_VERSION` in `backend/cache.py` or delete `ptsc-chat-data/.cache/` |
+| Stale answer after planner/SQL/persona change | Bump `CACHE_KEY_VERSION` in `backend/cache.py` or delete `ptsc-chat-data/.cache/` |
 | Frontend can't reach backend | Check `VITE_API_BASE_URL` in `frontend/.env` and `CORS_ORIGINS` in backend `.env` |
 | `Disallowed table access` from validator | Either add to `ALLOWED_TABLES` in `semantic.py`, or fix the CTE name extraction regex in `validate_sql_or_raise` |
+| Schema drift between template and runtime | Run `python scripts/check_schema_sync.py`; reconcile `semantic.py` SCHEMA_DDL with `templates/heavy_industry/schema.sql` |
+| Persona dropdown empty in chat header | `/api/templates/{industry}/personas` returns `[]` only when `templates/<industry>/personas.yml` has `personas: []`. After Phase 5 all 3 templates ship 4 personas each |
 
 More: [ptsc-chat-data/docs/troubleshooting/common-errors.md](ptsc-chat-data/docs/troubleshooting/common-errors.md).
 
@@ -79,13 +88,17 @@ Detailed docs are split out — do not duplicate their content here.
 - [docs/DATABASE.md](ptsc-chat-data/docs/DATABASE.md) — schema, KPI catalog, reset/reseed
 - [docs/TESTING.md](ptsc-chat-data/docs/TESTING.md) — pytest, vitest, demo scripts, eval suite
 - [docs/DEPLOYMENT.md](ptsc-chat-data/docs/DEPLOYMENT.md) — production env, gating, smoke
-- [docs/ptsc-rollout-roadmap.md](ptsc-chat-data/docs/ptsc-rollout-roadmap.md) — Phase 0 → Phase 3 plan + open decisions
+- [docs/rollout-roadmap.md](ptsc-chat-data/docs/rollout-roadmap.md) — phased rollout plan + open decisions
+- [docs/template-enrichment/](ptsc-chat-data/docs/template-enrichment/) — VAS TT200 overlay, KPI lock, persona spec, few-shot corpus
 - [docs/demo-results/](ptsc-chat-data/docs/demo-results/) — captured demo run output
 
 ## Current State
 
-- Branch: `V4-demo` — V4 demo work (9-question script) is the active demo path
-- Latest verified demo run: `docs/demo-results/demo-9q-local-verify.json` (9/9 PASS)
-- Cache key version: `sql-v8-demo9-locked` ([backend/cache.py](ptsc-chat-data/backend/cache.py))
+- Branch: `v7-fast-track` — production work for the template-enrichment v2 initiative (VAS overlay + KPI enrichment + personas). The `v6` branch holds a locked demo; do not touch it.
+- Cache key version: `sql-v20-phase5-personas` ([backend/cache.py](ptsc-chat-data/backend/cache.py:9))
+- Insight prompt version: `insight-v7-persona-hint` ([backend/insight.py](ptsc-chat-data/backend/insight.py))
+- KPI catalog: **59 total** (heavy_industry 21 + commerce_logistics 18 + real_estate_services 15 + shared VAS 5). See [docs/template-enrichment/phase-a-kpi-lock.md](ptsc-chat-data/docs/template-enrichment/phase-a-kpi-lock.md).
+- Personas: 4 per template (12 total). Loader at [backend/personas.py](ptsc-chat-data/backend/personas.py); endpoint `GET /api/templates/{slug}/personas`.
+- Migrations applied: 001–011. Migration 008–011 added VAS overlay (orgs VAS fields, `vn_vat_rate` INTEGER→REAL fraction, `dim_account` + `dim_date`, per-tenant `v_journal_entry_*` view).
 
-For multi-phase rollout context (Phase 0 demo → Phase 1 F&A pilot → Phase 2 domain expansion → Phase 3 enterprise), see [docs/ptsc-rollout-roadmap.md](ptsc-chat-data/docs/ptsc-rollout-roadmap.md).
+For phased rollout context (Phase 0 demo → Phase 1 F&A pilot → Phase 2 domain expansion → Phase 3 enterprise), see [docs/rollout-roadmap.md](ptsc-chat-data/docs/rollout-roadmap.md).

@@ -43,7 +43,7 @@ function LoadingStepper({ stage }: { stage: StreamStage }) {
                     isDone
                       ? 'bg-emerald-500 text-white'
                       : isActive
-                      ? 'bg-cyan-500 text-white'
+                      ? 'bg-rail text-orca-amber'
                       : 'bg-slate-200 text-slate-400'
                   }`}
                 >
@@ -57,7 +57,7 @@ function LoadingStepper({ stage }: { stage: StreamStage }) {
                 </div>
                 <span
                   className={`text-[9px] font-medium whitespace-nowrap ${
-                    isDone ? 'text-emerald-600' : isActive ? 'text-cyan-600' : 'text-slate-400'
+                    isDone ? 'text-emerald-600' : isActive ? 'text-rail' : 'text-slate-400'
                   }`}
                 >
                   {s.label}
@@ -172,8 +172,8 @@ export function MessageBubble({
         <div
           className={`px-4 py-3 text-sm leading-relaxed ${
             isUser
-              ? 'bg-[var(--accent-navy)] text-white rounded-xl rounded-tr-sm shadow-sm'
-              : 'bg-white border border-slate-200 text-slate-800 rounded-xl rounded-tl-sm shadow-sm'
+              ? 'bg-rail text-paper rounded-xl rounded-tr-sm shadow-sm'
+              : 'bg-paper border border-line-soft text-ink rounded-xl rounded-tl-sm shadow-sm'
           }`}
         >
           {message.isLoading ? (

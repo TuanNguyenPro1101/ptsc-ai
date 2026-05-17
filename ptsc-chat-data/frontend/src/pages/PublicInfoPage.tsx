@@ -1,4 +1,6 @@
 import TopNav from '../components/marketing/TopNav';
+import { useEffect } from 'react';
+import { syncPublicSeo } from '../lib/seo';
 
 type Lang = 'vi' | 'en';
 type PageKey = 'security' | 'privacy' | 'terms';
@@ -144,6 +146,10 @@ export default function PublicInfoPage({ page, lang, onCta, onSignIn }: Props) {
     const prefix = nextLang === 'en' ? '/en' : '';
     window.location.href = `${prefix}/${page}`;
   };
+
+  useEffect(() => {
+    syncPublicSeo(page, lang);
+  }, [page, lang]);
 
   return (
     <div className="min-h-screen bg-canvas text-ink">

@@ -21,6 +21,7 @@ interface Props {
   onDeleteSession: (id: string) => void;
   onNewChat: () => void;
   lockedReason?: string;
+  templateSlug?: string;
 }
 
 export function ChatPanel({
@@ -38,6 +39,7 @@ export function ChatPanel({
   onDeleteSession,
   onNewChat,
   lockedReason,
+  templateSlug = '',
 }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [showHistory, setShowHistory] = useState(false);
@@ -54,7 +56,7 @@ export function ChatPanel({
       <div className="flex-none p-4 border-b border-slate-100 flex items-center justify-between bg-[var(--accent-navy)] text-white">
         <div className="flex items-center min-w-0">
           <img
-            src="/logo-orca.png"
+            src="/assets/logo-orca-512.png"
             alt="ORCA logo"
             className="mr-3 h-10 w-10 rounded-full bg-white object-cover p-0.5 shadow-sm"
           />
@@ -87,6 +89,7 @@ export function ChatPanel({
           }}
           onNewChat={onNewChat}
           historyEnabled={historyEnabled}
+          templateSlug={templateSlug}
         />
         {historyEnabled && showHistory && (
           <HistoryDropdown

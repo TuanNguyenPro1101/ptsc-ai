@@ -158,19 +158,8 @@ def _date(row: dict[str, Any], column: str, default: str = "2024-01-01") -> str:
 
 
 def _ensure_import_tables(conn: sqlite3.Connection) -> None:
+    # SCHEMA_DDL now includes fact_ar_aging as of 2026-05-16 (synced to templates/heavy_industry/schema.sql).
     conn.executescript(SCHEMA_DDL)
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS fact_ar_aging (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            customer_id TEXT,
-            project_id TEXT,
-            as_of_date DATE NOT NULL,
-            bucket TEXT NOT NULL,
-            amount REAL NOT NULL
-        )
-        """
-    )
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS fna_import_batches (

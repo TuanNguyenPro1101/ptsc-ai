@@ -5,7 +5,11 @@ import {
   XAxis, YAxis, CartesianGrid, Tooltip, Legend, ComposedChart, AreaChart, Area, LabelList
 } from 'recharts';
 
-const DEFAULT_COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)'];
+const DEFAULT_COLORS = ['var(--color-viz-1)', 'var(--color-viz-2)', 'var(--color-viz-3)', 'var(--color-viz-4)', 'var(--color-viz-5)', 'var(--color-viz-6)'];
+const CHART_GRID = 'var(--color-line-soft)';
+const CHART_TICK = 'var(--color-ink-soft)';
+const CHART_LABEL = 'var(--color-ink-mid)';
+const CHART_HOVER = 'var(--color-paper-soft)';
 
 export function ChartView({
   config,
@@ -37,7 +41,7 @@ export function ChartView({
   type MetricKind = 'ratio' | 'currency' | 'days' | 'count';
 
   if (!data || data.length === 0 || !config.x_key || !config.y_keys.length) {
-    return <div className="h-full min-h-[280px] flex items-center justify-center text-gray-400">Không đủ dữ liệu để vẽ biểu đồ</div>;
+    return <div className="h-full min-h-[280px] flex items-center justify-center text-ink-faint">Không đủ dữ liệu để vẽ biểu đồ</div>;
   }
 
   const formatYAxis = (val: number) => {
@@ -130,9 +134,9 @@ export function ChartView({
 
   const tooltipStyle = {
     borderRadius: '10px',
-    border: '1px solid #E2E8F0',
-    boxShadow: '0 8px 20px -12px rgb(15 23 42 / 0.35)',
-    backgroundColor: '#FFFFFF',
+    border: '1px solid var(--color-line-soft)',
+    boxShadow: 'var(--shadow-card)',
+    backgroundColor: 'var(--color-paper)',
   };
 
   const chartMargin = isCompact
@@ -142,7 +146,7 @@ export function ChartView({
   const xAxisProps = {
     axisLine: false,
     tickLine: false,
-    tick: { fill: '#64748B', fontSize: isCompact ? 10 : 11 },
+    tick: { fill: CHART_TICK, fontSize: isCompact ? 10 : 11 },
     tickFormatter: formatXAxis,
     angle: isCompact ? 0 : -35,
     textAnchor: isCompact ? 'middle' as const : 'end' as const,
@@ -163,15 +167,15 @@ export function ChartView({
       case 'bar':
         return (
           <BarChart data={data} margin={chartMargin}>
-            <CartesianGrid strokeDasharray="2 4" vertical={false} stroke="#E2E8F0" />
+            <CartesianGrid strokeDasharray="2 4" vertical={false} stroke={CHART_GRID} />
             <XAxis dataKey={config.x_key} {...xAxisProps} />
-            <YAxis axisLine={false} tickLine={false} tick={{fill: '#6B7280', fontSize: 12}} tickFormatter={(val: number) => formatYAxisByField(config.y_keys[0] || '', val)} />
-            <Tooltip cursor={{fill: '#F8FAFC'}} contentStyle={tooltipStyle} formatter={tooltipFormatter} />
+            <YAxis axisLine={false} tickLine={false} tick={{fill: CHART_TICK, fontSize: 12}} tickFormatter={(val: number) => formatYAxisByField(config.y_keys[0] || '', val)} />
+            <Tooltip cursor={{fill: CHART_HOVER}} contentStyle={tooltipStyle} formatter={tooltipFormatter} />
             <Legend {...legendProps} />
             {config.y_keys.map((key, i) => (
               <Bar key={key} dataKey={key} fill={chartColors[i % chartColors.length]} radius={[6, 6, 0, 0]} maxBarSize={56}>
                 {showValueLabels && (
-                  <LabelList dataKey={key} position="top" formatter={formatDataLabel} fill="#475569" fontSize={10} />
+                  <LabelList dataKey={key} position="top" formatter={formatDataLabel} fill={CHART_LABEL} fontSize={10} />
                 )}
               </Bar>
             ))}
@@ -180,15 +184,15 @@ export function ChartView({
       case 'line':
         return (
           <LineChart data={data} margin={chartMargin}>
-            <CartesianGrid strokeDasharray="2 4" vertical={false} stroke="#E2E8F0" />
+            <CartesianGrid strokeDasharray="2 4" vertical={false} stroke={CHART_GRID} />
             <XAxis dataKey={config.x_key} {...xAxisProps} />
-            <YAxis axisLine={false} tickLine={false} tick={{fill: '#6B7280', fontSize: 12}} tickFormatter={(val: number) => formatYAxisByField(config.y_keys[0] || '', val)} />
+            <YAxis axisLine={false} tickLine={false} tick={{fill: CHART_TICK, fontSize: 12}} tickFormatter={(val: number) => formatYAxisByField(config.y_keys[0] || '', val)} />
             <Tooltip contentStyle={tooltipStyle} formatter={tooltipFormatter} />
             <Legend {...legendProps} />
             {config.y_keys.map((key, i) => (
-              <Line key={key} type="monotone" dataKey={key} stroke={chartColors[i % chartColors.length]} strokeWidth={2.5} dot={{r: 3, strokeWidth: 1.5, fill: '#fff'}} activeDot={{r: 5}}>
+              <Line key={key} type="monotone" dataKey={key} stroke={chartColors[i % chartColors.length]} strokeWidth={2.5} dot={{r: 3, strokeWidth: 1.5, fill: 'var(--color-paper)'}} activeDot={{r: 5}}>
                 {showValueLabels && (
-                  <LabelList dataKey={key} position="top" formatter={formatDataLabel} fill="#475569" fontSize={10} />
+                  <LabelList dataKey={key} position="top" formatter={formatDataLabel} fill={CHART_LABEL} fontSize={10} />
                 )}
               </Line>
             ))}
@@ -197,15 +201,15 @@ export function ChartView({
       case 'area':
         return (
           <AreaChart data={data} margin={chartMargin}>
-            <CartesianGrid strokeDasharray="2 4" vertical={false} stroke="#E2E8F0" />
+            <CartesianGrid strokeDasharray="2 4" vertical={false} stroke={CHART_GRID} />
             <XAxis dataKey={config.x_key} {...xAxisProps} />
-            <YAxis axisLine={false} tickLine={false} tick={{fill: '#6B7280', fontSize: 12}} tickFormatter={(val: number) => formatYAxisByField(config.y_keys[0] || '', val)} />
+            <YAxis axisLine={false} tickLine={false} tick={{fill: CHART_TICK, fontSize: 12}} tickFormatter={(val: number) => formatYAxisByField(config.y_keys[0] || '', val)} />
             <Tooltip contentStyle={tooltipStyle} formatter={tooltipFormatter} />
             <Legend {...legendProps} />
             {config.y_keys.map((key, i) => (
               <Area key={key} type="monotone" dataKey={key} stroke={chartColors[i % chartColors.length]} fill={chartColors[i % chartColors.length]} fillOpacity={0.16} strokeWidth={2.2}>
                 {showValueLabels && (
-                  <LabelList dataKey={key} position="top" formatter={formatDataLabel} fill="#475569" fontSize={10} />
+                  <LabelList dataKey={key} position="top" formatter={formatDataLabel} fill={CHART_LABEL} fontSize={10} />
                 )}
               </Area>
             ))}
@@ -218,13 +222,13 @@ export function ChartView({
 
         return (
           <ComposedChart data={data} margin={chartMargin}>
-            <CartesianGrid strokeDasharray="2 4" vertical={false} stroke="#E2E8F0" />
+            <CartesianGrid strokeDasharray="2 4" vertical={false} stroke={CHART_GRID} />
             <XAxis dataKey={config.x_key} {...xAxisProps} />
             <YAxis
               yAxisId="left"
               axisLine={false}
               tickLine={false}
-              tick={{fill: '#6B7280', fontSize: 12}}
+              tick={{fill: CHART_TICK, fontSize: 12}}
               tickFormatter={(val: number) => formatYAxisByField(primaryKey, val)}
             />
             {useDualAxis && (
@@ -233,7 +237,7 @@ export function ChartView({
                 orientation="right"
                 axisLine={false}
                 tickLine={false}
-                tick={{fill: '#6B7280', fontSize: 12}}
+                tick={{fill: CHART_TICK, fontSize: 12}}
                 tickFormatter={(val: number) => {
                   const secondaryKey = config.y_keys.find((key, idx) => idx > 0 && metricKind(key) !== primaryKind) || config.y_keys[1];
                   return formatYAxisByField(secondaryKey || '', val);
@@ -249,16 +253,16 @@ export function ChartView({
                 return (
                   <Bar key={key} yAxisId="left" dataKey={key} fill={chartColors[0]} radius={[6, 6, 0, 0]} maxBarSize={56}>
                     {showValueLabels && (
-                      <LabelList dataKey={key} position="top" formatter={formatDataLabel} fill="#475569" fontSize={10} />
+                      <LabelList dataKey={key} position="top" formatter={formatDataLabel} fill={CHART_LABEL} fontSize={10} />
                     )}
                   </Bar>
                 );
               }
 
               return (
-                <Line key={key} yAxisId={yAxisId} type="monotone" dataKey={key} stroke={chartColors[1] || '#ff7300'} strokeWidth={2.5} dot={{ r: 3, fill: '#fff', strokeWidth: 1.5 }}>
+                <Line key={key} yAxisId={yAxisId} type="monotone" dataKey={key} stroke={chartColors[1] || 'var(--color-orca-amber)'} strokeWidth={2.5} dot={{ r: 3, fill: 'var(--color-paper)', strokeWidth: 1.5 }}>
                   {showValueLabels && (
-                    <LabelList dataKey={key} position="top" formatter={formatDataLabel} fill="#475569" fontSize={10} />
+                    <LabelList dataKey={key} position="top" formatter={formatDataLabel} fill={CHART_LABEL} fontSize={10} />
                   )}
                 </Line>
               );
@@ -268,7 +272,7 @@ export function ChartView({
       }
       case 'pie':
         if (!config.y_keys[0]) {
-          return <div className="h-full min-h-[280px] flex items-center justify-center text-gray-400">Không đủ dữ liệu để vẽ biểu đồ</div>;
+          return <div className="h-full min-h-[280px] flex items-center justify-center text-ink-faint">Không đủ dữ liệu để vẽ biểu đồ</div>;
         }
         return (
           <PieChart margin={isCompact ? { top: 28, right: 8, left: 8, bottom: 12 } : { top: 36, right: 24, left: 24, bottom: 24 }}>
@@ -293,7 +297,7 @@ export function ChartView({
           </PieChart>
         );
       default:
-        return <div className="h-full min-h-[280px] flex items-center justify-center text-gray-400">Không đủ dữ liệu để vẽ biểu đồ</div>;
+        return <div className="h-full min-h-[280px] flex items-center justify-center text-ink-faint">Không đủ dữ liệu để vẽ biểu đồ</div>;
     }
   };
 

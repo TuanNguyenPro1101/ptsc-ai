@@ -13,6 +13,49 @@ from request_context import get_current_org_id
 from tenant_overrides import load_override_payload
 
 _TEMPLATES_DIR = Path(__file__).resolve().parents[1] / "templates"
+_SHARED_VAS_METRICS_YML = _TEMPLATES_DIR / "_shared" / "vas_metrics.yml"
+
+
+@functools.lru_cache(maxsize=1)
+def _load_shared_vas_records() -> list[dict[str, Any]]:
+    """Load shared VAS metrics from templates/_shared/vas_metrics.yml.
+
+    Returns [] if VAS overlay is disabled, YAML is missing, or pyyaml is absent.
+    """
+    if not getattr(settings, "ENABLE_VAS_OVERLAY", True):
+        return []
+    try:
+        import yaml  # type: ignore
+    except ImportError:
+        return []
+    if not _SHARED_VAS_METRICS_YML.exists():
+        return []
+    try:
+        with _SHARED_VAS_METRICS_YML.open(encoding="utf-8") as fh:
+            data = yaml.safe_load(fh)
+    except Exception:
+        return []
+    records: list[dict[str, Any]] = []
+    for metric in (data or {}).get("metrics", []):
+        name = str(metric.get("name") or "").strip()
+        if not name:
+            continue
+        records.append(
+            {
+                "name": name,
+                "label": str(metric.get("label") or name).strip(),
+                "description": str(metric.get("description") or "").strip(),
+                "formula_expression": str((metric.get("formula") or {}).get("expression") or "").strip(),
+                "grain": str(metric.get("grain") or "").strip(),
+                "owner": str(metric.get("owner") or "").strip(),
+                "tags": [str(t).strip() for t in (metric.get("tags") or []) if str(t).strip()],
+                "aliases": [str(a).strip() for a in (metric.get("aliases") or []) if str(a).strip()],
+                "overridden": False,
+                "shared": True,
+                "category": str(metric.get("category") or "").strip(),
+            }
+        )
+    return records
 
 
 def get_current_org_template() -> str:
@@ -68,6 +111,12 @@ def load_template_metrics(template_name: str) -> dict[str, str]:
         expr = str((metric.get("formula") or {}).get("expression") or "").strip()
         if name and expr:
             result[name] = expr
+    # Phase 2: merge shared VAS metrics (template-level wins on name collision)
+    for shared in _load_shared_vas_records():
+        name = str(shared.get("name") or "").strip()
+        expr = str(shared.get("formula_expression") or "").strip()
+        if name and expr and name not in result:
+            result[name] = expr
     return result
 
 
@@ -112,6 +161,7 @@ def load_template_metric_records(template_name: str) -> list[dict[str, Any]]:
 # Register LRU clear hooks so bump_org_cache_version() flushes template caches.
 register_lru_clear_hook(load_template_metrics.cache_clear)
 register_lru_clear_hook(load_template_metric_records.cache_clear)
+register_lru_clear_hook(_load_shared_vas_records.cache_clear)
 
 
 def load_effective_metric_records(
@@ -121,7 +171,13 @@ def load_effective_metric_records(
 ) -> list[dict[str, Any]]:
     resolved_org = str(org_id or get_current_org_id() or "").strip() or "default"
     resolved_template = str(template_name or get_current_org_template()).strip() or "heavy_industry"
-    base_records = load_template_metric_records(resolved_template)
+    base_records = list(load_template_metric_records(resolved_template))
+    # Shared VAS metrics (Phase 2) — appended to every template when enabled.
+    # Template-level metric of the same name takes precedence (already in base_records).
+    base_names = {str(r.get("name") or "").strip() for r in base_records}
+    for shared in _load_shared_vas_records():
+        if str(shared.get("name") or "").strip() not in base_names:
+            base_records.append(shared)
     overrides = ((load_override_payload(resolved_org).get("metrics") or {}) if resolved_org else {})
 
     merged: list[dict[str, Any]] = []

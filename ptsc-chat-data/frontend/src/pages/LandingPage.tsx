@@ -3,6 +3,7 @@ import TopNav from '../components/marketing/TopNav';
 import HeroAnimation from '../components/marketing/HeroAnimation';
 import HeroStatic from '../components/marketing/HeroStatic';
 import ContactSalesModal from '../components/ContactSalesModal';
+import { syncPublicSeo } from '../lib/seo';
 
 interface Props {
   onCta?: () => void;
@@ -112,65 +113,55 @@ export default function LandingPage({ onCta, onSignIn, initialLang = 'vi', initi
 
   useEffect(() => {
     if (!initialSection) return;
-    document.getElementById(initialSection)?.scrollIntoView({ block: 'start' });
+    const frame = window.requestAnimationFrame(() => {
+      const target = document.getElementById(initialSection);
+      if (!target) return;
+      const navOffset = 72;
+      const top = target.getBoundingClientRect().top + window.scrollY - navOffset;
+      window.scrollTo({ top: Math.max(0, top), behavior: 'instant' as ScrollBehavior });
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [initialSection]);
 
   useEffect(() => {
-    const origin = window.location.origin;
-    const canonicalHref = lang === 'en' ? `${origin}/en/` : `${origin}/`;
-    const links = [
-      { rel: 'canonical', href: canonicalHref },
-      { rel: 'alternate', hreflang: 'vi', href: `${origin}/` },
-      { rel: 'alternate', hreflang: 'en', href: `${origin}/en/` },
-      { rel: 'alternate', hreflang: 'x-default', href: `${origin}/` },
-    ];
-
-    links.forEach((item) => {
-      const selector = item.hreflang
-        ? `link[rel="${item.rel}"][hreflang="${item.hreflang}"]`
-        : `link[rel="${item.rel}"]`;
-      let node = document.head.querySelector<HTMLLinkElement>(selector);
-      if (!node) {
-        node = document.createElement('link');
-        node.rel = item.rel;
-        if (item.hreflang) node.hreflang = item.hreflang;
-        document.head.appendChild(node);
-      }
-      node.href = item.href;
-    });
-  }, [lang]);
+    syncPublicSeo(initialSection === 'pricing' ? 'pricing' : 'home', lang);
+  }, [initialSection, lang]);
 
   return (
     <div className="min-h-screen bg-canvas font-sans text-ink">
       <TopNav lang={lang} setLang={setLang} onCta={handleCta} onSignIn={handleSignIn} />
 
       {/* ── HERO ── */}
-      <section className="mx-auto flex max-w-7xl flex-col items-center gap-12 px-5 py-20 lg:flex-row lg:gap-16 lg:py-28">
+      <section className="mx-auto flex max-w-7xl flex-col items-center gap-10 px-5 py-12 sm:py-16 lg:flex-row lg:gap-16 lg:py-28">
         <div className="flex-1 text-center lg:text-left">
           <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
             {lang === 'vi' ? 'FAST TRACK · SELF-SERVE PILOT' : 'FAST TRACK · SELF-SERVE PILOT'}
           </div>
-          <h1 className="mt-3 text-4xl font-extrabold leading-tight tracking-tight text-ink sm:text-5xl lg:text-6xl">
+          <h1 className="mx-auto mt-3 max-w-3xl text-[2.55rem] font-extrabold leading-[1.08] tracking-tight text-ink sm:text-5xl lg:mx-0 lg:text-6xl">
             {lang === 'vi' ? (
               <>Hỏi dữ liệu bằng <em className="not-italic text-orca-amber">tiếng Việt</em>.</>
             ) : (
               <>Ask your data in <em className="not-italic text-orca-amber">plain language</em>.</>
             )}
           </h1>
-          <p className="mt-5 max-w-xl text-base leading-relaxed text-slate-600 lg:text-lg">
+          <p className="mx-auto mt-5 max-w-xl text-base leading-relaxed text-slate-600 lg:mx-0 lg:text-lg">
             {lang === 'vi'
               ? 'Trả lời sẵn sàng cho phòng họp HĐQT. ORCA hiểu KPI riêng của ngành bạn, schema dữ liệu, và toàn bộ tài liệu nội bộ — không có hallucination ẩn.'
               : 'Boardroom-ready answers in seconds. ORCA understands your industry KPIs, your data schema, and every internal document — no hidden hallucinations.'}
           </p>
-          <div className="mt-8 flex flex-wrap items-center justify-center gap-3 lg:justify-start">
+          <div className="mx-auto mt-8 grid w-full max-w-sm gap-3 sm:flex sm:max-w-none sm:flex-wrap sm:items-center sm:justify-center lg:mx-0 lg:justify-start">
             <button
               onClick={handleCta}
               className="rounded-xl bg-rail px-6 py-3 text-sm font-bold text-orca-amber shadow-md transition hover:bg-rail/90"
             >
               {lang === 'vi' ? 'Bắt đầu dùng thử 14 ngày' : 'Start 14-day trial'} →
             </button>
-            <button className="rounded-xl border border-slate-200 bg-white px-6 py-3 text-sm font-semibold text-slate-700 transition hover:border-slate-300">
+            <button
+              type="button"
+              onClick={() => document.getElementById('trust')?.scrollIntoView({ block: 'start' })}
+              className="rounded-xl border border-slate-200 bg-white px-6 py-3 text-sm font-semibold text-slate-700 transition hover:border-slate-300"
+            >
               {lang === 'vi' ? 'Xem demo 3 phút' : 'Watch 3-min demo'}
             </button>
           </div>
@@ -503,9 +494,9 @@ export default function LandingPage({ onCta, onSignIn, initialLang = 'vi', initi
             </p>
           </div>
           {[
-            { title: { vi: 'Sản phẩm', en: 'Product' }, links: [{ vi: 'Tính năng', en: 'Features', href: '#' }, { vi: 'Template ngành', en: 'Industry templates', href: '#industries' }, { vi: 'Giá', en: 'Pricing', href: '#pricing' }, { vi: 'Bảo mật', en: 'Security', href: `${publicPrefix}/security` }] },
-            { title: { vi: 'Công ty', en: 'Company' }, links: [{ vi: 'Về chúng tôi', en: 'About', href: '#' }, { vi: 'Khách hàng', en: 'Customers', href: '#' }, { vi: 'Blog', en: 'Blog', href: '#' }, { vi: 'Tuyển dụng', en: 'Careers', href: '#' }] },
-            { title: { vi: 'Pháp lý', en: 'Legal' }, links: [{ vi: 'Điều khoản', en: 'Terms', href: `${publicPrefix}/terms` }, { vi: 'Quyền riêng tư', en: 'Privacy', href: `${publicPrefix}/privacy` }, { vi: 'DPA', en: 'DPA', href: '#' }, { vi: 'Bảo mật', en: 'Security', href: `${publicPrefix}/security` }] },
+            { title: { vi: 'Sản phẩm', en: 'Product' }, links: [{ vi: 'Tính năng', en: 'Features', href: '#product' }, { vi: 'Template ngành', en: 'Industry templates', href: '#industries' }, { vi: 'Giá', en: 'Pricing', href: `${publicPrefix}/pricing` }, { vi: 'Bảo mật', en: 'Security', href: `${publicPrefix}/security` }] },
+            { title: { vi: 'Triển khai', en: 'Deploy' }, links: [{ vi: 'Dùng thử 14 ngày', en: '14-day trial', href: `${publicPrefix}/signup` }, { vi: 'Tài chính regulated', en: 'Regulated finance', href: '#industries' }, { vi: 'Demo pipeline', en: 'Pipeline demo', href: '#trust' }, { vi: 'Liên hệ Enterprise', en: 'Contact Enterprise', href: 'mailto:brian.nguyen@thegeng.com' }] },
+            { title: { vi: 'Pháp lý', en: 'Legal' }, links: [{ vi: 'Điều khoản', en: 'Terms', href: `${publicPrefix}/terms` }, { vi: 'Quyền riêng tư', en: 'Privacy', href: `${publicPrefix}/privacy` }, { vi: 'DPA', en: 'DPA', href: '/legal/dpa' }, { vi: 'Bảo mật', en: 'Security', href: `${publicPrefix}/security` }] },
           ].map((col) => (
             <div key={col.title.en}>
               <h5 className="mb-3 text-xs font-bold uppercase tracking-widest text-slate-400">

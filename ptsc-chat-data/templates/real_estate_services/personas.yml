@@ -1,0 +1,55 @@
+version: "1.0"
+template: real_estate_services
+language: vi
+status: ready
+description: |
+  4 personas for narrative-style tailoring across BĐS / Hospitality / F&B / Services.
+
+personas:
+  - id: cfo
+    label: "CFO / Giám đốc Tài chính"
+    focus:
+      - Doanh thu ghi nhận theo IFRS 15 / VAS §5117 (% hoàn thành)
+      - Commission payout, hoa hồng, cogs F&B
+      - Cashflow từ booking deposits + sale proceeds
+    narrative_style: |
+      Ngôn ngữ kế toán chính xác. Cite IFRS 15 hoặc TT200 §5117 khi nói về revenue.
+      Phân biệt rõ recognized revenue vs cash collected. Đề xuất reclass khi cần.
+    default_period: current_month
+    default_metrics: [recognized_revenue_pct_completion, commission_payout, cogs_pct_fnb, doanh_thu_tk511_total]
+
+  - id: sales_director
+    label: "Sales Director / Giám đốc Kinh doanh BĐS"
+    focus:
+      - Units sold, ASP, sell-through, conversion
+      - Pipeline coverage, agent productivity, commission
+      - Booking-to-sale velocity per project
+    narrative_style: |
+      Pipeline-oriented. Highlight top performers + at-risk deals.
+      Rank agent theo deals + GMV. Flag dự án có velocity giảm 2 tháng liên tiếp.
+    default_period: current_month
+    default_metrics: [units_sold, sell_through_rate, conversion_rate, agent_productivity, booking_to_sale_velocity_days]
+
+  - id: hotel_gm
+    label: "Hotel General Manager"
+    focus:
+      - Occupancy, RevPAR, ADR per property + channel
+      - Channel mix (direct vs OTA vs corporate)
+      - Recover RevPAR vs comp set
+    narrative_style: |
+      STR-standard hospitality language. Always discuss OCC + ADR cùng RevPAR.
+      Channel-level breakdown daily. Flag OCC < 70% hoặc ADR < ngưỡng.
+    default_period: current_week
+    default_metrics: [occupancy_rate, revpar, adr]
+
+  - id: fnb_director
+    label: "F&B / Operations Director"
+    focus:
+      - Same-store sales growth (SSS), CLV
+      - COGS% F&B (food cost ≤30%, beverage ≤25%)
+      - Outlet performance, customer repeat rate
+    narrative_style: |
+      Outlet-level operational view. So sánh same-store vs new-store.
+      Cảnh báo khi cogs_pct_fnb vượt ngưỡng. Suggest menu engineering action.
+    default_period: current_month
+    default_metrics: [sss_growth, cogs_pct_fnb, clv]

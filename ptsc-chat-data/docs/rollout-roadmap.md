@@ -1,9 +1,11 @@
-# PTSC AI - Roadmap trien khai 3 phase
+# ORCA Rollout Roadmap — 3 phases (legacy PTSC pilot reference)
 
 Ngay cap nhat: 2026-05-09
 Pham vi: repo `ptsc-ai`, source of truth la `ptsc-chat-data/`.
 Owner: Brian Nguyen (PM). Hai team thuc thi: **Business** va **Tech**.
 
+> **Doc Note (2026-05-17):** roadmap nay duoc soan khi ORCA con o trang thai PoC voi khach hang demo dau tien (PTSC). Cac muc tham chieu den "PTSC" ben duoi mo ta cu the pilot deployment cho stakeholder do — giu nguyen vi gia tri lich su ve quyet dinh + outcome thuc te. Tu Phase 2 enrichment (2026-05-16) ORCA da pivot sang multi-tenant chat-to-data analytics platform (3 industry templates + VAS overlay + personas runtime); xem [docs/template-enrichment/README.md](template-enrichment/README.md) cho phase tiep theo.
+>
 > Ghi chu doc: moi nhiem vu trong roadmap deu duoc gan team-in-charge va huong dan ngan gon "lam gi/lam nhu the nao". Khi mot nhiem vu can ca hai team thi gan `[Business + Tech]` va tach ro phan moi ben.
 
 ---
@@ -116,7 +118,7 @@ PTSC AI **khong canh tranh truc tiep** voi Microsoft Copilot/M365. Hai san pham 
 | # | Nhiem vu | Huong dan ngan gon |
 |---|---|---|
 | B1.1 | Chot kich ban demo va persona nguoi xem | Lam viec voi ban dieu hanh PTSC: xac dinh ai trong phong, ho quan tam metric gi, demo bao nhieu phut. Output: 1 trang demo brief gom audience, key message, 9 cau hoi V4 + ly do moi cau. |
-| B1.2 | Lay cau tra loi cho **8 quyet dinh nghiep vu** (xem §5) | Gap tung stakeholder (CFO/IT/Data owner). 3 quyet dinh uu tien: (1) he thong nguon F&A, (2) policy LLM tren prod data, (3) owner KPI F&A. Ghi vao file `docs/ptsc-rollout-roadmap.md` §5 voi ten nguoi va ngay chot. |
+| B1.2 | Lay cau tra loi cho **8 quyet dinh nghiep vu** (xem §5) | Gap tung stakeholder (CFO/IT/Data owner). 3 quyet dinh uu tien: (1) he thong nguon F&A, (2) policy LLM tren prod data, (3) owner KPI F&A. Ghi vao file `docs/rollout-roadmap.md` §5 voi ten nguoi va ngay chot. |
 | B1.3 | Chuan bi 1 trang Q&A du phong cho lanh dao | Liet ke 10-15 cau hoi co the bi hoi (gia ca, tien do, ban quyen du lieu, AI sai thi sao, bao mat). Moi cau co cau tra loi 1-2 dong. |
 | B1.4 | Validate tieng Viet UI voi 1 nguoi PTSC | Cho 1 user F&A noi bo PTSC mo browser, doc qua het cac man hinh, ghi nhan tu nao chua chuan, chua quen tai. Tech sua theo. |
 | B1.5 | Chuan bi noi dung kich ban backup | Neu OpenAI cham/down: 3 anh chup man hinh ket qua moi cau hoi de present static. Neu mat mang: video record demo 5 phut. |

@@ -196,6 +196,83 @@ def promote_feedback_example(
     )
 
 
+def promote_curated_examples(
+    conn: sqlite3.Connection,
+    *,
+    examples: list[dict[str, Any]],
+    tenant_id: str | None = None,
+    replace: bool = False,
+) -> dict[str, int]:
+    """Bulk-load curated few-shot examples (from templates/<slug>/few_shot_examples.jsonl).
+
+    Examples must have at minimum: 'id' (becomes 'curated:<id>' as query_id),
+    'q' (question text), 'sql' (SQL gold). Optional: 'tables_used' (list).
+    Examples without 'sql' (e.g. document_lookup intent) are skipped — they belong
+    in the document RAG path, not the SQL retrieval path.
+
+    Idempotent via INSERT OR IGNORE on UNIQUE(query_id). With replace=True,
+    existing curated rows for the tenant are deleted first.
+
+    Returns {'inserted': N, 'skipped_no_sql': M, 'duplicates': K}.
+    """
+    resolved_tenant_id = _current_tenant_id(tenant_id)
+    stats = {"inserted": 0, "skipped_no_sql": 0, "duplicates": 0}
+
+    if replace:
+        conn.execute(
+            "DELETE FROM few_shot_examples WHERE tenant_id = ? AND source = 'curated_template'",
+            (resolved_tenant_id,),
+        )
+
+    for example in examples:
+        sql_text = str(example.get("sql") or "").strip()
+        if not sql_text:
+            stats["skipped_no_sql"] += 1
+            continue
+        question = str(example.get("q") or example.get("question") or "").strip()
+        if not question:
+            stats["skipped_no_sql"] += 1
+            continue
+        raw_id = str(example.get("id") or "").strip()
+        if not raw_id:
+            stats["skipped_no_sql"] += 1
+            continue
+        query_id = f"curated:{raw_id}"
+        tables_used_value = example.get("tables_used") or []
+        if isinstance(tables_used_value, list):
+            tables_json = json.dumps(tables_used_value, ensure_ascii=False)
+        else:
+            tables_json = "[]"
+
+        before = conn.total_changes
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO few_shot_examples (
+                tenant_id, query_id, question, sql, tables_used, question_embedding,
+                embedding_model, user_id, source, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'curated_template', ?)
+            """,
+            (
+                resolved_tenant_id,
+                query_id,
+                question,
+                sql_text,
+                tables_json,
+                _embedding_json(question),
+                LOCAL_EMBEDDING_MODEL,
+                "system:curated",
+                utcnow_iso(),
+            ),
+        )
+        if conn.total_changes > before:
+            stats["inserted"] += 1
+        else:
+            stats["duplicates"] += 1
+
+    return stats
+
+
 def promote_recent_positive_feedback(conn: sqlite3.Connection, *, limit: int = 500) -> int:
     tenant_id = _current_tenant_id()
     rows = conn.execute(

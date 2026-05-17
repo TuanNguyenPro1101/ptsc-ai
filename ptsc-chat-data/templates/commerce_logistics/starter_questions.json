@@ -1,7 +1,8 @@
 {
-  "version": "1.0",
+  "version": "1.1",
   "template": "commerce_logistics",
   "language": "vi",
+  "_comment": "UI showcase — 6 polished questions for new-user onboarding panel. For LLM training context see few_shot_examples.jsonl; for regression tests see eval_golden_set.jsonl.",
   "questions": [
     {
       "id": "Q1",
@@ -33,42 +34,15 @@
     },
     {
       "id": "Q5",
-      "text": "Tuyến giao hàng nào có tỷ lệ trễ cao nhất và chi phí trung bình mỗi đơn là bao nhiêu?",
-      "expected_intent": "analytics_query",
-      "expected_metric": "cost_per_delivery",
-      "expected_dim": "dim_route"
-    },
-    {
-      "id": "Q6",
-      "text": "Tổng chi phí giao hàng Q1 chia theo tuyến và so sánh với doanh thu?",
-      "expected_intent": "analytics_query",
-      "expected_metric": "cost_per_delivery",
-      "expected_dim": "dim_route"
-    },
-    {
-      "id": "Q7",
-      "text": "Chính sách hoàn hàng cho đơn mua qua kênh marketplace quy định bao nhiêu ngày?",
-      "expected_intent": "document_lookup",
-      "expected_doc_type": "policy"
-    },
-    {
-      "id": "Q8",
       "text": "Theo Nghị định 10/2020, xe tải bao nhiêu tấn bắt buộc phải có thiết bị GPS?",
       "expected_intent": "document_lookup",
       "expected_doc_type": "regulation"
     },
     {
-      "id": "Q9",
+      "id": "Q6",
       "text": "So sánh giá trị đơn hàng trung bình (AOV) của khách hàng B2B và B2C tháng qua?",
       "expected_intent": "analytics_query",
       "expected_metric": "aov",
-      "expected_dim": "dim_customer"
-    },
-    {
-      "id": "Q10",
-      "text": "Khách hàng nào chưa mua hàng trong 60 ngày qua — danh sách và doanh thu cũ của họ?",
-      "expected_intent": "analytics_query",
-      "expected_metric": "repeat_purchase_rate",
       "expected_dim": "dim_customer"
     }
   ]

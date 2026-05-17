@@ -46,7 +46,7 @@ export function LoginPage() {
     <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas,#f8fbfd)] p-4">
       <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-8 shadow-xl">
         <div className="mb-6 text-center">
-          <img src="/logo-orca.png" alt="ORCA" className="mx-auto mb-4 h-14 w-14 rounded-full object-cover" />
+          <img src="/assets/logo-orca-512.png" alt="ORCA" className="mx-auto mb-4 h-14 w-14 rounded-full object-cover" />
           <h1 className="text-xl font-bold text-slate-900">ORCA Intelligence</h1>
           <p className="mt-1 text-sm text-slate-500">Analytics & Insights</p>
         </div>
@@ -128,9 +128,9 @@ export function LoginPage() {
         <div className="mt-6 text-center space-y-1.5">
           <p className="text-[11px] text-slate-400">ORCA Intelligence © 2026 · The Geng Co., Ltd.</p>
           <div className="flex items-center justify-center gap-3 text-[11px]">
-            <a href="/legal/privacy" className="text-slate-400 hover:text-cyan-600 transition-colors">Privacy Policy</a>
+            <a href="/privacy" className="text-slate-400 hover:text-cyan-600 transition-colors">Privacy Policy</a>
             <span className="text-slate-300">·</span>
-            <a href="/legal/terms" className="text-slate-400 hover:text-cyan-600 transition-colors">Terms of Service</a>
+            <a href="/terms" className="text-slate-400 hover:text-cyan-600 transition-colors">Terms of Service</a>
             <span className="text-slate-300">·</span>
             <a href="/legal/dpa" className="text-slate-400 hover:text-cyan-600 transition-colors">DPA</a>
           </div>

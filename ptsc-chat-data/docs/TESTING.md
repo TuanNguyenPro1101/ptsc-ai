@@ -36,7 +36,9 @@ npm run test         # watch mode
 npm run test:run     # CI / one-shot
 ```
 
-Test files include `api.test.ts` and component tests under `src/components/` (`MessageBubble.test.tsx`, `phase2-ui.test.tsx`, `error-boundary.test.tsx`, `table-view.test.tsx`, `HistoryDropdown.test.tsx`, `SessionBar.test.tsx`).
+Test files include `api.test.ts` and component tests under `src/components/` (`MessageBubble.test.tsx`, `phase2-ui.test.tsx`, `error-boundary.test.tsx`, `table-view.test.tsx`, `HistoryDropdown.test.tsx`, `SessionBar.test.tsx`, `PersonaSelector.test.tsx`).
+
+Baselines: 670 pytest pass + 23 skipped; 60 vitest pass.
 
 ## Demo Smoke Scripts
 

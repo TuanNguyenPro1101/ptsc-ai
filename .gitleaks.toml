@@ -1,0 +1,36 @@
+title = "ORCA AI — Gitleaks configuration"
+
+[[rules]]
+  id = "generic-api-key-in-source"
+  description = "Detect generic API keys in source code"
+  regex = '''(?i)(api_key|apikey|secret_key|auth_token)\s*=\s*['"][a-zA-Z0-9_\-]{20,}['"]'''
+  entropy = 3.5
+  tags = ["key", "API"]
+
+[allowlist]
+  description = "Test fixtures, dummy keys, and documentation examples that are not real secrets"
+  regexes = [
+    '''sk-test''',
+    '''sk-proj-test''',
+    '''AAAA[A-Za-z0-9_-]{10}''',
+    '''your[-_].*[-_](key|secret|token)''',
+    '''<your[-_].*>''',
+    '''\$\{.*\}''',
+    '''example\.com''',
+  ]
+  paths = [
+    '''tests/''',
+    '''docs/''',
+    '''.*\.md$''',
+    '''.*\.example$''',
+    '''.*\.sample$''',
+  ]
+  commits = []
+  stopwords = [
+    "placeholder",
+    "example",
+    "dummy",
+    "fake",
+    "test",
+    "sample",
+  ]

@@ -519,6 +519,7 @@ export function useChat() {
     try {
       let streamed = false;
 
+      const personaId = (localStorage.getItem('ptsc_persona_id') || '').trim();
       const streamedFinal = await askQuestionStream(text, sessionId, (event) => {
         if (event.event === 'error') {
           if (Array.isArray(event.data.options) && event.data.options.length > 0) {
@@ -546,7 +547,7 @@ export function useChat() {
             : m
         ));
         markFirstResponseVisible();
-      });
+      }, personaId);
 
       const normalizedFinal = normalizeCompletedResponse(streamedFinal);
       let messagesToPersist = updateMessageSnapshot(assistMsgId, message => ({
@@ -558,7 +559,7 @@ export function useChat() {
       markFirstResponseVisible();
 
       if (!streamed) {
-        const fallback = normalizeCompletedResponse(await askQuestion(text, sessionId));
+        const fallback = normalizeCompletedResponse(await askQuestion(text, sessionId, personaId));
         messagesToPersist = updateMessageSnapshot(assistMsgId, message => ({
           ...message,
           isLoading: false,
@@ -623,6 +624,7 @@ export function useChat() {
     };
 
     try {
+      const personaIdRetry = (localStorage.getItem('ptsc_persona_id') || '').trim();
       const streamedFinal = await askQuestionStream(target.requestText, sessionId, (event) => {
         if (event.event === 'error') {
           return;
@@ -634,7 +636,7 @@ export function useChat() {
             : m
         ));
         markFirstResponseVisible();
-      });
+      }, personaIdRetry);
 
       const normalizedFinal = normalizeCompletedResponse(streamedFinal);
       const messagesToPersist = updateMessageSnapshot(messageId, message => ({

@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 
 import aiosqlite
 
-from semantic import SCHEMA_DDL
+from semantic import SCHEMA_DDL, APP_SCHEMA_DDL
 
 TARGET_CUSTOMERS = 30
 TARGET_PROJECTS = 45
@@ -465,6 +465,7 @@ async def _ensure_dim_project_star_schema(db: aiosqlite.Connection) -> bool:
 async def init_db(db_path: str = "./ptsc_demo.db"):
     async with aiosqlite.connect(db_path, uri=db_path.startswith("file:")) as db:
         await db.executescript(SCHEMA_DDL)
+        await db.executescript(APP_SCHEMA_DDL)
         await _ensure_enrichment_columns(db)
 
         # Static dimensions

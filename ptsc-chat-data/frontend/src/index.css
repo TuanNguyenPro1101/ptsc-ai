@@ -59,24 +59,24 @@
 
 :root {
   /* Legacy CSS vars — keep for backward compat with existing components */
-  --bg-canvas: #eef3f7;
+  --bg-canvas: #f3efe7;
   --bg-panel: #ffffff;
-  --bg-soft: #f7fafc;
-  --border-subtle: #d7e0ea;
-  --text-primary: #10243b;
-  --text-secondary: #4a6178;
-  --accent-navy: #113a5c;
-  --accent-cyan: #0ea5c6;
-  --accent-emerald: #059669;
-  --accent-amber: #b45309;
-  --accent-red: #dc2626;
+  --bg-soft: #faf7f1;
+  --border-subtle: #e3dccf;
+  --text-primary: #0c1a2c;
+  --text-secondary: #3a4a60;
+  --accent-navy: #0c1e33;
+  --accent-cyan: #0b8da8;
+  --accent-emerald: #0f8a5b;
+  --accent-amber: #c08a2a;
+  --accent-red: #c44a3f;
   --radius-card: 8px;
   --shadow-soft: 0 6px 18px -14px rgba(16, 36, 59, 0.45);
-  --chart-1: #113a5c;
-  --chart-2: #0ea5c6;
-  --chart-3: #0f766e;
-  --chart-4: #b45309;
-  --chart-5: #be123c;
+  --chart-1: #0c1e33;
+  --chart-2: #0b8da8;
+  --chart-3: #0f8a5b;
+  --chart-4: #c08a2a;
+  --chart-5: #c44a3f;
 }
 
 body {

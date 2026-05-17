@@ -95,10 +95,16 @@ COMPLEX_ANALYSIS_PATTERN = re.compile(
   flags=re.IGNORECASE,
 )
 
-INSIGHT_PROMPT_VERSION = "insight-v6-derived-facts-linter"
+INSIGHT_PROMPT_VERSION = "insight-v7-persona-hint"
 CHART_PROMPT_VERSION = "charts-v3-enterprise"
 
 INSIGHT_EVIDENCE_APPEND = """
+Nguyên tắc Persona (nếu payload có trường `persona`):
+- Đọc `persona.label`, `persona.narrative_style`, `persona.focus` và viết summary/causes/actions
+  theo phong cách của persona đó. KHÔNG đổi sự kiện hay con số; chỉ thay đổi tone, độ chi tiết
+  và lăng kính (ví dụ: CFO ưu tiên VAS/financial; COO ưu tiên operational levers; PMO ưu tiên EVM).
+- Persona chỉ là hint phong cách — nếu trống thì viết neutral executive.
+
 Nguyên tắc bổ sung — Evidence-First:
 - Mọi nhận định trong causes, anomalies và actions.title phải dẫn chiếu số liệu thực tế từ payload.
 - Nếu payload có evidence_facts, ưu tiên trích dẫn các fact này trong summary và causes.
@@ -418,6 +424,7 @@ def _build_generation_cache_key(
   tables: list[str],
   force_mode: str,
   prompt_version: str,
+  persona_id: str = "",
 ) -> dict[str, Any]:
   compact_rows = rows[: min(30, len(rows))]
   return {
@@ -429,6 +436,7 @@ def _build_generation_cache_key(
     "tables": sorted(set(str(t).strip().lower() for t in tables if str(t).strip())),
     "rows": compact_rows,
     "force_mode": force_mode,
+    "persona_id": persona_id,
   }
 
 
@@ -884,9 +892,10 @@ def _build_insight_user_payload(
   evidence_facts: list[str],
   typed_facts: list[dict[str, Any]],
   derived_facts: list[dict[str, Any]],
+  persona: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
   columns = list(rows[0].keys()) if rows else []
-  return {
+  payload: dict[str, Any] = {
     "question": question,
     "sql": sql,
     "field_labels": labels_map,
@@ -899,6 +908,9 @@ def _build_insight_user_payload(
     "tables": tables,
     "force_mode": force_mode,
   }
+  if persona:
+    payload["persona"] = persona
+  return payload
 
 
 def _build_fallback_insight_prompt(
@@ -1576,10 +1588,20 @@ def build_deterministic_insight_payload(
   )
 
 
+def _resolve_persona_hint_for_request() -> dict[str, Any] | None:
+    try:
+      from personas import get_current_persona_hint
+      from metric_registry import get_current_org_template
+      return get_current_persona_hint(get_current_org_template())
+    except Exception:
+      return None
+
+
 async def generate_insight_payload(question: str, sql: str, rows: list[dict], tables: list[str]) -> InsightResponse:
     columns = list(rows[0].keys()) if rows else []
     labels_map = field_labels(columns)
     force_mode = _select_generation_mode(question, rows, columns, kind="insight")
+    persona_hint = _resolve_persona_hint_for_request()
     cache_key = _build_generation_cache_key(
       namespace="insight",
       question=question,
@@ -1589,6 +1611,7 @@ async def generate_insight_payload(question: str, sql: str, rows: list[dict], ta
       tables=tables,
       force_mode=force_mode,
       prompt_version=INSIGHT_PROMPT_VERSION,
+      persona_id=str((persona_hint or {}).get("id") or ""),
     )
     computed_metrics: dict[str, Any] = {}
     if rows and columns:
@@ -1652,6 +1675,7 @@ async def generate_insight_payload(question: str, sql: str, rows: list[dict], ta
       evidence_facts=evidence_facts,
       typed_facts=typed_facts,
       derived_facts=derived_facts,
+      persona=persona_hint,
     )
 
     try:
