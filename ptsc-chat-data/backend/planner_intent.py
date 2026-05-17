@@ -1,0 +1,602 @@
+"""Intent / mode / KPI / demo / refinement detection for the query planner.
+
+This module owns "given a Vietnamese question (+ optional prior context),
+what is the user asking about?". It returns primitive values + lists; it does
+NOT build SQL or compose a `QueryPlan`. Those concerns belong to
+``planner_sql`` and ``planner.py`` respectively.
+
+See ``docs/refactor/planner-split-plan.md`` for the split rationale.
+"""
+
+from __future__ import annotations
+
+import functools
+import re
+
+from metadata_registry import REGISTRY
+from metric_registry import allowed_metric_names
+from planner_text import match_text, normalize_compact, normalize_text
+from schemas import QueryPlan
+
+
+# ───── Intent / mode / temporal patterns ──────────────────────────────────────
+
+INTENT_PATTERN = {
+    "customer": re.compile(r"(khach\s*hang|khách\s*hàng|customer)", flags=re.IGNORECASE),
+    "project": re.compile(r"(du\s*an|dự\s*án|project)", flags=re.IGNORECASE),
+    "contract": re.compile(r"(hop\s*dong|hợp\s*đồng|contract|billing|cong\s*no|công\s*nợ)", flags=re.IGNORECASE),
+    "asset": re.compile(r"(tai\s*san|tài\s*sản|asset)", flags=re.IGNORECASE),
+    "vendor": re.compile(r"(nha\s*cung\s*cap|nhà\s*cung\s*cấp|vendor|supplier)", flags=re.IGNORECASE),
+    "work_package": re.compile(r"(goi\s*cong\s*viec|gói\s*công\s*việc|work\s*package|wbs)", flags=re.IGNORECASE),
+    "employee": re.compile(r"(nhan\s*su|nhân\s*sự|nhân\s*viên|employee|staff)", flags=re.IGNORECASE),
+    "business_unit": re.compile(r"(don\s*vi\s*kinh\s*doanh|đơn\s*vị\s*kinh\s*doanh|business\s*unit|\bbu\b|offshore|onshore|marine)", flags=re.IGNORECASE),
+    "service_type": re.compile(r"(loai\s*dich\s*vu|loại\s*dịch\s*vụ|service\s*type|service)", flags=re.IGNORECASE),
+}
+
+MODE_PATTERN = {
+    "ranking": re.compile(r"(top\s*\d+|xep\s*hang|xếp\s*hạng|cao\s*nhat|cao\s*nhất|thap\s*nhat|thấp\s*nhất|lon\s*nhat|lớn\s*nhất|liet\s*ke|liệt\s*kê|nào\s+lớn\s+nhất)", flags=re.IGNORECASE),
+    "comparison": re.compile(r"(so\s*sanh|so\s*sánh|so\s*voi|so\s*với|compare|vs|đối\s*chiếu)", flags=re.IGNORECASE),
+    "trend": re.compile(r"(xu\s*huong|xu\s*hướng|trend|theo\s*thang|theo\s*tháng|theo\s*quy|theo\s*quý|theo\s*nam|theo\s*năm)", flags=re.IGNORECASE),
+    "risk": re.compile(r"(rui\s*ro|rủi\s*ro|cham|chậm|tre|trễ|risk|delay|cong\s*no|công\s*nợ)", flags=re.IGNORECASE),
+    "breakdown": re.compile(r"(chi\s*tiet|chi\s*tiết|phan\s*ra|phân\s*rã|drill\s*down|breakdown)", flags=re.IGNORECASE),
+}
+
+HARD_PATTERN = re.compile(
+    r"(nguyen\s*nhan|nguyên\s*nhân|tai\s*sao|tại\s*sao|vi\s*sao|vì\s*sao|ly\s*do|lý\s*do|why|cause|what\s*next|tiếp\s*theo|du\s*bao|dự\s*báo|kich\s*ban|kịch\s*bản|scenario|explain"
+    # Q12 — executive board report: needs multi-dim LLM synthesis, not a ranking template
+    r"|bao\s*cao|báo\s*cáo|report"
+    # Q15 — meta-oracle: system reasons about what questions the board would ask
+    r"|hop\s*giao\s*ban|họp\s*giao\s*ban|giao\s*ban|cau\s*tra\s*loi|câu\s*trả\s*lời)",
+    flags=re.IGNORECASE,
+)
+
+REFINEMENT_ONLY_PATTERN = re.compile(
+    r"(top\s*\d+|lấy\s*(top\s*)?\d+|limit\s*\d+|chỉ\s*(lấy\s*)?top\s*\d+|"
+    r"chỉ\s*lấy\s*\d+|giảm\s*còn\s*\d+|rút\s*gọn\s*còn\s*\d+|"
+    r"just\s*top\s*\d+|only\s*top\s*\d+|only\s*\d+|"
+    r"top\s*\d+\s*(thôi|nha|nhé)|lấy\s*top\s*\d+\s*thôi)",
+    flags=re.IGNORECASE,
+)
+
+TEMPORAL_REFINEMENT_PATTERN = re.compile(
+    r"(chỉ\s*tính\s*trong\s*(năm|nam|quý|quy|tháng|thang)\s*(gần\s*nhất|gan\s*nhat|mới\s*nhất|moi\s*nhat)|"
+    r"trong\s*(năm|nam|quý|quy|tháng|thang)\s*(gần\s*nhất|gan\s*nhat|mới\s*nhất|moi\s*nhat)|"
+    r"(năm|nam|quý|quy|tháng|thang)\s*(gần\s*nhất|gan\s*nhat|mới\s*nhất|moi\s*nhat)|"
+    r"(năm|nam|quý|quy|tháng|thang)\s*nay|hiện\s*tại|latest\s*(year|quarter|month)|"
+    r"current\s*(year|quarter|month))",
+    flags=re.IGNORECASE,
+)
+
+
+# ───── KPI keyword + priority + intent default ────────────────────────────────
+
+KPI_KEYWORDS = {
+    "revenue": re.compile(r"(revenue|doanh\s*thu)", flags=re.IGNORECASE),
+    "project_value": re.compile(r"(gia\s*tri|giá\s*trị|value|contract\s*value)", flags=re.IGNORECASE),
+    "cost": re.compile(r"(cost|chi\s*phi|chi\s*phí)", flags=re.IGNORECASE),
+    "profit": re.compile(r"(profit|loi\s*nhuan|lợi\s*nhuận)", flags=re.IGNORECASE),
+    "margin": re.compile(r"(margin|bien\s*loi\s*nhuan|biên\s*lợi\s*nhuận)", flags=re.IGNORECASE),
+    "duration_vs_plan": re.compile(
+        r"(thoi\s*gian|thời\s*gian|duration|timeline|thuc\s*hien|thực\s*hiện|ke\s*hoach|kế\s*hoạch|so\s*voi\s*ke\s*hoach|so\s*với\s*kế\s*hoạch|so\s*sanh\s*voi\s*ke\s*hoach|so\s*sánh\s*với\s*kế\s*hoạch|keo\s*dai\s*toi\s*khi\s*nao|kéo\s*dài\s*tới\s*khi\s*nào)",
+        flags=re.IGNORECASE,
+    ),
+    "project_progress": re.compile(r"(progress|tien\s*do|ti[eế]n\s*độ)", flags=re.IGNORECASE),
+    "contract_progress": re.compile(r"(billing\s*progress|ti[eế]n\s*độ\s*billing|billing\s*cham|billing\s*chậm|\bbilling\b)", flags=re.IGNORECASE),
+    "billing_gap": re.compile(r"(billing\s*gap|ch[eê]nh\s*l[eệ]ch\s*billing|cong\s*no|công\s*nợ)", flags=re.IGNORECASE),
+    "earned_value": re.compile(r"(earned\s*value|\bev\b|gia\s*tri\s*hoan\s*thanh|giá\s*trị\s*hoàn\s*thành)", flags=re.IGNORECASE),
+    "spi": re.compile(r"(\bspi\b|schedule\s*performance|chi\s*so\s*hieu\s*suat\s*tien\s*do|chỉ\s*số\s*hiệu\s*suất\s*tiến\s*độ)", flags=re.IGNORECASE),
+    "procurement_value": re.compile(
+        r"(\bpo\b|purchase\s*order|đơn\s*mua\s*hàng|don\s*mua\s*hang|"
+        r"gia\s*tri\s*po|giá\s*trị\s*po|po\s*value|"
+        r"mua\s*sam|mua\s*sắm|procurement|"
+        r"nhà\s*thầu.*lớn\s*nhất|nha\s*thau.*lon\s*nhat|"
+        r"giá\s*trị\s*đặt\s*hàng|gia\s*tri\s*dat\s*hang)",
+        flags=re.IGNORECASE,
+    ),
+    "total_man_days": re.compile(r"(man\s*days?|ngay\s*cong|ngày\s*công|nhan\s*cong|nhân\s*công)", flags=re.IGNORECASE),
+    "asset_utilization_rate": re.compile(r"(asset\s*utilization|utilization|hieu\s*suat\s*tai\s*san|hiệu\s*suất\s*tài\s*sản|ty\s*le\s*su\s*dung\s*tai\s*san|tỷ\s*lệ\s*sử\s*dụng\s*tài\s*sản|su\s*dung\s*tai\s*san|sử\s*dụng\s*tài\s*sản)", flags=re.IGNORECASE),
+    "asset_downtime_hours": re.compile(r"(downtime|gio\s*dung\s*may|giờ\s*dừng\s*máy)", flags=re.IGNORECASE),
+    "fx_impact_5pct": re.compile(r"(ty\s*gia|tỷ\s*giá|usd|ngoai\s*te|ngoại\s*tệ|fx|exchange\s*rate)", flags=re.IGNORECASE),
+    "contract_risk_score": re.compile(r"(rui\s*ro\s*hop\s*dong|rủi\s*ro\s*hợp\s*đồng|contract\s*risk)", flags=re.IGNORECASE),
+    "project_risk_score": re.compile(r"(rui\s*ro\s*du\s*an|rủi\s*ro\s*dự\s*án|project\s*risk)", flags=re.IGNORECASE),
+    "customer_revenue_risk_score": re.compile(r"(rui\s*ro\s*mat\s*doanh\s*thu|rủi\s*ro\s*mất\s*doanh\s*thu|revenue\s*loss\s*risk|de\s*ton\s*thuong|dễ\s*tổn\s*thương)", flags=re.IGNORECASE),
+}
+
+KPI_PRIORITY = {
+    "asset_utilization_rate": 0,
+    "asset_downtime_hours": 1,
+    "fx_impact_5pct": 2,
+    "contract_risk_score": 3,
+    "project_risk_score": 4,
+    "customer_revenue_risk_score": 5,
+    "spi": 6,
+    "earned_value": 7,
+    "procurement_value": 8,
+    "total_man_days": 9,
+    "duration_vs_plan": 10,
+    "billing_gap": 11,
+    "contract_progress": 12,
+    "project_value": 13,
+    "profit": 14,
+    "margin": 15,
+    "revenue": 16,
+    "cost": 17,
+    "project_progress": 18,
+}
+
+DEFAULT_KPI_BY_INTENT = {
+    "project": "revenue",
+    "customer": "revenue",
+    "contract": "billing_gap",
+    "vendor": "procurement_value",
+    "asset": "asset_utilization_rate",
+    "work_package": "work_progress",
+    "employee": "total_man_days",
+    "business_unit": "revenue",
+    "service_type": "billed_value",
+    "generic": "revenue",
+}
+
+COMPILER_FIRST_INTENTS = {
+    "vendor",
+    "asset",
+    "work_package",
+    "employee",
+    "business_unit",
+    "service_type",
+}
+
+ENTITY_TYPE_TO_DIMENSION = dict(REGISTRY.entity_type_to_dimension)
+SUPPORTED_INTENTS = set(REGISTRY.entity_by_type.keys()) | {"generic"}
+
+DETAIL_COVERAGE_BY_INTENT = {
+    "project": [
+        "project_name",
+        "business_unit",
+        "project_value",
+        "contract_count",
+        "revenue",
+        "cost",
+        "profit",
+        "actual_progress_avg",
+        "planned_progress",
+    ],
+    "customer": [
+        "customer_name",
+        "project_count",
+        "contract_count",
+        "project_value",
+        "revenue",
+        "cost",
+        "profit",
+        "margin",
+    ],
+    "contract": [
+        "contract_name",
+        "project_name",
+        "customer_name",
+        "project_value",
+        "billed_value",
+        "contract_progress",
+        "billing_gap",
+    ],
+    "vendor": [
+        "vendor_name",
+        "vendor_type",
+        "country",
+        "rating",
+        "procurement_value",
+    ],
+    "asset": [
+        "asset_name",
+        "asset_type",
+        "asset_utilization_rate",
+        "asset_downtime_hours",
+    ],
+    "work_package": [
+        "work_package_name",
+        "work_progress",
+        "spi",
+        "earned_value",
+    ],
+    "employee": [
+        "full_name",
+        "title",
+        "department",
+        "total_man_days",
+    ],
+    "business_unit": [
+        "unit_name",
+        "unit_code",
+        "operation_zone",
+        "revenue",
+        "cost",
+        "profit",
+        "margin",
+    ],
+    "service_type": [
+        "service_name",
+        "service_code",
+        "category",
+    ],
+    "generic": ["revenue"],
+}
+
+
+# ───── KPI / metric resolution ────────────────────────────────────────────────
+
+@functools.lru_cache(maxsize=16)
+def allowed_metrics_for_org(org_id: str) -> frozenset[str]:
+    """Per-org allowed KPI set; lru-cached so each org pays the YAML read once per process."""
+    return frozenset(allowed_metric_names()) | frozenset(KPI_KEYWORDS.keys()) | {"contract_count"}
+
+
+def get_allowed_metrics() -> frozenset[str]:
+    try:
+        from request_context import get_current_org_id
+        org_id = get_current_org_id()
+    except Exception:
+        org_id = "default"
+    return allowed_metrics_for_org(org_id)
+
+
+def default_kpi_for_intent(intent: str) -> str:
+    normalized_intent = str(intent or "").strip().lower()
+    return DEFAULT_KPI_BY_INTENT.get(normalized_intent, DEFAULT_KPI_BY_INTENT["generic"])
+
+
+def dimension_for_intent(intent: str) -> list[str]:
+    dimension = ENTITY_TYPE_TO_DIMENSION.get(intent)
+    if dimension:
+        return [dimension]
+    return []
+
+
+def metric_expr(metric: str) -> str:
+    mapping = {
+        "revenue": "SUM(f.revenue)",
+        "cost": "SUM(f.cost)",
+        "profit": "SUM(f.revenue - f.cost)",
+        "margin": "ROUND(SUM(f.revenue - f.cost) / NULLIF(SUM(f.revenue), 0), 4)",
+        "project_progress": "AVG(f.actual_progress)",
+        "project_risk_score": "ROUND(COALESCE(MAX(p.project_risk_score), 0), 2)",
+        "customer_revenue_risk_score": "ROUND(COALESCE(MAX(cu.customer_revenue_risk_score), 0), 2)",
+        "contract_risk_score": "ROUND(COALESCE(MAX(ct.contract_risk_score), 0), 2)",
+        "fx_impact_5pct": "ROUND(SUM(COALESCE(ct.currency_usd_exposure, 0)) * 0.05, 2)",
+    }
+    return mapping.get(metric, "SUM(f.revenue)")
+
+
+# ───── Demo question detectors (hardcoded patterns for the 9-Q demo script) ───
+
+def is_demo_q1_top_profit(question: str) -> bool:
+    q = normalize_text(question)
+    qc = normalize_compact(question)
+    return (
+        "top 5" in q
+        and ("du an" in q or "project" in q)
+        and ("loi nhuan" in q or "li nhun" in qc or "profit" in q)
+        and ("quy 1" in q or "q1" in q or "quarter 1" in q)
+        and "2024" in q
+    )
+
+
+def is_demo_q2_customer_share(question: str) -> bool:
+    q = normalize_text(question)
+    qc = normalize_compact(question)
+    return (
+        (
+            ("cac du an nay" in q or "du an nay" in q or "these project" in q or "these projects" in q)
+            and ("khach hang" in q or "khch hng" in qc or "customer" in q)
+        )
+        or (
+            ("khach hang nao" in q or "khch hng no" in qc or "which customer" in q)
+            and ("ty trong doanh thu" in q or "chiem ty trong doanh thu" in q or "doanh thu lon nhat" in q or "revenue share" in q)
+        )
+    )
+
+
+def is_demo_q3_customer_unpaid(question: str) -> bool:
+    q = normalize_text(question)
+    qc = normalize_compact(question)
+    return (
+        ("khach hang" in q or "khch hng" in qc or "customer" in q)
+        and ("30%" in q or "30 %" in q or "tren 30" in q or "over 30" in q)
+        and (
+            "chua thanh toan" in q
+            or "billing cham" in q
+            or "cong no" in q
+            or "cng n" in qc
+            or "unpaid" in q
+            or "overdue" in q
+        )
+    )
+
+
+def is_demo_q4_cost_spike(question: str) -> bool:
+    q = normalize_text(question)
+    qc = normalize_compact(question)
+    return (
+        ("chi phi" in q or "chi ph" in qc or "cost" in q)
+        and ("20" in q)
+        and ("6 thang" in q or "6 month" in q or "6" in q)
+        and ("thang truoc" in q or "thng trc" in qc or "month before" in q or "dot bien" in q or "spike" in q)
+    )
+
+
+def is_demo_q5_progress_billing_mismatch(question: str) -> bool:
+    q = normalize_text(question)
+    qc = normalize_compact(question)
+    return (
+        ("tre tien do" in q or "cham tien do" in q or "tr tin " in qc or "delay" in q)
+        and ("15" in q)
+        and "billing" in q
+        and ("khong tuong xung" in q or "khong phu hop" in q or "khng tng xng" in qc or "mismatch" in q)
+    )
+
+
+def is_demo_q6_causal(question: str) -> bool:
+    q = normalize_text(question)
+    qc = normalize_compact(question)
+    return (
+        ("doanh thu" in q or "doanh thu" in qc or "revenue" in q)
+        and ("thang 3" in q or "thng 3" in qc or "month 3" in q or " 3 " in f" {q} ")
+        and ("thang 2" in q or "thng 2" in qc or "month 2" in q or " 2 " in f" {q} ")
+        and ("active" in q or "hop dong" in q or "hp dng" in qc or "contract" in q)
+    )
+
+
+def is_demo_q7_bu_compare(question: str) -> bool:
+    q = normalize_text(question)
+    qc = normalize_compact(question)
+    return (
+        "offshore" in q
+        and "onshore" in q
+        and "marine" in q
+        and ("bien loi nhuan" in q or "bin li nhun" in qc or "margin" in q)
+        and ("thu hoi cong no" in q or "thu hi cng n" in qc or "collection" in q or "cong no" in q)
+    )
+
+
+def is_demo_q8_board_report(question: str) -> bool:
+    q = normalize_text(question)
+    qc = normalize_compact(question)
+    return (
+        ("bao cao" in q or "bo co" in qc or "report" in q)
+        and ("ban giam doc" in q or "ban gim c" in qc or "board" in q)
+        and ("top 3" in q)
+        and ("rui ro" in q or "ri ro" in qc or "risk" in q)
+    )
+
+
+def is_demo_q9_meta_oracle(question: str) -> bool:
+    q = normalize_text(question)
+    qc = normalize_compact(question)
+    return (
+        ("giao ban" in q or "gio ban" in qc or "monthly meeting" in q)
+        and ("ban tai chinh" in q or "ban ti chnh" in qc or "finance" in q)
+        and ("cau hoi" in q or "cu hi" in qc or "question" in q)
+    )
+
+
+def is_strict_demo_q2_customer_share(question: str) -> bool:
+    q = normalize_text(question)
+    qc = normalize_compact(question)
+    return (
+        ("cac du an nay" in q or "these projects" in q)
+        and ("khach hang" in q or "khch hng" in qc or "customer" in q)
+        and (
+            "ty trong doanh thu" in q
+            or "chiem ty trong doanh thu" in q
+            or "doanh thu lon nhat" in q
+            or "revenue share" in q
+        )
+    )
+
+
+def is_strict_demo_q3_customer_unpaid(question: str) -> bool:
+    q = normalize_text(question)
+    qc = normalize_compact(question)
+    return (
+        ("trong so" in q or "among" in q)
+        and ("vua neu" in q or "mentioned" in q)
+        and ("khach hang" in q or "khch hng" in qc or "customer" in q)
+        and ("30%" in q or "30 %" in q or "tren 30" in q or "over 30" in q)
+        and (
+            "chua thanh toan" in q
+            or "billing cham" in q
+            or "cong no" in q
+            or "cng n" in qc
+            or "unpaid" in q
+            or "overdue" in q
+        )
+    )
+
+
+def is_strict_demo_script_question(question: str) -> bool:
+    return (
+        is_demo_q1_top_profit(question)
+        or is_strict_demo_q2_customer_share(question)
+        or is_strict_demo_q3_customer_unpaid(question)
+        or is_demo_q4_cost_spike(question)
+        or is_demo_q5_progress_billing_mismatch(question)
+        or is_demo_q6_causal(question)
+        or is_demo_q7_bu_compare(question)
+        or is_demo_q8_board_report(question)
+        or is_demo_q9_meta_oracle(question)
+    )
+
+
+def should_use_demo_script_plan(question: str) -> bool:
+    from config import settings  # local import to avoid module-load order dependency
+    return bool(settings.DEMO_SCRIPT_MODE or is_strict_demo_script_question(question))
+
+
+# ───── Intent / mode / time-grain / detail / limit / KPI detection ────────────
+
+def detect_intent(question: str, primary_intent: str | None) -> str:
+    search_text = match_text(question)
+    if primary_intent in SUPPORTED_INTENTS:
+        return primary_intent
+    if re.search(r"\b(offshore|onshore|marine)\b", search_text, flags=re.IGNORECASE):
+        return "business_unit"
+    for key, pattern in INTENT_PATTERN.items():
+        if pattern.search(search_text):
+            return key
+    return "generic"
+
+
+def detect_mode(question: str) -> str:
+    search_text = match_text(question)
+    # Prioritize explicit detail/breakdown requests before generic ranking cues.
+    if MODE_PATTERN["breakdown"].search(search_text):
+        return "breakdown"
+    for key, pattern in MODE_PATTERN.items():
+        if pattern.search(search_text):
+            return key
+    return "generic"
+
+
+def detect_time_grain(question: str) -> str:
+    q = match_text(question).lower()
+    if "quý" in q or "quy" in q or "quarter" in q:
+        return "quarter"
+    if "năm" in q or "nam" in q or "year" in q:
+        return "year"
+    if "tháng" in q or "thang" in q or "month" in q:
+        return "month"
+    return "none"
+
+
+def is_temporal_refinement_candidate(question: str) -> bool:
+    return bool(TEMPORAL_REFINEMENT_PATTERN.search(match_text(question)))
+
+
+def detect_detail_level(question: str, query_mode: str) -> str:
+    search_text = match_text(question)
+    if query_mode == "breakdown":
+        return "detail"
+    if re.search(r"(chi\s*tiet|chi\s*tiết|day\s*du|đầy\s*đủ|toan\s*bo|toàn\s*bộ|full\s*detail)", search_text, flags=re.IGNORECASE):
+        return "detail"
+    return "summary"
+
+
+def detect_limit(question: str) -> int:
+    search_text = match_text(question)
+
+    refinement_match = re.search(
+        r"(?:limit\s*|lấy\s*(?:top\s*)?|top\s*|giảm\s*còn\s*|rút\s*gọn\s*còn\s*|only\s*top\s*|only\s*|just\s*top\s*)(\d+)",
+        search_text,
+        flags=re.IGNORECASE,
+    )
+    if refinement_match:
+        value = int(refinement_match.group(1))
+        return max(1, min(100, value))
+
+    top_match = re.search(r"top\s*(\d+)", search_text, flags=re.IGNORECASE)
+    if top_match:
+        value = int(top_match.group(1))
+        return max(1, min(100, value))
+
+    detail_match = re.search(
+        r"(?:chi\s*tiet|chi\s*tiết|liet\s*ke|liệt\s*kê)\s*(\d+)",
+        search_text,
+        flags=re.IGNORECASE,
+    )
+    if detail_match:
+        value = int(detail_match.group(1))
+        return max(1, min(100, value))
+
+    cardinal_match = re.search(
+        r"\b(\d+)\s*(?:du\s*an|dự\s*án|khach\s*hang|khách\s*hàng|hop\s*dong|hợp\s*đồng|projects?|customers?|contracts?)\b",
+        search_text,
+        flags=re.IGNORECASE,
+    )
+    if cardinal_match:
+        value = int(cardinal_match.group(1))
+        return max(1, min(100, value))
+
+    return 20
+
+
+def is_ascending_rank_question(question: str) -> bool:
+    return bool(
+        re.search(
+            r"(thap\s*nhat|thấp\s*nhất|it\s*nhat|ít\s*nhất|nho\s*nhat|nhỏ\s*nhất|lowest|min(?:imum)?)",
+            match_text(question),
+            flags=re.IGNORECASE,
+        )
+    )
+
+
+def is_contract_type_count_question(question: str) -> bool:
+    search_text = match_text(question)
+    has_count = re.search(r"(bao\s*nhieu|bao\s*nhiêu|so\s*luong|số\s*lượng|count)", search_text, flags=re.IGNORECASE)
+    has_contract = re.search(r"(hop\s*dong|hợp\s*đồng|contract)", search_text, flags=re.IGNORECASE)
+    has_type = re.search(r"(theo\s*tung\s*loai|theo\s*từng\s*loại|theo\s*loai|theo\s*loại|loai|loại|type)", search_text, flags=re.IGNORECASE)
+    return bool(has_count and has_contract and has_type)
+
+
+def detect_kpis(question: str, *, intent: str = "generic") -> list[str]:
+    search_text = match_text(question)
+    selected: list[str] = []
+    for kpi_name, pattern in KPI_KEYWORDS.items():
+        if pattern.search(search_text):
+            selected.append(kpi_name)
+    if selected:
+        selected = sorted(set(selected), key=lambda name: KPI_PRIORITY.get(name, 99))
+        return selected[:3]
+    return []
+
+
+# ───── Refinement / follow-up detection ───────────────────────────────────────
+
+def is_refinement_candidate(question: str) -> bool:
+    search_text = match_text(question)
+    is_temporal_refinement = is_temporal_refinement_candidate(question)
+    if not REFINEMENT_ONLY_PATTERN.search(search_text) and not is_temporal_refinement:
+        return False
+
+    semantic_mode_patterns = (
+        MODE_PATTERN["comparison"],
+        MODE_PATTERN["trend"],
+        MODE_PATTERN["risk"],
+        MODE_PATTERN["breakdown"],
+    )
+    if not is_temporal_refinement and any(pattern.search(search_text) for pattern in semantic_mode_patterns):
+        return False
+    if HARD_PATTERN.search(search_text):
+        return False
+    return True
+
+
+def is_refinement_compatible_with_previous(question: str, previous_plan: QueryPlan) -> bool:
+    search_text = match_text(question)
+
+    explicit_intents = {
+        intent for intent, pattern in INTENT_PATTERN.items() if pattern.search(search_text)
+    }
+    if explicit_intents and previous_plan.intent not in explicit_intents:
+        return False
+
+    mentioned_kpis = {
+        kpi_name for kpi_name, pattern in KPI_KEYWORDS.items() if pattern.search(search_text)
+    }
+    previous_kpis = set(previous_plan.kpis or [])
+    if mentioned_kpis and previous_kpis and not mentioned_kpis.issubset(previous_kpis):
+        return False
+
+    return True
+
+
+def is_refinement_only_followup(question: str, previous_plan: QueryPlan | None = None) -> bool:
+    if not is_refinement_candidate(question):
+        return False
+
+    if previous_plan is None:
+        return True
+
+    if not is_refinement_compatible_with_previous(question, previous_plan):
+        return False
+
+    return True

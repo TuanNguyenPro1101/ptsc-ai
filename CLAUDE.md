@@ -90,13 +90,15 @@ Detailed docs are split out — do not duplicate their content here.
 - [docs/DEPLOYMENT.md](ptsc-chat-data/docs/DEPLOYMENT.md) — production env, gating, smoke
 - [docs/rollout-roadmap.md](ptsc-chat-data/docs/rollout-roadmap.md) — phased rollout plan + open decisions
 - [docs/template-enrichment/](ptsc-chat-data/docs/template-enrichment/) — VAS TT200 overlay, KPI lock, persona spec, few-shot corpus
+- [docs/adr/](ptsc-chat-data/docs/adr/) — **Architecture Decision Records** (ADR-001..010). Read these BEFORE proposing changes that touch cache versioning, metric registry, schema sync, VAS overlay, tenant isolation, personas, few-shot pipeline, Pydantic DTOs, RAG routing, or the decision layer.
 - [docs/demo-results/](ptsc-chat-data/docs/demo-results/) — captured demo run output
 
 ## Current State
 
 - Branch: `v7-fast-track` — production work for the template-enrichment v2 initiative (VAS overlay + KPI enrichment + personas). The `v6` branch holds a locked demo; do not touch it.
-- Cache key version: `sql-v20-phase5-personas` ([backend/cache.py](ptsc-chat-data/backend/cache.py:9))
-- Insight prompt version: `insight-v7-persona-hint` ([backend/insight.py](ptsc-chat-data/backend/insight.py))
+- Cache key version: `sql-v22-planner-split` ([backend/cache.py](ptsc-chat-data/backend/cache.py:9))
+- Prompt package: [backend/prompts/](ptsc-chat-data/backend/prompts/) (one prompt per file, each with its own `*_PROMPT_VERSION` — see ADR-011)
+- Planner: 4 cohesive modules — [planner.py](ptsc-chat-data/backend/planner.py) (coordinator, 747 LOC) · [planner_text.py](ptsc-chat-data/backend/planner_text.py) (pure utils, 76 LOC) · [planner_intent.py](ptsc-chat-data/backend/planner_intent.py) (detection, 602 LOC) · [planner_sql.py](ptsc-chat-data/backend/planner_sql.py) (SQL gen, 1640 LOC). Was 2882 LOC monolith. See ADR-012.
 - KPI catalog: **59 total** (heavy_industry 21 + commerce_logistics 18 + real_estate_services 15 + shared VAS 5). See [docs/template-enrichment/phase-a-kpi-lock.md](ptsc-chat-data/docs/template-enrichment/phase-a-kpi-lock.md).
 - Personas: 4 per template (12 total). Loader at [backend/personas.py](ptsc-chat-data/backend/personas.py); endpoint `GET /api/templates/{slug}/personas`.
 - Migrations applied: 001–011. Migration 008–011 added VAS overlay (orgs VAS fields, `vn_vat_rate` INTEGER→REAL fraction, `dim_account` + `dim_date`, per-tenant `v_journal_entry_*` view).
