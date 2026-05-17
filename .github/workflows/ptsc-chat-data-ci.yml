@@ -130,7 +130,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        template: [commerce_logistics, real_estate_services]
+        template: [heavy_industry, commerce_logistics, real_estate_services]
     defaults:
       run:
         working-directory: ptsc-chat-data
@@ -158,3 +158,57 @@ jobs:
           name: eval-${{ matrix.template }}
           path: ptsc-chat-data/docs/demo-results/${{ matrix.template }}_eval_*.json
           if-no-files-found: warn
+
+  hybrid-eval:
+    name: Hybrid eval (cross-template)
+    runs-on: ubuntu-latest
+    needs: backend-tests
+    defaults:
+      run:
+        working-directory: ptsc-chat-data
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install backend dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Run hybrid eval (cross-template planner)
+        env:
+          OPENAI_API_KEY: test-key
+        run: python tests/eval/hybrid_eval.py --connector sqlite
+
+      - name: Upload hybrid eval results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-hybrid
+          path: ptsc-chat-data/docs/demo-results/hybrid_eval_*.json
+          if-no-files-found: warn
+
+  schema-sync-check:
+    name: Schema sync (template vs SCHEMA_DDL)
+    runs-on: ubuntu-latest
+    needs: backend-tests
+    defaults:
+      run:
+        working-directory: ptsc-chat-data
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install backend dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Check schema sync
+        run: python scripts/check_schema_sync.py
