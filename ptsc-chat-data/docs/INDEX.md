@@ -8,6 +8,7 @@ Navigation hub for everything in `ptsc-chat-data/docs/`. ORCA is a multi-tenant 
 - [../README.md](../README.md) — runtime README (prerequisites, quick start)
 - [../../README.md](../../README.md) — top-level project README
 - [../../CLAUDE.md](../../CLAUDE.md) — context for Claude Code sessions
+- [adr/](adr/) — **Architecture Decision Records.** Read before touching load-bearing modules (cache versioning, metric registry, schema sync, VAS overlay, persona scope, etc.).
 
 ## I want to work on the API
 
@@ -62,6 +63,7 @@ docs/
 ├── PUBLIC_DEMO.md                ← public/marketing demo config
 ├── fna-data-contract.md          ← F&A Excel/CSV import contract
 ├── rollout-roadmap.md            ← multi-phase rollout plan (legacy PTSC pilot)
+├── adr/                          ← Architecture Decision Records (10 retroactive)
 ├── template-enrichment/          ← v2 template enrichment design hub
 │   ├── README.md                 ← entry point
 │   ├── phase-a-kpi-lock.md       ← 59-KPI Phase A lock
