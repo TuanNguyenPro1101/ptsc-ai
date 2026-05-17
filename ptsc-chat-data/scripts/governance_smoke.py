@@ -30,9 +30,10 @@ API_KEY = os.environ.get("SMOKE_API_KEY", "")
 DB_PATH = os.environ.get("SMOKE_DB_PATH", "")
 STRIPE_SECRET = os.environ.get("SMOKE_STRIPE_WEBHOOK_SECRET", "")
 
-# Unique test tenant
+# Unique test tenant (underscore-only — Postgres tenant_provisioner uses org_id
+# directly as schema name and dashes break CREATE SCHEMA)
 TS = int(time.time())
-ORG_ID = f"smoke-{TS}"
+ORG_ID = f"smoke_{TS}"
 USER_ID = str(uuid.uuid4())
 USER_EMAIL = f"smoke-{TS}@orca-smoke.example"
 NONADMIN_USER_ID = str(uuid.uuid4())
@@ -42,6 +43,7 @@ SAMPLE_EXCEL = ROOT / "templates" / "heavy_industry" / "excel_template.xlsx"
 
 # ── State tracking ───────────────────────────────────────────────────────────────
 _results: list[dict[str, Any]] = []
+_last_query_id: str = ""  # captured from step4 for step5 feedback
 
 
 def _record(step: str, passed: bool, detail: str = "") -> None:
@@ -76,24 +78,46 @@ def _stripe_sig(payload: str) -> str:
     return f"t={ts},v1={sig}"
 
 
-# ── Audit log assertion (local SQLite only) ───────────────────────────────────────
-def _check_audit(action: str) -> None:
+# ── DB assertions (local SQLite only — skipped if SMOKE_DB_PATH unset) ────────────
+# audit_log schema has no `action` column; we assert by tenant_id presence
+# only on steps that actually write audit (query). feedback writes to a
+# separate `feedback` table, not audit_log.
+def _check_audit_row_for_query(query_id: str) -> None:
+    if not DB_PATH or not Path(DB_PATH).exists() or not query_id:
+        return
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            "SELECT id FROM audit_log WHERE tenant_id=? AND query_id=? LIMIT 1",
+            (ORG_ID, query_id),
+        ).fetchone()
+        conn.close()
+        if row:
+            _record(f"audit:query[{query_id[:8]}]", True)
+        else:
+            _record(f"audit:query[{query_id[:8]}]", False, f"no audit_log row for tenant={ORG_ID} query_id={query_id}")
+    except Exception as exc:
+        _record("audit:query", False, str(exc))
+
+
+def _check_feedback_row() -> None:
     if not DB_PATH or not Path(DB_PATH).exists():
         return
     try:
         conn = sqlite3.connect(DB_PATH)
         conn.row_factory = sqlite3.Row
         row = conn.execute(
-            "SELECT id FROM audit_log WHERE tenant_id=? AND action=? ORDER BY created_at DESC LIMIT 1",
-            (ORG_ID, action),
+            "SELECT id FROM feedback WHERE tenant_id=? ORDER BY created_at DESC LIMIT 1",
+            (ORG_ID,),
         ).fetchone()
         conn.close()
         if row:
-            _record(f"audit:{action}", True)
+            _record("feedback:row", True)
         else:
-            _record(f"audit:{action}", False, f"no audit_log row for tenant={ORG_ID} action={action}")
+            _record("feedback:row", False, f"no feedback row for tenant={ORG_ID}")
     except Exception as exc:
-        _record(f"audit:{action}", False, str(exc))
+        _record("feedback:row", False, str(exc))
 
 
 # ── Steps ────────────────────────────────────────────────────────────────────────
@@ -111,15 +135,13 @@ def step1_signup(client: httpx.Client) -> bool:
                 "org_id": ORG_ID,
                 "org_name": f"Smoke Test Org {TS}",
                 "industry": "heavy_industry",
-                "role": "Admin",
+                "role": "admin",  # lowercase per AuthPostSignupRequest Literal
                 "plan": "trial",
             },
             headers=headers,
         )
         ok = r.status_code == 200
         _record("signup", ok, f"HTTP {r.status_code}" if not ok else "")
-        if ok:
-            _check_audit("post_signup")
         return ok
     except Exception as exc:
         _record("signup", False, str(exc))
@@ -136,8 +158,6 @@ def step2_apply_template(client: httpx.Client) -> bool:
         )
         ok = r.status_code == 200
         _record("apply_template", ok, f"HTTP {r.status_code}" if not ok else "")
-        if ok:
-            _check_audit("apply_template")
         return ok
     except Exception as exc:
         _record("apply_template", False, str(exc))
@@ -158,9 +178,13 @@ def step3_import_data(client: httpx.Client) -> bool:
                 timeout=60,
             )
         ok = r.status_code == 200
-        _record("data_import", ok, f"HTTP {r.status_code}" if not ok else "")
-        if ok:
-            _check_audit("data_import")
+        detail = ""
+        if not ok:
+            try:
+                detail = f"HTTP {r.status_code}: {r.json().get('detail') or r.text[:200]}"
+            except Exception:
+                detail = f"HTTP {r.status_code}: {r.text[:200]}"
+        _record("data_import", ok, detail)
         return ok
     except Exception as exc:
         _record("data_import", False, str(exc))
@@ -168,6 +192,7 @@ def step3_import_data(client: httpx.Client) -> bool:
 
 
 def step4_query(client: httpx.Client) -> bool:
+    global _last_query_id
     print("\nStep 4 — POST /api/query")
     try:
         r = client.post(
@@ -179,7 +204,11 @@ def step4_query(client: httpx.Client) -> bool:
         ok = r.status_code == 200
         _record("query", ok, f"HTTP {r.status_code}" if not ok else "")
         if ok:
-            _check_audit("query")
+            try:
+                _last_query_id = str(r.json().get("query_id") or "")
+            except Exception:
+                _last_query_id = ""
+            _check_audit_row_for_query(_last_query_id)
         return ok
     except Exception as exc:
         _record("query", False, str(exc))
@@ -188,16 +217,19 @@ def step4_query(client: httpx.Client) -> bool:
 
 def step5_feedback(client: httpx.Client) -> bool:
     print("\nStep 5 — POST /api/feedback")
+    if not _last_query_id:
+        _record("feedback", False, "no query_id captured from step4")
+        return False
     try:
         r = client.post(
             f"{BASE_URL}/api/feedback",
-            json={"query_id": f"smoke-{TS}", "rating": 1, "comment": "smoke test"},
+            json={"query_id": _last_query_id, "rating": "up", "reason": "smoke test"},
             headers=_admin_headers(),
         )
         ok = r.status_code == 200
         _record("feedback", ok, f"HTTP {r.status_code}" if not ok else "")
         if ok:
-            _check_audit("feedback")
+            _check_feedback_row()
         return ok
     except Exception as exc:
         _record("feedback", False, str(exc))
