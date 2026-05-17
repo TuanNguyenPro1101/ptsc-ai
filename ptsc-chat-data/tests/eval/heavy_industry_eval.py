@@ -85,18 +85,20 @@ def _quality_gate(q: dict, rows: list[dict], cols: list[str], planner: dict, sql
             return False, f"missing customer+revenue cols: {cols}"
 
     elif qid == "Q3":
-        has_billing = any(
-            "billing" in c.lower() or "unpaid" in c.lower() or "cong_no" in c.lower()
-            or "gap" in c.lower() or "progress" in c.lower()
-            for c in cols
-        )
-        if not has_billing:
-            return False, f"missing billing/ar cols: {cols}"
-
-    elif qid == "Q4":
+        # Q3 asks about cost spikes (chi phí tăng đột biến) — expect cost columns
         has_cost = any("cost" in c.lower() or "chi_phi" in c.lower() for c in cols)
         if not has_cost:
             return False, f"missing cost cols: {cols}"
+
+    elif qid == "Q4":
+        # Q4 asks about projects behind schedule vs billing — expect progress or billing cols
+        has_relevant = any(
+            "progress" in c.lower() or "billing" in c.lower()
+            or "billed" in c.lower() or "contract" in c.lower()
+            for c in cols
+        )
+        if not has_relevant:
+            return False, f"missing progress/billing cols: {cols}"
 
     elif qid == "Q5":
         # Delayed projects still billing — accept any progress-related or
