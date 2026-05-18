@@ -147,6 +147,7 @@ from routers import (
     query as _query_router,
     sessions as _sessions_router,
     templates as _templates_router,
+    users as _users_router,
 )
 
 logger = logging.getLogger(__name__)
@@ -315,6 +316,7 @@ app.include_router(_ops_router.router)
 app.include_router(_feedback_router.router)
 app.include_router(_query_router.router)
 app.include_router(_sessions_router.router)
+app.include_router(_users_router.router)
 
 
 if __name__ == "__main__":

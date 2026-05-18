@@ -366,6 +366,17 @@ def _m011_vas_views(conn: sqlite3.Connection) -> None:
     conn.execute(f"CREATE VIEW IF NOT EXISTS v_journal_entry_active AS SELECT * FROM {view_name}")
 
 
+def _m012_email_lifecycle(conn: sqlite3.Connection) -> None:
+    """F-GTM.1: marketing opt-in on org_members + discount_code on orgs."""
+    _add_column_if_missing(conn, "org_members", "marketing_opt_in", "INTEGER NOT NULL DEFAULT 1")
+    _add_column_if_missing(conn, "orgs", "discount_code", "TEXT")
+    if _column_exists(conn, "org_members", "marketing_opt_in"):
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_org_members_marketing "
+            "ON org_members (org_id, marketing_opt_in)"
+        )
+
+
 _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_tenant_id", _m001_tenant_id),
     ("002_org_identity", _m002_org_identity),
@@ -378,6 +389,7 @@ _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("009_orgs_vat_rate_to_real", _m009_orgs_vat_rate_to_real),
     ("010_vas_overlay_tables", _m010_vas_overlay_tables),
     ("011_vas_views", _m011_vas_views),
+    ("012_email_lifecycle", _m012_email_lifecycle),
 ]
 
 

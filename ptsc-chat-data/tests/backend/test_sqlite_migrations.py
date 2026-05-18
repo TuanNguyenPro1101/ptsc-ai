@@ -33,6 +33,8 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         # Phase 2 — VAS overlay
         "008_orgs_vas_extension", "009_orgs_vat_rate_to_real",
         "010_vas_overlay_tables", "011_vas_views",
+        # F-GTM.1 email lifecycle
+        "012_email_lifecycle",
     ]
     assert run_migrations(db_path) == _ALL
     assert run_migrations(db_path) == []
@@ -72,6 +74,9 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         assert "loai_hinh_dn" in _columns(conn, "orgs")
         assert "account_no" in _columns(conn, "dim_account")
         assert "date" in _columns(conn, "dim_date")
+        # F-GTM.1 email lifecycle columns
+        assert "marketing_opt_in" in _columns(conn, "org_members")
+        assert "discount_code" in _columns(conn, "orgs")
 
         applied = conn.execute(
             "SELECT name FROM _schema_migrations ORDER BY name"
