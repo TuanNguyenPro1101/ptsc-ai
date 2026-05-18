@@ -34,7 +34,7 @@ def _load_contract(template_name: str):
     sys.modules[mod_name] = module
     spec.loader.exec_module(module)  # type: ignore[union-attr]
 
-    for attr in ("HEAVY_INDUSTRY_IMPORT_CONTRACT", "IMPORT_CONTRACT", "FNA_EXCEL_IMPORT_CONTRACT"):
+    for attr in ("HEAVY_INDUSTRY_IMPORT_CONTRACT", "IMPORT_CONTRACT", "FNA_EXCEL_IMPORT_CONTRACT", "MECHANICAL_MANUFACTURING_IMPORT_CONTRACT", "COMMERCE_LOGISTICS_IMPORT_CONTRACT", "REAL_ESTATE_SERVICES_IMPORT_CONTRACT"):
         if hasattr(module, attr):
             return getattr(module, attr)
 
