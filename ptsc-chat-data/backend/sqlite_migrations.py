@@ -341,6 +341,7 @@ def _m011_vas_views(conn: sqlite3.Connection) -> None:
         "v_journal_entry_heavy_industry",
         "v_journal_entry_commerce_logistics",
         "v_journal_entry_real_estate_services",
+        "v_journal_entry_mechanical_manufacturing",
         "v_journal_entry_active",
     ):
         conn.execute(f"DROP VIEW IF EXISTS {view_name}")

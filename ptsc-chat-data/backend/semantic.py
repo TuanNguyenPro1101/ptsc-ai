@@ -59,12 +59,21 @@ ALLOWED_TABLES = [
   "fact_manpower",
   "fact_asset_utilization",
   "fact_ar_aging",
+  # mechanical_manufacturing tables
+  "dim_machine",
+  "dim_bom",
+  "fact_production_run",
+  "fact_downtime",
+  "fact_inventory_on_hand",
+  "fact_sales_order",
+  "fact_invoice",
   # VAS overlay (Phase 2) — shared across all templates when ENABLE_VAS_OVERLAY=True
   "dim_account",
   "dim_date",
   "v_journal_entry_heavy_industry",
   "v_journal_entry_commerce_logistics",
   "v_journal_entry_real_estate_services",
+  "v_journal_entry_mechanical_manufacturing",
   "v_journal_entry_active",
 ]
 

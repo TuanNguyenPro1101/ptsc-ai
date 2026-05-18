@@ -24,6 +24,7 @@ _INDUSTRY_LABEL = {
     "heavy_industry": "Công nghiệp nặng / Dầu khí / EPC",
     "commerce_logistics": "Thương mại & Logistics",
     "real_estate_services": "Bất động sản & Dịch vụ",
+    "mechanical_manufacturing": "Sản xuất Cơ khí",
 }
 
 # Starter questions per industry for Day 3 email
@@ -42,6 +43,11 @@ _STARTER_QUESTIONS: dict[str, list[str]] = {
         "Dự án nào còn nhiều căn available nhất hiện tại?",
         "Agent nào có doanh số cao nhất tháng này?",
         "RevPAR tuần qua của từng dự án là bao nhiêu?",
+    ],
+    "mechanical_manufacturing": [
+        "OEE của từng máy tháng này — máy nào đang thấp nhất?",
+        "Tỷ lệ sản phẩm lỗi theo SKU tháng qua là bao nhiêu?",
+        "Khách hàng nào đang có công nợ quá hạn trên 60 ngày?",
     ],
 }
 

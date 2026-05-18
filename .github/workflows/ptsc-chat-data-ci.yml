@@ -130,7 +130,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        template: [heavy_industry, commerce_logistics, real_estate_services]
+        template: [heavy_industry, commerce_logistics, real_estate_services, mechanical_manufacturing]
     defaults:
       run:
         working-directory: ptsc-chat-data

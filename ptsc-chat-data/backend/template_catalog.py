@@ -15,8 +15,9 @@ _DISPLAY_NAMES = {
     "heavy_industry": "Heavy Industry & EPC",
     "commerce_logistics": "Commerce & Logistics",
     "real_estate_services": "Real Estate & Services",
+    "mechanical_manufacturing": "Mechanical Manufacturing",
 }
-_DEFAULT_ORDER = ["heavy_industry", "commerce_logistics", "real_estate_services"]
+_DEFAULT_ORDER = ["heavy_industry", "commerce_logistics", "real_estate_services", "mechanical_manufacturing"]
 
 
 def _safe_read_text(path: Path) -> str:

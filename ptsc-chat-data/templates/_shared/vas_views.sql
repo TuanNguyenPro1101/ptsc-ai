@@ -22,6 +22,7 @@
 DROP VIEW IF EXISTS v_journal_entry_heavy_industry;
 DROP VIEW IF EXISTS v_journal_entry_commerce_logistics;
 DROP VIEW IF EXISTS v_journal_entry_real_estate_services;
+DROP VIEW IF EXISTS v_journal_entry_mechanical_manufacturing;
 DROP VIEW IF EXISTS v_journal_entry_active;
 
 
@@ -325,6 +326,95 @@ SELECT
 FROM fact_revenue r
 CROSS JOIN (SELECT * FROM orgs ORDER BY created_at DESC LIMIT 1) o
 WHERE r.cogs > 0;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- MECHANICAL MANUFACTURING: invoice revenue → TK 131/511 + VAT 33311.
+-- COGS from sales_order.cogs → TK 632/1551 (WIP/finished goods).
+-- ─────────────────────────────────────────────────────────────────────────────
+
+CREATE VIEW IF NOT EXISTS v_journal_entry_mechanical_manufacturing AS
+-- Net revenue (pre-VAT): debit 131 (AR), credit 511 (manufacturing revenue)
+SELECT
+    'JE-REV-' || i.id                                  AS je_id,
+    'BATCH-REV-' || i.id                               AS je_batch_id,
+    i.invoice_date                                     AS posting_date,
+    o.org_id                                           AS org_id,
+    '131'                                              AS debit_account,
+    '511'                                              AS credit_account,
+    i.gross_amount                                     AS amount,
+    'VND'                                              AS currency,
+    1.0                                                AS exchange_rate,
+    i.gross_amount                                     AS amount_vnd,
+    'Xuất HĐ hàng cơ khí ' || i.invoice_id             AS description,
+    'invoice'                                          AS source_module,
+    'fact_invoice'                                     AS source_table,
+    CAST(i.id AS TEXT)                                 AS source_ref,
+    CAST(strftime('%Y', i.invoice_date) AS INTEGER)    AS period_year,
+    CAST(strftime('%m', i.invoice_date) AS INTEGER)    AS period_month,
+    ((CAST(strftime('%m', i.invoice_date) AS INTEGER) - 1) / 3 + 1) AS period_quarter,
+    i.invoice_date                                     AS created_at,
+    0                                                  AS is_reversed,
+    NULL                                               AS reverses_je_id
+FROM fact_invoice i
+CROSS JOIN (SELECT * FROM orgs ORDER BY created_at DESC LIMIT 1) o
+WHERE i.status NOT IN ('cancelled')
+
+UNION ALL
+
+-- VAT output: debit 131, credit 33311
+SELECT
+    'JE-VAT-' || i.id,
+    'BATCH-REV-' || i.id,
+    i.invoice_date,
+    o.org_id,
+    '131',
+    '33311',
+    i.vat_amount,
+    'VND',
+    1.0,
+    i.vat_amount,
+    'VAT đầu ra HĐ ' || i.invoice_id,
+    'invoice',
+    'fact_invoice',
+    CAST(i.id AS TEXT),
+    CAST(strftime('%Y', i.invoice_date) AS INTEGER),
+    CAST(strftime('%m', i.invoice_date) AS INTEGER),
+    ((CAST(strftime('%m', i.invoice_date) AS INTEGER) - 1) / 3 + 1),
+    i.invoice_date,
+    0,
+    NULL
+FROM fact_invoice i
+CROSS JOIN (SELECT * FROM orgs ORDER BY created_at DESC LIMIT 1) o
+WHERE i.status NOT IN ('cancelled') AND i.vat_amount > 0
+
+UNION ALL
+
+-- COGS: debit 632, credit 1551 (finished goods inventory)
+SELECT
+    'JE-COGS-' || so.id,
+    'BATCH-COGS-' || so.id,
+    so.order_date,
+    o.org_id,
+    '632',
+    '1551',
+    so.cogs,
+    'VND',
+    1.0,
+    so.cogs,
+    'Giá vốn bán hàng đơn ' || so.order_id,
+    'sales_order',
+    'fact_sales_order',
+    CAST(so.id AS TEXT),
+    CAST(strftime('%Y', so.order_date) AS INTEGER),
+    CAST(strftime('%m', so.order_date) AS INTEGER),
+    ((CAST(strftime('%m', so.order_date) AS INTEGER) - 1) / 3 + 1),
+    so.order_date,
+    0,
+    NULL
+FROM fact_sales_order so
+CROSS JOIN (SELECT * FROM orgs ORDER BY created_at DESC LIMIT 1) o
+WHERE so.status NOT IN ('cancelled', 'draft') AND so.cogs > 0;
 
 
 -- ─────────────────────────────────────────────────────────────────────────────
