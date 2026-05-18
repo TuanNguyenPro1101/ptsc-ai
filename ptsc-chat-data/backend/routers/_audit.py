@@ -87,6 +87,7 @@ def _append_audit_log(
     action: str = "",
     source: str = "",
     template_id: str | None = None,
+    evidence_token: str = "",
 ) -> None:
     """Insert an audit row. Optional `observability` / `decision` arguments
     let call sites pass already-built objects so the function self-extracts
@@ -131,6 +132,7 @@ def _append_audit_log(
             "action": str(action or ""),
             "source": str(source or ""),
             "template_id": template_id,
+            "evidence_token": str(evidence_token or ""),
             "created_at": utcnow_iso(),
         }
     )

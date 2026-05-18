@@ -220,6 +220,29 @@ export interface LogsResponse {
   latest_eval?: EvalRunResult;
 }
 
+export interface EvidenceSource {
+  type: "table" | "document" | "view";
+  name: string;
+  role?: string;
+  semantic_version?: string;
+}
+
+export interface EvidencePackage {
+  sources: EvidenceSource[];
+  sql_lineage?: string | null;
+  rag_chunks?: Array<{ doc_id: string; score: number; source_url?: string }> | null;
+  confidence: number;
+  reproducibility_token: string;
+  policy_status: {
+    pii_masked: boolean;
+    rbac_role: string;
+    allowed_tables: string[];
+    cache_layer: string;
+  };
+  cache_key_version: string;
+  generated_at: string;
+}
+
 export interface QueryResponse {
   query_id?: string;
   question: string;
@@ -246,6 +269,7 @@ export interface QueryResponse {
   decision?: DecisionLayerMetadata;
   rag_hits?: RagSearchHit[];
   response_type?: "analytics" | "rag" | "direct";
+  evidence?: EvidencePackage;
 }
 
 export interface RagSearchHit {

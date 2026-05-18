@@ -36,6 +36,7 @@ from workspace_dataset import resolve_workspace_db_path
 from schemas import (
     ActionItem,
     ChartConfig,
+    EvidencePackage,
     InsightResponse,
     ObservabilitySummary,
     QueryRequest,
@@ -44,6 +45,15 @@ from schemas import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _cache_key_version() -> str:
+    """Return the current CACHE_KEY_VERSION without creating a circular import."""
+    try:
+        from cache import CACHE_KEY_VERSION
+        return CACHE_KEY_VERSION
+    except Exception:
+        return ""
 
 
 _ENTITY_TYPE_VI: dict[str, str] = {
@@ -317,6 +327,17 @@ def _build_direct_query_response(
             "options": decision.suggested_questions[:3],
         },
         response_type="direct",
+        evidence=EvidencePackage.build(
+            sql=None,
+            question=req.question,
+            schema_version="",
+            cache_key_version=_cache_key_version(),
+            persona_id=getattr(req, "persona_id", None),
+            source_tables=[],
+            pii_masked=False,
+            rbac_role=str((access_context or {}).get("role") or ""),
+            cache_layer="skip",
+        ),
     )
 
 
@@ -389,6 +410,21 @@ def _build_rag_query_response(
         },
         rag_hits=rag_hits,
         response_type="rag",
+        evidence=EvidencePackage.build(
+            sql=None,
+            question=req.question,
+            schema_version="",
+            cache_key_version=_cache_key_version(),
+            persona_id=getattr(req, "persona_id", None),
+            source_tables=[],
+            rag_chunks=[
+                {"doc_id": h.get("doc_id", ""), "score": h.get("score", 0.0), "source_url": h.get("source_url", "")}
+                for h in hits[:10]
+            ],
+            pii_masked=False,
+            rbac_role=str((access_context or {}).get("role") or ""),
+            cache_layer="skip",
+        ),
     )
 
 
@@ -698,6 +734,17 @@ async def _handle_hybrid_query(
         decision=res.get("decision"),
         rag_hits=rag_hits,
         response_type="analytics",
+        evidence=EvidencePackage.build(
+            sql=res["sql"],
+            question=res["question"],
+            schema_version=str(settings.SCHEMA_VERSION) if hasattr(settings, "SCHEMA_VERSION") else "",
+            cache_key_version=_cache_key_version(),
+            persona_id=getattr(req, "persona_id", None),
+            source_tables=res.get("tables_used") or [],
+            pii_masked=bool((access_context or {}).get("pii_masked")),
+            rbac_role=str((access_context or {}).get("role") or ""),
+            cache_layer="hit" if res.get("cached") else "miss",
+        ),
     )
     response.observability = ObservabilitySummary(**observability) if isinstance(observability, dict) else observability
 
@@ -715,5 +762,6 @@ async def _handle_hybrid_query(
     _append_audit_log(query_id=query_id, access_context=access_context, session_id=req.session_id,
                       question=req.question, sql=res.get("sql", ""), tables_used=res.get("tables_used", []),
                       row_count=len(res.get("rows", []) or []), duration_ms=latency, status="success",
-                      observability=observability, decision=getattr(response, "decision", None))
+                      observability=observability, decision=getattr(response, "decision", None),
+                      evidence_token=response.evidence.reproducibility_token if response.evidence else "")
     return response

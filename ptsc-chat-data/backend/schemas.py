@@ -1,5 +1,69 @@
 from pydantic import BaseModel, Field
 from typing import Literal, Optional, Any
+import hashlib
+import datetime
+
+
+class EvidenceSource(BaseModel):
+    type: Literal["table", "document", "view"]
+    name: str
+    role: str = ""
+    semantic_version: str = ""
+
+
+class EvidencePackage(BaseModel):
+    """Trust Layer v1 — reproducible evidence attached to every QueryResponse."""
+    sources: list[EvidenceSource] = Field(default_factory=list)
+    sql_lineage: Optional[str] = None
+    rag_chunks: Optional[list[dict[str, Any]]] = None
+    confidence: float = 1.0
+    reproducibility_token: str = ""
+    policy_status: dict[str, Any] = Field(default_factory=dict)
+    cache_key_version: str = ""
+    generated_at: str = ""
+
+    @staticmethod
+    def build(
+        *,
+        sql: Optional[str],
+        question: str,
+        schema_version: str,
+        cache_key_version: str,
+        persona_id: Optional[str],
+        source_tables: list[str],
+        rag_chunks: Optional[list[dict[str, Any]]] = None,
+        pii_masked: bool = False,
+        rbac_role: str = "",
+        cache_layer: str = "miss",
+    ) -> "EvidencePackage":
+        sources = [
+            EvidenceSource(type="table", name=t, role="query_source")
+            for t in source_tables
+        ]
+        token_input = "|".join([
+            sql or "",
+            question.strip().lower(),
+            schema_version,
+            cache_key_version,
+            persona_id or "",
+        ])
+        token = hashlib.sha256(token_input.encode()).hexdigest()
+        confidence = 1.0 if sql else (0.7 if rag_chunks else 0.5)
+        return EvidencePackage(
+            sources=sources,
+            sql_lineage=sql,
+            rag_chunks=rag_chunks,
+            confidence=confidence,
+            reproducibility_token=token,
+            policy_status={
+                "pii_masked": pii_masked,
+                "rbac_role": rbac_role,
+                "allowed_tables": source_tables,
+                "cache_layer": cache_layer,
+            },
+            cache_key_version=cache_key_version,
+            generated_at=datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+        )
 
 class EntityResolution(BaseModel):
     raw_input: str
@@ -337,6 +401,7 @@ class QueryResponse(BaseModel):
     decision: Optional[DecisionLayerMetadata] = None
     rag_hits: list[RagSearchHit] = Field(default_factory=list)
     response_type: Literal["analytics", "rag", "direct"] = "analytics"
+    evidence: Optional[EvidencePackage] = None
 
 
 class PublicRagSearchHit(BaseModel):

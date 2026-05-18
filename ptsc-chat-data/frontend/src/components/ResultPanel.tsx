@@ -3,6 +3,7 @@ import { ActionItem, ChartConfig, MetricUnit, QueryResponse } from '../types';
 import { ActivitySquare, LayoutDashboard, Table as TableIcon } from 'lucide-react';
 import { ErrorBoundary } from './ErrorBoundary';
 import { RagAnswerCard } from './RagAnswerCard';
+import { EvidenceCard } from './EvidenceCard';
 import { PUBLIC_DEMO_MODE } from '../publicDemo';
 
 const InsightView = lazy(async () => {
@@ -392,6 +393,11 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
                   summary={undefined}
                 />
               </div>
+            )}
+
+            {/* F-TRUST.1: Evidence package */}
+            {data.evidence && (
+              <EvidenceCard evidence={data.evidence} />
             )}
           </div>
         )}
