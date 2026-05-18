@@ -1,0 +1,78 @@
+{
+  "version": "1.1",
+  "template": "mechanical_manufacturing",
+  "language": "vi",
+  "_comment": "UI showcase — 10 questions for new-user onboarding panel. Mix production (Q1-Q6) + sales (Q7-Q10).",
+  "questions": [
+    {
+      "id": "Q1",
+      "text": "OEE của từng máy trong tháng này là bao nhiêu? Máy nào đang có hiệu suất thấp nhất?",
+      "expected_intent": "analytics_query",
+      "expected_metric": "oee",
+      "expected_dim": "dim_machine"
+    },
+    {
+      "id": "Q2",
+      "text": "Tỷ lệ sản phẩm lỗi theo SKU trong tháng qua — SKU nào có defect rate cao nhất?",
+      "expected_intent": "analytics_query",
+      "expected_metric": "defect_rate",
+      "expected_dim": "dim_product"
+    },
+    {
+      "id": "Q3",
+      "text": "Thống kê giờ dừng máy theo nguyên nhân 30 ngày gần đây — nguyên nhân nào gây ra nhiều downtime nhất?",
+      "expected_intent": "analytics_query",
+      "expected_metric": "downtime_hours_by_reason",
+      "expected_dim": "fact_downtime"
+    },
+    {
+      "id": "Q4",
+      "text": "Sản lượng thực xuất tháng này so với kế hoạch, theo từng dòng sản xuất (production line)",
+      "expected_intent": "analytics_query",
+      "expected_metric": "production_yield",
+      "expected_dim": "dim_machine"
+    },
+    {
+      "id": "Q5",
+      "text": "Giá trị WIP hiện tại là bao nhiêu? SKU nào đang có lượng hàng dở dang lớn nhất?",
+      "expected_intent": "analytics_query",
+      "expected_metric": "wip_value",
+      "expected_dim": "dim_product"
+    },
+    {
+      "id": "Q6",
+      "text": "Số ngày tồn kho (inventory days) của top 10 SKU có doanh thu cao nhất hiện tại",
+      "expected_intent": "analytics_query",
+      "expected_metric": "inventory_on_hand_days",
+      "expected_dim": "dim_product"
+    },
+    {
+      "id": "Q7",
+      "text": "Doanh thu tháng này theo kênh bán hàng — kênh nào tăng trưởng mạnh nhất so với tháng trước?",
+      "expected_intent": "analytics_query",
+      "expected_metric": "sales_by_channel",
+      "expected_dim": "fact_sales_order"
+    },
+    {
+      "id": "Q8",
+      "text": "Top 10 khách hàng theo doanh thu quý này, kèm gross margin của từng khách",
+      "expected_intent": "analytics_query",
+      "expected_metric": "sales_by_customer",
+      "expected_dim": "dim_customer"
+    },
+    {
+      "id": "Q9",
+      "text": "Công nợ phải thu hiện tại — khách hàng nào đang nợ quá 60 ngày và tổng giá trị là bao nhiêu?",
+      "expected_intent": "analytics_query",
+      "expected_metric": "ar_days_outstanding",
+      "expected_dim": "dim_customer"
+    },
+    {
+      "id": "Q10",
+      "text": "Gross margin theo SKU trong 3 tháng gần đây — SKU nào có biên lợi nhuận thấp nhất cần xem xét lại?",
+      "expected_intent": "analytics_query",
+      "expected_metric": "gross_margin_by_sku",
+      "expected_dim": "dim_product"
+    }
+  ]
+}

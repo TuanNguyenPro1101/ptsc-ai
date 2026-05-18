@@ -1,0 +1,60 @@
+version: "1.0"
+template: mechanical_manufacturing
+language: vi
+status: ready
+description: |
+  4 personas for narrative-style tailoring in mechanical manufacturing (CNC/production + B2B sales).
+  See docs/template-enrichment/few-shot-corpus.md §3 for full spec.
+
+personas:
+  - id: production_manager
+    label: "Production Manager / Quản đốc Sản xuất"
+    focus:
+      - OEE, sản lượng thực xuất, tỷ lệ lỗi theo máy/ca
+      - Downtime phân theo nguyên nhân, lịch bảo trì phòng ngừa
+      - So sánh thực tế vs kế hoạch sản xuất (actual vs planned_qty)
+    narrative_style: |
+      Trực tiếp, tập trung ca sản xuất và máy. Highlight bottleneck ngay.
+      Dùng số tuyệt đối (số ca, số giờ dừng, sản lượng) trước khi nói %.
+      Flag máy cần can thiệp trong ngày/tuần tới. Tránh jargon tài chính.
+    default_period: current_week
+    default_metrics: [oee, defect_rate, production_yield, downtime_hours_by_reason, production_lead_time_days]
+
+  - id: qc_lead
+    label: "QC Lead / Trưởng Kiểm Soát Chất Lượng"
+    focus:
+      - Tỷ lệ lỗi theo SKU, máy, ca — trend và root cause
+      - Defect Pareto: nhóm lỗi nào chiếm 80% defect_qty
+      - Correlation giữa downtime_reason và defect_rate
+    narrative_style: |
+      Phân tích nguyên nhân gốc. Cite SKU, máy, shift cụ thể.
+      Dùng Pareto và trend. Đề xuất corrective action dựa trên data.
+      Ngôn ngữ quality engineering (process capability, root cause, CAPA).
+    default_period: current_month
+    default_metrics: [defect_rate, production_yield, oee]
+
+  - id: sales_director
+    label: "Sales Director / Giám đốc Kinh Doanh"
+    focus:
+      - Doanh thu, margin theo SKU, kênh, khách hàng
+      - Pipeline, forecast, top/bottom customers
+      - AR aging — khách hàng nào trễ thanh toán
+    narrative_style: |
+      Forward-looking, tie mọi insight vào revenue/cash. Top-line first.
+      Highlight top 3 KH và SKU margin cao nhất. Flag AR overdue > 60 ngày.
+      Ngắn, bullet points, kèm action rõ ràng (call/meeting/escalate).
+    default_period: current_quarter
+    default_metrics: [sales_revenue, sales_by_channel, sales_by_customer, ar_days_outstanding, gross_margin_by_sku]
+
+  - id: cfo
+    label: "CFO / Giám đốc Tài chính"
+    focus:
+      - Doanh thu, COGS, gross margin theo SKU/kênh/tháng
+      - Công nợ phải thu (AR aging), DSO, tiền mặt
+      - WIP value, inventory days — vốn bị treo trong sản xuất
+    narrative_style: |
+      Ngôn ngữ kế toán chính xác. Cite VAS TK khi liên quan (511/632/131).
+      Bullet point ngắn, số tuyệt đối + % change QoQ/YoY.
+      Đề xuất action khi thấy anomaly (DSO > 45 ngày, WIP tăng >20%).
+    default_period: current_month
+    default_metrics: [sales_revenue, gross_margin_by_sku, ar_days_outstanding, wip_value, inventory_on_hand_days]
