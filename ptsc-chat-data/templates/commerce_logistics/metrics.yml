@@ -17,6 +17,10 @@ metrics:
     owner: Sales Team
     tags: [revenue, channel, core]
     aliases: [doanh thu, revenue, sales, doanh số]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: gross_margin_pct
     label: Tỷ suất lợi nhuận gộp
@@ -30,6 +34,10 @@ metrics:
     owner: F&A Team
     tags: [margin, profitability, core]
     aliases: [biên lợi nhuận, gross margin, lợi nhuận gộp]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: inventory_turnover
     label: Vòng quay hàng tồn kho
@@ -44,6 +52,10 @@ metrics:
     owner: Supply Chain
     tags: [inventory, efficiency]
     aliases: [vòng quay tồn kho, inventory turnover]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: dio
     label: Days Inventory Outstanding (DIO)
@@ -57,6 +69,10 @@ metrics:
     owner: Supply Chain
     tags: [inventory, working_capital]
     aliases: [DIO, số ngày tồn kho]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: stockout_rate
     label: Tỷ lệ hết hàng
@@ -70,6 +86,10 @@ metrics:
     owner: Supply Chain
     tags: [inventory, availability]
     aliases: [hết hàng, stockout, out of stock]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: aov
     label: Giá trị đơn hàng trung bình (AOV)
@@ -83,6 +103,10 @@ metrics:
     owner: Sales Team
     tags: [sales, efficiency, core]
     aliases: [AOV, giá trị đơn, average order value]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: repeat_purchase_rate
     label: Tỷ lệ khách hàng mua lại
@@ -96,6 +120,10 @@ metrics:
     owner: Marketing
     tags: [retention, customer]
     aliases: [repeat purchase, tỷ lệ mua lại, loyalty]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: on_time_delivery_pct
     label: Tỷ lệ giao hàng đúng hạn
@@ -109,6 +137,10 @@ metrics:
     owner: Operations
     tags: [delivery, service_level, core]
     aliases: [on time delivery, giao đúng hạn, OTD]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: cost_per_delivery
     label: Chi phí trung bình mỗi đơn giao
@@ -122,6 +154,10 @@ metrics:
     owner: Logistics
     tags: [cost, delivery, efficiency]
     aliases: [delivery cost, chi phí giao hàng, cost per order]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: fleet_utilization
     label: Tỷ lệ sử dụng đội xe
@@ -135,6 +171,10 @@ metrics:
     owner: Logistics
     tags: [fleet, utilization, asset]
     aliases: [fleet utilization, tỷ lệ xe hoạt động, vehicle utilization]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: return_rate
     label: Tỷ lệ hoàn hàng
@@ -148,6 +188,10 @@ metrics:
     owner: Operations
     tags: [returns, quality, customer]
     aliases: [return rate, tỷ lệ trả hàng, hoàn hàng]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: same_day_delivery_pct
     label: Tỷ lệ giao trong ngày
@@ -161,6 +205,10 @@ metrics:
     owner: Operations
     tags: [delivery, speed, ecommerce]
     aliases: [same day delivery, giao trong ngày, express delivery]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: cac
     label: Chi phí thu hút khách hàng mới (CAC)
@@ -176,6 +224,11 @@ metrics:
     aliases: [CAC, customer acquisition cost, chi phí marketing]
 
   # ─── Phase A: Revenue & profitability (no new tables) ───────────────────────
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
+
   - name: revenue_net
     label: Doanh thu thuần (sau chiết khấu & trả hàng)
     description: |
@@ -189,6 +242,10 @@ metrics:
     owner: F&A Team
     tags: [revenue, net, financial, core]
     aliases: [net revenue, doanh thu thuần, revenue thuần, net sales]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: gross_profit
     label: Lợi nhuận gộp (VND)
@@ -202,6 +259,10 @@ metrics:
     owner: F&A Team
     tags: [profit, financial, core]
     aliases: [gross profit, lợi nhuận gộp, lãi gộp, GP]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: avg_basket_size
     label: Số lượng item trung bình mỗi đơn
@@ -215,6 +276,10 @@ metrics:
     owner: Sales Team
     tags: [basket, sales, cross_sell]
     aliases: [basket size, items per order, số item mỗi đơn, ABS]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: channel_mix_shift_mom
     label: Dịch chuyển cơ cấu kênh tháng-trên-tháng
@@ -228,6 +293,10 @@ metrics:
     owner: Sales Team
     tags: [channel, mix, trend, mom]
     aliases: [channel shift, dịch chuyển kênh, channel mix, cơ cấu kênh]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: driver_otd
     label: Tỷ lệ giao đúng hạn theo tài xế
@@ -241,3 +310,8 @@ metrics:
     owner: Logistics
     tags: [delivery, driver, otd, performance]
     aliases: [driver OTD, tỷ lệ đúng hạn tài xế, on time by driver, OTD driver]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
+

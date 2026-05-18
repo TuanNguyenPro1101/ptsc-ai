@@ -377,6 +377,12 @@ def _m012_email_lifecycle(conn: sqlite3.Connection) -> None:
         )
 
 
+def _m013_metric_approval_fields(conn: sqlite3.Connection) -> None:
+    """F-SEM.2: add approval provenance columns to tenant_semantic_overrides."""
+    _add_column_if_missing(conn, "tenant_semantic_overrides", "approved_by", "TEXT NOT NULL DEFAULT ''")
+    _add_column_if_missing(conn, "tenant_semantic_overrides", "approved_at", "TEXT")
+
+
 _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_tenant_id", _m001_tenant_id),
     ("002_org_identity", _m002_org_identity),
@@ -390,6 +396,7 @@ _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("010_vas_overlay_tables", _m010_vas_overlay_tables),
     ("011_vas_views", _m011_vas_views),
     ("012_email_lifecycle", _m012_email_lifecycle),
+    ("013_metric_approval_fields", _m013_metric_approval_fields),
 ]
 
 

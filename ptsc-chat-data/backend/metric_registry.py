@@ -53,6 +53,11 @@ def _load_shared_vas_records() -> list[dict[str, Any]]:
                 "overridden": False,
                 "shared": True,
                 "category": str(metric.get("category") or "").strip(),
+                "approval_status": str(metric.get("approval_status") or "").strip(),
+                "version": str(metric.get("version") or "").strip(),
+                "source_tables": [str(t).strip() for t in (metric.get("source_tables") or []) if str(t).strip()],
+                "last_reviewed": str(metric.get("last_reviewed") or "").strip(),
+                "approved_by": str(metric.get("approved_by") or "").strip(),
             }
         )
     return records
@@ -153,6 +158,11 @@ def load_template_metric_records(template_name: str) -> list[dict[str, Any]]:
                 "tags": [str(item).strip() for item in (metric.get("tags") or []) if str(item).strip()],
                 "aliases": [str(item).strip() for item in (metric.get("aliases") or []) if str(item).strip()],
                 "overridden": False,
+                "approval_status": str(metric.get("approval_status") or "").strip(),
+                "version": str(metric.get("version") or "").strip(),
+                "source_tables": [str(t).strip() for t in (metric.get("source_tables") or []) if str(t).strip()],
+                "last_reviewed": str(metric.get("last_reviewed") or "").strip(),
+                "approved_by": str(metric.get("approved_by") or "").strip(),
             }
         )
     return records
@@ -186,7 +196,7 @@ def load_effective_metric_records(
         item = dict(base)
         override = dict(overrides.get(base["name"]) or {})
         if override:
-            for field in ("label", "description", "formula_expression", "grain", "owner"):
+            for field in ("label", "description", "formula_expression", "grain", "owner", "approved_by", "approved_at"):
                 if override.get(field) is not None:
                     item[field] = override.get(field)
             for field in ("tags", "aliases"):

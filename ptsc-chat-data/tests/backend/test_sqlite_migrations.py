@@ -35,6 +35,8 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         "010_vas_overlay_tables", "011_vas_views",
         # F-GTM.1 email lifecycle
         "012_email_lifecycle",
+        # F-SEM.2 metric approval fields
+        "013_metric_approval_fields",
     ]
     assert run_migrations(db_path) == _ALL
     assert run_migrations(db_path) == []
@@ -77,6 +79,9 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         # F-GTM.1 email lifecycle columns
         assert "marketing_opt_in" in _columns(conn, "org_members")
         assert "discount_code" in _columns(conn, "orgs")
+        # F-SEM.2 metric approval columns
+        assert "approved_by" in _columns(conn, "tenant_semantic_overrides")
+        assert "approved_at" in _columns(conn, "tenant_semantic_overrides")
 
         applied = conn.execute(
             "SELECT name FROM _schema_migrations ORDER BY name"

@@ -114,7 +114,7 @@ def update_org_definitions(
             metric_overrides.pop(name, None)
             continue
         entry = dict(metric_overrides.get(name) or {})
-        for field in ("label", "description", "formula_expression", "grain", "owner"):
+        for field in ("label", "description", "formula_expression", "grain", "owner", "approved_by", "approved_at"):
             if raw.get(field) is not None:
                 entry[field] = raw.get(field)
         for field in ("tags", "aliases"):

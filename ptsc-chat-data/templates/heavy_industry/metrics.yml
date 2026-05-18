@@ -17,6 +17,10 @@ metrics:
     owner: "F&A Team"
     tags: [revenue, financial, core]
     aliases: [doanh_thu, doanh thu, revenue, sales]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: revenue_billed
     label: Doanh thu đã xuất hóa đơn
@@ -30,6 +34,10 @@ metrics:
     owner: "F&A Team"
     tags: [revenue, billing, financial]
     aliases: [billing, hoa don, invoice]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: cost
     label: Chi phí dự án
@@ -43,6 +51,10 @@ metrics:
     owner: "F&A Team"
     tags: [cost, financial, core]
     aliases: [chi_phi, cost, chi phí]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: profit
     label: Lợi nhuận gộp dự án
@@ -56,6 +68,10 @@ metrics:
     owner: "F&A Team"
     tags: [profit, financial, core]
     aliases: [loi_nhuan, lợi nhuận, profit, margin_value]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: margin
     label: Biên lợi nhuận gộp
@@ -69,6 +85,10 @@ metrics:
     owner: "F&A Team"
     tags: [margin, profitability, financial, core]
     aliases: [bien_loi_nhuan, biên lợi nhuận, margin, profit_margin]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: billing_realization_rate
     label: Tỷ lệ thu tiền trên doanh thu ghi nhận
@@ -82,6 +102,10 @@ metrics:
     owner: "F&A Team"
     tags: [billing, collection, financial]
     aliases: [ty_le_thu_tien, billing rate, collection rate]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: contract_progress
     label: Tiến độ thanh toán hợp đồng
@@ -95,6 +119,10 @@ metrics:
     owner: "Contract Mgmt"
     tags: [contract, billing, progress]
     aliases: [tien_do_thanh_toan, contract progress, billing progress]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: project_progress_vs_plan
     label: Tiến độ thực tế vs kế hoạch
@@ -108,6 +136,10 @@ metrics:
     owner: PMO
     tags: [project, operational, progress]
     aliases: [tien_do, tiến độ, progress, delay]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: backlog_value
     label: Giá trị hợp đồng chưa thực hiện
@@ -121,6 +153,10 @@ metrics:
     owner: "Sales & Contract"
     tags: [backlog, contract, pipeline]
     aliases: [backlog, ton dong, tồn đọng]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: billing_gap
     label: Khoảng cách billing chưa thu
@@ -134,6 +170,10 @@ metrics:
     owner: "F&A Team"
     tags: [billing, financial, gap]
     aliases: [billing_gap, cong no chua billed]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: on_time_delivery_rate
     label: Tỷ lệ dự án giao đúng hạn
@@ -149,6 +189,11 @@ metrics:
     aliases: [on_time, giao hang dung han, tỷ lệ đúng hạn]
 
   # ─── Phase A: EVM (PMI PMBOK §EVM) ──────────────────────────────────────────
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
+
   - name: spi
     label: Schedule Performance Index (SPI)
     description: |
@@ -161,6 +206,10 @@ metrics:
     owner: PMO
     tags: [evm, schedule, pmi, project]
     aliases: [SPI, schedule performance index, chỉ số tiến độ]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: cpi
     label: Cost Performance Index (CPI)
@@ -174,6 +223,10 @@ metrics:
     owner: PMO
     tags: [evm, cost, pmi, project]
     aliases: [CPI, cost performance index, chỉ số chi phí]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: percent_complete_weighted
     label: Phần trăm hoàn thành có trọng số
@@ -190,6 +243,11 @@ metrics:
     aliases: [percent complete, weighted progress, tiến độ trọng số, hoàn thành có trọng số]
 
   # ─── Phase A: Procurement (VAS §331) ────────────────────────────────────────
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
+
   - name: po_commitment_open
     label: Cam kết PO chưa hoàn thành
     description: |
@@ -202,6 +260,10 @@ metrics:
     owner: Procurement
     tags: [procurement, commitment, vas, financial]
     aliases: [open PO, cam kết PO, mua hàng chưa giao, open commitment]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: po_value_by_vendor
     label: Giá trị PO theo nhà cung cấp
@@ -215,6 +277,10 @@ metrics:
     owner: Procurement
     tags: [procurement, vendor, concentration]
     aliases: [PO by vendor, top vendor, nhà cung cấp lớn, spend by supplier]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: po_by_contract
     label: Tỷ lệ PO đã cam kết trên giá trị hợp đồng
@@ -230,6 +296,11 @@ metrics:
     aliases: [PO coverage, cam kết hợp đồng, contract commitment ratio]
 
   # ─── Phase A: Manpower ──────────────────────────────────────────────────────
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
+
   - name: manpower_by_project
     label: Man-days theo dự án
     description: |
@@ -242,6 +313,10 @@ metrics:
     owner: PMO
     tags: [manpower, project, operational]
     aliases: [man days, nhân công dự án, manpower project, công nhân theo dự án]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: manpower_by_role
     label: Phân bổ nhân lực theo vai trò
@@ -257,6 +332,11 @@ metrics:
     aliases: [staff by role, nhân lực theo vai trò, role breakdown, phân bổ nhân sự]
 
   # ─── Phase A: Risk monitoring ───────────────────────────────────────────────
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
+
   - name: projects_high_risk
     label: Dự án rủi ro cao
     description: |
@@ -269,6 +349,10 @@ metrics:
     owner: PMO
     tags: [risk, project, monitoring]
     aliases: [high risk projects, dự án rủi ro cao, projects at risk, dự án nguy cơ]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
 
   - name: contracts_billing_deviation
     label: Hợp đồng có sai lệch billing
@@ -282,3 +366,8 @@ metrics:
     owner: "F&A Team"
     tags: [billing, contract, risk, audit]
     aliases: [billing deviation, sai lệch billing, contract anomaly, hợp đồng bất thường]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
+
