@@ -325,6 +325,32 @@ class OperationalStore:
                 conn.close()
         return _row_to_dict(row)
 
+    def has_audit_action(self, *, tenant_id: str, action: str, template_id: str | None = None) -> bool:
+        resolved_tenant = str(tenant_id or "").strip() or "default"
+        resolved_action = str(action or "").strip()
+        if not resolved_action:
+            return False
+        clauses = ["tenant_id = {placeholder}", "action = {placeholder}"]
+        params: list[Any] = [resolved_tenant, resolved_action]
+        if template_id is not None:
+            clauses.append("template_id = {placeholder}")
+            params.append(str(template_id or "").strip())
+        sql = (
+            "SELECT 1 FROM audit_log "
+            f"WHERE {' AND '.join(clauses)} "
+            "ORDER BY id DESC LIMIT 1"
+        )
+        if self.is_postgres:
+            with _postgres_connect() as conn:
+                row = conn.execute(sql.format(placeholder="%s"), tuple(params)).fetchone()
+        else:
+            conn = _sqlite_connect(self.db_path)
+            try:
+                row = conn.execute(sql.format(placeholder="?"), tuple(params)).fetchone()
+            finally:
+                conn.close()
+        return row is not None
+
     def save_feedback(self, row: dict[str, Any]) -> None:
         payload = {
             "tenant_id": row.get("tenant_id", _current_tenant_id()),

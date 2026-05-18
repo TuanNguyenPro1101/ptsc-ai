@@ -235,6 +235,19 @@ def _build_context(
         except Exception:
             pass
 
+    pilot_end = ""
+    pilot_grace_end = ""
+    pilot_expires_at = str(org.get("pilot_expires_at") or "")
+    if pilot_expires_at:
+        try:
+            import datetime
+
+            pilot_dt = datetime.datetime.fromisoformat(pilot_expires_at.replace("Z", "+00:00"))
+            pilot_end = pilot_dt.strftime("%d/%m/%Y")
+            pilot_grace_end = (pilot_dt + datetime.timedelta(days=7)).strftime("%d/%m/%Y")
+        except Exception:
+            pass
+
     return {
         "org_name": str(org.get("org_name") or org_id),
         "industry_label": _INDUSTRY_LABEL.get(industry, industry),
@@ -247,6 +260,8 @@ def _build_context(
         "starter_questions": starter_q_md,
         "days_used": str(days_used),
         "trial_end_date": trial_end,
+        "pilot_end_date": pilot_end,
+        "pilot_grace_end_date": pilot_grace_end,
     }
 
 

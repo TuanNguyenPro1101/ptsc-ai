@@ -13,6 +13,10 @@ Xin chào {{org_name}},
 ✅ **Đặt câu hỏi theo ngành** — Hỏi về doanh thu, chi phí, tiến độ dự án theo ngôn ngữ tự nhiên  
 ✅ **Xem insight tự động** — ORCA tự tạo narrative kết hợp số liệu + tài liệu hợp đồng
 
+## Chủ động trước mốc Day 11
+
+Để tránh bị gián đoạn khi trial đi qua Day 11, bạn nên thêm **phương thức thanh toán** ngay từ bây giờ. Nếu tổ chức của bạn đang ở pilot với ưu đãi riêng, ORCA sẽ tự bỏ qua nhắc này.
+
 ## Cần hỗ trợ?
 
 Nếu bạn chưa import được dữ liệu hoặc cần hướng dẫn thêm, hãy reply email này. Chúng tôi có thể:

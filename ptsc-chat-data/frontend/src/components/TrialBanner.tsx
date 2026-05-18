@@ -27,7 +27,8 @@ export function TrialBanner({ org }: Props) {
   const [dismissed, setDismissed] = useState(false);
 
   const isTrialing = org.billing_status === 'trialing' || org.billing_status === 'trial';
-  const isExpired = org.billing_status === 'trial_ended' || org.plan === 'trial_ended';
+  const isTrialEnded = org.billing_status === 'trial_ended' || org.plan === 'trial_ended';
+  const isPilotEnded = org.plan === 'pilot_ended';
   const hasPilotBypass = String(org.discount_code || '').trim().toUpperCase() === PILOT_BYPASS_DISCOUNT;
   const trialCount = Number(org.trial_query_count || 0);
   const elapsedDays = org.created_at ? daysSinceCreated(org.created_at) : 0;
@@ -35,12 +36,12 @@ export function TrialBanner({ org }: Props) {
   const cardBlocked = isTrialing && !hasPilotBypass && !org.payment_method_added_at && elapsedDays >= 11;
   const queryWarn = isTrialing && !hasPilotBypass && trialCount >= TRIAL_QUERY_WARNING;
 
-  if (dismissed || (!isTrialing && !isExpired && !cardBlocked)) return null;
+  if (dismissed || (!isTrialing && !isTrialEnded && !isPilotEnded && !cardBlocked)) return null;
 
   const remaining = org.trial_ends_at ? daysRemaining(org.trial_ends_at) : 0;
   const consumedPct = Math.min(100, Math.round(((TRIAL_DAYS - remaining) / TRIAL_DAYS) * 100));
 
-  const urgent = isExpired || cardBlocked || remaining === 0;
+  const urgent = isTrialEnded || isPilotEnded || cardBlocked || remaining === 0;
   const warning = !urgent && (remaining <= 3 || queryWarn || needsCardSoon);
 
   const wrapCls = urgent
@@ -51,7 +52,9 @@ export function TrialBanner({ org }: Props) {
 
   const barCls = urgent ? 'bg-red-500' : warning ? 'bg-amber-400' : 'bg-blue-500';
 
-  const headline = isExpired
+  const headline = isPilotEnded
+    ? 'Pilot đã kết thúc — Nâng cấp để tiếp tục truy vấn.'
+    : isTrialEnded
     ? 'Thời gian dùng thử đã kết thúc. Thêm phương thức thanh toán để tiếp tục.'
     : cardBlocked
     ? 'Trial đã hết hạn — Thêm card để tiếp tục.'
@@ -59,7 +62,9 @@ export function TrialBanner({ org }: Props) {
     ? `Bạn đã dùng ${Math.min(trialCount, TRIAL_QUERY_LIMIT)}/${TRIAL_QUERY_LIMIT} câu trial`
     : `Bạn đang dùng thử Growth — còn ${remaining} ngày`;
 
-  const detail = cardBlocked
+  const detail = isPilotEnded
+    ? 'Bạn vẫn có thể đăng nhập và xem dashboard, nhưng truy vấn mới hiện đang bị khóa.'
+    : cardBlocked
     ? 'Bạn cần thêm phương thức thanh toán để tiếp tục truy vấn.'
     : needsCardSoon
     ? 'Vui lòng thêm phương thức thanh toán để tiếp tục sau Day 11.'
@@ -76,7 +81,7 @@ export function TrialBanner({ org }: Props) {
           <span className="text-sm font-medium">{headline}</span>
         </div>
         {detail ? <p className="mt-1 text-xs opacity-85">{detail}</p> : null}
-        {!isExpired && !cardBlocked && (
+        {!isTrialEnded && !isPilotEnded && !cardBlocked && (
           <div className="mt-1 w-full max-w-xs bg-black/10 rounded-full h-1 overflow-hidden">
             <div className={`h-full rounded-full ${barCls}`} style={{ width: `${consumedPct}%` }} />
           </div>

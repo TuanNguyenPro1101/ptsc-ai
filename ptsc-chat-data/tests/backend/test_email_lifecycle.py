@@ -51,7 +51,7 @@ _ORG_RE = {
 # ---------------------------------------------------------------------------
 
 def test_all_five_templates_render():
-    for tpl_id in ("welcome", "day3", "day7", "day11", "day14"):
+    for tpl_id in ("welcome", "day3", "day7", "day11", "day14", "pilot_ending", "pilot_ended"):
         result = notifications.send_lifecycle_email(
             template_id=tpl_id,
             org=_ORG_HEAVY,
@@ -60,6 +60,13 @@ def test_all_five_templates_render():
             dry_run=True,
         )
         assert result["dry_run"] is True, f"{tpl_id} should be dry_run"
+
+
+def test_day7_template_pushes_payment_method_add():
+    tmpl = notifications._load_template("day7")
+    ctx = notifications._build_context(_ORG_HEAVY, "user1", "user@example.com", "day7")
+    body = notifications._render(tmpl["body"], ctx)
+    assert "phương thức thanh toán" in body.lower()
 
 
 def test_welcome_template_subject_contains_org_name():

@@ -274,6 +274,12 @@ def _enforce_subscription_active(access_context: dict[str, Any]) -> None:
         from org_store import get_org as _get_org
         from billing import is_subscription_read_only
         org = _get_org(org_id) or {}
+        plan = str(org.get("plan") or "").strip()
+        if plan == "pilot_ended":
+            raise HTTPException(
+                status_code=402,
+                detail="Pilot đã kết thúc — Nâng cấp để tiếp tục truy vấn.",
+            )
         billing_status = str(org.get("billing_status") or "").strip()
         if billing_status and is_subscription_read_only(billing_status):
             raise HTTPException(

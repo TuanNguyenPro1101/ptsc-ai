@@ -56,6 +56,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const hasPilotBypass = String(workspaceOrg?.discount_code || '').trim().toUpperCase() === 'PILOT6MO';
   const isTrialEnded =
     workspaceOrg?.billing_status === 'trial_ended' || workspaceOrg?.plan === 'trial_ended';
+  const isPilotEnded = workspaceOrg?.plan === 'pilot_ended';
   const isTrialCardBlocked =
     workspaceOrg?.plan === 'trial' &&
     !hasPilotBypass &&
@@ -65,7 +66,9 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
     workspaceOrg?.plan === 'trial' &&
     !hasPilotBypass &&
     Number(workspaceOrg?.trial_query_count || 0) >= 49;
-  const lockedReason = isTrialEnded
+  const lockedReason = isPilotEnded
+    ? 'Pilot đã kết thúc — Nâng cấp để tiếp tục truy vấn.'
+    : isTrialEnded
     ? 'Subscription Required — Thời gian dùng thử đã hết. Vui lòng thêm phương thức thanh toán để tiếp tục chat.'
     : isTrialCardBlocked
     ? 'Trial đã hết hạn — Thêm card để tiếp tục.'
