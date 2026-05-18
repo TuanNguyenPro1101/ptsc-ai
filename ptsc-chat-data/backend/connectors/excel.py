@@ -38,13 +38,14 @@ class ExcelConnector(ConnectorBase):
     def introspect(self) -> dict[str, Any]:
         from data_uploader import read_import_source
         try:
-            preview = read_import_source(self._file_path, template=self._template)
+            tables = read_import_source(self._file_path, template=self._template)
             return {
                 "source_type": self.source_type,
                 "file_path": self._file_path,
                 "template": self._template,
-                "sheets": preview.get("sheets") or [],
-                "row_count_estimate": preview.get("row_count") or 0,
+                "sheets": sorted(tables.keys()),
+                "row_count_estimate": sum(len(rows) for rows in tables.values()),
+                "row_counts_by_sheet": {name: len(rows) for name, rows in tables.items()},
             }
         except Exception as exc:
             raise ConnectorError(f"Excel introspect failed: {exc}") from exc
@@ -64,10 +65,22 @@ class ExcelConnector(ConnectorBase):
         ]
 
     def fetch(self, scope: ConnectorScope | None = None) -> list[dict[str, Any]]:
+        """Flatten all sheets' rows into a single list, tagging each row with `_sheet`.
+
+        If `scope.doc_id` is set, treat it as a single sheet/table name and return only that one.
+        """
         from data_uploader import read_import_source
         try:
-            result = read_import_source(self._file_path, template=self._template)
-            rows: list[dict[str, Any]] = result.get("rows") or []
+            tables = read_import_source(self._file_path, template=self._template)
+            target_sheet = (scope.doc_id if scope and scope.doc_id else None)
+            rows: list[dict[str, Any]] = []
+            for name, table_rows in tables.items():
+                if target_sheet and name != target_sheet:
+                    continue
+                for r in table_rows:
+                    row = dict(r)
+                    row.setdefault("_sheet", name)
+                    rows.append(row)
             if scope and scope.max_rows:
                 rows = rows[: scope.max_rows]
             return rows

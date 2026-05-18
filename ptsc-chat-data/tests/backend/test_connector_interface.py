@@ -141,6 +141,40 @@ def test_excel_connector_custom_template():
     assert conn._template == "commerce_logistics"
 
 
+def test_excel_introspect_returns_sheets_and_counts(tmp_path):
+    """introspect() must return non-empty sheets + row counts when pointed at a real xlsx."""
+    import os
+    template_xlsx = Path(__file__).resolve().parents[2] / "templates" / "heavy_industry" / "excel_template.xlsx"
+    if not template_xlsx.exists():
+        pytest.skip("heavy_industry template xlsx not present in this checkout")
+    conn = ExcelConnector({"file_path": str(template_xlsx), "template": "heavy_industry"})
+    meta = conn.introspect()
+    assert meta["source_type"] == "excel"
+    assert meta["template"] == "heavy_industry"
+    assert isinstance(meta["sheets"], list) and len(meta["sheets"]) > 0
+    assert meta["row_count_estimate"] >= 1
+    assert "row_counts_by_sheet" in meta
+
+
+def test_excel_fetch_returns_rows_with_sheet_tag(tmp_path):
+    template_xlsx = Path(__file__).resolve().parents[2] / "templates" / "heavy_industry" / "excel_template.xlsx"
+    if not template_xlsx.exists():
+        pytest.skip("heavy_industry template xlsx not present in this checkout")
+    conn = ExcelConnector({"file_path": str(template_xlsx), "template": "heavy_industry"})
+    rows = conn.fetch()
+    assert isinstance(rows, list) and len(rows) > 0
+    assert all("_sheet" in r for r in rows)
+
+
+def test_excel_fetch_respects_max_rows(tmp_path):
+    template_xlsx = Path(__file__).resolve().parents[2] / "templates" / "heavy_industry" / "excel_template.xlsx"
+    if not template_xlsx.exists():
+        pytest.skip("heavy_industry template xlsx not present in this checkout")
+    conn = ExcelConnector({"file_path": str(template_xlsx), "template": "heavy_industry"})
+    rows = conn.fetch(scope=ConnectorScope(max_rows=2))
+    assert len(rows) <= 2
+
+
 # ---------------------------------------------------------------------------
 # SharePoint stub
 # ---------------------------------------------------------------------------
