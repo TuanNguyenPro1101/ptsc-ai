@@ -70,7 +70,8 @@ What other options did we look at, and why did we reject them?
 | [ADR-012](ADR-012-planner-module-split.md) | Split `backend/planner.py` (2882→747 LOC) into 4 cohesive modules | Accepted | 2026-05-17 |
 | [ADR-013](ADR-013-main-router-split.md) | Split `backend/main.py` (3230→322 LOC) into 9 routers + 4 helper modules | Accepted | 2026-05-17 |
 | [ADR-014](ADR-014-agent-capability-registry.md) | Agent Capability Registry v0 — YAML schema + hybrid storage (Year 1 design) | Proposed | 2026-05-17 |
-| [ADR-015](ADR-015-mcp-gateway-architecture.md) | MCP Gateway architecture — external agent governance via HTTP MCP (Year 1 design) | Proposed | 2026-05-17 |
+| [ADR-015](ADR-015-mcp-gateway-architecture.md) | MCP Gateway architecture — external agent governance via HTTP MCP (Year 1 design) | Accepted | 2026-05-17 |
+| [ADR-016](ADR-016-connector-interface.md) | Connector interface ABC — ExcelConnector + SharePoint/Drive stubs (F-CONN.2) | Accepted | 2026-05-18 |
 
 ## Future ADRs to write (when the decisions arise)
 
