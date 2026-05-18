@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 from collections import defaultdict, deque
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import HTTPException, Request
@@ -25,6 +26,10 @@ from schemas import QueryRequest
 
 _RATE_LIMIT_EVENTS: dict[str, deque[float]] = defaultdict(deque)
 FINANCE_ROLES = {"Finance Viewer", "Finance Analyst", "Admin"}
+_TRIAL_WARNING_COUNT = 30
+_TRIAL_BLOCK_COUNT = 50
+_TRIAL_CARD_BLOCK_DAY = 11
+_PILOT_BYPASS_DISCOUNT = "PILOT6MO"
 
 
 def _db_path() -> str:
@@ -279,6 +284,64 @@ def _enforce_subscription_active(access_context: dict[str, Any]) -> None:
         raise
     except Exception:
         pass  # don't block on lookup errors
+
+
+def _parse_iso_datetime(value: Any) -> datetime | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    try:
+        return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except Exception:
+        return None
+
+
+def _is_pilot_bypass_org(org: dict[str, Any]) -> bool:
+    return str(org.get("discount_code") or "").strip().upper() == _PILOT_BYPASS_DISCOUNT
+
+
+def _trial_gate_snapshot(access_context: dict[str, Any]) -> dict[str, Any]:
+    org_id = str(access_context.get("org_id") or "").strip()
+    if not org_id or org_id == "default":
+        return {"enforced": False}
+    try:
+        from org_store import get_org as _get_org, get_trial_query_count as _get_trial_query_count
+
+        org = _get_org(org_id) or {}
+        if str(org.get("plan") or "").strip() != "trial":
+            return {"enforced": False, "org": org, "count": 0}
+        if _is_pilot_bypass_org(org):
+            return {"enforced": False, "org": org, "count": 0, "bypass": True}
+
+        count = int(_get_trial_query_count(org_id) or 0)
+        created_at = _parse_iso_datetime(org.get("created_at"))
+        days_since_signup = 0
+        if created_at is not None:
+            days_since_signup = max(0, (datetime.now(timezone.utc) - created_at.astimezone(timezone.utc)).days)
+        has_payment_method = bool(str(org.get("payment_method_added_at") or "").strip())
+        return {
+            "enforced": True,
+            "org": org,
+            "count": count,
+            "days_since_signup": days_since_signup,
+            "has_payment_method": has_payment_method,
+            "should_warn_on_success": count >= (_TRIAL_WARNING_COUNT - 1),
+            "should_block_for_limit": count >= (_TRIAL_BLOCK_COUNT - 1),
+            "should_block_for_card": days_since_signup >= _TRIAL_CARD_BLOCK_DAY and not has_payment_method,
+        }
+    except Exception:
+        return {"enforced": False}
+
+
+def _enforce_trial_query_access(access_context: dict[str, Any]) -> dict[str, Any]:
+    snapshot = _trial_gate_snapshot(access_context)
+    if not snapshot.get("enforced"):
+        return snapshot
+    if snapshot.get("should_block_for_limit"):
+        raise HTTPException(status_code=402, detail="Trial query limit reached")
+    if snapshot.get("should_block_for_card"):
+        raise HTTPException(status_code=402, detail="Add payment method to continue")
+    return snapshot
 
 
 def _reject_public_demo_admin_access() -> None:

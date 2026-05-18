@@ -13,7 +13,7 @@ import logging
 import time
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 
 from config import settings
@@ -33,6 +33,7 @@ from routers._audit import _append_audit_log, _append_query_log, _emit_runtime_a
 from routers._deps import (
     _build_access_context,
     _check_rate_limit,
+    _enforce_trial_query_access,
     _enforce_public_demo_query_quota,
     _enforce_subscription_active,
     _enforce_workspace_query_limit,
@@ -78,6 +79,17 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
+def _record_trial_query_success(access_context: dict[str, Any], snapshot: dict[str, Any]) -> int:
+    if not snapshot.get("enforced"):
+        return 0
+    from org_store import increment_trial_query_count
+
+    org_id = str(access_context.get("org_id") or "").strip()
+    if not org_id or org_id == "default":
+        return 0
+    return int(increment_trial_query_count(org_id) or 0)
+
+
 @router.post("/api/rag/search", response_model=RagSearchResponse)
 async def rag_search(req: RagSearchRequest, request: Request):
     if not settings.ENABLE_RAG:
@@ -98,7 +110,7 @@ async def rag_search(req: RagSearchRequest, request: Request):
 
 
 @router.post("/api/query", response_model=QueryResponse | PublicQueryResponse)
-async def query(req: QueryRequest, request: Request):
+async def query(req: QueryRequest, request: Request, http_response: Response):
     import main as _main  # compat wrappers + session_context_store live in main
 
     client_ip = _extract_forwarded_ip(request)
@@ -107,6 +119,7 @@ async def query(req: QueryRequest, request: Request):
     access_context = await _build_access_context(request)
     _check_rate_limit(req, client_ip, user_id=str(access_context.get("user_id") or ""))
     _enforce_workspace_query_limit(req=req, access_context=access_context, query_id=query_id)
+    trial_snapshot = await asyncio.to_thread(_enforce_trial_query_access, access_context)
     await asyncio.to_thread(_enforce_subscription_active, access_context)
     start = time.time()
     trace_id = begin_trace(req.question, req.session_id)
@@ -252,6 +265,9 @@ async def query(req: QueryRequest, request: Request):
             correction_attempts=int(res.get("correction_attempts", 0) or 0),
             correction_reasons=res.get("correction_reasons", []),
         )
+        await asyncio.to_thread(_record_trial_query_success, access_context, trial_snapshot)
+        if trial_snapshot.get("should_warn_on_success"):
+            http_response.headers["X-Trial-Warning"] = "30"
 
         return _serialize_query_response(response)
     except ValueError as e:
@@ -302,6 +318,7 @@ async def query_stream(req: QueryRequest, request: Request):
     access_context = await _build_access_context(request)
     _check_rate_limit(req, client_ip, user_id=str(access_context.get("user_id") or ""))
     _enforce_workspace_query_limit(req=req, access_context=access_context, query_id=query_id)
+    trial_snapshot = await asyncio.to_thread(_enforce_trial_query_access, access_context)
     await asyncio.to_thread(_enforce_subscription_active, access_context)
 
     async def event_generator():
@@ -489,6 +506,7 @@ async def query_stream(req: QueryRequest, request: Request):
                 correction_attempts=int(res.get("correction_attempts", 0) or 0),
                 correction_reasons=res.get("correction_reasons", []),
             )
+            await asyncio.to_thread(_record_trial_query_success, access_context, trial_snapshot)
 
             done_response = QueryResponse(
                 query_id=query_id,
@@ -545,7 +563,10 @@ async def query_stream(req: QueryRequest, request: Request):
             reset_current_persona_id(persona_token)
             reset_trace(trace_token)
 
-    return StreamingResponse(event_generator(), media_type="text/event-stream")
+    stream_response = StreamingResponse(event_generator(), media_type="text/event-stream")
+    if trial_snapshot.get("should_warn_on_success"):
+        stream_response.headers["X-Trial-Warning"] = "30"
+    return stream_response
 
 
 @router.post("/api/tasks")

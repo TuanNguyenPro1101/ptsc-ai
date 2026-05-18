@@ -68,6 +68,7 @@ from routers._deps import (  # noqa: F401
     _connect_app_db,
     _enforce_public_demo_query_quota,
     _enforce_subscription_active,
+    _enforce_trial_query_access,
     _enforce_workspace_query_limit,
     _ensure_feedback_tables,
     _ensure_pilot_tables,

@@ -358,6 +358,11 @@ export interface OrgSummaryResponse {
   trial_ends_at?: string | null;
   created_at?: string | null;
   updated_at?: string | null;
+  discount_code?: string | null;
+  discount_applied_at?: string | null;
+  pilot_expires_at?: string | null;
+  payment_method_added_at?: string | null;
+  trial_query_count?: number;
   vn_company_legal_name?: string | null;
   vn_tax_code?: string | null;
   vn_tax_address?: string | null;

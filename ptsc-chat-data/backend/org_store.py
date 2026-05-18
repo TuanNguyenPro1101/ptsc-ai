@@ -15,7 +15,7 @@ _ORG_SELECT_COLUMNS = """
     plan, billing_status, billing_currency,
     stripe_customer_id, stripe_subscription_id, billing_email, plan_updated_at,
     trial_ends_at, created_at, updated_at,
-    discount_code, discount_applied_at, pilot_expires_at,
+    discount_code, discount_applied_at, pilot_expires_at, payment_method_added_at,
     vn_company_legal_name, vn_tax_code, vn_tax_address, vn_vat_rate, vn_invoice_email,
     audit_retention_days
 """
@@ -110,6 +110,7 @@ def ensure_org_tables_sqlite(conn: sqlite3.Connection) -> None:
         "discount_code": "TEXT",
         "discount_applied_at": "TEXT",
         "pilot_expires_at": "TEXT",
+        "payment_method_added_at": "TEXT",
         "vn_company_legal_name": "TEXT",
         "vn_tax_code": "TEXT",
         "vn_tax_address": "TEXT",
@@ -127,6 +128,15 @@ def ensure_org_tables_sqlite(conn: sqlite3.Connection) -> None:
     }.items():
         if column_name not in existing:
             conn.execute(f"ALTER TABLE orgs ADD COLUMN {column_name} {ddl}")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS org_usage_counters (
+            org_id TEXT PRIMARY KEY,
+            trial_query_count INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
 
 
 def ensure_org_tables_postgres(conn: Any) -> None:
@@ -174,6 +184,7 @@ def ensure_org_tables_postgres(conn: Any) -> None:
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS discount_code TEXT")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS discount_applied_at TIMESTAMPTZ")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS pilot_expires_at TIMESTAMPTZ")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS payment_method_added_at TIMESTAMPTZ")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS vn_company_legal_name TEXT")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS vn_tax_code TEXT")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS vn_tax_address TEXT")
@@ -201,6 +212,15 @@ def ensure_org_tables_postgres(conn: Any) -> None:
         """
     )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_org_members_org_role ON public.org_members(org_id, role)")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS public.org_usage_counters (
+            org_id TEXT PRIMARY KEY REFERENCES public.orgs(org_id) ON DELETE CASCADE,
+            trial_query_count INTEGER NOT NULL DEFAULT 0,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+        """
+    )
 
 
 def ensure_org_tables() -> None:
@@ -312,6 +332,7 @@ def create_org_with_admin(
 def get_org(org_id: str | None = None) -> dict[str, Any] | None:
     resolved_org_id = str(org_id or get_current_org_id() or "").strip() or "default"
     ensure_org_tables()
+    result: dict[str, Any] | None = None
     if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
         with _postgres_connect() as conn:
             row = conn.execute(
@@ -322,20 +343,24 @@ def get_org(org_id: str | None = None) -> dict[str, Any] | None:
                 """,
                 (resolved_org_id,),
             ).fetchone()
-            return dict(row) if row else None
-    conn = _sqlite_connect()
-    try:
-        row = conn.execute(
-            f"""
-            SELECT {_ORG_SELECT_COLUMNS}
-            FROM orgs
-            WHERE org_id = ?
-            """,
-            (resolved_org_id,),
-        ).fetchone()
-        return dict(row) if row else None
-    finally:
-        conn.close()
+            result = dict(row) if row else None
+    else:
+        conn = _sqlite_connect()
+        try:
+            row = conn.execute(
+                f"""
+                SELECT {_ORG_SELECT_COLUMNS}
+                FROM orgs
+                WHERE org_id = ?
+                """,
+                (resolved_org_id,),
+            ).fetchone()
+            result = dict(row) if row else None
+        finally:
+            conn.close()
+    if result is not None:
+        result["trial_query_count"] = get_trial_query_count(resolved_org_id)
+    return result
 
 
 def list_org_members(org_id: str | None = None) -> list[dict[str, Any]]:
@@ -486,6 +511,68 @@ def update_org_profile(
     return get_org(org_id)
 
 
+def get_trial_query_count(org_id: str) -> int:
+    ensure_org_tables()
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        with _postgres_connect() as conn:
+            row = conn.execute(
+                "SELECT trial_query_count FROM public.org_usage_counters WHERE org_id = %s",
+                (org_id,),
+            ).fetchone()
+            return int((row or {}).get("trial_query_count") or 0)
+    conn = _sqlite_connect()
+    try:
+        row = conn.execute(
+            "SELECT trial_query_count FROM org_usage_counters WHERE org_id = ?",
+            (org_id,),
+        ).fetchone()
+        return int((row or [0])[0] or 0)
+    finally:
+        conn.close()
+
+
+def increment_trial_query_count(org_id: str) -> int:
+    ensure_org_tables()
+    timestamp = utcnow_iso()
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        with _postgres_connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO public.org_usage_counters (org_id, trial_query_count, updated_at)
+                VALUES (%s, 1, %s)
+                ON CONFLICT (org_id)
+                DO UPDATE SET trial_query_count = public.org_usage_counters.trial_query_count + 1,
+                              updated_at = EXCLUDED.updated_at
+                """,
+                (org_id, timestamp),
+            )
+            row = conn.execute(
+                "SELECT trial_query_count FROM public.org_usage_counters WHERE org_id = %s",
+                (org_id,),
+            ).fetchone()
+            return int((row or {}).get("trial_query_count") or 0)
+    conn = _sqlite_connect()
+    try:
+        conn.execute(
+            """
+            INSERT INTO org_usage_counters (org_id, trial_query_count, updated_at)
+            VALUES (?, 1, ?)
+            ON CONFLICT(org_id)
+            DO UPDATE SET trial_query_count = trial_query_count + 1,
+                          updated_at = excluded.updated_at
+            """,
+            (org_id, timestamp),
+        )
+        row = conn.execute(
+            "SELECT trial_query_count FROM org_usage_counters WHERE org_id = ?",
+            (org_id,),
+        ).fetchone()
+        conn.commit()
+        return int((row or [0])[0] or 0)
+    finally:
+        conn.close()
+
+
 def update_org_billing_state(
     *,
     org_id: str,
@@ -498,6 +585,7 @@ def update_org_billing_state(
     discount_code: str | None = None,
     discount_applied_at: str | None = None,
     pilot_expires_at: str | None = None,
+    payment_method_added_at: str | None = None,
 ) -> dict[str, Any] | None:
     ensure_org_tables()
     values = {
@@ -510,6 +598,7 @@ def update_org_billing_state(
         "discount_code": discount_code,
         "discount_applied_at": discount_applied_at,
         "pilot_expires_at": pilot_expires_at,
+        "payment_method_added_at": payment_method_added_at,
     }
     if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
         assignments = []

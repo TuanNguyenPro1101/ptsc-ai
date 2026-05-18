@@ -149,33 +149,40 @@ def process_billing_event(event: dict[str, Any]) -> dict[str, Any]:
         "customer.subscription.updated",
         "customer.subscription.deleted",
         "customer.subscription.trial_will_end",
+        "setup_intent.succeeded",
     }:
-        items = ((obj.get("items") or {}) if isinstance(obj.get("items"), dict) else {}).get("data") or []
-        price_id = ""
-        if isinstance(items, list) and items:
-            first = items[0] if isinstance(items[0], dict) else {}
-            price = first.get("price") if isinstance(first.get("price"), dict) else {}
-            price_id = str(price.get("id") or "").strip()
-        plan = _plan_from_price_id(price_id)
-        stripe_status = str(obj.get("status") or "").strip()
-        if event_type == "customer.subscription.trial_will_end" and not stripe_status:
-            stripe_status = "trialing"
-        new_status = ssm.apply_stripe_status(stripe_status) if stripe_status else current_billing_status
-        discount = obj.get("discount") if isinstance(obj.get("discount"), dict) else {}
-        coupon = discount.get("coupon") if isinstance(discount.get("coupon"), dict) else {}
-        discount_code = str(coupon.get("id") or "").strip() or None
-        updates = {
-            "stripe_customer_id": str(obj.get("customer") or ""),
-            "stripe_subscription_id": str(obj.get("id") or ""),
-            "billing_currency": str(obj.get("currency") or "").upper() or None,
-            "billing_status": new_status,
-        }
-        if plan:
-            updates["plan"] = plan
-        if discount_code:
-            updates["discount_code"] = discount_code
-            updates["discount_applied_at"] = utcnow_iso()
-            updates["pilot_expires_at"] = _epoch_to_iso(discount.get("end"))
+        if event_type == "setup_intent.succeeded":
+            updates = {
+                "stripe_customer_id": str(obj.get("customer") or ""),
+                "payment_method_added_at": utcnow_iso(),
+            }
+        else:
+            items = ((obj.get("items") or {}) if isinstance(obj.get("items"), dict) else {}).get("data") or []
+            price_id = ""
+            if isinstance(items, list) and items:
+                first = items[0] if isinstance(items[0], dict) else {}
+                price = first.get("price") if isinstance(first.get("price"), dict) else {}
+                price_id = str(price.get("id") or "").strip()
+            plan = _plan_from_price_id(price_id)
+            stripe_status = str(obj.get("status") or "").strip()
+            if event_type == "customer.subscription.trial_will_end" and not stripe_status:
+                stripe_status = "trialing"
+            new_status = ssm.apply_stripe_status(stripe_status) if stripe_status else current_billing_status
+            discount = obj.get("discount") if isinstance(obj.get("discount"), dict) else {}
+            coupon = discount.get("coupon") if isinstance(discount.get("coupon"), dict) else {}
+            discount_code = str(coupon.get("id") or "").strip() or None
+            updates = {
+                "stripe_customer_id": str(obj.get("customer") or ""),
+                "stripe_subscription_id": str(obj.get("id") or ""),
+                "billing_currency": str(obj.get("currency") or "").upper() or None,
+                "billing_status": new_status,
+            }
+            if plan:
+                updates["plan"] = plan
+            if discount_code:
+                updates["discount_code"] = discount_code
+                updates["discount_applied_at"] = utcnow_iso()
+                updates["pilot_expires_at"] = _epoch_to_iso(discount.get("end"))
     elif event_type in {"invoice.payment_failed", "invoice.paid"}:
         new_status = ssm.apply_stripe_status("past_due" if event_type == "invoice.payment_failed" else "active")
         updates = {

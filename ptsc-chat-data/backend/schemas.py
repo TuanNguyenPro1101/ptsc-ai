@@ -456,6 +456,11 @@ class OrgSummaryResponse(BaseModel):
     trial_ends_at: Optional[str] = None
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
+    discount_code: Optional[str] = None
+    discount_applied_at: Optional[str] = None
+    pilot_expires_at: Optional[str] = None
+    payment_method_added_at: Optional[str] = None
+    trial_query_count: int = 0
     vn_company_legal_name: Optional[str] = None
     vn_tax_code: Optional[str] = None
     vn_tax_address: Optional[str] = None
