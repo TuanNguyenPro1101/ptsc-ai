@@ -85,6 +85,11 @@ export default function App() {
   }
 
   if (isMarketingRoute) {
+    // Authenticated user on home page (e.g. magic link lands here) → go to app
+    if (AUTH_ENABLED && isSupabaseConfigured && !authLoading && user && pathname === '/') {
+      window.location.replace('/workspace');
+      return <PageFallback />;
+    }
     return (
       <>
         <Suspense fallback={<PageFallback />}>
