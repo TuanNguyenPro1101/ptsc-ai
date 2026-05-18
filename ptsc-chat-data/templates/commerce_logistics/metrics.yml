@@ -17,6 +17,7 @@ metrics:
     owner: Sales Team
     tags: [revenue, channel, core]
     aliases: [doanh thu, revenue, sales, doanh số]
+    source_tables: [fact_sales]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -34,6 +35,7 @@ metrics:
     owner: F&A Team
     tags: [margin, profitability, core]
     aliases: [biên lợi nhuận, gross margin, lợi nhuận gộp]
+    source_tables: [fact_sales]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -52,6 +54,7 @@ metrics:
     owner: Supply Chain
     tags: [inventory, efficiency]
     aliases: [vòng quay tồn kho, inventory turnover]
+    source_tables: [dim_product, fact_inventory, fact_sales]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -69,6 +72,7 @@ metrics:
     owner: Supply Chain
     tags: [inventory, working_capital]
     aliases: [DIO, số ngày tồn kho]
+    source_tables: [dim_product, fact_inventory, fact_sales]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -86,6 +90,7 @@ metrics:
     owner: Supply Chain
     tags: [inventory, availability]
     aliases: [hết hàng, stockout, out of stock]
+    source_tables: [fact_inventory]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -103,6 +108,7 @@ metrics:
     owner: Sales Team
     tags: [sales, efficiency, core]
     aliases: [AOV, giá trị đơn, average order value]
+    source_tables: [fact_sales]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -120,6 +126,7 @@ metrics:
     owner: Marketing
     tags: [retention, customer]
     aliases: [repeat purchase, tỷ lệ mua lại, loyalty]
+    source_tables: [fact_sales]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -137,6 +144,7 @@ metrics:
     owner: Operations
     tags: [delivery, service_level, core]
     aliases: [on time delivery, giao đúng hạn, OTD]
+    source_tables: [fact_delivery]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -154,6 +162,7 @@ metrics:
     owner: Logistics
     tags: [cost, delivery, efficiency]
     aliases: [delivery cost, chi phí giao hàng, cost per order]
+    source_tables: [fact_shipment]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -171,6 +180,7 @@ metrics:
     owner: Logistics
     tags: [fleet, utilization, asset]
     aliases: [fleet utilization, tỷ lệ xe hoạt động, vehicle utilization]
+    source_tables: [fact_shipment]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -188,6 +198,7 @@ metrics:
     owner: Operations
     tags: [returns, quality, customer]
     aliases: [return rate, tỷ lệ trả hàng, hoàn hàng]
+    source_tables: [fact_sales]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -205,6 +216,7 @@ metrics:
     owner: Operations
     tags: [delivery, speed, ecommerce]
     aliases: [same day delivery, giao trong ngày, express delivery]
+    source_tables: [fact_shipment]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -224,6 +236,7 @@ metrics:
     aliases: [CAC, customer acquisition cost, chi phí marketing]
 
   # ─── Phase A: Revenue & profitability (no new tables) ───────────────────────
+    source_tables: [fact_sales]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -242,6 +255,7 @@ metrics:
     owner: F&A Team
     tags: [revenue, net, financial, core]
     aliases: [net revenue, doanh thu thuần, revenue thuần, net sales]
+    source_tables: [fact_sales]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -259,6 +273,7 @@ metrics:
     owner: F&A Team
     tags: [profit, financial, core]
     aliases: [gross profit, lợi nhuận gộp, lãi gộp, GP]
+    source_tables: [fact_sales]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -276,6 +291,7 @@ metrics:
     owner: Sales Team
     tags: [basket, sales, cross_sell]
     aliases: [basket size, items per order, số item mỗi đơn, ABS]
+    source_tables: [fact_sales]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -293,6 +309,7 @@ metrics:
     owner: Sales Team
     tags: [channel, mix, trend, mom]
     aliases: [channel shift, dịch chuyển kênh, channel mix, cơ cấu kênh]
+    source_tables: [fact_sales]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -310,6 +327,7 @@ metrics:
     owner: Logistics
     tags: [delivery, driver, otd, performance]
     aliases: [driver OTD, tỷ lệ đúng hạn tài xế, on time by driver, OTD driver]
+    source_tables: [dim_driver, fact_delivery, fact_shipment]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"

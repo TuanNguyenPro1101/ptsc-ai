@@ -17,6 +17,7 @@ metrics:
     owner: "F&A Team"
     tags: [revenue, financial, core]
     aliases: [doanh_thu, doanh thu, revenue, sales]
+    source_tables: [fact_project_finance]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -34,6 +35,7 @@ metrics:
     owner: "F&A Team"
     tags: [revenue, billing, financial]
     aliases: [billing, hoa don, invoice]
+    source_tables: [fact_contract_billing]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -51,6 +53,7 @@ metrics:
     owner: "F&A Team"
     tags: [cost, financial, core]
     aliases: [chi_phi, cost, chi phí]
+    source_tables: [fact_project_finance]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -68,6 +71,7 @@ metrics:
     owner: "F&A Team"
     tags: [profit, financial, core]
     aliases: [loi_nhuan, lợi nhuận, profit, margin_value]
+    source_tables: [fact_project_finance]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -85,6 +89,7 @@ metrics:
     owner: "F&A Team"
     tags: [margin, profitability, financial, core]
     aliases: [bien_loi_nhuan, biên lợi nhuận, margin, profit_margin]
+    source_tables: [fact_project_finance]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -102,6 +107,7 @@ metrics:
     owner: "F&A Team"
     tags: [billing, collection, financial]
     aliases: [ty_le_thu_tien, billing rate, collection rate]
+    source_tables: [fact_contract_billing, fact_project_finance]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -119,6 +125,7 @@ metrics:
     owner: "Contract Mgmt"
     tags: [contract, billing, progress]
     aliases: [tien_do_thanh_toan, contract progress, billing progress]
+    source_tables: [fact_contract_billing, dim_contract]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -136,6 +143,7 @@ metrics:
     owner: PMO
     tags: [project, operational, progress]
     aliases: [tien_do, tiến độ, progress, delay]
+    source_tables: [fact_project_finance]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -153,6 +161,7 @@ metrics:
     owner: "Sales & Contract"
     tags: [backlog, contract, pipeline]
     aliases: [backlog, ton dong, tồn đọng]
+    source_tables: [dim_contract, fact_project_finance]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -170,6 +179,7 @@ metrics:
     owner: "F&A Team"
     tags: [billing, financial, gap]
     aliases: [billing_gap, cong no chua billed]
+    source_tables: [fact_contract_billing, dim_contract]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -189,6 +199,7 @@ metrics:
     aliases: [on_time, giao hang dung han, tỷ lệ đúng hạn]
 
   # ─── Phase A: EVM (PMI PMBOK §EVM) ──────────────────────────────────────────
+    source_tables: [fact_project_finance, dim_project]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -206,6 +217,7 @@ metrics:
     owner: PMO
     tags: [evm, schedule, pmi, project]
     aliases: [SPI, schedule performance index, chỉ số tiến độ]
+    source_tables: [dim_work_package, fact_work_progress]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -223,6 +235,7 @@ metrics:
     owner: PMO
     tags: [evm, cost, pmi, project]
     aliases: [CPI, cost performance index, chỉ số chi phí]
+    source_tables: [dim_work_package, fact_project_finance, fact_work_progress]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -243,6 +256,7 @@ metrics:
     aliases: [percent complete, weighted progress, tiến độ trọng số, hoàn thành có trọng số]
 
   # ─── Phase A: Procurement (VAS §331) ────────────────────────────────────────
+    source_tables: [dim_work_package, fact_work_progress]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -260,6 +274,7 @@ metrics:
     owner: Procurement
     tags: [procurement, commitment, vas, financial]
     aliases: [open PO, cam kết PO, mua hàng chưa giao, open commitment]
+    source_tables: [fact_purchase_order]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -277,6 +292,7 @@ metrics:
     owner: Procurement
     tags: [procurement, vendor, concentration]
     aliases: [PO by vendor, top vendor, nhà cung cấp lớn, spend by supplier]
+    source_tables: [dim_vendor, fact_purchase_order]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -296,6 +312,7 @@ metrics:
     aliases: [PO coverage, cam kết hợp đồng, contract commitment ratio]
 
   # ─── Phase A: Manpower ──────────────────────────────────────────────────────
+    source_tables: [dim_contract, fact_purchase_order]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -313,6 +330,7 @@ metrics:
     owner: PMO
     tags: [manpower, project, operational]
     aliases: [man days, nhân công dự án, manpower project, công nhân theo dự án]
+    source_tables: [fact_manpower]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -332,6 +350,7 @@ metrics:
     aliases: [staff by role, nhân lực theo vai trò, role breakdown, phân bổ nhân sự]
 
   # ─── Phase A: Risk monitoring ───────────────────────────────────────────────
+    source_tables: [fact_manpower]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -349,6 +368,7 @@ metrics:
     owner: PMO
     tags: [risk, project, monitoring]
     aliases: [high risk projects, dự án rủi ro cao, projects at risk, dự án nguy cơ]
+    source_tables: [dim_project]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -366,6 +386,7 @@ metrics:
     owner: "F&A Team"
     tags: [billing, contract, risk, audit]
     aliases: [billing deviation, sai lệch billing, contract anomaly, hợp đồng bất thường]
+    source_tables: [dim_contract]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"

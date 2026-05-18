@@ -28,6 +28,7 @@ metrics:
     owner: F&A
     tags: [accounting, vas, revenue, tk511]
     aliases: [TK511, doanh thu tk511, doanh thu kế toán]
+    source_tables: [v_journal_entry_active]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -50,6 +51,7 @@ metrics:
     owner: F&A
     tags: [accounting, vas, cogs, tk632]
     aliases: [TK632, gia von tk632, giá vốn kế toán]
+    source_tables: [v_journal_entry_active]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -75,6 +77,7 @@ metrics:
     owner: F&A
     tags: [accounting, vas, ar, tk131]
     aliases: [TK131, công nợ phải thu, AR balance]
+    source_tables: [v_journal_entry_active]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -103,6 +106,7 @@ metrics:
     owner: F&A
     tags: [accounting, vas, vat, tax]
     aliases: [VAT phải nộp, thuế GTGT phải nộp, tax payable]
+    source_tables: [v_journal_entry_active]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -136,6 +140,7 @@ metrics:
     owner: F&A
     tags: [accounting, vas, reconciliation, audit]
     aliases: [chênh lệch VAS, vas vs ops, reconciliation]
+    source_tables: [v_journal_entry_active]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"

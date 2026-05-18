@@ -17,6 +17,7 @@ metrics:
     owner: Sales Team
     tags: [sales, volume, core]
     aliases: [units sold, số căn bán, số hợp đồng, doanh số căn]
+    source_tables: [fact_sales]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -35,6 +36,7 @@ metrics:
     owner: Sales Team
     tags: [price, revenue, core]
     aliases: [ASP, giá bán trung bình, average selling price, giá trung bình]
+    source_tables: [fact_sales]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -53,6 +55,7 @@ metrics:
     owner: Sales Team
     tags: [absorption, inventory, core]
     aliases: [sell through, tỷ lệ hấp thụ, absorption rate, tỷ lệ bán]
+    source_tables: [dim_property, dim_unit]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -71,6 +74,7 @@ metrics:
     owner: Hotel Operations
     tags: [hospitality, occupancy, str, core]
     aliases: [OCC, occupancy rate, tỷ lệ lấp đầy, công suất phòng]
+    source_tables: [fact_occupancy]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -89,6 +93,7 @@ metrics:
     owner: Hotel Operations
     tags: [hospitality, revenue, str, core]
     aliases: [RevPAR, doanh thu phòng, revenue per available room]
+    source_tables: [fact_occupancy]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -107,6 +112,7 @@ metrics:
     owner: Hotel Operations
     tags: [hospitality, price, str]
     aliases: [ADR, average daily rate, giá phòng trung bình]
+    source_tables: [fact_occupancy]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -125,6 +131,7 @@ metrics:
     owner: F&B Operations
     tags: [fnb, retail, growth, same_store]
     aliases: [SSS growth, same store sales, tăng trưởng cùng điểm, SSSG]
+    source_tables: [fact_revenue]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -143,6 +150,7 @@ metrics:
     owner: Marketing
     tags: [customer, retention, value]
     aliases: [CLV, LTV, customer lifetime value, giá trị khách hàng]
+    source_tables: [fact_revenue]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -162,6 +170,7 @@ metrics:
     owner: Sales Team
     tags: [pipeline, forecast, sales, estimate]
     aliases: [pipeline, pipeline coverage, phủ pipeline, booking pipeline]
+    source_tables: [fact_booking, fact_revenue]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -180,6 +189,7 @@ metrics:
     owner: Sales Team
     tags: [conversion, sales, efficiency, core]
     aliases: [conversion rate, tỷ lệ chuyển đổi, booking to sale, tỷ lệ chốt hợp đồng]
+    source_tables: [fact_booking, fact_sales]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -198,6 +208,7 @@ metrics:
     owner: F&A Team
     tags: [commission, cost, agent]
     aliases: [hoa hồng, commission, agent commission, phí môi giới]
+    source_tables: [fact_commission]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -218,6 +229,7 @@ metrics:
     aliases: [COGS%, food cost, beverage cost, giá vốn F&B, tỷ lệ giá vốn]
 
   # ─── Phase A: Sales velocity & IFRS 15 ──────────────────────────────────────
+    source_tables: [fact_revenue]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -235,6 +247,7 @@ metrics:
     owner: Sales Team
     tags: [velocity, sales, funnel]
     aliases: [booking to sale, velocity, thời gian chốt, sale velocity, chu kỳ booking]
+    source_tables: [fact_booking, fact_sales]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -252,6 +265,7 @@ metrics:
     owner: Sales Team
     tags: [agent, productivity, sales]
     aliases: [agent productivity, năng suất agent, deals per agent, hiệu suất môi giới]
+    source_tables: [dim_agent, fact_sales]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"
@@ -270,6 +284,7 @@ metrics:
     owner: F&A Team
     tags: [revenue, ifrs15, vas, recognition, real_estate]
     aliases: [recognized revenue, doanh thu ghi nhận, IFRS 15 revenue, percent of completion, POC]
+    source_tables: [fact_sales]
     approval_status: approved
     version: "1.0"
     last_reviewed: "2026-05-18"

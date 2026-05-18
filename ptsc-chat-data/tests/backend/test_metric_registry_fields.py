@@ -1,6 +1,7 @@
 """Tests for F-SEM.2 — approved metric registry fields in metrics.yml + registry."""
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -23,12 +24,33 @@ _TEMPLATE_METRICS_FILES = [
     TEMPLATES_DIR / "_shared" / "vas_metrics.yml",
 ]
 
+_ALL_METRICS_FILES = _TEMPLATE_METRICS_FILES + [
+    TEMPLATES_DIR / "mechanical_manufacturing" / "metrics.yml",
+]
+
 _EXPECTED_COUNTS = {
     "heavy_industry": 21,
     "commerce_logistics": 18,
     "real_estate_services": 15,
     "vas_metrics": 5,  # _shared
 }
+
+
+def _load_allowed_tables() -> set[str]:
+    """Parse ALLOWED_TABLES from backend/semantic.py line by line."""
+    semantic = (BACKEND_DIR / "semantic.py").read_text(encoding="utf-8")
+    m = re.search(r"ALLOWED_TABLES\s*=\s*\[(.*?)\]", semantic, re.DOTALL)
+    if not m:
+        return set()
+    tables: set[str] = set()
+    for line in m.group(1).splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        name_match = re.match(r'["\']([a-zA-Z_][a-zA-Z0-9_]*)["\']', stripped)
+        if name_match:
+            tables.add(name_match.group(1))
+    return tables
 
 
 @pytest.fixture(scope="module")
@@ -39,6 +61,20 @@ def all_metrics_by_file():
         pytest.skip("pyyaml not installed")
     result = {}
     for fpath in _TEMPLATE_METRICS_FILES:
+        data = yaml.safe_load(fpath.read_text(encoding="utf-8"))
+        result[fpath.stem] = data.get("metrics", [])
+    return result
+
+
+@pytest.fixture(scope="module")
+def all_71_metrics():
+    """All 71 metrics across 5 files (59 legacy + 12 mechanical_manufacturing)."""
+    try:
+        import yaml
+    except ImportError:
+        pytest.skip("pyyaml not installed")
+    result = {}
+    for fpath in _ALL_METRICS_FILES:
         data = yaml.safe_load(fpath.read_text(encoding="utf-8"))
         result[fpath.stem] = data.get("metrics", [])
     return result
@@ -175,3 +211,45 @@ def test_update_org_definitions_persists_approved_by(tmp_path, monkeypatch):
     entry = payload.get("metrics", {}).get("revenue_recognized", {})
     assert entry.get("approved_by") == "cto@orca.ai"
     assert entry.get("approved_at") == "2026-05-18T09:00:00"
+
+
+# ---------------------------------------------------------------------------
+# F-SEM.2b — source_tables non-empty + valid for all 71 metrics
+# ---------------------------------------------------------------------------
+
+def test_all_71_metrics_have_source_tables(all_71_metrics):
+    """Every metric across all 5 template files must have source_tables non-empty."""
+    for fname, metrics in all_71_metrics.items():
+        for m in metrics:
+            name = m.get("name", "?")
+            src = m.get("source_tables")
+            assert src is not None, f"{fname}/{name}: source_tables field missing"
+            assert isinstance(src, list), f"{fname}/{name}: source_tables must be a list"
+            assert len(src) > 0, f"{fname}/{name}: source_tables must not be empty"
+
+
+def test_all_source_tables_entries_are_in_allowed_tables(all_71_metrics):
+    """Every table listed in source_tables must exist in ALLOWED_TABLES (semantic.py)."""
+    allowed = _load_allowed_tables()
+    assert len(allowed) > 0, "Could not parse ALLOWED_TABLES from semantic.py"
+    violations: list[str] = []
+    for fname, metrics in all_71_metrics.items():
+        for m in metrics:
+            name = m.get("name", "?")
+            for tbl in m.get("source_tables") or []:
+                if tbl not in allowed:
+                    violations.append(f"{fname}/{name}: '{tbl}' not in ALLOWED_TABLES")
+    assert not violations, "Unknown tables found:\n" + "\n".join(violations)
+
+
+def test_source_tables_total_coverage():
+    """Sanity check: 71 metrics across 5 files all have the field."""
+    try:
+        import yaml
+    except ImportError:
+        pytest.skip("pyyaml not installed")
+    total = 0
+    for fpath in _ALL_METRICS_FILES:
+        data = yaml.safe_load(fpath.read_text())
+        total += len(data.get("metrics", []))
+    assert total == 71, f"Expected 71 metrics total, got {total}"
