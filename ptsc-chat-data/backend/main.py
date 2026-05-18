@@ -319,6 +319,11 @@ app.include_router(_sessions_router.router)
 app.include_router(_users_router.router)
 
 
+if settings.MCP_GATEWAY_ENABLED:
+    from mcp.gateway import mcp_app
+    app.mount("/mcp/v1", mcp_app)
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=settings.BACKEND_PORT)

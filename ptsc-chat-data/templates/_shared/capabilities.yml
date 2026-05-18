@@ -1,0 +1,170 @@
+# ORCA Agent Capability Registry v0
+# Source of truth per ADR-014 (hybrid YAML + in-memory dict).
+# Runtime enforcement deferred to Year 2; Year 1 = read-only metadata + MCP tool definitions.
+#
+# Tool names here must match the 'name' field used in:
+#   - MCP gateway tool dispatch (backend/mcp/gateway.py)
+#   - audit_log.action field
+#   - scoped JWT payload (issued by scripts/issue_mcp_token.py)
+
+capabilities:
+
+  - name: orca.query
+    display_name: SQL Analytics Query
+    description: >
+      Runs a Vietnamese or English natural-language question through the ORCA
+      planner → SQL → rows pipeline. Returns rows, chart configs, and a narrative
+      insight in Vietnamese.
+    owner: backend-core
+    version: "1.0.0"
+    permissions:
+      - read:tenant_data
+      - write:audit_log
+      - read:schema_ddl
+    restrictions:
+      - cannot_access_other_tenants
+      - cannot_write_tenant_data
+    endpoint: POST /api/query
+    input_schema:
+      type: object
+      properties:
+        question:
+          type: string
+          description: Question in Vietnamese or English
+        persona_id:
+          type: string
+          description: Optional persona for narrative tone
+        session_id:
+          type: string
+          description: Optional session ID for follow-up context
+      required: [question]
+    cost_profile:
+      avg_cost_usd: 0.002
+      p95_latency_ms: 1500
+    reliability_score: null
+    audit_history_ref: audit_log
+    created_at: "2026-05-17"
+    updated_at: "2026-05-18"
+
+  - name: orca.rag.search
+    display_name: RAG Document Search
+    description: >
+      Searches the org's uploaded document corpus using vector similarity.
+      Returns ranked document chunks relevant to the query.
+    owner: backend-core
+    version: "1.0.0"
+    permissions:
+      - read:tenant_documents
+      - write:audit_log
+    restrictions:
+      - cannot_access_other_tenants
+    endpoint: POST /api/rag/search
+    input_schema:
+      type: object
+      properties:
+        query:
+          type: string
+          description: Search query in Vietnamese or English
+        top_k:
+          type: integer
+          description: Max results to return (default 5)
+      required: [query]
+    cost_profile:
+      avg_cost_usd: 0.0005
+      p95_latency_ms: 400
+    reliability_score: null
+    audit_history_ref: audit_log
+    created_at: "2026-05-17"
+    updated_at: "2026-05-18"
+
+  - name: orca.semantic.lookup
+    display_name: Semantic Metric Lookup
+    description: >
+      Returns the definition, formula, and metadata for one or more KPI metrics
+      from the org's template. Useful for validating metric names before
+      constructing a query.
+    owner: backend-core
+    version: "1.0.0"
+    permissions:
+      - read:tenant_data
+      - read:schema_ddl
+    restrictions:
+      - cannot_access_other_tenants
+    endpoint: GET /api/templates/{slug}/metrics
+    input_schema:
+      type: object
+      properties:
+        metric_name:
+          type: string
+          description: Exact or partial KPI name to look up
+        template_slug:
+          type: string
+          description: Template slug (heavy_industry, commerce_logistics, real_estate_services)
+      required: []
+    cost_profile:
+      avg_cost_usd: 0.0
+      p95_latency_ms: 50
+    reliability_score: null
+    audit_history_ref: audit_log
+    created_at: "2026-05-17"
+    updated_at: "2026-05-18"
+
+  - name: orca.data.import
+    display_name: Data Ingestion (Excel/CSV)
+    description: >
+      Imports an Excel or CSV file into the org's tenant data mart.
+      Validates against the template schema contract before committing.
+    owner: backend-core
+    version: "1.0.0"
+    permissions:
+      - write:tenant_data
+      - read:schema_ddl
+      - write:audit_log
+    restrictions:
+      - cannot_access_other_tenants
+      - requires_admin_role
+    endpoint: POST /api/orgs/current/data/import
+    input_schema:
+      type: object
+      properties:
+        file_url:
+          type: string
+          description: Presigned URL to the Excel/CSV file to import
+        template:
+          type: string
+          description: Template slug to validate against
+      required: [file_url]
+    cost_profile:
+      avg_cost_usd: 0.0
+      p95_latency_ms: 5000
+    reliability_score: null
+    audit_history_ref: audit_log
+    created_at: "2026-05-17"
+    updated_at: "2026-05-18"
+
+  - name: orca.org.export
+    display_name: Org Bundle Export
+    description: >
+      Exports the org's tenant bundle (schema, metrics, overrides, sample
+      queries) as a structured JSON package for audit or migration.
+    owner: backend-core
+    version: "1.0.0"
+    permissions:
+      - read:tenant_data
+      - read:schema_ddl
+      - write:audit_log
+    restrictions:
+      - cannot_access_other_tenants
+      - requires_admin_role
+    endpoint: GET /api/orgs/current/export
+    input_schema:
+      type: object
+      properties: {}
+      required: []
+    cost_profile:
+      avg_cost_usd: 0.0
+      p95_latency_ms: 200
+    reliability_score: null
+    audit_history_ref: audit_log
+    created_at: "2026-05-17"
+    updated_at: "2026-05-18"
