@@ -377,3 +377,57 @@ def test_number_handles_unicode_minus_sign() -> None:
 
 def test_number_handles_integer_zero() -> None:
     assert _number({"v": 0}, "v") == 0.0
+
+
+# ── mechanical_manufacturing template import ──────────────────────────────────
+
+def test_import_excel_mechanical_manufacturing_full_roundtrip(tmp_path: Path) -> None:
+    """End-to-end Excel import populates all 10 mech_mfg tables via FK lookup."""
+    source_xlsx = Path(__file__).resolve().parents[2] / "templates" / "mechanical_manufacturing" / "excel_template.xlsx"
+    if not source_xlsx.exists():
+        pytest.skip("mechanical_manufacturing excel_template.xlsx not present")
+    db_path = tmp_path / "mech.db"
+
+    result = import_excel(source_xlsx, db_path, template="mechanical_manufacturing", backup=False)
+
+    assert result.template == "mechanical_manufacturing"
+    expected_tables = {
+        "dim_machine", "dim_product", "dim_customer", "dim_bom",
+        "fact_production_run", "fact_downtime", "fact_inventory_on_hand",
+        "fact_sales_order", "fact_invoice", "fact_ar_aging",
+    }
+    assert expected_tables.issubset(set(result.tables.keys())), (
+        f"Missing tables in import result: {expected_tables - set(result.tables.keys())}"
+    )
+
+    conn = sqlite3.connect(db_path)
+    try:
+        # Spot-check FK integrity: facts should resolve to valid dim ids.
+        bad_runs = conn.execute(
+            "SELECT COUNT(*) FROM fact_production_run f "
+            "LEFT JOIN dim_machine m ON f.machine_id = m.machine_id "
+            "WHERE m.machine_id IS NULL"
+        ).fetchone()[0]
+        assert bad_runs == 0, "fact_production_run has orphaned machine_id"
+
+        bad_orders = conn.execute(
+            "SELECT COUNT(*) FROM fact_sales_order f "
+            "LEFT JOIN dim_customer c ON f.customer_id = c.customer_id "
+            "WHERE c.customer_id IS NULL"
+        ).fetchone()[0]
+        assert bad_orders == 0, "fact_sales_order has orphaned customer_id"
+    finally:
+        conn.close()
+
+
+def test_mechanical_manufacturing_data_contract_has_required_attrs() -> None:
+    """data_uploader._get_contract / _get_validator must find both lookup attrs."""
+    from data_uploader import _get_contract, _get_validator
+    contract = _get_contract("mechanical_manufacturing")
+    validator = _get_validator("mechanical_manufacturing")
+    assert contract is not None, "MECHANICAL_MANUFACTURING_IMPORT_CONTRACT not loaded via IMPORT_CONTRACT alias"
+    table_names = {t.table_name for t in contract}
+    assert "fact_production_run" in table_names
+    assert "fact_sales_order" in table_names
+    # Validator must be the mech_mfg specific function, not FNA fallback.
+    assert validator.__name__ == "validate_mechanical_manufacturing_schema"

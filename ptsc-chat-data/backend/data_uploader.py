@@ -254,6 +254,20 @@ _REAL_ESTATE_RUNTIME_IMPORT_TABLES = (
     "dim_property",
 )
 
+# Reverse-order delete: facts first (children), then dims (parents).
+_MECHANICAL_MFG_RUNTIME_IMPORT_TABLES = (
+    "fact_ar_aging",
+    "fact_invoice",
+    "fact_sales_order",
+    "fact_inventory_on_hand",
+    "fact_downtime",
+    "fact_production_run",
+    "dim_bom",
+    "dim_customer",
+    "dim_product",
+    "dim_machine",
+)
+
 
 def _ensure_import_tables(conn: sqlite3.Connection, template: str) -> None:
     conn.executescript(load_template_schema_ddl(template))
@@ -288,6 +302,8 @@ def _clear_runtime_tables(conn: sqlite3.Connection, template: str) -> None:
         order = _COMMERCE_RUNTIME_IMPORT_TABLES
     elif template == "real_estate_services":
         order = _REAL_ESTATE_RUNTIME_IMPORT_TABLES
+    elif template == "mechanical_manufacturing":
+        order = _MECHANICAL_MFG_RUNTIME_IMPORT_TABLES
     else:
         order = _DELETE_ORDER
     for table_name in order:
@@ -853,6 +869,248 @@ def _import_real_estate_tables(conn: sqlite3.Connection, tables: dict[str, list[
     return loaded
 
 
+def _import_mechanical_mfg_tables(conn: sqlite3.Connection, tables: dict[str, list[dict[str, Any]]]) -> dict[str, int]:
+    """Import mechanical_manufacturing data: dims by business code, facts via lookup_map."""
+    loaded: dict[str, int] = {}
+
+    for row in tables.get("dim_machine", []):
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO dim_machine (
+                machine_code, machine_name, machine_type, production_line,
+                capacity_per_hour, maintenance_cycle_days, commissioned_date, is_active
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+            """,
+            (
+                str(_require(row, "machine_code", "dim_machine")),
+                str(_require(row, "machine_name", "dim_machine")),
+                _text(row, "machine_type"),
+                str(_require(row, "production_line", "dim_machine")),
+                _number(row, "capacity_per_hour", 0.0),
+                int(_number(row, "maintenance_cycle_days", 0.0)) or None,
+                _date(row, "commissioned_date", "") or None,
+            ),
+        )
+    if tables.get("dim_machine"):
+        loaded["dim_machine"] = len(tables["dim_machine"])
+
+    for row in tables.get("dim_product", []):
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO dim_product (
+                sku, product_name, category, unit_cost, unit_price,
+                unit_of_measure, standard_cycle_min, is_active, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, date('now'))
+            """,
+            (
+                str(_require(row, "sku", "dim_product"))[:14],
+                str(_require(row, "product_name", "dim_product")),
+                str(_require(row, "category", "dim_product")),
+                _number(row, "unit_cost", 0.0),
+                _number(row, "unit_price", 0.0),
+                _text(row, "unit_of_measure", "piece"),
+                _number(row, "standard_cycle_min", 0.0) or None,
+            ),
+        )
+    if tables.get("dim_product"):
+        loaded["dim_product"] = len(tables["dim_product"])
+
+    for row in tables.get("dim_customer", []):
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO dim_customer (
+                customer_code, customer_name, industry, channel, region, credit_limit, registered_at
+            ) VALUES (?, ?, ?, ?, ?, ?, date('now'))
+            """,
+            (
+                str(_require(row, "customer_code", "dim_customer")),
+                str(_require(row, "customer_name", "dim_customer")),
+                _text(row, "industry"),
+                _text(row, "channel"),
+                _text(row, "region"),
+                _number(row, "credit_limit", 0.0) or None,
+            ),
+        )
+    if tables.get("dim_customer"):
+        loaded["dim_customer"] = len(tables["dim_customer"])
+
+    # Lookup id maps after dims are inserted
+    machine_ids = _lookup_map(conn, "dim_machine", "machine_code", "machine_id")
+    product_ids = _lookup_map(conn, "dim_product", "sku", "product_id")
+    customer_ids = _lookup_map(conn, "dim_customer", "customer_code", "customer_id")
+
+    for row in tables.get("dim_bom", []):
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO dim_bom (sku, component_sku, qty_per_unit, unit_cost)
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                str(_require(row, "sku", "dim_bom"))[:14],
+                str(_require(row, "component_sku", "dim_bom"))[:14],
+                _number(row, "qty_per_unit", 1.0),
+                _number(row, "unit_cost", 0.0),
+            ),
+        )
+    if tables.get("dim_bom"):
+        loaded["dim_bom"] = len(tables["dim_bom"])
+
+    for row in tables.get("fact_production_run", []):
+        machine_id = machine_ids.get(_text(row, "machine_code"))
+        product_id = product_ids.get(_text(row, "sku"))
+        if machine_id is None or product_id is None:
+            continue
+        conn.execute(
+            """
+            INSERT INTO fact_production_run (
+                run_id, machine_id, product_id, run_date, shift,
+                planned_qty, actual_qty, defect_qty, downtime_minutes, setup_minutes, run_time_minutes
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                str(_require(row, "run_id", "fact_production_run")),
+                machine_id,
+                product_id,
+                _date(row, "run_date"),
+                _text(row, "shift", "day"),
+                _number(row, "planned_qty", 0.0),
+                _number(row, "actual_qty", 0.0),
+                _number(row, "defect_qty", 0.0),
+                _number(row, "downtime_minutes", 0.0),
+                _number(row, "setup_minutes", 0.0),
+                _number(row, "run_time_minutes", 0.0),
+            ),
+        )
+    if tables.get("fact_production_run"):
+        loaded["fact_production_run"] = len(tables["fact_production_run"])
+
+    for row in tables.get("fact_downtime", []):
+        machine_id = machine_ids.get(_text(row, "machine_code"))
+        if machine_id is None:
+            continue
+        conn.execute(
+            """
+            INSERT INTO fact_downtime (
+                downtime_id, machine_id, incident_date, duration_minutes, reason_code, reason_desc, shift
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                str(_require(row, "downtime_id", "fact_downtime")),
+                machine_id,
+                _date(row, "incident_date"),
+                _number(row, "duration_minutes", 0.0),
+                str(_require(row, "reason_code", "fact_downtime")),
+                _text(row, "reason_desc"),
+                _text(row, "shift"),
+            ),
+        )
+    if tables.get("fact_downtime"):
+        loaded["fact_downtime"] = len(tables["fact_downtime"])
+
+    for row in tables.get("fact_inventory_on_hand", []):
+        product_id = product_ids.get(_text(row, "sku"))
+        if product_id is None:
+            continue
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO fact_inventory_on_hand (
+                product_id, snapshot_date, qty_on_hand, qty_wip, qty_reserved, unit_cost
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                product_id,
+                _date(row, "snapshot_date"),
+                _number(row, "qty_on_hand", 0.0),
+                _number(row, "qty_wip", 0.0),
+                _number(row, "qty_reserved", 0.0),
+                _number(row, "unit_cost", 0.0),
+            ),
+        )
+    if tables.get("fact_inventory_on_hand"):
+        loaded["fact_inventory_on_hand"] = len(tables["fact_inventory_on_hand"])
+
+    for row in tables.get("fact_sales_order", []):
+        product_id = product_ids.get(_text(row, "sku"))
+        customer_id = customer_ids.get(_text(row, "customer_code"))
+        if product_id is None or customer_id is None:
+            continue
+        conn.execute(
+            """
+            INSERT INTO fact_sales_order (
+                order_id, product_id, customer_id, order_date, promised_date,
+                qty, unit_price, discount_pct, revenue, cogs, channel, status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                str(_require(row, "order_id", "fact_sales_order")),
+                product_id,
+                customer_id,
+                _date(row, "order_date"),
+                _date(row, "promised_date", "") or None,
+                _number(row, "qty", 0.0),
+                _number(row, "unit_price", 0.0),
+                _number(row, "discount_pct", 0.0),
+                _number(row, "revenue", 0.0),
+                _number(row, "cogs", 0.0),
+                _text(row, "channel"),
+                _text(row, "status", "confirmed"),
+            ),
+        )
+    if tables.get("fact_sales_order"):
+        loaded["fact_sales_order"] = len(tables["fact_sales_order"])
+
+    for row in tables.get("fact_invoice", []):
+        customer_id = customer_ids.get(_text(row, "customer_code"))
+        if customer_id is None:
+            continue
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO fact_invoice (
+                invoice_id, order_id, customer_id, invoice_date, due_date,
+                gross_amount, vat_amount, net_amount, paid_amount, status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                str(_require(row, "invoice_id", "fact_invoice")),
+                str(_require(row, "order_id", "fact_invoice")),
+                customer_id,
+                _date(row, "invoice_date"),
+                _date(row, "due_date", "") or None,
+                _number(row, "gross_amount", 0.0),
+                _number(row, "vat_amount", 0.0),
+                _number(row, "net_amount", 0.0),
+                _number(row, "paid_amount", 0.0),
+                _text(row, "status", "open"),
+            ),
+        )
+    if tables.get("fact_invoice"):
+        loaded["fact_invoice"] = len(tables["fact_invoice"])
+
+    for row in tables.get("fact_ar_aging", []):
+        customer_id = customer_ids.get(_text(row, "customer_code"))
+        if customer_id is None:
+            continue
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO fact_ar_aging (
+                customer_id, invoice_id, snapshot_date, days_outstanding, outstanding_amount, bucket
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                customer_id,
+                str(_require(row, "invoice_id", "fact_ar_aging")),
+                _date(row, "snapshot_date"),
+                int(_number(row, "days_outstanding", 0.0)),
+                _number(row, "outstanding_amount", 0.0),
+                str(_require(row, "bucket", "fact_ar_aging")),
+            ),
+        )
+    if tables.get("fact_ar_aging"):
+        loaded["fact_ar_aging"] = len(tables["fact_ar_aging"])
+
+    return loaded
+
+
 def import_excel(
     source_path: str | Path,
     db_path: str | Path,
@@ -903,6 +1161,8 @@ def import_excel(
             loaded = _import_commerce_tables(conn, tables)
         elif template == "real_estate_services":
             loaded = _import_real_estate_tables(conn, tables)
+        elif template == "mechanical_manufacturing":
+            loaded = _import_mechanical_mfg_tables(conn, tables)
         else:
             for table_name in _RUNTIME_IMPORT_TABLES:
                 count = _insert_rows(conn, table_name, tables.get(table_name, []))

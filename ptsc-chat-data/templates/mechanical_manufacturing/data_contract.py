@@ -171,3 +171,28 @@ MECHANICAL_MANUFACTURING_IMPORT_CONTRACT: tuple[TableContract, ...] = (
         ],
     ),
 )
+
+
+# Alias expected by data_uploader._get_contract loader (generic fallback name).
+IMPORT_CONTRACT = MECHANICAL_MANUFACTURING_IMPORT_CONTRACT
+
+
+def validate_mechanical_manufacturing_schema(
+    tables: list[str],
+    columns_by_table: dict[str, list[str]],
+) -> list[str]:
+    """Return list of validation error messages (empty = valid)."""
+    errors: list[str] = []
+    for contract in MECHANICAL_MANUFACTURING_IMPORT_CONTRACT:
+        if not contract.required:
+            continue
+        if contract.table_name not in tables:
+            errors.append(f"Missing required table: {contract.table_name}")
+            continue
+        present = set(columns_by_table.get(contract.table_name, []))
+        for col in contract.columns:
+            if col.required and col.name not in present:
+                errors.append(
+                    f"{contract.table_name}.{col.name}: required column missing"
+                )
+    return errors
