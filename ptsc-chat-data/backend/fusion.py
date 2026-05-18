@@ -189,7 +189,7 @@ def fuse_responses(
 
         client = OpenAI(api_key=settings.OPENAI_API_KEY)
         resp = client.chat.completions.create(
-            model="gpt-4o-mini",
+            model=settings.SAVING_MODEL,
             messages=[{"role": "user", "content": prompt}],
             max_tokens=max_tokens,
             temperature=0.2,

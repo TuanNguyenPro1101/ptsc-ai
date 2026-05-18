@@ -54,11 +54,11 @@ Yêu cầu:
 - Không bịa số liệu ngoài kết quả SQL đã cung cấp.
 """
 
-MODELS = ["gpt-4o-mini", "gpt-4o"]
+MODELS = ["gpt-5.4-nano-2026-03-17", "gpt-5.4-mini-2026-03-17"]
 # Cost per 1M tokens (input, output) as of 2026
 COST_PER_1M = {
-    "gpt-4o-mini": (0.15, 0.60),
-    "gpt-4o": (2.50, 10.00),
+    "gpt-5.4-nano-2026-03-17": (0.15, 0.60),
+    "gpt-5.4-mini-2026-03-17": (2.50, 10.00),
 }
 
 

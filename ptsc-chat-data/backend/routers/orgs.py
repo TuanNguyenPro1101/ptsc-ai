@@ -329,7 +329,7 @@ async def definitions_auto_suggest(req: DefinitionsAutoSuggestRequest, request: 
             from openai import OpenAI
             client = OpenAI(api_key=api_key)
             resp = client.chat.completions.create(
-                model="gpt-4o-mini",
+                model=settings.SAVING_MODEL,
                 messages=[{"role": "user", "content": prompt}],
                 max_tokens=150,
                 temperature=0.3,

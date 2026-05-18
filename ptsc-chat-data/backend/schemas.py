@@ -890,7 +890,7 @@ class DefinitionsAutoSuggestResponse(BaseModel):
     table_name: str
     column_name: str
     suggested_description: str
-    model: str = "gpt-4o-mini"
+    model: str = "gpt-5.4-nano-2026-03-17"
     rate_limited: bool = False
 
 
