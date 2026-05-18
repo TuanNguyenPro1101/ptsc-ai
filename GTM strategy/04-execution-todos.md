@@ -1,11 +1,12 @@
-# ORCA AI — Execution Todos
-## Common Foundation + Fast Track + Industry Templates #1–#3 · 6-tháng plan · May 2026
+# ORCA — Year 1 Execution Todos
+## Trusted AI Analytics Infrastructure → Enterprise AI Control Plane Foundation · May 2026
 
 ---
 
 ## How to read this document
 
-Đây là **task tracker chi tiết** dưới 3 file strategy:
+Đây là **task tracker chi tiết** dưới north star mới:
+- `Commercialization Strategy.md` — source of truth cấp CEO/repo. Year 1 theme: **Trusted AI Analytics Infrastructure**; mục tiêu dài hạn: **Enterprise AI Control Plane**.
 - `01-two-track-roadmap.md` — track matrix + sequencing
 - `02-fast-track-website-plan.md` — wizard + Stripe + website detail
 - `03-industry-templates-catalog.md` — template content + format
@@ -39,42 +40,73 @@ How-to
 
 ---
 
-## Status snapshot (May 2026)
+## North Star Alignment (updated 2026-05-17)
 
-### What devs đã làm (uncommitted on `v6-public-demo` branch)
+**Assumptions applied in this update:**
+- Audit file `/Users/zik/.claude/plans/devs-th-c-hi-n-giggly-popcorn.md` is treated as the baseline assessment for branch `v7-fast-track`.
+- Local repo scan + local verification on 2026-05-17 override the audit where the repo has moved ahead.
+- Historical Parts A-D below remain useful as detailed acceptance criteria, but this section and Part F are the active execution board when statuses conflict.
 
-| Area | Files added/modified | Maps to task | % done |
+**Verification run on 2026-05-17:**
+- Branch: `v7-fast-track`
+- Backend: `.venv/bin/python -m pytest tests/backend -q` → **696 passed, 23 skipped**
+- Frontend: `npm run test:run` → **60 passed**
+- Demo gold standard: `.venv/bin/python scripts/verify_demo_9q_local.py` → **9/9 PASS**
+- Template evals:
+  - `heavy_industry_eval.py` → **4/6 PASS (66.7%) — below 80% target**
+  - `commerce_logistics_eval.py` → **6/6 PASS**
+  - `real_estate_services_eval.py` → **6/6 PASS**
+  - `hybrid_eval.py` → **15/15 PASS, P95 10ms**
+
+### Current State vs Year 1 Roadmap
+
+| Year 1 priority | Current repo state | Next action |
+|---|---|---|
+| **Enterprise Semantic Registry v1** | C4 semantic overrides, multi-template loader, definitions editor, and three template packs exist. Commerce/Real Estate evals pass. Heavy Industry eval currently regressed to 4/6. | **P0:** fix Heavy eval before Luxta/pilot claims. Add semantic release gate: no KPI/planner/cache change ships without demo + relevant template eval. |
+| **Governance Runtime v1** | C1/C2/C7 implementation is mostly in place: tenant context, auth/JWKS, billing gates, privacy ops, PII module, audit retention, security headers. Backend suite now green. | **P0:** production smoke for tenant provisioning, RBAC, export/delete, Stripe webhook, and audit trail. Legal counsel sign-off still needed. |
+| **Connector Runtime v1** | Excel/CSV uploader, SQLite demo, Postgres tenant model, template Excel files exist. | **PM decision:** rank SQL Server, SharePoint, MISA, Bravo for Year 1. Do not start all connectors at once. |
+| **Trust Layer v1** | Hybrid SQL+RAG eval passes 15/15; UI has RagAnswerCard/trust surfaces; public page highlights transparency. | Define response evidence contract: source, SQL/lineage, confidence, reproducibility, policy status. Run `gpt-4o-mini` vs `gpt-4o` quality check on real VN hybrid questions. |
+| **Agent Capability Registry v0** | Not implemented. No agent identity/capability model yet. | Add design spike + schema proposal in Part F. Keep scope small: registry model, permissions, owner, reliability, cost. |
+| **MCP Gateway v0/v1** | Not implemented. Current API endpoints can become governed tools, but no MCP gateway exists. | Add design spike in Part F. Decide whether Year 1 delivers prototype gateway or only architecture. |
+| **Fast Track GTM funnel** | Vite public site exists (`/`, `/pricing`, `/signup`, legal pages, sitemap/robots). Full Next.js SEO site is not built. Email lifecycle is missing. | **P0:** PM ratifies Vite public v1 vs Next.js. Build F1.5 email lifecycle if self-serve conversion matters. |
+
+### Active P0 Queue
+
+1. **Fix Heavy Industry eval regression**: current 4/6 below launch bar. Do not claim all templates are green until fixed.
+2. **Publish/approve legal package**: privacy/terms/DPA drafts exist, but VN counsel sign-off is not proven.
+3. **Build F1.5 email lifecycle**: no `notifications.py`, Resend, Inngest jobs, or lifecycle templates found.
+4. **Run production smoke**: tenant provisioning, Stripe webhook, auth, query, export/delete, audit, and one public signup flow.
+5. **Ratify public website path**: Vite public v1 is done enough for demo/lead-gen; Next.js remains a strategic SEO decision, not current implementation.
+
+### PM Questions / Decisions Needed
+
+| # | Question | Why it matters | Default until answered |
 |---|---|---|---|
-| Multi-tenant schema (Postgres) | `backend/tenant_provisioner.py`, `infra/postgres/init/005_multi_tenant_columns.sql` | C1.1, C1.2 | 70% |
-| Multi-tenant migration (SQLite) | `backend/sqlite_migrations.py` | C1.4 | 60% |
-| Connection pool tenant-aware | `backend/postgres_pool.py` (acquire accepts `org_id`) | C1.3 | 60% |
-| Generic Excel uploader | `backend/data_uploader.py`, `scripts/generate_excel_template.py` | F3.1, F3.4 | 80% |
-| YAML semantic layer | `backend/metric_registry.py` (`load_template_metrics`), `backend/semantic.py` (merge YAML+hardcoded) | C4.1, C4.4 | 50% |
-| Heavy Industry template | `templates/heavy_industry/{schema.sql, data_contract.py, metrics.yml, starter_questions.json, excel_template.xlsx, sample_corpus/*16, landing/{hero,faq}.md}` | T1.* | 90% |
-| Cache version bump | `backend/cache.py` (`CACHE_KEY_VERSION="sql-v15-multi-template"`) | C4.3 | 100% |
-
-**Đề nghị ưu tiên (Week 1):**
-1. Commit dev work hiện tại theo task ID (1 commit/task) để track rõ ràng — xem [§Commit hygiene](#commit-hygiene) ở cuối doc.
-2. Bổ sung test coverage cho 3 module mới (tenant_provisioner, sqlite_migrations, data_uploader) → 70% rồi mới mở task tiếp theo.
-3. Re-run `python scripts/verify_demo_9q_local.py` sau khi merge YAML semantic layer để chắc PTSC demo không regression — đây là gold standard per CLAUDE.md.
-
-### What's NOT started
-
-- C2 Auth & Identity, C3 Stripe Billing, C5 Hybrid SQL+RAG Fusion, C6 Public Website, C7 Compliance baseline
-- F1–F8: tất cả Fast Track features
-- Template #2 Commerce, Template #3 Real Estate (chỉ có schema design trong doc, chưa có file)
-
-> **Note (May 2026 update):** Devs đã vượt xa snapshot này. Per audit ngày 2026-05-16, backend ~90% done, all 3 templates 100% done với eval suites passing. Xem chi tiết trong [Part E §0 Status update](#status-update-may-2026-after-audit). Status table per-task chưa được sync — sẽ refresh trong sprint cleanup.
+| PM-1 | Should public Fast Track continue on Vite for v1, with Next.js deferred? | Avoids restarting C6 while launch blockers are email/legal/eval. | Continue Vite v1; reopen Next.js after 20+ pilots or when SEO is the bottleneck. |
+| PM-2 | Is Heavy Industry eval regression a hard blocker for Luxta? | Luxta likely uses Heavy template; 66.7% eval is below the stated 80% bar. | Treat as blocker for external claims; allow internal smoke only. |
+| PM-3 | Which connector is next after Excel/Postgres: SQL Server, SharePoint, MISA, or Bravo? | Year 1 roadmap says connector runtime v1, not connector sprawl. | Pick one ERP/accounting connector + one document connector. |
+| PM-4 | Does Year 1 need a real MCP prototype or just gateway architecture? | Changes engineering scope materially. | Architecture + one internal tool adapter first. |
+| PM-5 | Who owns semantic definition approval: PM, SME, customer admin, or ORCA data team? | Semantic Registry v1 needs governance, not just YAML files. | PM/SME approves template defaults; customer admin approves tenant overrides. |
+| PM-6 | Legal counsel vendor and sign-off deadline? | Public/legal pages exist but must be production-safe. | PM chooses counsel; VN text authoritative, EN as convenience translation. |
+| PM-7 | Fusion model policy: `gpt-4o-mini` default or upgrade to `gpt-4o` for enterprise/hybrid? | Trust layer quality vs cost. | Keep mini for now; upgrade if real customer eval <80%. |
 
 ---
 
-## 🎯 Active Sprint — SMB Self-Serve Launch (next 6–8 weeks)
+## 🎯 Active Sprint — Year 1 Control Plane Foundation (next 6–8 weeks)
 
-Sprint hiện tại không phải full 6-month plan trong Sequencing section. **Goal:** đưa 20+ SMB self-serve customers (bao gồm Luxta — cơ khí chế tạo + B2B) lên production trong 6–8 tuần. Skip phần work không cần cho hand-recruited self-serve scale (full Next.js website, EN i18n, docs site công khai).
+Sprint hiện tại không còn là "build generic self-serve SaaS bằng mọi giá". Theo `Commercialization Strategy.md`, Year 1 phải win bằng **Trusted AI Analytics Infrastructure**:
+
+- Semantic Registry v1 phải đáng tin.
+- Governance Runtime v1 phải production-safe.
+- Trust Layer v1 phải show evidence, not just nice narrative.
+- Fast Track public funnel chỉ là lead-gen/productization lab.
+- Agent Registry/MCP Gateway bắt đầu bằng design spike, không làm platform sprawl.
 
 → **Tasks chi tiết: [Part E — SMB Self-Serve Sprint](#part-e--smb-self-serve-sprint-15-tasks-68-weeks)** ở cuối doc.
 
-→ Full plan bên dưới (Parts A–D) vẫn giữ nguyên — sẽ resume sau soft launch.
+→ **Year 1 north-star additions: [Part F — Control Plane Foundation Backlog](#part-f--control-plane-foundation-backlog-year-1-additions)**.
+
+→ Full plan bên dưới (Parts A–D) vẫn giữ nguyên để trace task ID, nhưng ưu tiên thực thi theo P0 queue + Part F.
 
 ---
 
@@ -121,7 +153,7 @@ Sprint hiện tại không phải full 6-month plan trong Sequencing section. **
 **Strategy ref:** `01-two-track-roadmap.md` §C1. Total effort: 3–4 tuần engineering.
 
 ### C1.1 — Tenant schema provisioning
-**Owner:** Tech (Backend) **Status:** 🟡 In progress **Effort:** 1 day remaining (3 done)
+**Owner:** Tech (Backend) **Status:** ✅ Done (per audit + backend suite green) **Effort:** 0
 **Depends on:** — **Standards applied:** SOC2 CC6.1
 
 Acceptance criteria
@@ -139,7 +171,7 @@ How-to
 4. Verify: chạy `python scripts/verify_demo_9q_local.py` → 9/9 PASS (no regression).
 
 ### C1.2 — `tenant_id` columns + indexes (Postgres + SQLite)
-**Owner:** Tech (Backend) **Status:** 🟡 In progress **Effort:** 0.5 day remaining
+**Owner:** Tech (Backend) **Status:** ✅ Done (per audit + backend suite green) **Effort:** 0
 **Depends on:** — **Standards applied:** SOC2 CC6.1
 
 Acceptance criteria
@@ -155,7 +187,7 @@ How-to
 4. Hook run_migrations vào startup: thêm vào `backend/main.py` lifespan startup ngay sau `mock_data.init_db()`.
 
 ### C1.3 — Tenant context propagation (request → query)
-**Owner:** Tech (Backend) **Status:** 🟡 In progress **Effort:** 2 days remaining
+**Owner:** Tech (Backend) **Status:** ✅ Done (RequestContext + tenant-aware routes present) **Effort:** 0
 **Depends on:** C1.1, C1.2, C2.2 (JWT middleware) **Standards applied:** OWASP-API #1 (BOLA), SOC2 CC6.1
 
 Acceptance criteria
@@ -171,7 +203,7 @@ How-to
 4. **Critical reading:** OWASP API #1 BOLA (Broken Object Level Authorization) — make sure org_id never comes from request body/path, only from authenticated JWT claim.
 
 ### C1.4 — Audit log, feedback, cache: tenant-scoped writes
-**Owner:** Tech (Backend) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Tech (Backend) **Status:** ✅ Done (per audit; keep load-test risk in Part E) **Effort:** 0
 **Depends on:** C1.3 **Standards applied:** SOC2 CC7.2 (system monitoring)
 
 Acceptance criteria
@@ -186,7 +218,7 @@ How-to
 4. Bump `CACHE_KEY_VERSION` to `sql-v16-tenant-scoped` to invalidate stale entries.
 
 ### C1.5 — RAG vector store tenant-scoped
-**Owner:** Tech (Backend) **Status:** ⚪ Not started **Effort:** 2 days
+**Owner:** Tech (Backend) **Status:** ✅ Done (per audit; verify in production smoke) **Effort:** 0
 **Depends on:** C1.3, C1.4 **Standards applied:** SOC2 CC6.1
 
 Acceptance criteria
@@ -200,7 +232,7 @@ How-to
 3. Test fixture in `tests/backend/test_rag_isolation.py`.
 
 ### C1.6 — Tenant isolation test suite (security regression)
-**Owner:** Tech (Backend) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Tech (Backend) **Status:** ✅ Done (backend suite green; add load test before external pilots) **Effort:** 0
 **Depends on:** C1.1–C1.5 **Standards applied:** OWASP-API, SOC2 CC6.1
 
 Acceptance criteria
@@ -220,7 +252,7 @@ How-to
 **Strategy ref:** `01-two-track-roadmap.md` §C2 + `02-fast-track-website-plan.md` §Step 1. Default vendor: **Supabase Auth** (Fast Track). Effort: 2 tuần.
 
 ### C2.1 — Supabase project setup + base config
-**Owner:** Tech (Backend + DevOps) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Tech (Backend + DevOps) **Status:** ✅ Done in code/config; production secret verification pending **Effort:** 0
 **Depends on:** — **Standards applied:** OAuth2, OIDC
 
 Acceptance criteria
@@ -232,12 +264,12 @@ Acceptance criteria
 
 How-to
 1. Sign up at supabase.com; project name `orca-ai-prod` + `orca-ai-staging`.
-2. Auth settings: enable Email confirmation, set redirect URL to `https://app.orcaai.io/auth/callback` (placeholder until C6.1 domain finalized).
+2. Auth settings: enable Email confirmation, set redirect URL to `https://orca.thegeng.com/auth/callback` (current public v1 domain).
 3. Add to `ptsc-chat-data/.env.example` + Vercel envs.
 4. Document in `ptsc-chat-data/docs/runbook/auth.md` (new file).
 
 ### C2.2 — JWT verifier middleware (backend)
-**Owner:** Tech (Backend) **Status:** ⚪ Not started **Effort:** 2 days
+**Owner:** Tech (Backend) **Status:** ✅ Done (JWKS/Supabase path in `backend/auth.py`) **Effort:** 0
 **Depends on:** C2.1 **Standards applied:** JWT (RFC 7519), OWASP-API #2 (Broken Auth)
 
 Acceptance criteria
@@ -251,10 +283,10 @@ How-to
 2. Claims mapping: `email → X-PTSC-User`, `user_metadata.role → X-PTSC-Role`, `app_metadata.org_id → X-PTSC-Org-Id`.
 3. Add `org_id` to JWT app_metadata on user signup (via supabase admin SDK or Postgres trigger).
 4. Wire into [main.py](../ptsc-chat-data/backend/main.py) FastAPI middleware stack BEFORE existing header injector.
-5. Configure CORS to whitelist `app.orcaai.io` + `localhost:5173`.
+5. Configure CORS to whitelist `https://orca.thegeng.com` + `localhost:5173`.
 
 ### C2.3 — Frontend login + signup + magic link
-**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 2 days
+**Owner:** Tech (Frontend) **Status:** 🟡 Partial (Login/Signup routes exist; production auth UX smoke pending) **Effort:** 0.5 day
 **Depends on:** C2.1 **Standards applied:** OWASP-T10 #7 (Auth Failures), WCAG
 
 Acceptance criteria
@@ -272,7 +304,7 @@ How-to
 4. WCAG: aria-labels on inputs, focus visible, error messages associated with input via `aria-describedby`.
 
 ### C2.4 — Session refresh + logout
-**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Tech (Frontend) **Status:** 🟡 Partial (Supabase hook exists; production refresh/logout smoke pending) **Effort:** 0.5 day
 **Depends on:** C2.3 **Standards applied:** OWASP-T10 #7
 
 Acceptance criteria
@@ -281,7 +313,7 @@ Acceptance criteria
 - [ ] Idle timeout: 24h default; configurable per org later
 
 ### C2.5 — Org membership + role assignment
-**Owner:** Tech (Backend) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Tech (Backend) **Status:** ✅ Done (org member endpoints present; backend suite green) **Effort:** 0
 **Depends on:** C1.1, C2.2 **Standards applied:** SOC2 CC6.3
 
 Acceptance criteria
@@ -297,7 +329,7 @@ How-to
 3. Frontend: `/dashboard/team` page lists members + invite button.
 
 ### C2.6 — Password policy + MFA (TOTP, optional)
-**Owner:** Tech (Backend + Frontend) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Tech (Backend + Frontend) **Status:** 🟡 Partial / PM decision (Supabase policy likely handles baseline; MFA UX not proven) **Effort:** 1 day if required
 **Depends on:** C2.3 **Standards applied:** NIST-800-63B, RFC 6238 (TOTP)
 
 Acceptance criteria
@@ -317,7 +349,7 @@ How-to
 **Strategy ref:** `01-two-track-roadmap.md` §C3 + `02-fast-track-website-plan.md` §Stripe Integration. Default: **3 tiers × 2 currencies × 2 cycles = 12 prices, 14-day trial no card upfront, annual discount 20%, 0.85× USD→VND**. Effort: 2–3 tuần.
 
 ### C3.1 — Stripe products + prices catalog setup
-**Owner:** Business (Finance/PM) + Tech (Backend) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Business (Finance/PM) + Tech (Backend) **Status:** 🟡 Partial (billing catalog/code scaffold exists; live Stripe catalog not verified) **Effort:** 0.5 day
 **Depends on:** — **Standards applied:** NĐ123 (VN e-invoice), PCI-DSS-A
 
 Acceptance criteria
@@ -337,7 +369,7 @@ How-to
 3. Tax: enable Stripe Tax → set up VN VAT registration (10% standard rate). Stripe handles invoice numbering compatible with NĐ123 — verify with VN tax accountant nếu cần (Open Decision #4 below).
 
 ### C3.2 — Stripe Checkout integration
-**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 1.5 days
+**Owner:** Tech (Frontend) **Status:** 🟡 Partial (checkout/portal endpoints exist; E2E Stripe test pending) **Effort:** 1 day
 **Depends on:** C3.1, C2.5 **Standards applied:** PCI-DSS-A
 
 Acceptance criteria
@@ -353,7 +385,7 @@ How-to
 3. Critical security: never expose `STRIPE_SECRET_KEY` to frontend; only publishable key.
 
 ### C3.3 — Webhook handler (subscription lifecycle)
-**Owner:** Tech (Backend) **Status:** ⚪ Not started **Effort:** 2 days
+**Owner:** Tech (Backend) **Status:** ✅ Done in code (`/api/webhooks/stripe` present); live secret replay test pending **Effort:** 0.5 day
 **Depends on:** C3.1 **Standards applied:** OWASP-T10 #8 (Software & Data Integrity Failures)
 
 Acceptance criteria
@@ -369,11 +401,11 @@ How-to
 1. New file `backend/billing.py` (~150 LOC).
 2. Use Stripe SDK `stripe.Webhook.construct_event(payload, sig_header, webhook_secret)`.
 3. Add `idempotency_keys` table for replay protection.
-4. Webhook URL: `https://api.orcaai.io/api/webhooks/stripe` — config in Stripe dashboard.
+4. Webhook URL: `https://api.orca.thegeng.com/api/webhooks/stripe` — config in Stripe dashboard.
 5. Local dev: `stripe listen --forward-to localhost:8000/api/webhooks/stripe`.
 
 ### C3.4 — Customer Portal embed + custom plan management UI
-**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 1.5 days
+**Owner:** Tech (Frontend) **Status:** 🟡 Partial (portal endpoint/test coverage present; UX smoke pending) **Effort:** 0.5 day
 **Depends on:** C3.3 **Standards applied:** WCAG, PCI-DSS-A
 
 Acceptance criteria
@@ -387,7 +419,7 @@ How-to
 2. Frontend page wraps embed in iframe? No — redirect, Stripe hosts the full UI for compliance simplicity.
 
 ### C3.5 — Usage tracker (queries / docs / seats per org)
-**Owner:** Tech (Backend) **Status:** ⚪ Not started **Effort:** 1.5 days
+**Owner:** Tech (Backend) **Status:** ✅ Done (usage endpoint/dashboard tests present) **Effort:** 0
 **Depends on:** C3.3 **Standards applied:** —
 
 Acceptance criteria
@@ -404,7 +436,7 @@ How-to
 3. Cron via Inngest (per F2 of decisions in `02-fast-track-website-plan.md`) — daily job to push usage records.
 
 ### C3.6 — VN tax compliance (e-invoice + VAT)
-**Owner:** Business (Finance) + Tech (Backend) **Status:** ⚪ Not started **Effort:** 2 days (mostly business)
+**Owner:** Business (Finance) + Tech (Backend) **Status:** ⚪ PM/Finance decision pending **Effort:** 2 days (mostly business)
 **Depends on:** C3.1 **Standards applied:** NĐ123, TT 78/2021/TT-BTC
 
 Acceptance criteria
@@ -420,7 +452,7 @@ How-to
 3. Consult VN-licensed accountant — out-of-scope for engineering.
 
 ### C3.7 — Trial → paid state machine
-**Owner:** Tech (Backend) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Tech (Backend) **Status:** 🟡 Partial (billing states/read-only gates exist; E2E Stripe Clock scenarios pending) **Effort:** 1 day
 **Depends on:** C3.3 **Standards applied:** —
 
 Acceptance criteria
@@ -439,7 +471,7 @@ How-to
 **Strategy ref:** `01-two-track-roadmap.md` §C4. Dev đã làm 50%. Total effort: 2 tuần.
 
 ### C4.1 — Tenant-scoped metric override storage
-**Owner:** Tech (Backend) **Status:** 🟡 In progress (load_template_metrics ✓; override not yet) **Effort:** 1.5 days
+**Owner:** Tech (Backend) **Status:** ✅ Done (tenant semantic overrides present) **Effort:** 0
 **Depends on:** C1.4 **Standards applied:** —
 
 Acceptance criteria
@@ -454,7 +486,7 @@ How-to
 3. YAML format mirrors `metrics.yml` but only the keys user changed (partial override, merged at runtime).
 
 ### C4.2 — Effective metrics merge (template + override)
-**Owner:** Tech (Backend) **Status:** 🟡 Partial (semantic.py merges YAML+hardcoded but not yet tenant override) **Effort:** 1 day
+**Owner:** Tech (Backend) **Status:** ✅ Done (effective definitions + editor path present) **Effort:** 0
 **Depends on:** C4.1 **Standards applied:** —
 
 Acceptance criteria
@@ -469,7 +501,7 @@ How-to
 3. Keep `KPI_DEFINITIONS` as fallback const (compatibility).
 
 ### C4.3 — Cache invalidation on override change
-**Owner:** Tech (Backend) **Status:** 🟡 Cache version bumped globally; per-tenant TBD **Effort:** 0.5 day
+**Owner:** Tech (Backend) **Status:** ✅ Done (semantic_version invalidation present) **Effort:** 0
 **Depends on:** C4.2 **Standards applied:** —
 
 Acceptance criteria
@@ -482,7 +514,7 @@ How-to
 2. On override save (C4.1), `UPDATE orgs SET semantic_version = semantic_version + 1`.
 
 ### C4.4 — Multi-template loader
-**Owner:** Tech (Backend) **Status:** 🟡 Hardcoded to heavy_industry; need parameterize **Effort:** 0.5 day
+**Owner:** Tech (Backend) **Status:** ✅ Done (three templates load) **Effort:** 0
 **Depends on:** C4.2 **Standards applied:** —
 
 Acceptance criteria
@@ -501,7 +533,7 @@ How-to
 **Strategy ref:** `01-two-track-roadmap.md` §C5 (T3.21). Effort: 3 tuần. Đây là **differentiator** chính cho Business+ tier.
 
 ### C5.1 — Intent ambiguity detector
-**Owner:** Tech (Backend + AI) **Status:** ⚪ Not started **Effort:** 3 days
+**Owner:** Tech (Backend + AI) **Status:** ✅ Done (hybrid eval green; keep model-quality risk) **Effort:** 0
 **Depends on:** — **Standards applied:** —
 
 Acceptance criteria
@@ -515,7 +547,7 @@ How-to
 2. Add second softmax pass for hybrid detection.
 
 ### C5.2 — Parallel SQL + RAG pipeline executor
-**Owner:** Tech (Backend) **Status:** ⚪ Not started **Effort:** 4 days
+**Owner:** Tech (Backend) **Status:** ✅ Done (`fusion.py` path present; hybrid eval 15/15) **Effort:** 0
 **Depends on:** C5.1 **Standards applied:** —
 
 Acceptance criteria
@@ -528,7 +560,7 @@ How-to
 2. Add envelope event types: `sql_chunk`, `rag_chunk`, `fusion_narrative`.
 
 ### C5.3 — Response fusion module
-**Owner:** Tech (Backend + AI) **Status:** ⚪ Not started **Effort:** 3 days
+**Owner:** Tech (Backend + AI) **Status:** ✅ Done (`gpt-4o-mini` default; A/B decision pending) **Effort:** 0
 **Depends on:** C5.2 **Standards applied:** —
 
 Acceptance criteria
@@ -543,7 +575,7 @@ How-to
 3. Bump `CACHE_KEY_VERSION` since this changes answer semantics.
 
 ### C5.4 — UI: RagAnswerCard + SQL chart in same response
-**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 2 days
+**Owner:** Tech (Frontend) **Status:** ✅ Done (RagAnswerCard tests pass) **Effort:** 0
 **Depends on:** C5.3 **Standards applied:** WCAG
 
 Acceptance criteria
@@ -552,7 +584,7 @@ Acceptance criteria
 - [ ] Citations clickable → open document detail panel
 
 ### C5.5 — Hybrid eval suite
-**Owner:** Tech (QA + AI) **Status:** ⚪ Not started **Effort:** 2 days
+**Owner:** Tech (QA + AI) **Status:** ✅ Done (15/15 PASS on 2026-05-17) **Effort:** 0
 **Depends on:** C5.3 **Standards applied:** —
 
 Acceptance criteria
@@ -565,14 +597,16 @@ Acceptance criteria
 
 ## C6 — Public Website Marketing Foundation
 
-**Strategy ref:** `01-two-track-roadmap.md` §C6 + `02-fast-track-website-plan.md` (full doc). Effort: 4–6 tuần. Default tech: **Next.js 15 App Router + TypeScript + Tailwind + shadcn/ui + Vercel**.
+**Strategy ref:** `01-two-track-roadmap.md` §C6 + `02-fast-track-website-plan.md` (full doc). Original default tech: **Next.js 15 App Router + TypeScript + Tailwind + shadcn/ui + Vercel**.
+
+**2026-05-17 status:** PM/dev path diverged deliberately: public v1 is implemented inside existing Vite frontend (`/`, `/pricing`, `/signup`, legal routes, sitemap, robots). Treat this as the active Fast Track public v1 unless PM reopens Next.js. Next.js remains a post-launch SEO decision.
 
 ### C6.1 — Domain + DNS + Vercel deployment
-**Owner:** Business (PM) + Tech (DevOps) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Business (PM) + Tech (DevOps) **Status:** ✅ Done for Vite public v1 (`orca.thegeng.com`) **Effort:** 0
 **Depends on:** — **Standards applied:** —
 
 Acceptance criteria
-- [ ] Domain registered (default: `orcaai.io`, alternates `orca-ai.com`, `orcaai.vn` — **Open Decision #1**)
+- [x] Domain active for v1: `orca.thegeng.com` + `api.orca.thegeng.com`
 - [ ] Subdomains: `www`, `app`, `api`, `docs`
 - [ ] DNS: Cloudflare or Vercel-managed, DNSSEC enabled
 - [ ] SSL: Let's Encrypt via Vercel (auto)
@@ -580,7 +614,7 @@ Acceptance criteria
 - [ ] `apex` → `www` redirect
 
 ### C6.2 — Monorepo scaffold + base Next.js app
-**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 2 days
+**Owner:** Tech (Frontend) **Status:** ⏸ Deferred / PM decision (not built; Vite public v1 is active) **Effort:** 0 now / 2 days if reopened
 **Depends on:** C6.1 **Standards applied:** —
 
 Acceptance criteria
@@ -596,7 +630,7 @@ How-to
 3. Move existing `ptsc-chat-data/frontend/` into monorepo eventually (Phase 2; not blocker for launch).
 
 ### C6.3 — Landing page (Vietnamese-first)
-**Owner:** Business (Marketing + Designer) + Tech (Frontend) **Status:** ⚪ Not started **Effort:** 5 days (split)
+**Owner:** Business (Marketing + Designer) + Tech (Frontend) **Status:** ✅ Done in Vite public v1; SEO tradeoff accepted until PM says otherwise **Effort:** 0
 **Depends on:** C6.2 **Standards applied:** WCAG, SEO
 
 Acceptance criteria
@@ -611,7 +645,7 @@ How-to
 2. SEO keyword target: `phân tích dữ liệu không cần SQL`, `AI chat dữ liệu doanh nghiệp`, `chatbot BI tiếng Việt`. Use Ahrefs/Semrush to confirm.
 
 ### C6.4 — Pricing page
-**Owner:** Business (PM) + Tech (Frontend) **Status:** ⚪ Not started **Effort:** 2 days
+**Owner:** Business (PM) + Tech (Frontend) **Status:** ✅ Done in Vite public v1 **Effort:** 0
 **Depends on:** C3.1, C6.3 **Standards applied:** WCAG
 
 Acceptance criteria
@@ -622,7 +656,7 @@ Acceptance criteria
 - [ ] CTA `"Bắt đầu thử nghiệm"` → `/signup?plan={tier}`
 
 ### C6.5 — Industry landing pages (4 pages for SEO)
-**Owner:** Business (Marketing + SME) + Tech (Frontend) **Status:** ⚪ Not started **Effort:** 3 days (1/page × 4 = 4 days actually, parallelize)
+**Owner:** Business (Marketing + SME) + Tech (Frontend) **Status:** 🟡 Partial (industry section exists; separate SEO pages not built) **Effort:** 3-4 days if PM reopens SEO track
 **Depends on:** C6.2, T1/T2/T3 landing copy **Standards applied:** WCAG, SEO
 
 Acceptance criteria
@@ -637,7 +671,7 @@ How-to
 3. Financial: badge "⚠ Regulated — Contact sales" per `03-industry-templates-catalog.md`.
 
 ### C6.6 — Blog + MDX setup
-**Owner:** Tech (Frontend) + Business (Marketing) **Status:** ⚪ Not started **Effort:** 2 days
+**Owner:** Tech (Frontend) + Business (Marketing) **Status:** ⏸ Deferred post-public-v1 **Effort:** 2 days
 **Depends on:** C6.2 **Standards applied:** —
 
 Acceptance criteria
@@ -647,17 +681,17 @@ Acceptance criteria
 - [ ] 3 launch posts ready Day 1: "Why Vietnamese NLP for analytics", "PTSC pilot results", "How hybrid SQL+RAG works"
 
 ### C6.7 — Docs site
-**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 2 days
+**Owner:** Tech (Frontend) **Status:** ⏸ Deferred; use walkthrough videos + legal pages for v1 **Effort:** 2 days
 **Depends on:** C6.2 **Standards applied:** WCAG
 
 Acceptance criteria
-- [ ] Docusaurus or Mintlify deployed at `docs.orcaai.io`
+- [ ] Docusaurus or Mintlify deployed at a PM-approved docs domain, if/when public docs reopen
 - [ ] Sections: Getting started, Industries, Customization, API, Security, FAQ
 - [ ] Search powered by Algolia DocSearch (free for open docs)
 - [ ] 20+ pages on launch (most can be auto-generated from existing `ptsc-chat-data/docs/`)
 
 ### C6.8 — Analytics + error tracking
-**Owner:** Tech (DevOps) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Tech (DevOps) **Status:** 🟡 Partial (Sentry/Uptime present; product analytics decision pending) **Effort:** 0.5 day
 **Depends on:** C6.2 **Standards applied:** NĐ13 (cookie consent)
 
 Acceptance criteria
@@ -674,7 +708,7 @@ Acceptance criteria
 **Strategy ref:** `01-two-track-roadmap.md` §C7. Effort: 2 tuần engineering + ~1 tuần legal. Focus VN PDPD now; SOC2 deferred to D6.
 
 ### C7.1 — Privacy policy + Terms of Service + DPA
-**Owner:** Business (Legal counsel) + Business (PM review) **Status:** ⚪ Not started **Effort:** 5 days (legal)
+**Owner:** Business (Legal counsel) + Business (PM review) **Status:** 🟡 Drafts published; VN counsel sign-off pending **Effort:** 5 days calendar
 **Depends on:** — **Standards applied:** NĐ13, GDPR-A17/A20
 
 Acceptance criteria
@@ -691,7 +725,7 @@ How-to
 3. Bilingual VN + EN (VN authoritative for VN customers).
 
 ### C7.2 — PII detection + masking module
-**Owner:** Tech (Backend + AI) **Status:** ⚪ Not started **Effort:** 3 days
+**Owner:** Tech (Backend + AI) **Status:** ✅ Done (`backend/pii.py`) **Effort:** 0
 **Depends on:** — **Standards applied:** NĐ13 Art.16 (xử lý dữ liệu nhạy cảm), GDPR principle 5(1)(c)
 
 Acceptance criteria
@@ -706,7 +740,7 @@ How-to
 2. For LLM fallback, use cheap model (Haiku 4.5) — only on demand, not every request.
 
 ### C7.3 — Data export endpoint (right to portability)
-**Owner:** Tech (Backend) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Tech (Backend) **Status:** ✅ Done (`/api/orgs/current/export`) **Effort:** 0
 **Depends on:** C1, C2 **Standards applied:** GDPR-A20, NĐ13 Art.9.7
 
 Acceptance criteria
@@ -717,7 +751,7 @@ Acceptance criteria
 - [ ] Logged in audit_log
 
 ### C7.4 — Data deletion endpoint (right to erasure)
-**Owner:** Tech (Backend) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Tech (Backend) **Status:** ✅ Done (`DELETE /api/orgs/current`) **Effort:** 0
 **Depends on:** C1 **Standards applied:** GDPR-A17, NĐ13 Art.16
 
 Acceptance criteria
@@ -728,7 +762,7 @@ Acceptance criteria
 - [ ] User can also self-delete their own user account (separate from org)
 
 ### C7.5 — Cookie consent banner
-**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Tech (Frontend) **Status:** ✅ Done (`CookieConsent.tsx`) **Effort:** 0
 **Depends on:** C6.2 **Standards applied:** NĐ13, ePrivacy (EU visitors)
 
 Acceptance criteria
@@ -740,7 +774,7 @@ Acceptance criteria
 - [ ] Library: react-cookie-consent or Klaro (Klaro is GDPR-strict)
 
 ### C7.6 — Audit log retention policy
-**Owner:** Tech (Backend) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Tech (Backend) **Status:** ✅ Done (`/api/orgs/current/audit/prune`) **Effort:** 0
 **Depends on:** C1.4 **Standards applied:** SOC2 CC7.2, NĐ13 Art.16.4
 
 Acceptance criteria
@@ -749,7 +783,7 @@ Acceptance criteria
 - [ ] Per-org config field `org.audit_retention_days` (admin can extend but not shorten below 90 for compliance)
 
 ### C7.7 — Security headers + TLS configuration
-**Owner:** Tech (DevOps) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Tech (DevOps) **Status:** ✅ Done in app middleware; deployment scan still recommended **Effort:** 0
 **Depends on:** C6.1 **Standards applied:** OWASP-T10 #5 (Security Misconfiguration)
 
 Acceptance criteria
@@ -764,7 +798,7 @@ Acceptance criteria
 
 How-to
 1. Add `next.config.js` headers block.
-2. Test: `curl -I https://orcaai.io` shows all headers; Mozilla Observatory scan ≥A.
+2. Test: `curl -I https://orca.thegeng.com` shows all headers; Mozilla Observatory scan ≥A.
 
 ---
 
@@ -777,7 +811,7 @@ How-to
 **Strategy ref:** `01-two-track-roadmap.md` §F1 + `02-fast-track-website-plan.md` §Step 1–8. Effort: 3 tuần.
 
 ### F1.1 — Signup form (step 1)
-**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Tech (Frontend) **Status:** ✅ Done (public `/signup` + login/signup UI) **Effort:** 0
 **Depends on:** C2.3 **Standards applied:** WCAG, NĐ13 (consent)
 
 Acceptance criteria
@@ -788,7 +822,7 @@ Acceptance criteria
 - [ ] Honeypot field for bot prevention (no CAPTCHA on signup; rate limit instead)
 
 ### F1.2 — Email verification + magic link landing
-**Owner:** Tech (Frontend + Backend) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Tech (Frontend + Backend) **Status:** 🟡 Partial (Supabase flow present; production email verification smoke pending) **Effort:** 0.5 day
 **Depends on:** F1.1 **Standards applied:** —
 
 Acceptance criteria
@@ -797,7 +831,7 @@ Acceptance criteria
 - [ ] Token expiry: 24h; expired → clear error + resend option
 
 ### F1.3 — Org setup form (step 2)
-**Owner:** Tech (Frontend + Backend) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Tech (Frontend + Backend) **Status:** ✅ Done (WorkspaceSetupPanel + org endpoints) **Effort:** 0
 **Depends on:** F1.2, C1.1 **Standards applied:** WCAG
 
 Acceptance criteria
@@ -806,7 +840,7 @@ Acceptance criteria
 - [ ] org_id derived from company name slug + random suffix (e.g., `acme-corp-x7q2`); UI shows generated slug + lets user edit if collides
 
 ### F1.4 — Plan selection (step 3)
-**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Tech (Frontend) **Status:** ✅ Done (billing selection path present) **Effort:** 0
 **Depends on:** C3.1, F1.3 **Standards applied:** —
 
 Acceptance criteria
@@ -815,7 +849,7 @@ Acceptance criteria
 - [ ] Confirmation: "Bạn có 14 ngày dùng thử Growth plan. Thêm thẻ thanh toán bất kỳ lúc nào để tiếp tục sau ngày X."
 
 ### F1.5 — Email lifecycle (welcome, day 3/7/11/14)
-**Owner:** Business (Marketing) + Tech (Backend) **Status:** ⚪ Not started **Effort:** 3 days
+**Owner:** Business (Marketing) + Tech (Backend) **Status:** 🔴 Not started / P0 (no Resend/Inngest/templates found) **Effort:** 3 days
 **Depends on:** F1.4, C3.7 **Standards applied:** CAN-SPAM, Luật QC, NĐ13
 
 Acceptance criteria
@@ -842,7 +876,7 @@ How-to
 **Strategy ref:** `01-two-track-roadmap.md` §F2 + `02-fast-track-website-plan.md` §Step 4 + `03-industry-templates-catalog.md`. Effort: 1.5 tuần (most done via Templates section).
 
 ### F2.1 — Template selection UI (step 4)
-**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 1.5 days
+**Owner:** Tech (Frontend) **Status:** ✅ Done **Effort:** 0
 **Depends on:** F1.3, T1/T2/T3 ready **Standards applied:** WCAG
 
 Acceptance criteria
@@ -854,7 +888,7 @@ Acceptance criteria
 - [ ] "Bỏ qua step này" button → blank tenant (advanced user)
 
 ### F2.2 — Template ingestion backend
-**Owner:** Tech (Backend) **Status:** ⚪ Not started **Effort:** 2 days
+**Owner:** Tech (Backend) **Status:** ✅ Done (`/api/orgs/current/template`) **Effort:** 0
 **Depends on:** C4.4, T1/T2/T3 **Standards applied:** —
 
 Acceptance criteria
@@ -867,7 +901,7 @@ Acceptance criteria
 - [ ] Switching template: requires explicit "wipe data" or "keep data" choice (UI in F2.4)
 
 ### F2.3 — Preview modal (template content viewer)
-**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Tech (Frontend) **Status:** ✅ Done (`TemplatePreviewModal.tsx`) **Effort:** 0
 **Depends on:** F2.1 **Standards applied:** WCAG
 
 Acceptance criteria
@@ -875,7 +909,7 @@ Acceptance criteria
 - [ ] Lazy-load: data fetched only when modal opens
 
 ### F2.4 — Switch template flow
-**Owner:** Tech (Frontend + Backend) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Tech (Frontend + Backend) **Status:** ✅ Done (`SwitchTemplateModal.tsx` + backend mode fresh/keep) **Effort:** 0
 **Depends on:** F2.2 **Standards applied:** —
 
 Acceptance criteria
@@ -891,7 +925,7 @@ Acceptance criteria
 **Strategy ref:** `01-two-track-roadmap.md` §F3 + `02-fast-track-website-plan.md` §Step 5. Effort: 2 tuần. Dev đã làm 80%.
 
 ### F3.1 — Upload UI (drag-drop)
-**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Tech (Frontend) **Status:** ✅ Done (`react-dropzone`) **Effort:** 0
 **Depends on:** F1.4 **Standards applied:** ISO29500, RFC4180, WCAG
 
 Acceptance criteria
@@ -902,7 +936,7 @@ Acceptance criteria
 - [ ] Client-side preview (first 5 rows) via `xlsx` library before backend round-trip
 
 ### F3.2 — Schema preview + mapping
-**Owner:** Tech (Frontend + Backend) **Status:** ⚪ Not started **Effort:** 2 days
+**Owner:** Tech (Frontend + Backend) **Status:** 🟡 Partial (import preview exists; advanced PK/FK mapping deferred) **Effort:** 1-2 days if needed
 **Depends on:** F3.1, data_uploader.py (dev's WIP) **Standards applied:** —
 
 Acceptance criteria
@@ -911,7 +945,7 @@ Acceptance criteria
 - [ ] Save mapping in `tenant_overrides/<org_id>/column_mappings.yml`
 
 ### F3.3 — Validation + inline error report
-**Owner:** Tech (Backend) **Status:** 🟡 Partial (data_uploader.py exists; validators TBD) **Effort:** 2 days
+**Owner:** Tech (Backend) **Status:** ✅ Done enough for v1 (`data_uploader.py`; UX polish can continue) **Effort:** 0
 **Depends on:** F3.2 **Standards applied:** ISO8601, RFC4180
 
 Acceptance criteria
@@ -927,7 +961,7 @@ How-to
 3. Frontend: error report component with virtualized list for large files.
 
 ### F3.4 — Excel template download + sample data toggle
-**Owner:** Tech (Backend + Frontend) **Status:** 🟡 Partial (script exists, UI TBD) **Effort:** 1 day
+**Owner:** Tech (Backend + Frontend) **Status:** ✅ Done (template files + sample toggle path present) **Effort:** 0
 **Depends on:** T1.5 (Heavy excel template) **Standards applied:** ISO29500
 
 Acceptance criteria
@@ -946,7 +980,7 @@ How-to
 **Strategy ref:** `01-two-track-roadmap.md` §F4 + `02-fast-track-website-plan.md` §Step 6 + Wireframe. Effort: 3 tuần.
 
 ### F4.1 — KPI editor UI
-**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 3 days
+**Owner:** Tech (Frontend) **Status:** ✅ Done **Effort:** 0
 **Depends on:** C4.1, F2.2 **Standards applied:** WCAG
 
 Acceptance criteria
@@ -958,7 +992,7 @@ Acceptance criteria
 - [ ] Inline syntax check on SQL formula (no DDL/DML, only SELECT-able expressions)
 
 ### F4.2 — Column description editor
-**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 1.5 days
+**Owner:** Tech (Frontend) **Status:** ✅ Done **Effort:** 0
 **Depends on:** F4.1 **Standards applied:** WCAG
 
 Acceptance criteria
@@ -968,7 +1002,7 @@ Acceptance criteria
 - [ ] Used as context in SQL generation prompt → improves accuracy
 
 ### F4.3 — Auto-suggest (LLM)
-**Owner:** Tech (Backend + AI) **Status:** ⚪ Not started **Effort:** 1.5 days
+**Owner:** Tech (Backend + AI) **Status:** ✅ Done **Effort:** 0
 **Depends on:** F4.2 **Standards applied:** —
 
 Acceptance criteria
@@ -977,7 +1011,7 @@ Acceptance criteria
 - [ ] Rate limit: 50/org/day (cost control)
 
 ### F4.4 — Diff view (template vs override)
-**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Tech (Frontend) **Status:** ✅ Done **Effort:** 0
 **Depends on:** F4.1 **Standards applied:** WCAG
 
 Acceptance criteria
@@ -992,7 +1026,7 @@ Acceptance criteria
 (Most of this is covered by Common C3.2–C3.4; F5 is mainly the frontend wiring.)
 
 ### F5.1 — Trial UI in dashboard
-**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Tech (Frontend) **Status:** ✅ Done (`TrialBanner.tsx`) **Effort:** 0
 **Depends on:** C3.7 **Standards applied:** —
 
 Acceptance criteria
@@ -1001,7 +1035,7 @@ Acceptance criteria
 - [ ] CTA "Add payment method" → Stripe Checkout (subscription update mode)
 
 ### F5.2 — Read-only mode (trial expired)
-**Owner:** Tech (Frontend + Backend) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Tech (Frontend + Backend) **Status:** ✅ Done in code; Stripe E2E still pending **Effort:** 0
 **Depends on:** C3.3, C3.7 **Standards applied:** —
 
 Acceptance criteria
@@ -1014,7 +1048,7 @@ Acceptance criteria
 ## F6 — Usage Dashboard + Upgrade Prompts
 
 ### F6.1 — Usage dashboard UI
-**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Tech (Frontend) **Status:** ✅ Done (`UsageDashboard.tsx`) **Effort:** 0
 **Depends on:** C3.5 **Standards applied:** WCAG
 
 Acceptance criteria
@@ -1023,7 +1057,7 @@ Acceptance criteria
 - [ ] Export usage report as CSV (admin only)
 
 ### F6.2 — In-app upgrade prompts
-**Owner:** Business (Marketing copy) + Tech (Frontend) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Business (Marketing copy) + Tech (Frontend) **Status:** ✅ Done (`UpgradeBanner.tsx`; copy polish optional) **Effort:** 0
 **Depends on:** F6.1 **Standards applied:** —
 
 Acceptance criteria
@@ -1033,7 +1067,7 @@ Acceptance criteria
 - [ ] CTA links to `/dashboard/billing/upgrade`
 
 ### F6.3 — Cost saved estimate calculation
-**Owner:** Tech (Backend) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Tech (Backend) **Status:** ✅ Done enough for v1 **Effort:** 0
 **Depends on:** C3.5 **Standards applied:** —
 
 Acceptance criteria
@@ -1045,7 +1079,7 @@ Acceptance criteria
 ## F7 — Multi-language UI (VN + EN)
 
 ### F7.1 — i18n library setup
-**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Tech (Frontend) **Status:** 🟡 Partial (public page has VI/EN state; no app-wide i18n library) **Effort:** 2-3 days if reopened
 **Depends on:** C6.2 **Standards applied:** BCP47
 
 Acceptance criteria
@@ -1055,7 +1089,7 @@ Acceptance criteria
 - [ ] Fallback: missing key falls back to vi, then key string (so it's never broken)
 
 ### F7.2 — Audit VN translation completeness
-**Owner:** Business (Content review) + Tech (Frontend) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Business (Content review) + Tech (Frontend) **Status:** ⚪ Not started for app-wide strings **Effort:** 1 day
 **Depends on:** F7.1 **Standards applied:** —
 
 Acceptance criteria
@@ -1064,7 +1098,7 @@ Acceptance criteria
 - [ ] Review session with native VN speaker (1h)
 
 ### F7.3 — EN translation
-**Owner:** Business (Native EN reviewer) + Tech (Frontend) **Status:** ⚪ Not started **Effort:** 1.5 days
+**Owner:** Business (Native EN reviewer) + Tech (Frontend) **Status:** 🟡 Partial public copy only; app-wide EN not done **Effort:** 1.5-3 days
 **Depends on:** F7.2 **Standards applied:** —
 
 Acceptance criteria
@@ -1073,7 +1107,7 @@ Acceptance criteria
 - [ ] Marketing copy in EN reviewed separately by content writer (cultural adaptation, not literal)
 
 ### F7.4 — Locale switcher
-**Owner:** Tech (Frontend) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Tech (Frontend) **Status:** 🟡 Partial (desktop/public only; mobile/app consistency pending) **Effort:** 0.5 day
 **Depends on:** F7.1 **Standards applied:** WCAG
 
 Acceptance criteria
@@ -1085,7 +1119,7 @@ Acceptance criteria
 ## F8 — Self-service Support (FAQ bot, docs)
 
 ### F8.1 — Docs site + content (30 FAQ + 5 videos)
-**Owner:** Business (Content + PM) + Tech (Frontend) **Status:** ⚪ Not started **Effort:** 5 days (parallel work)
+**Owner:** Business (Content + PM) + Tech (Frontend) **Status:** ⚪ Not started / deferred; S15 videos are v1 substitute **Effort:** 5 days
 **Depends on:** C6.7 **Standards applied:** WCAG
 
 Acceptance criteria
@@ -1099,7 +1133,7 @@ How-to
 - Use Tella or Loom for screen recordings.
 
 ### F8.2 — In-app FAQ bot (RAG over docs)
-**Owner:** Tech (Backend + Frontend) **Status:** ⚪ Not started **Effort:** 2 days
+**Owner:** Tech (Backend + Frontend) **Status:** ⚪ Not started / defer **Effort:** 2 days
 **Depends on:** F8.1, existing RAG **Standards applied:** —
 
 Acceptance criteria
@@ -1108,11 +1142,11 @@ Acceptance criteria
 - [ ] Out-of-scope questions ("how do I deploy on-prem?") suggest contacting sales (link form)
 
 ### F8.3 — Support email + ticket integration
-**Owner:** Business (CS lead) + Tech (Backend) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Business (CS lead) + Tech (Backend) **Status:** ⚪ Not started / P1 before 20+ pilots **Effort:** 1 day
 **Depends on:** — **Standards applied:** —
 
 Acceptance criteria
-- [ ] `support@orcaai.io` set up; routes to Help Scout (or Front)
+- [ ] Support mailbox set up; routes to Help Scout (or Front)
 - [ ] In-app "Email support" button opens prefilled email with org_id + last error context
 - [ ] SLA: first response <8 business hours (publicly stated)
 
@@ -1169,7 +1203,7 @@ Verify
 - [ ] Re-runnable via `python scripts/generate_excel_template.py`
 
 ### T1.6 — Eval suite (≥80% accuracy)
-**Owner:** Tech (QA) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Tech (QA) **Status:** 🔴 Regression (2026-05-17: 4/6 PASS, 66.7%) **Effort:** 0.5-1 day
 **Depends on:** T1.1–T1.5 **Standards applied:** —
 
 Acceptance criteria
@@ -1194,7 +1228,7 @@ Acceptance criteria
 **Status:** 🟡 Partial — schema in catalog doc, need to generate files. Effort: ~3 ngày (per `03-industry-templates-catalog.md` runbook).
 
 ### T2.1 — schema.sql
-**Owner:** Tech (Data Eng) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Tech (Data Eng) **Status:** ✅ Done **Effort:** 0
 **Depends on:** — **Standards applied:** GS1 (SKU)
 
 Acceptance criteria
@@ -1207,7 +1241,7 @@ How-to
 2. Reference `03-industry-templates-catalog.md` §Template #2 Schema.
 
 ### T2.2 — data_contract.py
-**Owner:** Tech (Data Eng) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Tech (Data Eng) **Status:** ✅ Done **Effort:** 0
 **Depends on:** T2.1 **Standards applied:** RFC4180, ISO8601
 
 Acceptance criteria
@@ -1215,7 +1249,7 @@ Acceptance criteria
 - [ ] `COMMERCE_LOGISTICS_IMPORT_CONTRACT` exported as `dict` keyed by table name
 
 ### T2.3 — metrics.yml (13 KPIs)
-**Owner:** Tech + SME (1 retail/logistics consultant) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Tech + SME (1 retail/logistics consultant) **Status:** ✅ Done **Effort:** 0
 **Depends on:** T2.1 **Standards applied:** NRF retail KPIs
 
 Acceptance criteria
@@ -1224,7 +1258,7 @@ Acceptance criteria
 - [ ] Standard definitions for NRF KPIs cited where applicable (aov, inventory_turnover, dio, etc.)
 
 ### T2.4 — Sample RAG corpus (6 docs)
-**Owner:** Business (LLM-gen + SME) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Business (LLM-gen + SME) **Status:** ✅ Done **Effort:** 0
 **Depends on:** — **Standards applied:** NĐ10
 
 Acceptance criteria
@@ -1244,7 +1278,7 @@ How-to
 3. Legal: extract from NĐ10/2020 is public — cite source URL in metadata.
 
 ### T2.5 — starter_questions.json (10 Qs)
-**Owner:** Business (Content) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Business (Content) **Status:** ✅ Done **Effort:** 0
 **Depends on:** T2.3, T2.4 **Standards applied:** —
 
 Acceptance criteria
@@ -1252,7 +1286,7 @@ Acceptance criteria
 - [ ] Each has `expected_intent`, `expected_metric` or `expected_doc_type`
 
 ### T2.6 — Excel template file
-**Owner:** Tech (Data Eng) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Tech (Data Eng) **Status:** ✅ Done **Effort:** 0
 **Depends on:** T2.2 **Standards applied:** ISO29500
 
 Acceptance criteria
@@ -1261,7 +1295,7 @@ Acceptance criteria
 - [ ] Sample row in each sheet (so user sees expected format)
 
 ### T2.7 — Eval suite
-**Owner:** Tech (QA) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Tech (QA) **Status:** ✅ Done (2026-05-17: 6/6 PASS) **Effort:** 0
 **Depends on:** T2.1–T2.6 **Standards applied:** —
 
 Acceptance criteria
@@ -1269,7 +1303,7 @@ Acceptance criteria
 - [ ] Sample data needed: provide via `templates/commerce_logistics/sample_data.sql`
 
 ### T2.8 — Landing copy
-**Owner:** Business (Marketing) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Business (Marketing) **Status:** 🟡 Partial (template files exist; separate SEO page deferred) **Effort:** 0.5 day if SEO reopened
 **Depends on:** — **Standards applied:** —
 
 Acceptance criteria
@@ -1280,10 +1314,10 @@ Acceptance criteria
 
 ## Template #3 — Real Estate & Services
 
-**Status:** 🟡 Partial. Effort: ~3 ngày. Tasks mirror T2 structure.
+**Status:** ✅ Template pack done; eval green. Separate SEO landing copy remains deferred with C6.5. Effort: 0 for product pack.
 
 ### T3.1 — schema.sql
-**Owner:** Tech (Data Eng) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Tech (Data Eng) **Status:** ✅ Done **Effort:** 0
 **Standards applied:** IFRS15 (sales contracts)
 
 Acceptance criteria
@@ -1291,12 +1325,12 @@ Acceptance criteria
 - [ ] Handles 4 sub-segments (residential dev, hospitality, F&B, services) — initially common subset, allow override per tenant
 
 ### T3.2 — data_contract.py
-**Owner:** Tech (Data Eng) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Tech (Data Eng) **Status:** ✅ Done **Effort:** 0
 
 Acceptance criteria (same pattern as T2.2)
 
 ### T3.3 — metrics.yml (12 KPIs)
-**Owner:** Tech + SME **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Tech + SME **Status:** ✅ Done **Effort:** 0
 **Standards applied:** STR (ADR, RevPAR, OCC), IFRS15
 
 Acceptance criteria
@@ -1305,32 +1339,32 @@ Acceptance criteria
 - [ ] F&B same-store-sales-growth follows industry convention (CAGR over comparable stores ≥12 months old)
 
 ### T3.4 — Sample RAG corpus (6 docs)
-**Owner:** Business (LLM-gen + SME) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Business (LLM-gen + SME) **Status:** ✅ Done **Effort:** 0
 
 Acceptance criteria (same pattern as T2.4) — 6 docs per catalog list.
 
 ### T3.5 — starter_questions.json (10 Qs)
-**Owner:** Business (Content) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Business (Content) **Status:** ✅ Done **Effort:** 0
 
 ### T3.6 — Excel template
-**Owner:** Tech **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Tech **Status:** ✅ Done **Effort:** 0
 
 Acceptance criteria
 - [ ] Multi-segment selector — user picks sub-segment, gets relevant sheets only (residential / hospitality / F&B / services)
 - [ ] Alternative: 4 separate xlsx files in `templates/real_estate_services/`
 
 ### T3.7 — Eval suite
-**Owner:** Tech (QA) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Tech (QA) **Status:** ✅ Done (2026-05-17: 6/6 PASS) **Effort:** 0
 
 ### T3.8 — Landing copy
-**Owner:** Business (Marketing) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Business (Marketing) **Status:** 🟡 Partial / deferred with C6.5 **Effort:** 0.5 day if SEO reopened
 
 ---
 
 # PART D — Cross-Cutting (X-tasks)
 
 ## X1 — CI/CD pipeline updates
-**Owner:** Tech (DevOps) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Tech (DevOps) **Status:** 🟡 Partial (CI exists; Heavy eval not gated and currently red) **Effort:** 0.5 day
 **Depends on:** —
 
 Acceptance criteria
@@ -1340,7 +1374,7 @@ Acceptance criteria
 - [ ] Required eval: `verify_demo_9q_local.py` passes 9/9 (CLAUDE.md gold standard)
 
 ## X2 — Observability tenant-scoped
-**Owner:** Tech (Backend) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Tech (Backend) **Status:** ✅ Done enough for v1 (Sentry tags/org context present; alert rules pending) **Effort:** 0
 **Depends on:** C1.3
 
 Acceptance criteria
@@ -1349,7 +1383,7 @@ Acceptance criteria
 - [ ] Error tracking (Sentry) tags `org_id` so customer issues can be filtered
 
 ## X3 — Beta program with 3 friendly customers
-**Owner:** Business (CS + PM) **Status:** ⚪ Not started **Effort:** Ongoing
+**Owner:** Business (CS + PM) **Status:** ⚪ Not started / blocked by Heavy eval + legal + production smoke **Effort:** Ongoing
 **Depends on:** F1–F6 functional
 
 Acceptance criteria
@@ -1359,7 +1393,7 @@ Acceptance criteria
 - [ ] At least 5 bugs filed + fixed; 3 UX improvements implemented
 
 ## X4 — Launch checklist
-**Owner:** Business (PM) + Tech (Tech Lead) **Status:** ⚪ Not started **Effort:** Ongoing review
+**Owner:** Business (PM) + Tech (Tech Lead) **Status:** 🟡 In progress (see Active P0 Queue) **Effort:** Ongoing review
 **Depends on:** All Common + Fast tasks
 
 - [ ] All Common Foundation ≥90% done
@@ -1392,15 +1426,15 @@ Acceptance criteria
 
 ## Status update (May 2026, after audit)
 
-Per audit dated 2026-05-16 (file: `/Users/zik/.claude/plans/devs-th-c-hi-n-giggly-popcorn.md`), branch `v7-fast-track` has shipped 18 commits with explicit task IDs. State of dependencies cho sprint này:
+Per audit dated 2026-05-16 (file: `/Users/zik/.claude/plans/devs-th-c-hi-n-giggly-popcorn.md`) plus local verification on 2026-05-17, branch `v7-fast-track` is ahead of the original 6-month plan. Important correction vs audit: backend/frontend tests are now green, public Vite v1 exists, but Heavy Industry eval currently fails the 80% bar.
 
 | Sprint dependency | Status | Notes |
 |---|---|---|
 | C1 multi-tenancy (S1, S5 need it) | ✅ Done | tenant_provisioner.py + RequestContext + 4/4 isolation tests pass |
 | C2 backend auth (S1, S12 need it) | ✅ Done | JWT verifier + JWKS + Supabase wired |
-| C3 Stripe billing scaffold (S1, S2, S3 need it) | ✅ Done (scaffold) | webhook handler exists in `billing_webhooks.py` — chỉ cần wire route |
+| C3 Stripe billing scaffold (S1, S2, S3 need it) | ✅ Done in code | webhook route exists; live Stripe Clock scenarios still pending |
 | C4 semantic layer (Luxta customization S14 need it) | ✅ Done | tenant overrides + multi-template loader |
-| C5 hybrid fusion (S14 quality eval) | ✅ Done | uses `gpt-4o-mini` — verify accuracy với Luxta data |
+| C5 hybrid fusion (S14 quality eval) | ✅ Done | 2026-05-17 hybrid eval 15/15 PASS; `gpt-4o-mini` model decision remains open |
 | C7 compliance (S6 need privacy text, S7 need security headers) | ✅ Done backend; legal text TBD | PII module + cookie banner + security headers shipped |
 | F1.1–F1.4 signup wizard (S12 needs page extraction) | ✅ Done | trong `WorkspaceSetupPanel.tsx` |
 | F2.1 template cards (S8, S9, S10 extend) | ✅ Done | trong `WorkspaceSetupPanel.tsx:650–709` |
@@ -1408,16 +1442,34 @@ Per audit dated 2026-05-16 (file: `/Users/zik/.claude/plans/devs-th-c-hi-n-giggl
 | F4 KPI editor (S14 customizations need this) | ✅ Done | full editor + auto-suggest + diff modal |
 | F5 trial banner + read-only (S3 verify) | ✅ Done | TrialBanner.tsx + lockedReason logic |
 | F6 usage dashboard + upgrade banner (no sprint task) | ✅ Done | UsageDashboard.tsx + UpgradeBanner.tsx |
-| Templates #1/#2/#3 + evals (S14 uses #1 for Luxta) | ✅ Done 100% | all eval 10/10 PASS, hybrid 15/15 PASS |
+| Templates #1/#2/#3 + evals (S14 uses #1 for Luxta) | 🟡 Mixed | Commerce 6/6, Real Estate 6/6, Hybrid 15/15; Heavy 4/6 and must be fixed |
 
-**No blockers** — sprint can start immediately.
+**Current blockers before external pilot claims:** Heavy eval regression, legal sign-off, email lifecycle, and production smoke.
 
 ---
 
 ## Phase 1 — Critical path (Weeks 1–2, ~10 engineering days)
 
+### S0 — Fix Heavy Industry eval regression
+**Owner:** Tech (Backend + QA) **Status:** 🔴 P0 Not started **Effort:** 0.5-1 day
+**Depends on:** C4, T1.6 **Standards applied:** Goal-driven verification
+
+Acceptance criteria
+- [ ] `.venv/bin/python tests/eval/heavy_industry_eval.py` returns ≥80% PASS.
+- [ ] The two current failures are understood, not papered over:
+  - Q3 missing billing/AR columns: returned columns were `project_name`, `period`, `cost`, `cost_prev_month`, `cost_change_pct`.
+  - Q4 missing cost columns: returned columns were `project_name`, `contract_progress`.
+- [ ] If planner/SQL semantics change, bump `CACHE_KEY_VERSION` in `backend/cache.py`.
+- [ ] Re-run `.venv/bin/python scripts/verify_demo_9q_local.py` → 9/9 PASS.
+- [ ] Re-run Commerce, Real Estate, and Hybrid evals to confirm no cross-template regression.
+
+How-to
+1. Open `tests/eval/heavy_industry_eval.py` and inspect expected columns for Q3/Q4.
+2. Trace planner path for those questions; confirm whether this is planner intent drift, template schema drift, or eval expectation drift.
+3. Make the smallest semantic fix; do not weaken the eval unless PM/SME confirms the expected evidence is wrong.
+
 ### S1 — Wire Stripe webhook → main.py routes
-**Owner:** Tech (Backend) **Status:** ⚪ Not started **Effort:** 0.5 day
+**Owner:** Tech (Backend) **Status:** ✅ Done in code; live replay test pending **Effort:** 0.5 day for live verification
 **Depends on:** C3.3 (handler exists in `backend/billing_webhooks.py`) **Standards applied:** PCI-DSS-A, OWASP-T10 #8
 
 Acceptance criteria
@@ -1454,7 +1506,7 @@ How-to
 5. Document in runbook: who can hand out the code (PM only), max usage, expiry strategy
 
 ### S3 — End-to-end Stripe live test (5 scenarios)
-**Owner:** Tech (Backend) + Business (PM) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Tech (Backend) + Business (PM) **Status:** ⚪ Not started / P0 before paid users **Effort:** 1 day
 **Depends on:** S1, S2, C3.2 (Checkout integration) **Standards applied:** PCI-DSS-A
 
 Acceptance criteria — all 5 scenarios pass in Stripe test mode using Stripe Clock:
@@ -1474,7 +1526,7 @@ How-to
 5. **Switch to live mode only after all 5 pass.** Do a $0.01 sanity transaction in live mode before announcing.
 
 ### S4 — Triage 27 backend test failures
-**Owner:** Tech (Backend) **Status:** ⚪ Not started **Effort:** 1–2 days
+**Owner:** Tech (Backend) **Status:** ✅ Done (2026-05-17: 696 passed, 23 skipped) **Effort:** 0
 **Depends on:** — **Standards applied:** —
 
 Acceptance criteria
@@ -1515,7 +1567,7 @@ How-to
 6. `curl https://api.<domain>/api/health` → 200
 
 ### S6 — Privacy Policy + ToS + DPA publish
-**Owner:** Business (Legal counsel + PM) **Status:** ⚪ Not started **Effort:** 1 week (calendar — mostly legal turnaround)
+**Owner:** Business (Legal counsel + PM) **Status:** 🟡 Drafts published; legal sign-off pending **Effort:** 1 week calendar
 **Depends on:** — **Standards applied:** NĐ13, GDPR-A17, GDPR-A20
 
 Acceptance criteria
@@ -1680,7 +1732,7 @@ How-to
 5. Test with screen reader (VoiceOver on macOS)
 
 ### S14 — Pilot data smoke test với Luxta
-**Owner:** Tech (Backend) + Business (CSM with Luxta) **Status:** ⚪ Not started **Effort:** 1 day
+**Owner:** Tech (Backend) + Business (CSM with Luxta) **Status:** ⚪ Not started; wait for Heavy eval fix for external-facing run **Effort:** 1 day
 **Depends on:** S5 (production deployed), F4 (KPI editor — done) **Standards applied:** —
 
 Acceptance criteria
@@ -1746,7 +1798,7 @@ Not engineering tasks — business execution checklist:
 
 ## Sprint risks (specific to 20+ self-serve)
 
-1. **27 test failures** — must triage before Phase 1 done (S4). Auth/billing wiring incomplete = paid users blocked or bypass plan limits.
+1. **Test gate drift** — backend/frontend are green on 2026-05-17, but Heavy eval is red and CI currently gates Commerce/Real Estate only. Fix S0 and add Heavy eval back to CI before external claims.
 
 2. **Tenant isolation under load** — `test_tenant_isolation` only has 4 tests. With 20+ concurrent tenants, race conditions in `postgres_pool.acquire(org_id)` `SET search_path` could leak data. **Add load test (Locust/k6 with 50 concurrent users → assert 0 cross-tenant leak)** before Tuần 5 Luxta go-live.
 
@@ -1766,7 +1818,7 @@ Not engineering tasks — business execution checklist:
 
 | # | Decision | Default | Owner | Deadline |
 |---|---|---|---|---|
-| S-D1 | Final domain name | `orcaai.io` | PM | Tuần 1 Day 1 |
+| S-D1 | Final domain name | ✅ `orca.thegeng.com` public + `api.orca.thegeng.com` backend | PM | Done |
 | S-D2 | Stripe pilot code amount + duration | `PILOT6MO` (100% off, 6 months, 20 redemptions) | Finance | Tuần 1 Day 1 |
 | S-D3 | OpenAI monthly spend cap (production) | $500/mo to start, alert at $400 | PM + Tech Lead | Tuần 1 Day 2 |
 | S-D4 | On-call escalation channel | Telegram channel monitored by Tech Lead | Tech Lead | Tuần 1 Day 5 |
@@ -1774,10 +1826,154 @@ Not engineering tasks — business execution checklist:
 | S-D6 | Legal counsel for S6 | LNT & Partners (recommended) | PM | Tuần 1 Day 3 — decision blocks S6 timeline |
 | S-D7 | `gpt-4o-mini` vs `gpt-4o` for fusion | mini for now; switch if Luxta eval <80% (S14) | Tech Lead | Tuần 4 Day 5 (post-S14) |
 | S-D8 | If Heavy Industry template doesn't fit Luxta, build "Mechanical Manufacturing" sub-template? | Stay on Heavy + customize via F4 | Tech Lead + CSM | Tuần 4 Day 5 (post-S14) |
+| S-D9 | Is Heavy eval regression a hard blocker for Luxta external pilot? | Yes for external claims; internal smoke can continue | PM + Tech Lead | Before S14 |
+| S-D10 | Continue Vite public v1 or reopen Next.js now? | Continue Vite through pilots | PM + Frontend Lead | Before new C6 work |
 
 ---
 
-# Sequencing & Critical Path (6-month plan)
+# PART F — Control Plane Foundation Backlog (Year 1 additions)
+
+These tasks are added after the 2026-05-17 north-star update. They map directly to `Commercialization Strategy.md` Year 1 priorities and should be planned alongside Part E.
+
+## F-SEM — Enterprise Semantic Registry v1
+
+### F-SEM.1 — Semantic release gate
+**Owner:** Tech Lead + PM/SME **Status:** 🔴 P0 after S0 **Effort:** 0.5 day
+**Moat:** Enterprise Semantic Graph
+
+Acceptance criteria
+- [ ] PR checklist updated: any planner/SQL/KPI/template/cache semantic change must run demo 9Q + affected template eval.
+- [ ] CI template eval matrix includes Heavy Industry again after S0 is fixed.
+- [ ] `CACHE_KEY_VERSION` bump is explicitly checked when planner/SQL/KPI semantics change.
+- [ ] PM/SME approval required before changing metric formulas, grain, or source table semantics.
+
+### F-SEM.2 — Approved metric registry fields
+**Owner:** Tech (Backend) + PM/SME **Status:** 🔵 In progress **Effort:** 1 day
+**Moat:** Enterprise Semantic Graph
+
+**PM-5 Decision (2026-05-18):** Semantic approval owner = **Brian Nguyen (PM)** for template defaults; customer admin for tenant-level overrides.
+
+Acceptance criteria
+- [ ] Each metric definition supports: owner, approval status, version, formula, grain, aliases, source tables, and last reviewed date.
+- [ ] Tenant overrides show who approved the override and when.
+- [ ] UI makes "template default vs customer override" visible without requiring raw YAML.
+- Approval owner: template defaults → `brian.nguyen@thegeng.com`; tenant overrides → customer admin user_id
+
+## F-GOV — Governance Runtime v1
+
+### F-GOV.1 — Production governance smoke suite
+**Owner:** Tech Lead + DevOps **Status:** 🔴 P0 before external pilots **Effort:** 1 day
+**Moat:** AI Governance Runtime
+
+Acceptance criteria
+- [ ] Create one production/staging test tenant and run: signup/auth, template apply, data import, query, feedback, export, delete, audit prune.
+- [ ] Verify audit log has tenant_id/user/action/source for every step.
+- [ ] Verify role restrictions: non-admin cannot export/delete org bundle.
+- [ ] Verify Stripe webhook replay does not double-apply state.
+- [ ] Results captured in `docs/runbook/production-smoke-YYYYMMDD.md`.
+
+### F-GOV.2 — Tenant isolation load test
+**Owner:** Tech (Backend/QA) **Status:** 🟡 P1 before 20+ pilots **Effort:** 1 day
+**Moat:** AI Governance Runtime
+
+Acceptance criteria
+- [ ] 50 concurrent simulated users across at least 5 tenants.
+- [ ] Assertions cover query, cache, RAG, audit, feedback, and usage metrics.
+- [ ] Zero cross-tenant leakage.
+
+## F-CONN — Connector Runtime v1
+
+### F-CONN.1 — Connector priority decision
+**Owner:** PM + Tech Lead **Status:** ✅ Decided 2026-05-18 **Effort:** 1 hour
+**Moat:** Interoperability / Control Plane
+
+**PM-3 Decision (2026-05-18):** Document connectors for Year 1: **SharePoint + Google Drive** (DB connector deferred). DB connectors (SQL Server, MISA, Bravo) pushed to Year 2.
+
+Acceptance criteria
+- [x] Document connectors chosen: SharePoint (MS Graph OAuth2) + Google Drive (Drive API v3 OAuth2)
+- [x] DB connector deferred to Year 2 — not enough pilot demand to justify auth complexity
+- [x] Implementation tracked under F-CONN.2 (stubs) → Year 2 for production OAuth
+
+### F-CONN.2 — Connector contract interface
+**Owner:** Tech (Backend) **Status:** ⚪ Not started **Effort:** 1-2 days
+**Moat:** Connector Runtime
+
+Acceptance criteria
+- [ ] Define common connector interface: introspect schema, test connection, read data, map to semantic registry, audit every access.
+- [ ] Excel/Postgres path documented as reference implementation.
+- [ ] New connector cannot bypass RBAC, audit, or semantic validation.
+
+## F-TRUST — Trust Layer v1
+
+### F-TRUST.1 — Evidence package response contract
+**Owner:** Tech (Backend + Frontend) + PM **Status:** 🟡 Partial **Effort:** 2 days
+**Moat:** Trust & Verifiability
+
+Acceptance criteria
+- [ ] API response can carry: sources, SQL/semantic lineage, confidence, policy status, reproducibility token/version.
+- [ ] Frontend displays trust evidence consistently for SQL-only, RAG-only, and hybrid answers.
+- [ ] Audit log links answer → SQL/query plan → retrieved docs → semantic version.
+- [ ] If confidence is low or source lineage incomplete, UI says so explicitly.
+
+### F-TRUST.2 — Fusion model policy
+**Owner:** Tech Lead + PM **Status:** ⚪ PM/Tech decision needed **Effort:** 0.5 day
+**Moat:** Trust & Verifiability
+
+Acceptance criteria
+- [ ] Run 20 Vietnamese hybrid questions through `gpt-4o-mini` and `gpt-4o`.
+- [ ] Compare accuracy, Vietnamese narrative quality, latency, and cost.
+- [ ] Document policy: default model by plan/domain/risk level.
+
+## F-AGENT — Agent Capability Registry v0
+
+### F-AGENT.1 — Registry schema spike
+**Owner:** Tech Lead + PM **Status:** ⚪ Not started **Effort:** 1 day
+**Moat:** AI Identity & Capability Registry
+
+Acceptance criteria
+- [ ] Draft schema for agent/tool identity: name, owner, purpose, permissions, restrictions, reliability, cost, audit history.
+- [ ] Decide whether to store in DB table, YAML, or both.
+- [ ] Map existing ORCA capabilities as first registry entries: SQL Analytics, RAG Search, Template Apply, Data Import, Export/Delete.
+- [ ] No runtime orchestration required yet; this is inventory + governance foundation.
+
+## F-MCP — MCP Gateway v0/v1
+
+### F-MCP.1 — Gateway architecture spike
+**Owner:** Tech Lead **Status:** ⚪ Not started **Effort:** 1-2 days
+**Moat:** Cross-Agent Orchestration
+
+Acceptance criteria
+- [ ] Architecture note explains how external agents would call ORCA instead of direct enterprise systems.
+- [ ] Identify first 3 governed tools to expose: query, rag.search, semantic.lookup.
+- [ ] Define auth/policy/audit flow per tool.
+- [ ] PM decides: Year 1 prototype or Year 2 backlog.
+
+## F-GTM — Fast Track Funnel Completion
+
+### F-GTM.1 — Email lifecycle implementation
+**Owner:** Business (Marketing) + Tech (Backend) **Status:** 🔴 P0 Not started **Effort:** 3 days
+**Moat:** Commercial execution / Institutional Memory
+
+Acceptance criteria
+- [ ] Same as F1.5/S11; do not duplicate implementation.
+- [ ] Email events are audit-logged and can later feed institutional memory/retention analysis.
+
+### F-GTM.2 — Website path ratification
+**Owner:** PM + Frontend Lead **Status:** ✅ Decided 2026-05-18 **Effort:** 30 min
+**Moat:** Focus / Avoid UI distraction
+
+**S-D10 Decision (2026-05-18):** Continue Vite public v1 through pilot launch. C6.2/C6.5/C6.6/C6.7 deferred. Review trigger: after 20+ pilots OR when SEO becomes a top-3 growth bottleneck.
+
+Acceptance criteria
+- [x] PM decision recorded: **Continue Vite v1** through pilot launch
+- [x] C6.2 (Next.js scaffold), C6.5 (SEO pages), C6.6 (blog), C6.7 (sitemap) → **Deferred**
+- [x] Review trigger: ≥20 active pilots OR SEO traffic in top-3 growth bottleneck (whichever first)
+
+---
+
+# Sequencing & Critical Path (legacy 6-month plan)
+
+**2026-05-17 note:** This calendar is now historical. Dev execution is ahead of this sequence in backend/templates and has intentionally chosen Vite public v1 instead of Next.js C6 for launch speed. Use the North Star Alignment section + Part E + Part F for current sprint planning.
 
 ```
 Month 1  ████████████ Common Foundation Sprint 1
@@ -1836,7 +2032,7 @@ These are unresolved from the 3 source docs. Tracking here for daily triage.
 
 | # | Decision | Default applied | Owner | Deadline | Status |
 |---|---|---|---|---|---|
-| 1 | Domain name | `orcaai.io` | PM | Week 1 | ⚪ Open |
+| 1 | Domain name | `orca.thegeng.com` + `api.orca.thegeng.com` | PM | Done | ✅ Done |
 | 2 | Auth vendor for Fast Track | **Supabase Auth** | Tech Lead | Week 1 | ⚪ Applied as default |
 | 3 | Tenant boundary | **1 org = 1 tenant** | PM + CFO | Week 1 | ⚪ Applied (matches dev's schema) |
 | 4 | Free tier vs trial-only | **14-day trial only, no free tier** | PM | Week 1 | ⚪ Applied |
@@ -1845,21 +2041,29 @@ These are unresolved from the 3 source docs. Tracking here for daily triage.
 | 7 | First 3 case studies | TBD | Marketing | Month 3 | ⚪ Open |
 | 8 | E-invoice bridge vendor (NĐ123) | MISA meInvoice candidate | Finance | Week 4 | ⚪ Open |
 | 9 | Email service vendor | **Resend** | Tech | Week 1 | ⚪ Applied |
-| 10 | i18n library | **next-intl** | Frontend | Week 1 | ⚪ Applied |
+| 10 | i18n library | TBD for Vite app (`react-i18next` likely); `next-intl` only if Next.js reopened | Frontend | Before F7 reopen | ⚪ Open |
 | 11 | File storage | **GCS** (Vercel + GCP synergy) | DevOps | Week 2 | ⚪ Applied |
 | 12 | Background jobs | **Inngest** (free tier MVP) | Backend | Week 2 | ⚪ Applied |
 | 13 | Cookie consent library | **Klaro** (GDPR-strict) | Frontend | Week 3 | ⚪ Applied |
 | 14 | Sub-template (Heavy → O&G specific)? | **No, 1 level for Year 1** | PM | Week 4 | ⚪ Applied |
 | 15 | Marketplace template (community) | **Deferred to Year 2** | PM | — | ⚪ Applied |
 | 16 | Legal counsel (privacy/ToS) | TBD (recommended LNT, Vilaf, YKVN) | PM | Week 2 | ⚪ Open |
+| 17 | Public website path | Continue Vite public v1; defer Next.js until SEO bottleneck | PM + Frontend Lead | Before next C6 sprint | ⚪ Open |
+| 18 | Heavy eval regression gate | Hard blocker for public claims / external pilot confidence | PM + Tech Lead | Before Luxta S14 | ⚪ Open |
+| 19 | Next connector priority | Pick one ERP/accounting + one document connector | PM + Tech Lead | Before F-CONN.2 | ⚪ Open |
+| 20 | Semantic approval owner | PM/SME for template defaults; customer admin for tenant overrides | PM | Before F-SEM.2 | ⚪ Open |
+| 21 | Agent Registry Year 1 scope | Schema spike only unless customer/partner requires runtime | PM + Tech Lead | Before F-AGENT.1 | ⚪ Open |
+| 22 | MCP Gateway Year 1 scope | Architecture + one internal adapter first | PM + Tech Lead | Before F-MCP.1 | ⚪ Open |
 
 **Defaults applied** = matches recommendation in source docs; can be changed by owner but execution proceeds on default.
 
 ---
 
-# Commit Hygiene (for dev's current uncommitted work)
+# Commit Hygiene (legacy snapshot; keep for archaeology)
 
-Dev has the following uncommitted files on `v6-public-demo`. Suggested commit plan (1 logical change per commit, with task ID in subject):
+This section was written for an earlier `v6-public-demo` snapshot. Current branch is `v7-fast-track`; do not use this as the live commit plan. Keep the task-ID commit style, but derive actual commit scope from current `git status`.
+
+Earlier suggested commit plan (1 logical change per commit, with task ID in subject):
 
 ```
 1. feat(c1): add multi-tenant Postgres provisioner + migration

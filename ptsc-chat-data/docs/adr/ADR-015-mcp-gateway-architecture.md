@@ -1,6 +1,6 @@
 # ADR-015: MCP Gateway architecture — external agent governance
 
-- **Status:** Proposed (Year 1 architecture only; runtime TBD per PM decision below)
+- **Status:** Accepted — Option A (Year 1 prototype, feature-flagged `MCP_GATEWAY_ENABLED=false`)
 - **Date:** 2026-05-17
 - **Deciders:** Brian Nguyen (+ Tech Lead)
 
