@@ -420,6 +420,11 @@ def _m015_trial_upfront_card(conn: sqlite3.Connection) -> None:
     )
 
 
+def _m016_welcome_trigger(conn: sqlite3.Connection) -> None:
+    """P0/D: welcome-email idempotency marker on org_members."""
+    _add_column_if_missing(conn, "org_members", "welcome_email_sent_at", "TEXT")
+
+
 _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_tenant_id", _m001_tenant_id),
     ("002_org_identity", _m002_org_identity),
@@ -436,6 +441,7 @@ _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("013_metric_approval_fields", _m013_metric_approval_fields),
     ("014_pilot_tracking", _m014_pilot_tracking),
     ("015_trial_upfront_card", _m015_trial_upfront_card),
+    ("016_welcome_trigger", _m016_welcome_trigger),
 ]
 
 

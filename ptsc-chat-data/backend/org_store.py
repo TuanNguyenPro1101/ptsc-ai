@@ -128,6 +128,9 @@ def ensure_org_tables_sqlite(conn: sqlite3.Connection) -> None:
     }.items():
         if column_name not in existing:
             conn.execute(f"ALTER TABLE orgs ADD COLUMN {column_name} {ddl}")
+    member_columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(org_members)").fetchall()}
+    if "welcome_email_sent_at" not in member_columns:
+        conn.execute("ALTER TABLE org_members ADD COLUMN welcome_email_sent_at TEXT")
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS org_usage_counters (
@@ -211,6 +214,7 @@ def ensure_org_tables_postgres(conn: Any) -> None:
         )
         """
     )
+    conn.execute("ALTER TABLE public.org_members ADD COLUMN IF NOT EXISTS welcome_email_sent_at TIMESTAMPTZ")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_org_members_org_role ON public.org_members(org_id, role)")
     conn.execute(
         """
@@ -642,6 +646,65 @@ def update_org_billing_state(
     finally:
         conn.close()
     return get_org(org_id)
+
+
+def get_org_member(*, org_id: str, user_id: str) -> dict[str, Any] | None:
+    ensure_org_tables()
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        with _postgres_connect() as conn:
+            row = conn.execute(
+                """
+                SELECT org_id, user_id, user_email, role, invited_by, joined_at, welcome_email_sent_at
+                FROM public.org_members
+                WHERE org_id = %s AND user_id = %s
+                """,
+                (org_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+    conn = _sqlite_connect()
+    try:
+        row = conn.execute(
+            """
+            SELECT org_id, user_id, user_email, role, invited_by, joined_at, welcome_email_sent_at
+            FROM org_members
+            WHERE org_id = ? AND user_id = ?
+            """,
+            (org_id, user_id),
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def mark_welcome_email_sent(*, org_id: str, user_id: str, sent_at: str | None = None) -> dict[str, Any] | None:
+    ensure_org_tables()
+    timestamp = str(sent_at or utcnow_iso()).strip() or utcnow_iso()
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        with _postgres_connect() as conn:
+            conn.execute(
+                """
+                UPDATE public.org_members
+                SET welcome_email_sent_at = %s
+                WHERE org_id = %s AND user_id = %s
+                """,
+                (timestamp, org_id, user_id),
+            )
+        return get_org_member(org_id=org_id, user_id=user_id)
+
+    conn = _sqlite_connect()
+    try:
+        conn.execute(
+            """
+            UPDATE org_members
+            SET welcome_email_sent_at = ?
+            WHERE org_id = ? AND user_id = ?
+            """,
+            (timestamp, org_id, user_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return get_org_member(org_id=org_id, user_id=user_id)
 
 
 def update_org_dataset_state(

@@ -38,7 +38,7 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         # F-SEM.2 metric approval fields
         "013_metric_approval_fields",
         # P0 pre-launch
-        "014_pilot_tracking", "015_trial_upfront_card",
+        "014_pilot_tracking", "015_trial_upfront_card", "016_welcome_trigger",
     ]
     assert run_migrations(db_path) == _ALL
     assert run_migrations(db_path) == []
@@ -92,6 +92,7 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         assert "source" in _columns(conn, "audit_log")
         assert "template_id" in _columns(conn, "audit_log")
         assert _columns(conn, "org_usage_counters") >= {"org_id", "trial_query_count", "updated_at"}
+        assert "welcome_email_sent_at" in _columns(conn, "org_members")
 
         applied = conn.execute(
             "SELECT name FROM _schema_migrations ORDER BY name"
