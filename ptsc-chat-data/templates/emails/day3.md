@@ -21,4 +21,4 @@ Trân trọng,
 **Team ORCA AI**
 
 ---
-*[Hủy đăng ký email]({{unsubscribe_url}}) · ORCA AI · {{sender_address}}*
+*[Hủy đăng ký email]({{unsubscribe_url}}) · {{sender_address}} · {{support_email}} · {{support_phone}}*

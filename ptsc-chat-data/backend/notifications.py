@@ -86,7 +86,7 @@ def _send_email(*, to: str, subject: str, html: str, from_email: str | None = No
     resend.api_key = str(settings.RESEND_API_KEY or "")
     if not resend.api_key:
         return {"id": "dry-run", "dry_run": True}
-    sender = from_email or str(settings.EMAIL_FROM or "noreply@orca.ai")
+    sender = from_email or str(settings.EMAIL_FROM or "noreply@orca.thegeng.com")
     params: resend.Emails.SendParams = {
         "from": sender,
         "to": [to],
@@ -240,8 +240,9 @@ def _build_context(
         "industry_label": _INDUSTRY_LABEL.get(industry, industry),
         "app_url": app_url,
         "pricing_url": pricing_url,
-        "support_email": str(settings.EMAIL_FROM or "support@orca.ai"),
-        "sender_address": "ORCA AI, Ho Chi Minh City, Vietnam",
+        "support_email": str(settings.SUPPORT_EMAIL or "brian.nguyen@thegeng.com"),
+        "support_phone": str(settings.SUPPORT_PHONE or "+84 347 670 303"),
+        "sender_address": str(settings.SUPPORT_ADDRESS or "ORCA AI · Hồ Chí Minh, Việt Nam"),
         "unsubscribe_url": _make_unsubscribe_url(user_id, org_id),
         "starter_questions": starter_q_md,
         "days_used": str(days_used),

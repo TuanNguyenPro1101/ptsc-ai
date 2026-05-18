@@ -111,9 +111,12 @@ class Settings(BaseSettings):
     SUPABASE_ANON_KEY: str = ""
     SUPABASE_SERVICE_ROLE_KEY: str = ""
     SUPABASE_JWT_SECRET: str = ""
-    # Email lifecycle (F-GTM.1)
+    # Email lifecycle (F-GTM.1) + support contact (PM decision D2 — 2026-05-18)
     RESEND_API_KEY: str = ""
-    EMAIL_FROM: str = "noreply@orca.ai"
+    EMAIL_FROM: str = "noreply@orca.thegeng.com"
+    SUPPORT_EMAIL: str = "brian.nguyen@thegeng.com"
+    SUPPORT_PHONE: str = "+84 347 670 303"
+    SUPPORT_ADDRESS: str = "ORCA AI · Hồ Chí Minh, Việt Nam"
     UNSUBSCRIBE_TOKEN_SECRET: str = ""
     INNGEST_SIGNING_KEY: str = ""
     # MCP gateway (F-MCP.1)

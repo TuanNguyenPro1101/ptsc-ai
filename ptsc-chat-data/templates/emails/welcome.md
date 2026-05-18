@@ -21,11 +21,13 @@ Cảm ơn bạn đã đăng ký sử dụng **ORCA AI**. Nền tảng phân tíc
 
 ## Hỗ trợ
 
-Nếu có bất kỳ câu hỏi nào, reply email này hoặc liên hệ team ORCA tại {{support_email}}.
+Reply email này hoặc liên hệ team ORCA:
+- 📧 {{support_email}}
+- 📞 {{support_phone}}
 
 Trân trọng,  
 **Team ORCA AI**
 
 ---
 *Bạn nhận email này vì đã đăng ký tài khoản ORCA AI. Nếu không muốn nhận email từ chúng tôi, [hủy đăng ký tại đây]({{unsubscribe_url}}).*  
-*ORCA AI · {{sender_address}}*
+*{{sender_address}} · {{support_email}} · {{support_phone}}*
