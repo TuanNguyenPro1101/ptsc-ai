@@ -159,36 +159,36 @@ describe('App responsive shell', () => {
 
     render(<App />);
 
-    const openButton = screen.getByRole('button', { name: 'Mở khung chat' });
+    const openButton = await screen.findByRole('button', { name: 'Mở khung chat' });
     expect(openButton.className).toContain('bg-cyan-50');
     expect(openButton.querySelector('.animate-spin')).not.toBeNull();
     expect(openButton.querySelector('.animate-ping')).not.toBeNull();
   });
 
-  it('renders the marketing landing page at the public root route', () => {
+  it('renders the marketing landing page at the public root route', async () => {
     window.history.pushState({}, '', '/');
 
     render(<App />);
 
-    expect(screen.getByTestId('landing-page')).toBeInTheDocument();
+    expect(await screen.findByTestId('landing-page')).toBeInTheDocument();
     expect(screen.queryByTestId('chat-panel')).not.toBeInTheDocument();
   });
 
-  it('renders the signup page on /signup', () => {
+  it('renders the signup page on /signup', async () => {
     window.history.pushState({}, '', '/signup');
 
     render(<App />);
 
-    expect(screen.getByTestId('login-page')).toBeInTheDocument();
+    expect(await screen.findByTestId('login-page')).toBeInTheDocument();
     expect(screen.queryByTestId('landing-page')).not.toBeInTheDocument();
   });
 
-  it('renders public info content on /security', () => {
+  it('renders public info content on /security', async () => {
     window.history.pushState({}, '', '/security');
 
     render(<App />);
 
-    expect(screen.getByTestId('public-info-page')).toBeInTheDocument();
+    expect(await screen.findByTestId('public-info-page')).toBeInTheDocument();
     expect(screen.queryByTestId('chat-panel')).not.toBeInTheDocument();
   });
 });

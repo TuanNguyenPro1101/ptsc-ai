@@ -15,6 +15,10 @@ export default function TopNav({ lang, setLang, onCta, onSignIn, transparent }: 
   const isLandingRoute = pathname === '/' || pathname === '/pricing' || pathname === '/en' || pathname === '/en/pricing';
   const homePath = lang === 'en' ? '/en/' : '/';
   const sectionHref = (hash: string) => (isLandingRoute ? hash : `${homePath}${hash}`);
+  const selectLanguage = (nextLang: 'vi' | 'en') => {
+    setLang(nextLang);
+    setMenuOpen(false);
+  };
   const mobileLinks = [
     { href: sectionHref('#product'), label: lang === 'vi' ? 'Sản phẩm' : 'Product' },
     { href: sectionHref('#industries'), label: lang === 'vi' ? 'Ngành' : 'Industries' },
@@ -121,6 +125,29 @@ export default function TopNav({ lang, setLang, onCta, onSignIn, transparent }: 
                 {link.label}
               </a>
             ))}
+            <div className="flex items-center justify-between border-t border-slate-100 pt-3">
+              <span className="text-xs font-semibold uppercase tracking-widest text-slate-400">
+                {lang === 'vi' ? 'Ngôn ngữ' : 'Language'}
+              </span>
+              <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => selectLanguage('vi')}
+                  aria-current={lang === 'vi' ? 'true' : undefined}
+                  className={`rounded-md px-3 py-1 text-xs font-semibold transition ${lang === 'vi' ? 'bg-white text-ink shadow-sm' : 'text-slate-500'}`}
+                >
+                  VI
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectLanguage('en')}
+                  aria-current={lang === 'en' ? 'true' : undefined}
+                  className={`rounded-md px-3 py-1 text-xs font-semibold transition ${lang === 'en' ? 'bg-white text-ink shadow-sm' : 'text-slate-500'}`}
+                >
+                  EN
+                </button>
+              </div>
+            </div>
             <div className="flex gap-2 pt-2">
               <button
                 onClick={onSignIn}

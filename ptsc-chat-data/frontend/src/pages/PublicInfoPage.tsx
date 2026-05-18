@@ -102,7 +102,7 @@ const COPY: Record<PageKey, Record<Lang, {
     vi: {
       eyebrow: 'Terms',
       title: 'Điều khoản sử dụng',
-      intro: 'Trang này tóm tắt các nguyên tắc vận hành ở mức sản phẩm. Bản điều khoản đầy đủ nên được chốt lại cùng thông tin pháp nhân và thương mại trước khi đưa production.',
+      intro: 'Trang này tóm tắt các nguyên tắc vận hành ở mức sản phẩm cho Fast Track. Bản điều khoản đầy đủ có sẵn tại mục DPA và tài liệu pháp lý của ORCA.',
       sections: [
         {
           heading: 'Phạm vi sử dụng',
@@ -113,15 +113,15 @@ const COPY: Record<PageKey, Record<Lang, {
           body: 'Các giới hạn gói, retention, và tính năng enterprise có thể khác nhau theo hợp đồng hoặc môi trường triển khai.',
         },
         {
-          heading: 'Bước trước khi phát hành',
-          body: 'Trước khi mở public production, cần bổ sung pháp nhân, thông tin liên hệ chính thức, điều khoản thanh toán và quy trình xử lý sự cố vào bản điều khoản hoàn chỉnh.',
+          heading: 'Tài liệu đầy đủ',
+          body: 'Các điều khoản chi tiết, chính sách quyền riêng tư và DPA được cung cấp để khách hàng rà soát trước khi dùng production hoặc ký hợp đồng Enterprise.',
         },
       ],
     },
     en: {
       eyebrow: 'Terms',
       title: 'Terms of use',
-      intro: 'This page summarizes product-level operating principles. A full production terms document should be finalized with legal entity and commercial details before public launch.',
+      intro: 'This page summarizes product-level operating principles for Fast Track. Full legal documents are available through ORCA legal pages and the DPA.',
       sections: [
         {
           heading: 'Permitted use',
@@ -132,8 +132,8 @@ const COPY: Record<PageKey, Record<Lang, {
           body: 'Plan limits, retention windows, and enterprise features may vary by contract and deployment environment.',
         },
         {
-          heading: 'Pre-launch completion',
-          body: 'Before public production release, the full terms should be completed with legal entity details, official support contacts, billing terms, and incident handling language.',
+          heading: 'Full documents',
+          body: 'Detailed terms, privacy policy, and DPA are available for customers to review before production use or Enterprise contracting.',
         },
       ],
     },

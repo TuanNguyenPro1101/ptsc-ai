@@ -35,8 +35,9 @@ function unique(values: string[]): string[] {
 }
 
 function apiBaseCandidates(): string[] {
-  const candidates: string[] = ['/api'];
+  const candidates: string[] = [];
   if (CONFIGURED_API_BASE) candidates.push(CONFIGURED_API_BASE);
+  candidates.push('/api');
 
   if (typeof window !== 'undefined' && window.location) {
     const protocol = window.location.protocol || 'http:';
@@ -74,17 +75,17 @@ async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
 
 function pilotHeaders(): Record<string, string> {
   const headers: Record<string, string> = {};
-  const user = String(import.meta.env.VITE_PTSC_USER || '').trim();
-  const role = String(import.meta.env.VITE_PTSC_ROLE || '').trim();
-  const department = String(import.meta.env.VITE_PTSC_DEPARTMENT || '').trim();
-  const orgId = String(import.meta.env.VITE_PTSC_ORG_ID || '').trim();
-  const key = String(import.meta.env.VITE_PTSC_KEY || '').trim();
+  const user = String(import.meta.env.VITE_APP_USER || '').trim();
+  const role = String(import.meta.env.VITE_APP_ROLE || '').trim();
+  const department = String(import.meta.env.VITE_APP_DEPARTMENT || '').trim();
+  const orgId = String(import.meta.env.VITE_APP_ORG_ID || '').trim();
+  const key = String(import.meta.env.VITE_APP_KEY || '').trim();
   const bearerToken = String(import.meta.env.VITE_AUTH_TOKEN || '').trim();
-  if (key) headers['X-PTSC-Key'] = key;
-  if (user) headers['X-PTSC-User'] = user;
-  if (role) headers['X-PTSC-Role'] = role;
-  if (department) headers['X-PTSC-Department'] = department;
-  if (orgId) headers['X-PTSC-Org-Id'] = orgId;
+  if (key) headers['X-App-Key'] = key;
+  if (user) headers['X-App-User'] = user;
+  if (role) headers['X-App-Role'] = role;
+  if (department) headers['X-App-Department'] = department;
+  if (orgId) headers['X-App-Org-Id'] = orgId;
   // Supabase session token takes priority over static VITE_AUTH_TOKEN
   const supabaseToken = isSupabaseConfigured ? getAccessToken() : null;
   const activeToken = supabaseToken || bearerToken;

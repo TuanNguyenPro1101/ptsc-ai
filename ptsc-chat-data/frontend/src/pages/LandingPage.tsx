@@ -336,11 +336,11 @@ export default function LandingPage({ onCta, onSignIn, initialLang = 'vi', initi
               : 'Hit "How I got this" to see the pipeline: intent, plan, SQL executed, rows returned, citations, per-stage latency and cost.'}
           </p>
 
-          <div className="mt-10 grid gap-8 lg:grid-cols-2">
-            <pre className="overflow-auto rounded-2xl border border-slate-200 bg-slate-950 p-5 text-[12px] leading-relaxed text-slate-300">
+          <div className="mt-10 grid min-w-0 gap-8 lg:grid-cols-2">
+            <pre className="min-w-0 max-w-full overflow-x-auto rounded-2xl border border-slate-200 bg-slate-950 p-5 text-[12px] leading-relaxed text-slate-300">
               {SQL_SNIPPET}
             </pre>
-            <div className="flex flex-col justify-center gap-6">
+            <div className="flex min-w-0 flex-col justify-center gap-6">
               {[
                 { key: '⌘ INTENT', val: 'analytics_query · ranking · 0.94 conf' },
                 { key: '∑ PLAN', val: 'kpi:revenue_recognized · dim:project · grain:month · limit:5' },
@@ -349,7 +349,7 @@ export default function LandingPage({ onCta, onSignIn, initialLang = 'vi', initi
               ].map(({ key, val }) => (
                 <div key={key}>
                   <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">{key}</p>
-                  <p className="mt-1 whitespace-pre font-mono text-[13px] text-ink">{val}</p>
+                  <p className="mt-1 whitespace-pre-wrap break-words font-mono text-[13px] text-ink">{val}</p>
                 </div>
               ))}
             </div>

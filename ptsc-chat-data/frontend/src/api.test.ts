@@ -69,7 +69,7 @@ describe('api.askQuestion', () => {
     const result = await askQuestion('Doanh thu?', 'session_1');
 
     expect(fetchMock).toHaveBeenCalledWith(
-      '/api/query',
+      expect.stringMatching(/\/api\/query$/),
       expect.objectContaining({ method: 'POST' })
     );
     expect(result.sql).toBe('SELECT 1');
@@ -249,7 +249,7 @@ describe('api.askQuestion', () => {
     expect(applyResult.org.industry).toBe('commerce_logistics');
     expect(fetchMock).toHaveBeenNthCalledWith(
       1,
-      '/api/orgs/current/template',
+      expect.stringMatching(/\/api\/orgs\/current\/template$/),
       expect.objectContaining({ method: 'POST' }),
     );
     expect(usageResult.upgrade_recommended).toBe(true);
@@ -408,7 +408,7 @@ describe('api.askQuestion', () => {
 
     expect(preview.supported).toBe(true);
     expect(fetchMock).toHaveBeenCalledWith(
-      '/api/orgs/current/data/import-preview',
+      expect.stringMatching(/\/api\/orgs\/current\/data\/import-preview$/),
       expect.objectContaining({ method: 'POST', body: expect.any(FormData) }),
     );
   });
@@ -442,7 +442,7 @@ describe('api.askQuestion', () => {
     expect(payload.activated).toBe(true);
     expect(payload.batch_id).toContain('commerce_logistics');
     expect(fetchMock).toHaveBeenCalledWith(
-      '/api/orgs/current/data/import',
+      expect.stringMatching(/\/api\/orgs\/current\/data\/import$/),
       expect.objectContaining({ method: 'POST', body: expect.any(FormData) }),
     );
   });
@@ -549,7 +549,7 @@ describe('api.askQuestion', () => {
     expect(updated.columns[0].overridden).toBe(true);
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,
-      '/api/orgs/current/definitions',
+      expect.stringMatching(/\/api\/orgs\/current\/definitions$/),
       expect.objectContaining({ method: 'PATCH' }),
     );
   });

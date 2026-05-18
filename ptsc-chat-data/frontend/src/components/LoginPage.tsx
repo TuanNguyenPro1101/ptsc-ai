@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { syncAuthSeo } from '../lib/seo';
 
 type Mode = 'magic_link' | 'sent';
 
@@ -9,6 +10,10 @@ export function LoginPage() {
   const [mode, setMode] = useState<Mode>('magic_link');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    syncAuthSeo('/signup');
+  }, []);
 
   async function handleMagicLink(e: React.FormEvent) {
     e.preventDefault();
@@ -19,7 +24,7 @@ export function LoginPage() {
       const { error: err } = await supabase.auth.signInWithOtp({
         email: email.trim(),
         options: {
-          emailRedirectTo: `${window.location.origin}`,
+          emailRedirectTo: `${window.location.origin}/auth/callback`,
         },
       });
       if (err) throw err;
@@ -36,7 +41,7 @@ export function LoginPage() {
     const { error: err } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
-        redirectTo: `${window.location.origin}`,
+        redirectTo: `${window.location.origin}/auth/callback`,
       },
     });
     if (err) setError(err.message);

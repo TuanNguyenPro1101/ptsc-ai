@@ -2,6 +2,7 @@ type Lang = 'vi' | 'en';
 type PublicPage = 'home' | 'pricing' | 'security' | 'privacy' | 'terms';
 
 const OG_IMAGE_PATH = '/assets/orca-og.png';
+const SITE_ORIGIN = 'https://orca.thegeng.com';
 
 const PATHS: Record<PublicPage, Record<Lang, string>> = {
   home: { vi: '/', en: '/en/' },
@@ -65,7 +66,7 @@ const META: Record<PublicPage, Record<Lang, { title: string; description: string
 };
 
 function absoluteUrl(path: string): string {
-  return `${window.location.origin}${path}`;
+  return `${SITE_ORIGIN}${path}`;
 }
 
 function upsertMeta(selector: string, attrs: Record<string, string>) {
@@ -86,6 +87,10 @@ function upsertLink(selector: string, attrs: Record<string, string>) {
   Object.entries(attrs).forEach(([key, value]) => node?.setAttribute(key, value));
 }
 
+function syncRobots(content: string) {
+  upsertMeta('meta[name="robots"]', { name: 'robots', content });
+}
+
 export function syncPublicSeo(page: PublicPage, lang: Lang) {
   const meta = META[page][lang];
   const canonicalPath = PATHS[page][lang];
@@ -94,6 +99,7 @@ export function syncPublicSeo(page: PublicPage, lang: Lang) {
 
   document.documentElement.lang = lang;
   document.title = meta.title;
+  syncRobots('index,follow');
 
   upsertMeta('meta[name="description"]', { name: 'description', content: meta.description });
   upsertMeta('meta[property="og:title"]', { property: 'og:title', content: meta.title });
@@ -113,6 +119,25 @@ export function syncPublicSeo(page: PublicPage, lang: Lang) {
 export function syncLegalSeo(path: string, title: string, description: string) {
   document.documentElement.lang = 'en';
   document.title = title;
+  syncRobots('index,follow');
+  upsertMeta('meta[name="description"]', { name: 'description', content: description });
+  upsertMeta('meta[property="og:title"]', { property: 'og:title', content: title });
+  upsertMeta('meta[property="og:description"]', { property: 'og:description', content: description });
+  upsertMeta('meta[property="og:url"]', { property: 'og:url', content: absoluteUrl(path) });
+  upsertMeta('meta[property="og:image"]', { property: 'og:image', content: absoluteUrl(OG_IMAGE_PATH) });
+  upsertMeta('meta[name="twitter:title"]', { name: 'twitter:title', content: title });
+  upsertMeta('meta[name="twitter:description"]', { name: 'twitter:description', content: description });
+  upsertMeta('meta[name="twitter:image"]', { name: 'twitter:image', content: absoluteUrl(OG_IMAGE_PATH) });
+  upsertLink('link[rel="canonical"]', { rel: 'canonical', href: absoluteUrl(path) });
+}
+
+export function syncAuthSeo(path = '/signup') {
+  const title = 'Sign in - ORCA AI';
+  const description = 'Sign in to ORCA AI to access your analytics workspace.';
+
+  document.documentElement.lang = 'en';
+  document.title = title;
+  syncRobots('noindex,nofollow');
   upsertMeta('meta[name="description"]', { name: 'description', content: description });
   upsertMeta('meta[property="og:title"]', { property: 'og:title', content: title });
   upsertMeta('meta[property="og:description"]', { property: 'og:description', content: description });
