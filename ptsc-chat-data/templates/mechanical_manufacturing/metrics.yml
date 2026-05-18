@@ -1,0 +1,282 @@
+version: "1.0"
+template: mechanical_manufacturing
+industry: mechanical_manufacturing
+language: vi
+description: "Mechanical Manufacturing — CNC production, quality control, B2B sales order management"
+
+metrics:
+
+  # ================================================================
+  # PRODUCTION KPIs (7)
+  # ================================================================
+
+  - name: oee
+    label: Hiệu suất tổng thể thiết bị (OEE)
+    description: |
+      Overall Equipment Effectiveness = Availability × Performance × Quality.
+      Availability = (scheduled_time - downtime) / scheduled_time.
+      Performance = actual_qty / (capacity_per_hour * run_time_hours).
+      Quality = (actual_qty - defect_qty) / actual_qty.
+      Tính trên fact_production_run JOIN dim_machine theo kỳ.
+    formula:
+      type: sql
+      expression: |
+        AVG(
+          CASE WHEN r.run_time_minutes > 0 AND m.capacity_per_hour > 0
+            THEN
+              ((r.run_time_minutes - r.downtime_minutes) / NULLIF(r.run_time_minutes, 0))
+              * (r.actual_qty / NULLIF(m.capacity_per_hour * r.run_time_minutes / 60.0, 0))
+              * ((r.actual_qty - r.defect_qty) / NULLIF(r.actual_qty, 0))
+          END
+        )
+        FROM fact_production_run r
+        JOIN dim_machine m ON m.machine_id = r.machine_id
+    grain: day
+    owner: "Production Team"
+    tags: [oee, production, core, kpi]
+    aliases: [oee, hiệu suất thiết bị, equipment effectiveness, availability, performance, quality]
+    source_tables: [fact_production_run, dim_machine]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  - name: defect_rate
+    label: Tỷ lệ sản phẩm lỗi
+    description: |
+      Tỷ lệ sản phẩm lỗi = defect_qty / actual_qty trên fact_production_run.
+      Tính theo máy, sản phẩm, hoặc toàn nhà máy trong kỳ.
+    formula:
+      type: sql
+      expression: |
+        CAST(SUM(r.defect_qty) AS REAL) / NULLIF(SUM(r.actual_qty), 0)
+        FROM fact_production_run r
+    grain: day
+    owner: "QC Team"
+    tags: [quality, defect, production]
+    aliases: [defect rate, tỷ lệ lỗi, lỗi sản phẩm, scrap rate, ng rate]
+    source_tables: [fact_production_run]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  - name: production_yield
+    label: Sản lượng thực xuất
+    description: |
+      Tổng sản lượng thực xuất (actual_qty - defect_qty) theo kỳ.
+      Có thể lọc theo máy, dòng sản phẩm, ca sản xuất.
+    formula:
+      type: sql
+      expression: |
+        SUM(r.actual_qty - r.defect_qty)
+        FROM fact_production_run r
+    grain: day
+    owner: "Production Team"
+    tags: [production, output, yield]
+    aliases: [sản lượng, yield, output, production output, good qty]
+    source_tables: [fact_production_run]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  - name: downtime_hours_by_reason
+    label: Giờ dừng máy theo nguyên nhân
+    description: |
+      Tổng giờ dừng máy phân theo reason_code từ fact_downtime.
+      Nhóm nguyên nhân: mechanical, electrical, tooling, material, changeover, planned_pm.
+    formula:
+      type: sql
+      expression: |
+        SUM(d.duration_minutes) / 60.0
+        FROM fact_downtime d
+    grain: day
+    owner: "Maintenance Team"
+    tags: [downtime, maintenance, production]
+    aliases: [downtime, dừng máy, thời gian dừng, machine downtime, breakdown hours]
+    source_tables: [fact_downtime, dim_machine]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  - name: production_lead_time_days
+    label: Lead time sản xuất trung bình
+    description: |
+      Số ngày trung bình từ lúc bắt đầu đến khi hoàn thành đơn hàng sản xuất.
+      Ước tính từ run_time_minutes + setup_minutes trên fact_production_run so với planned_qty.
+    formula:
+      type: sql
+      expression: |
+        AVG((r.run_time_minutes + r.setup_minutes) / 60.0 / 8.0)
+        FROM fact_production_run r
+        WHERE r.actual_qty > 0
+    grain: week
+    owner: "Production Team"
+    tags: [lead_time, production, planning]
+    aliases: [lead time, thời gian sản xuất, cycle time, production time]
+    source_tables: [fact_production_run]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  - name: inventory_on_hand_days
+    label: Số ngày tồn kho
+    description: |
+      Số ngày hàng tồn kho = qty_on_hand / (daily_usage_rate).
+      daily_usage_rate ước tính từ fact_production_run trong 30 ngày gần nhất.
+      Tính từ fact_inventory_on_hand JOIN fact_production_run.
+    formula:
+      type: sql
+      expression: |
+        AVG(i.qty_on_hand) / NULLIF(
+          SUM(r.actual_qty) / 30.0, 0
+        )
+        FROM fact_inventory_on_hand i
+        JOIN fact_production_run r ON r.product_id = i.product_id
+    grain: week
+    owner: "Supply Chain Team"
+    tags: [inventory, supply_chain, planning]
+    aliases: [tồn kho, inventory days, days on hand, stock days, DOH]
+    source_tables: [fact_inventory_on_hand, fact_production_run]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  - name: wip_value
+    label: Giá trị WIP (Work-in-Progress)
+    description: |
+      Tổng giá trị hàng dở dang = SUM(qty_wip * unit_cost) từ fact_inventory_on_hand.
+      Phản ánh lượng vốn bị treo trong quá trình sản xuất.
+    formula:
+      type: sql
+      expression: |
+        SUM(i.qty_wip * i.unit_cost)
+        FROM fact_inventory_on_hand i
+    grain: week
+    owner: "Supply Chain Team"
+    tags: [wip, inventory, financial]
+    aliases: [wip, hàng dở dang, work in progress, wip value, wip balance]
+    source_tables: [fact_inventory_on_hand]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  # ================================================================
+  # SALES KPIs (5)
+  # ================================================================
+
+  - name: sales_revenue
+    label: Doanh thu bán hàng
+    description: |
+      Tổng doanh thu thuần từ đơn hàng đã xác nhận/giao hàng, tính từ fact_sales_order.
+      Loại trừ đơn hàng cancelled. Bao gồm giảm giá.
+    formula:
+      type: sql
+      expression: |
+        SUM(o.revenue)
+        FROM fact_sales_order o
+        WHERE o.status NOT IN ('cancelled', 'draft')
+    grain: month
+    owner: "Sales Team"
+    tags: [revenue, sales, financial, core]
+    aliases: [doanh thu, revenue, sales, doanh số, net revenue, bán hàng]
+    source_tables: [fact_sales_order]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  - name: sales_by_channel
+    label: Doanh thu theo kênh bán hàng
+    description: |
+      Phân tích doanh thu theo channel (direct, distributor, oem, export) từ fact_sales_order.
+      Hữu ích để đánh giá hiệu quả từng kênh phân phối.
+    formula:
+      type: sql
+      expression: |
+        SUM(o.revenue)
+        FROM fact_sales_order o
+        WHERE o.status NOT IN ('cancelled', 'draft')
+        GROUP BY o.channel
+    grain: month
+    owner: "Sales Team"
+    tags: [revenue, sales, channel, breakdown]
+    aliases: [doanh thu kênh, channel revenue, sales channel, kênh bán hàng]
+    source_tables: [fact_sales_order]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  - name: sales_by_customer
+    label: Doanh thu theo khách hàng
+    description: |
+      Top khách hàng theo doanh thu, tính từ fact_sales_order JOIN dim_customer.
+      Hỗ trợ phân tích Pareto / ABC khách hàng.
+    formula:
+      type: sql
+      expression: |
+        SUM(o.revenue)
+        FROM fact_sales_order o
+        JOIN dim_customer c ON c.customer_id = o.customer_id
+        WHERE o.status NOT IN ('cancelled', 'draft')
+        GROUP BY c.customer_name
+    grain: month
+    owner: "Sales Team"
+    tags: [revenue, sales, customer, breakdown]
+    aliases: [doanh thu khách hàng, customer revenue, top customers, khách hàng lớn]
+    source_tables: [fact_sales_order, dim_customer]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  - name: ar_days_outstanding
+    label: Số ngày công nợ phải thu (DSO)
+    description: |
+      Days Sales Outstanding = outstanding_amount / (total_revenue / days_in_period).
+      Đo thời gian trung bình thu hồi công nợ sau xuất hóa đơn.
+      Tính từ fact_ar_aging JOIN fact_invoice.
+    formula:
+      type: sql
+      expression: |
+        AVG(a.days_outstanding)
+        FROM fact_ar_aging a
+        WHERE a.outstanding_amount > 0
+    grain: month
+    owner: "F&A Team"
+    tags: [ar, receivables, financial, collections]
+    aliases: [DSO, công nợ, days outstanding, receivables days, ar aging, thu hồi công nợ]
+    source_tables: [fact_ar_aging, fact_invoice, dim_customer]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  - name: gross_margin_by_sku
+    label: Biên lợi nhuận gộp theo SKU
+    description: |
+      Biên lợi nhuận gộp = (revenue - cogs) / revenue per SKU, tính từ fact_sales_order JOIN dim_product.
+      Hỗ trợ quyết định mix sản phẩm và định giá.
+    formula:
+      type: sql
+      expression: |
+        (SUM(o.revenue) - SUM(o.cogs)) / NULLIF(SUM(o.revenue), 0)
+        FROM fact_sales_order o
+        JOIN dim_product p ON p.product_id = o.product_id
+        WHERE o.status NOT IN ('cancelled', 'draft')
+        GROUP BY p.sku
+    grain: month
+    owner: "F&A Team"
+    tags: [margin, profitability, sales, sku]
+    aliases: [gross margin, biên lợi nhuận, margin by sku, sku margin, profitability by product]
+    source_tables: [fact_sales_order, dim_product]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
