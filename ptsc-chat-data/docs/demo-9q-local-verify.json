@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-05-17 18:46:09",
+  "timestamp": "2026-05-18 17:46:55",
   "connector": "sqlite",
   "all_ok": true,
   "passed": 9,
@@ -8,10 +8,10 @@
     {
       "id": 1,
       "screen": 1,
-      "session_id": "local-verify-1779018369-screen-1",
+      "session_id": "local-verify-1779101215-screen-1",
       "question": "Top 5 dự án có lợi nhuận cao nhất quý 1 năm 2024, kèm biên lợi nhuận và so sánh với kế hoạch",
       "ok": true,
-      "latency_ms": 21,
+      "latency_ms": 23,
       "rows": 5,
       "cols": [
         "project_name",
@@ -33,10 +33,10 @@
     {
       "id": 2,
       "screen": 1,
-      "session_id": "local-verify-1779018369-screen-1",
+      "session_id": "local-verify-1779101215-screen-1",
       "question": "Các dự án này đang phục vụ khách hàng nào? Khách hàng nào đang chiếm tỷ trọng doanh thu lớn nhất?",
       "ok": true,
-      "latency_ms": 16,
+      "latency_ms": 3,
       "rows": 11,
       "cols": [
         "project_name",
@@ -58,7 +58,7 @@
     {
       "id": 3,
       "screen": 1,
-      "session_id": "local-verify-1779018369-screen-1",
+      "session_id": "local-verify-1779101215-screen-1",
       "question": "Trong số các khách hàng vừa nêu, ai đang có công nợ billing chậm hoặc chưa thanh toán trên 30%?",
       "ok": true,
       "latency_ms": 1,
@@ -80,7 +80,7 @@
     {
       "id": 4,
       "screen": 2,
-      "session_id": "local-verify-1779018369-screen-2",
+      "session_id": "local-verify-1779101215-screen-2",
       "question": "Dự án nào có chi phí tăng đột biến trên 20% so với tháng trước trong 6 tháng qua?",
       "ok": true,
       "latency_ms": 0,
@@ -102,7 +102,7 @@
     {
       "id": 5,
       "screen": 2,
-      "session_id": "local-verify-1779018369-screen-2",
+      "session_id": "local-verify-1779101215-screen-2",
       "question": "Dự án nào đang trễ tiến độ trên 15% nhưng vẫn được billing bình thường — tức là đang billing không tương xứng với thực tế thi công?",
       "ok": true,
       "latency_ms": 1,
@@ -127,7 +127,7 @@
     {
       "id": 6,
       "screen": 2,
-      "session_id": "local-verify-1779018369-screen-2",
+      "session_id": "local-verify-1779101215-screen-2",
       "question": "Tại sao doanh thu tháng 3 thấp hơn tháng 2 trong khi số lượng hợp đồng active không giảm?",
       "ok": true,
       "latency_ms": 4,
@@ -154,7 +154,7 @@
     {
       "id": 7,
       "screen": 2,
-      "session_id": "local-verify-1779018369-screen-2",
+      "session_id": "local-verify-1779101215-screen-2",
       "question": "So sánh hiệu quả tài chính của 3 đơn vị Offshore, Onshore và Marine theo biên lợi nhuận và tốc độ thu hồi công nợ trong 2024",
       "ok": true,
       "latency_ms": 1,
@@ -182,7 +182,7 @@
     {
       "id": 8,
       "screen": 3,
-      "session_id": "local-verify-1779018369-screen-3",
+      "session_id": "local-verify-1779101215-screen-3",
       "question": "Tạo báo cáo tóm tắt tình hình tài chính tháng này để tôi gửi lên ban giám đốc — bao gồm doanh thu, chi phí, lợi nhuận, top 3 dự án nổi bật và 3 rủi ro cần chú ý",
       "ok": true,
       "latency_ms": 2,
@@ -206,7 +206,7 @@
     {
       "id": 9,
       "screen": 3,
-      "session_id": "local-verify-1779018369-screen-3",
+      "session_id": "local-verify-1779101215-screen-3",
       "question": "Nếu hôm nay là ngày họp giao ban cuối tháng, câu hỏi nào ban giám đốc thường hỏi ban tài chính nhất — và câu trả lời hiện tại là gì?",
       "ok": true,
       "latency_ms": 2,

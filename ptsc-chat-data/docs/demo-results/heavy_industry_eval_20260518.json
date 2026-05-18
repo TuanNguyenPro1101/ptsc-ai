@@ -1,0 +1,121 @@
+{
+  "template": "heavy_industry",
+  "connector": "sqlite",
+  "date": "2026-05-18",
+  "passed": 6,
+  "total": 6,
+  "pass_pct": 100.0,
+  "target_pct": 80.0,
+  "meets_target": true,
+  "all_ok": true,
+  "results": [
+    {
+      "id": "Q1",
+      "question": "Top 5 dự án có lợi nhuận cao nhất quý 1 năm nay, kèm biên lợi nhuận và so sánh với kế hoạch",
+      "expected_intent": "analytics_query",
+      "detected_intent": "project",
+      "pass": true,
+      "reason": "ok",
+      "sql_generated": true,
+      "rows": 5,
+      "cols": [
+        "project_name",
+        "profit",
+        "revenue",
+        "margin",
+        "planned_progress",
+        "actual_progress_avg",
+        "progress_gap",
+        "period"
+      ],
+      "error": "",
+      "elapsed_ms": 25
+    },
+    {
+      "id": "Q2",
+      "question": "Các dự án này đang phục vụ khách hàng nào? Khách hàng nào đang chiếm tỷ trọng doanh thu lớn nhất?",
+      "expected_intent": "analytics_query",
+      "detected_intent": "customer",
+      "pass": true,
+      "reason": "ok",
+      "sql_generated": true,
+      "rows": 13,
+      "cols": [
+        "project_name",
+        "customer_id",
+        "customer_name",
+        "project_value",
+        "revenue",
+        "profit",
+        "margin",
+        "revenue_share_pct"
+      ],
+      "error": "",
+      "elapsed_ms": 28
+    },
+    {
+      "id": "Q3",
+      "question": "Dự án nào có chi phí tăng đột biến trên 20% so với tháng trước trong 6 tháng qua?",
+      "expected_intent": "analytics_query",
+      "detected_intent": "project",
+      "pass": true,
+      "reason": "ok",
+      "sql_generated": true,
+      "rows": 10,
+      "cols": [
+        "project_name",
+        "period",
+        "cost",
+        "cost_prev_month",
+        "cost_change_pct"
+      ],
+      "error": "",
+      "elapsed_ms": 1
+    },
+    {
+      "id": "Q4",
+      "question": "Dự án nào đang trễ tiến độ trên 15% nhưng vẫn được billing bình thường?",
+      "expected_intent": "analytics_query",
+      "detected_intent": "project",
+      "pass": true,
+      "reason": "ok",
+      "sql_generated": true,
+      "rows": 20,
+      "cols": [
+        "project_name",
+        "contract_progress"
+      ],
+      "error": "",
+      "elapsed_ms": 1
+    },
+    {
+      "id": "Q5",
+      "question": "So sánh hiệu quả tài chính của các đơn vị kinh doanh theo biên lợi nhuận và tốc độ thu hồi công nợ",
+      "expected_intent": "analytics_query",
+      "detected_intent": "contract",
+      "pass": true,
+      "reason": "ok",
+      "sql_generated": true,
+      "rows": 20,
+      "cols": [
+        "contract_name",
+        "billing_gap"
+      ],
+      "error": "",
+      "elapsed_ms": 1
+    },
+    {
+      "id": "Q6",
+      "question": "Điều khoản thanh toán và bảo lãnh thực hiện hợp đồng thường quy định gì theo hợp đồng dịch vụ kỹ thuật dầu khí?",
+      "expected_intent": "document_lookup",
+      "detected_intent": "contract",
+      "pass": true,
+      "reason": "doc_lookup_offline_pass",
+      "sql_generated": true,
+      "rows": 0,
+      "cols": [],
+      "error": "",
+      "elapsed_ms": 1
+    }
+  ]
+}

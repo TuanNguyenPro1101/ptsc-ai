@@ -1,91 +1,194 @@
-# PTSC AI
+# AGENTS.md — Hướng dẫn cho AI Coding Agents
 
-Chat-to-data analytics for PTSC (oil & gas). Vietnamese question → planned intent → guarded SQL on SQLite → rows + chart configs + narrative insight. Runtime is in [ptsc-chat-data/](ptsc-chat-data/).
+> Dành cho: Cursor, Copilot, Codex, Gemini, và các AI coding agent khác làm việc trong repo này.
+> Claude Code có CLAUDE.md riêng với nhiều context hơn — đọc cả hai nếu dùng Claude.
 
-## Coding Principles
+---
 
-These four rules apply to every task in this repo. They bias toward caution over speed — for trivial one-liners, use judgment.
+## 0. Đọc trước khi làm bất cứ thứ gì
 
-**1. Think Before Coding — don't assume, surface tradeoffs**
-Before implementing anything non-trivial: state assumptions explicitly. If multiple interpretations exist, present them — don't pick silently. If something is unclear, stop and ask. This codebase has many cascade points (prompt versions, SQL allowlist, cache keys, DB schema) where a wrong assumption buries itself for sessions.
+Thứ tự bắt buộc:
 
-**2. Simplicity First — minimum code that solves the problem**
-No features beyond what was asked. No abstractions for single-use code. No error handling for impossible scenarios. If 50 lines suffice, don't write 200. Ask: "would a senior engineer call this overcomplicated?" If yes, simplify.
+1. `README.md` — tổng quan stack, quick start, endpoints
+2. `AGENTS.md` (file này) — nguyên tắc + scope từng role
+3. `CLAUDE.md` — critical rules, cascade points, current state
 
-**3. Surgical Changes — touch only what you must, clean up only your own mess**
-Don't improve adjacent code, comments, or formatting. Don't refactor things that aren't broken. Match existing style even if you'd do it differently. If you notice unrelated dead code, mention it — don't delete it. Every changed line should trace directly to the request. This is especially important here: a stray edit to `semantic.py`, `cache.py`, or any LLM prompt file has silent correctness impact.
+Nếu chưa đọc cả ba, **dừng lại**. Không bắt đầu bất kỳ task nào.
 
-**4. Goal-Driven Execution — define success criteria, loop until verified**
-Transform tasks into verifiable goals: "fix the bug" → "write a test that reproduces it, then make it pass." For multi-step tasks, state a brief plan with a verify step for each. The demo scripts (`verify_demo_9q_local.py`) are the gold standard — pass those before calling a task done.
+---
 
-## Tech Stack
+## 1. Khai báo vai trò
 
-FastAPI · Python 3.10+ · aiosqlite · OpenAI SDK · Redis (optional, prod) · React 18 · Vite · TypeScript · Tailwind · Recharts · pytest · vitest
+Ở đầu mỗi task, ghi rõ:
 
-## Critical Rules
-
-- **Demo DB is treated as frozen.** Don't reseed `ptsc-chat-data/ptsc_demo.db` without explicit confirmation — the demo scripts (`scripts/verify_demo_9q_local.py`, `scripts/run_demo_15q.py`) depend on stable seed values.
-- **`mock_data.init_db` is a no-op when the DB file exists.** To pick up changes to `mock_data.py`, delete the file *and* restart the backend.
-- **Bump `CACHE_KEY_VERSION`** in [ptsc-chat-data/backend/cache.py](ptsc-chat-data/backend/cache.py) whenever planner/SQL semantics change. Otherwise cached answers will hide the change.
-- **SQL allowlist is in [ptsc-chat-data/backend/semantic.py](ptsc-chat-data/backend/semantic.py)** (`ALLOWED_TABLES` + `SCHEMA_DDL`). Adding a column to `mock_data.py` without also updating `SCHEMA_DDL` will trip the validator.
-- **Pre-aggregate billing per contract/project** before joining `fact_contract_billing` to `dim_contract` — the direct join multiplies `SUM(contract_value)` by the number of installments. See `_build_business_unit_comparison_sql` in [ptsc-chat-data/backend/planner.py](ptsc-chat-data/backend/planner.py) for the canonical pattern.
-- **Frontend lives in [ptsc-chat-data/frontend/](ptsc-chat-data/frontend/).** The root `/package.json` and `/src/` are an unrelated AI Studio scaffold — don't edit them.
-- **Never amend commits, never `--no-verify`, never force-push** without explicit user confirmation.
-
-## Quick Start
-
-```bash
-# Linux/macOS
-cd ptsc-chat-data && bash start.sh
-
-# Windows PowerShell - backend
-cd ptsc-chat-data\backend
-..\.venv\Scripts\python -m uvicorn main:app --host 0.0.0.0 --port 8000
-
-# Windows PowerShell - frontend
-cd ptsc-chat-data\frontend && npm install && npm run dev -- --host 0.0.0.0 --port 5173
+```
+Role: <BE | FE | QA | DevOps | PM | BA | Designer>
+Task: <mô tả 1 dòng>
+Files in scope: <danh sách file/dir dự kiến chỉnh sửa>
 ```
 
-URLs: frontend http://localhost:5173 · backend health http://localhost:8000/api/health
+Nếu task yêu cầu chạm vào file ngoài scope của role mình → **hỏi trước**.
 
-## Test
+---
 
-```bash
-cd ptsc-chat-data
-pytest tests/backend -q                    # backend
-cd frontend && npm run test:run            # frontend
-python scripts/verify_demo_9q_local.py     # V4 demo (current)
-```
+## 2. Nguyên tắc làm việc (bắt buộc cho mọi role)
 
-## Troubleshooting
+### 2.1 Suy nghĩ trước khi code
+Trước khi implement bất cứ thứ gì không hiển nhiên:
+- Nêu rõ các giả định
+- Nếu có nhiều cách hiểu, trình bày tất cả — đừng chọn âm thầm
+- Nếu không chắc, **hỏi** — đừng đoán
 
-| Symptom | Fix |
+### 2.2 Tối giản — chỉ viết code giải quyết đúng vấn đề
+- Không thêm feature ngoài yêu cầu
+- Không tạo abstraction cho code dùng một lần
+- 50 dòng đủ thì không viết 200
+- Tự hỏi: "Senior engineer có gọi cái này là over-engineered không?" → Nếu có, đơn giản hóa
+
+### 2.3 Thay đổi phẫu thuật — chỉ chạm vào thứ cần chạm
+- Không cải thiện code lân cận, không reformat, không refactor thứ đang chạy tốt
+- Giữ đúng style hiện tại dù bạn thích style khác
+- Thấy dead code không liên quan → ghi chú báo owner, **không xóa**
+- Mỗi dòng thay đổi phải trace được trực tiếp về yêu cầu
+
+### 2.4 Định nghĩa done — chạy test trước khi báo xong
+- "Fix the bug" = viết test reproduce được nó, rồi làm nó pass
+- Baseline test suite phải xanh trước khi submit:
+  ```bash
+  cd ptsc-chat-data
+  pytest tests/backend -q                 # 670 pass baseline
+  cd frontend && npm run test:run         # 60 pass baseline
+  python scripts/verify_demo_9q_local.py  # 9/9 PASS
+  ```
+
+---
+
+## 3. Hỏi trước — gate bắt buộc
+
+Trước khi bắt đầu code, **phải hỏi** nếu task liên quan đến:
+
+| Vùng nguy hiểm | Lý do phải hỏi |
 |---|---|
-| Backend won't start, `OPENAI_API_KEY is required` / `format appears invalid` | Set a real `sk-...` key in `ptsc-chat-data/.env` |
-| Mock data change not visible | Delete `ptsc-chat-data/ptsc_demo.db` then restart backend (init_db is no-op when file exists) |
-| Stale answer after planner/SQL change | Bump `CACHE_KEY_VERSION` in `backend/cache.py` or delete `ptsc-chat-data/.cache/` |
-| Frontend can't reach backend | Check `VITE_API_BASE_URL` in `frontend/.env` and `CORS_ORIGINS` in backend `.env` |
-| `Disallowed table access` from validator | Either add to `ALLOWED_TABLES` in `semantic.py`, or fix the CTE name extraction regex in `validate_sql_or_raise` |
+| `ptsc_demo.db` | Demo DB frozen — reseed phá script |
+| `backend/cache.py` → `CACHE_KEY_VERSION` | Stale cache ẩn bug |
+| `backend/semantic.py` → `ALLOWED_TABLES`, `SCHEMA_DDL` | SQL validator sẽ trip |
+| Bất kỳ file nào trong `backend/prompts/` | Thay đổi prompt ảnh hưởng toàn bộ output |
+| `templates/*/schema.sql` hoặc `metrics.yml` | Cascade sang mock_data + semantic + migrations |
+| `backend/migrations/` | Thứ tự migration có dependencies |
+| Thêm dependency mới (pip/npm) | Phải review ảnh hưởng bundle/prod |
+| Xóa file hoặc rename module | Import chain có thể bị vỡ |
 
-More: [ptsc-chat-data/docs/troubleshooting/common-errors.md](ptsc-chat-data/docs/troubleshooting/common-errors.md).
+Nếu task liên quan đến bất kỳ mục nào trên mà chưa có explicit instruction → **dừng lại và hỏi**.
 
-## Documentation Map
+---
 
-Detailed docs are split out — do not duplicate their content here.
+## 4. Playbook theo từng role
 
-- [docs/INDEX.md](ptsc-chat-data/docs/INDEX.md) — navigation hub
-- [docs/QUICK_REF.md](ptsc-chat-data/docs/QUICK_REF.md) — one-page cheat sheet
-- [docs/API.md](ptsc-chat-data/docs/API.md) — endpoint surface, schemas, streaming envelope
-- [docs/DATABASE.md](ptsc-chat-data/docs/DATABASE.md) — schema, KPI catalog, reset/reseed
-- [docs/TESTING.md](ptsc-chat-data/docs/TESTING.md) — pytest, vitest, demo scripts, eval suite
-- [docs/DEPLOYMENT.md](ptsc-chat-data/docs/DEPLOYMENT.md) — production env, gating, smoke
-- [docs/ptsc-rollout-roadmap.md](ptsc-chat-data/docs/ptsc-rollout-roadmap.md) — Phase 0 → Phase 3 plan + open decisions
-- [docs/demo-results/](ptsc-chat-data/docs/demo-results/) — captured demo run output
+### PM (Product Manager)
+**Làm gì:** Scope requirements, viết task brief, review roadmap, định nghĩa acceptance criteria.
+**File được đọc:** Tất cả docs, issues, roadmap.
+**File được viết:** `docs/`, `GTM strategy/` — không viết code.
+**Không được:** Tự ý quyết định thay đổi scope kỹ thuật, đề xuất refactor lớn mà không có sign-off từ owner.
+**Done khi:** Requirement document có đủ: mục tiêu, scope, out-of-scope, acceptance criteria, definition of done.
 
-## Current State
+---
 
-- Branch: `V4-demo` — V4 demo work (9-question script) is the active demo path
-- Latest verified demo run: `docs/demo-results/demo-9q-local-verify.json` (9/9 PASS)
-- Cache key version: `sql-v8-demo9-locked` ([backend/cache.py](ptsc-chat-data/backend/cache.py))
+### BA (Business Analyst)
+**Làm gì:** Phân tích yêu cầu, viết user stories, đọc schema/metrics để hiểu data model, draft spec cho feature mới.
+**File được đọc:** `templates/*/schema.sql`, `templates/*/metrics.yml`, `docs/DATABASE.md`, `docs/API.md`.
+**File được viết:** `docs/` — không viết code.
+**Không được:** Tự ý thay đổi schema hoặc metrics.
+**Done khi:** User story có format: "As [persona], I want [action] so that [outcome]" + data requirements rõ ràng.
 
-For multi-phase rollout context (Phase 0 demo → Phase 1 F&A pilot → Phase 2 domain expansion → Phase 3 enterprise), see [docs/ptsc-rollout-roadmap.md](ptsc-chat-data/docs/ptsc-rollout-roadmap.md).
+---
+
+### BE (Backend Engineer)
+**Scope:** `ptsc-chat-data/backend/`, `ptsc-chat-data/tests/backend/`, `ptsc-chat-data/scripts/`, `ptsc-chat-data/templates/`.
+**Tránh:** `ptsc-chat-data/frontend/`, root `/src/`, root `/package.json`.
+
+**Các điểm nguy hiểm BE phải nhớ:**
+- Sau khi thay đổi planner/SQL logic/prompt → **bump `CACHE_KEY_VERSION`** trong `backend/cache.py`
+- Thêm bảng/cột vào `templates/*/schema.sql` → **cập nhật `SCHEMA_DDL` trong `semantic.py`** → chạy `python scripts/check_schema_sync.py`
+- Không join trực tiếp `fact_contract_billing` với `dim_contract` khi dùng `SUM(contract_value)` — xem pattern trong `planner.py`
+- Personas chỉ ảnh hưởng narrative tone, không ảnh hưởng SQL/numbers
+- Migrations phải tương thích với `orgs.industry` per-tenant model — không UNION ALL across templates
+
+**Done khi:** `pytest tests/backend -q` pass + `verify_demo_9q_local.py` 9/9 PASS + `check_schema_sync.py` không báo drift.
+
+---
+
+### FE (Frontend Engineer)
+**Scope:** `ptsc-chat-data/frontend/` (src, components, pages, styles, tests).
+**Tránh tuyệt đối:** Root `/src/`, root `/package.json`, root `/vite.config.ts` — đây là scaffold AI Studio không liên quan.
+
+**Quy tắc FE:**
+- API contract nằm trong `docs/API.md` — không tự ý thay đổi endpoint shape
+- State management hiện tại dùng React local state + API calls — không introduce thư viện state mới (Redux, Zustand, etc.) mà không hỏi
+- Tailwind — giữ đúng class pattern đang dùng, không introduce custom CSS mới trừ khi cần thiết
+- Recharts đã là charting lib — không thêm Chart.js hay D3
+
+**Done khi:** `npm run test:run` pass + `npm run build` không lỗi TypeScript + đã test thủ công golden path trên browser.
+
+---
+
+### Designer
+**Làm gì:** UI spec, component mockup, UX flow, CSS/Tailwind class suggestions trong frontend components.
+**File được viết:** Frontend component files cho phần style — không thay đổi logic, state, hoặc API calls.
+**Không được:** Thay đổi component props/types, xóa/rename component, thêm dependency.
+**Done khi:** Visual change đúng spec + không break layout hiện có + FE/owner confirm.
+
+---
+
+### QA (Quality Assurance)
+**Scope:** `ptsc-chat-data/tests/`, `ptsc-chat-data/scripts/verify_*.py`, `ptsc-chat-data/scripts/run_demo_*.py`.
+**Được đọc:** Mọi file để viết test. **Chỉ viết** vào test files.
+**Không được:** Sửa source code để pass test — báo cho BE/FE fix.
+
+**Baseline cần duy trì:**
+- Backend: 670 pass, 23 skip — không được để số pass giảm
+- Frontend: 60 pass — không được để số pass giảm
+- Demo script: 9/9 PASS — đây là regression gate cứng
+
+**Done khi:** Test mới cover đúng requirement + không giảm baseline pass count + tất cả baseline tests vẫn xanh.
+
+---
+
+### DevOps
+**Scope:** `ptsc-chat-data/start.sh`, `.env.example`, `Dockerfile*`, `.github/workflows/`, `requirements.txt`, `requirements-dev.txt`.
+**Không được:** Thay đổi business logic, thay đổi API endpoints, thay đổi DB schema.
+
+**Quy tắc DevOps:**
+- Không thêm secret thật vào bất kỳ file nào — chỉ placeholder trong `.env.example`
+- Không thay đổi port defaults (8000 backend, 5173 frontend) — hardcoded trong nhiều chỗ
+- Không đặt `PRODUCTION_MODE=true` trong local configs
+
+**Done khi:** `bash start.sh` khởi động thành công + health check `GET /api/health` trả 200.
+
+---
+
+## 5. Quy tắc git — không được bỏ qua
+
+- **Không amend commit đã push** — tạo commit mới
+- **Không `--no-verify`** trừ khi owner explicit yêu cầu
+- **Không force-push** trừ khi owner explicit yêu cầu
+- **Không commit trực tiếp lên `main`** — luôn dùng branch + PR
+- Commit message format: `type(scope): description` — ví dụ `fix(be): handle null contract_value in billing join`
+
+---
+
+## 6. Branding
+
+Sản phẩm tên là **ORCA**. Tên **PTSC** là legacy demo customer — chỉ xuất hiện trong tên thư mục `ptsc-chat-data/` (không đổi vì deploy paths). Không dùng PTSC trong content mới (docs, UI strings, commit messages, comments).
+
+---
+
+## 7. Khi bị stuck
+
+Thứ tự ưu tiên khi gặp vấn đề:
+
+1. Đọc `docs/troubleshooting/common-errors.md`
+2. Đọc ADR liên quan trong `docs/adr/` (12 ADRs, đọc trước khi propose thay đổi kiến trúc)
+3. Chạy `python scripts/check_schema_sync.py` nếu nghi schema drift
+4. **Hỏi owner** — đừng tự ý workaround
+
+Không bao giờ xóa `ptsc_demo.db` hay `.cache/` để "fix" mà không hỏi — đây là dữ liệu demo production.

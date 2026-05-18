@@ -1,0 +1,85 @@
+{
+  "template": "real_estate_services",
+  "connector": "sqlite",
+  "date": "2026-05-17",
+  "passed": 6,
+  "total": 6,
+  "pass_pct": 100.0,
+  "target_pct": 80.0,
+  "meets_target": true,
+  "note": "SQL execution skipped for RE-specific tables (no sample DB yet). Planner correctness checked.",
+  "results": [
+    {
+      "id": "Q1",
+      "question": "Tháng này bán được bao nhiêu căn, tổng doanh thu ký hợp đồng là bao nhiêu?",
+      "expected_intent": "analytics_query",
+      "detected_intent": "contract",
+      "pass": true,
+      "reason": "ok",
+      "sql_generated": true,
+      "rows": 0,
+      "error": "",
+      "elapsed_ms": 15
+    },
+    {
+      "id": "Q2",
+      "question": "Tỷ lệ hấp thụ của từng dự án — dự án nào còn nhiều căn available nhất?",
+      "expected_intent": "analytics_query",
+      "detected_intent": "project",
+      "pass": true,
+      "reason": "ok",
+      "sql_generated": true,
+      "rows": 0,
+      "error": "",
+      "elapsed_ms": 0
+    },
+    {
+      "id": "Q3",
+      "question": "Công suất phòng (OCC) và RevPAR trung bình trong tuần qua của khách sạn?",
+      "expected_intent": "analytics_query",
+      "detected_intent": "generic",
+      "pass": true,
+      "reason": "ok",
+      "sql_generated": true,
+      "rows": 0,
+      "error": "",
+      "elapsed_ms": 5
+    },
+    {
+      "id": "Q4",
+      "question": "Agent nào có doanh số bán hàng cao nhất tháng này, tổng hoa hồng tương ứng là bao nhiêu?",
+      "expected_intent": "analytics_query",
+      "detected_intent": "generic",
+      "pass": true,
+      "reason": "ok",
+      "sql_generated": true,
+      "rows": 0,
+      "error": "",
+      "elapsed_ms": 1
+    },
+    {
+      "id": "Q5",
+      "question": "Luật Kinh doanh BĐS 2023 quy định chủ đầu tư phải có bảo lãnh ngân hàng như thế nào trước khi mở bán?",
+      "expected_intent": "document_lookup",
+      "detected_intent": "generic",
+      "pass": true,
+      "reason": "doc_lookup_planner_ok",
+      "sql_generated": true,
+      "rows": 0,
+      "error": "",
+      "elapsed_ms": 1
+    },
+    {
+      "id": "Q6",
+      "question": "Tăng trưởng doanh thu cùng điểm (SSS Growth) của chuỗi F&B so với cùng kỳ năm ngoái?",
+      "expected_intent": "analytics_query",
+      "detected_intent": "generic",
+      "pass": true,
+      "reason": "ok",
+      "sql_generated": true,
+      "rows": 0,
+      "error": "",
+      "elapsed_ms": 1
+    }
+  ]
+}

@@ -1,485 +1,572 @@
-# ORCA AI — Commercialization Strategy
-## Investor-Grade Go-to-Market Framework · May 2026
+# ORCA — Commercialization Strategy & North Star
+## Enterprise AI Control Plane for Vietnam & SEA · May 2026
 
 ---
 
-## Context
+## CEO Thesis
 
-ORCA AI is a Vietnamese-language, domain-specific chat-to-data analytics platform built initially for PTSC (oil & gas). The technical stack is production-grade for single-tenant Phase 2 deployment: FastAPI backend, React/Vite frontend, PostgreSQL + pgvector, multi-tier LLM routing (intent → SQL → reasoning), hybrid vector + BM25 RAG, RBAC row-level scoping, semantic SQL cache, streaming SSE responses, and a full audit/cost observability stack.
+ORCA is not a chatbot company, a BI dashboard company, or a "better agent" company.
 
-The platform's core moat is the combination of:
-1. **Vietnamese NLP + domain KPI understanding** — not achievable with generic Copilot/ChatGPT
-2. **Hybrid SQL + RAG fusion** (Phase 3 T3.21) — answering "what does this contract say AND what is the project's profit?" in a single response
-3. **Schema validation + hallucination blocking** — ~80% SQL errors caught before execution
-4. **Feedback loop → few-shot promotion** — the system gets measurably smarter per customer over time
+ORCA's strategic destination is to become the **Enterprise AI Control Plane**: the trusted operating layer that sits between AI agents and enterprise systems, giving organizations semantic consistency, governance, interoperability, memory, and verifiable execution.
 
-Phase 2 pilot (10–20 F&A users) validates ROI before any commercialization spend. This strategy assumes Phase 2 succeeds and maps the path from that proof point to two parallel revenue tracks.
+The first wedge is Vietnamese chat-to-data analytics for Finance and Operations because it has urgent pain, measurable ROI, and high trust requirements. But analytics is the entry point, not the final category.
+
+The market will not lack AI. Every SaaS product, department, workflow, and employee will have agents. The enterprise problem will become:
+
+> How do we control, connect, govern, and trust hundreds of AI agents?
+
+That is the opportunity ORCA is built for.
 
 ---
 
-## Track 1 — Fast Track: Scalable SaaS Model
+## North Star
 
-### 1.1 Product Positioning
+In three years, ORCA should be the default AI middleware layer for Vietnamese and SEA enterprises:
 
-**Category:** Embedded analytics co-pilot for mid-market enterprises in Vietnam and Southeast Asia
-**Tagline:** "Ask your data in Vietnamese. Get boardroom-ready answers in seconds."
-**Core promise:** Any finance, operations, or commercial analyst can query structured data + company documents without writing SQL, without waiting for IT, and without learning a BI tool.
+- Every AI request can pass through ORCA before it touches enterprise data or tools.
+- Every metric, entity, workflow, and policy has a governed semantic definition.
+- Every agent has an identity, owner, permission set, reliability history, cost profile, and audit trail.
+- Every answer can show source, lineage, confidence, policy compliance, and reproducibility.
+- Every enterprise can plug in multiple models, agents, copilots, ERP tools, and internal workflows without losing control.
 
-**Differentiation vs incumbents:**
+The strategic category is:
 
-| Competitor | Gap ORCA fills |
+**Enterprise AI Operating Layer**
+
+The customer-facing positioning can vary by maturity:
+
+- Year 1: **Trusted AI Analytics Infrastructure**
+- Year 2: **Enterprise AI Runtime**
+- Year 3: **Enterprise AI Control Plane**
+
+---
+
+## Strategic Non-Goals
+
+ORCA should not compete on commoditized surfaces:
+
+- Not the prettiest chat UI.
+- Not the cheapest BI dashboard.
+- Not a generic RAG wrapper.
+- Not a prompt library.
+- Not the "best agent" in one narrow workflow.
+- Not a race to build 100 shallow connectors.
+
+Those layers will be copied quickly. ORCA's moat must sit deeper: semantics, governance, institutional memory, orchestration, and trust.
+
+---
+
+## The Six Moats
+
+### 1. Enterprise Semantic Graph
+
+This is the core moat.
+
+Generic AI understands the word "revenue". ORCA must understand whether a customer means recognized revenue, invoiced revenue, contract value, billing progress, project-level revenue, BU-level revenue, or adjusted management revenue.
+
+The semantic graph includes:
+
+- Business ontology: KPI, entity, workflow, glossary, formula, grain, time logic, owner.
+- Relationship graph: project to customer, vendor to contract, invoice to procurement, employee to BU.
+- Policy graph: who can read, ask, approve, export, or execute under which conditions.
+- Operational graph: system dependencies, workflow chains, approval hierarchy, ownership.
+
+Repo implication:
+
+- `metric_registry`, semantic YAML/templates, tenant overrides, schema allowlists, prompt contracts, and SQL validators are strategic assets.
+- Any change to KPI logic, planner behavior, SQL generation, or cache semantics must be treated as a semantic change, verified through demo/eval scripts, and versioned deliberately.
+
+### 2. AI Governance Runtime
+
+Future enterprises will fear shadow AI: employees connecting generic agents to databases, agents sending emails, AI querying payroll, or copilots hallucinating contract clauses.
+
+ORCA should become the controlled runtime where AI actions are authorized, traced, and governed.
+
+The runtime must handle:
+
+- Auth, SSO, RBAC, and row-level security.
+- Audit logs and execution tracing.
+- Semantic permissions.
+- Approval workflow.
+- Prompt filtering and output validation.
+- Tool gating and rate limits.
+- Cost controls.
+
+Repo implication:
+
+- Security, audit, RBAC, row-level scoping, cost observability, and policy enforcement are product primitives, not enterprise afterthoughts.
+- Public UI and onboarding can be light, but runtime trust cannot be optional.
+
+### 3. Shared Institutional Memory
+
+When enterprises have many agents, the failure mode is duplicated context and inconsistent answers.
+
+ORCA's memory layer should become shared organizational cognition:
+
+- Project history.
+- Vendor behavior.
+- KPI lineage.
+- Prior decisions.
+- Feedback-approved examples.
+- Operational patterns.
+- Known exceptions and adjustment rules.
+
+Repo implication:
+
+- Few-shot learning, semantic SQL cache, feedback loops, audit history, and future memory stores should converge into a governed institutional memory layer.
+- Memory must be scoped, explainable, and permission-aware.
+
+### 4. Cross-Agent Orchestration Graph
+
+The future enterprise will run OpenAI agents, Claude agents, ERP copilots, internal workflows, and vendor AI tools. ORCA should coordinate them.
+
+Example:
+
+```text
+CEO asks:
+"Tại sao margin giảm?"
+
+ORCA routes to:
+1. Finance agent
+2. Procurement agent
+3. Contract agent
+4. PMO agent
+5. Risk agent
+
+ORCA then:
+- merges evidence
+- resolves conflicts
+- validates semantics
+- explains provenance
+```
+
+Repo implication:
+
+- Connector abstraction, MCP gateway work, agent registry, tool schemas, and workflow graphs are part of the long-term platform, even when the first product experience is a single chat screen.
+
+### 5. Trust & Verifiability Layer
+
+Enterprise AI cannot stop at "the answer sounds right".
+
+Every meaningful response should move toward:
+
+- Source.
+- Confidence.
+- Lineage.
+- Policy compliance.
+- Reproducibility.
+- Approval status where needed.
+- Explanation of ambiguity or missing data.
+
+Example target response shape:
+
+```text
+Margin giảm 12%.
+
+Confidence: 91%
+Sources:
+- ERP billing
+- procurement costs
+- project delay logs
+
+Verified against:
+- approved KPI definition v3.2
+```
+
+Repo implication:
+
+- Narrative insight, chart config, SQL, retrieved documents, and audit records should be treated as one evidence package.
+- UX should make trust inspectable without turning the app into a compliance maze.
+
+### 6. AI Identity & Capability Registry
+
+Enterprises will need inventory and governance for hundreds of agents.
+
+ORCA should know:
+
+- Which agent exists.
+- What it can do.
+- Which systems it can access.
+- Who owns it.
+- How reliable it is.
+- How much it costs.
+- What it did historically.
+
+Target registry shape:
+
+```text
+Agent: FinanceVarianceAgent
+
+Permissions:
+- revenue.read
+- billing.read
+
+Restrictions:
+- cannot export raw payroll
+
+Reliability:
+92%
+
+Owner:
+Finance Data Office
+```
+
+Repo implication:
+
+- Agent capability registry and policy-aware tool execution should be designed as first-class platform concepts, not bolted on after multi-agent adoption arrives.
+
+---
+
+## Product Doctrine
+
+Every roadmap item should strengthen at least one moat.
+
+| Question | Decision Rule |
 |---|---|
-| Power BI / Tableau | Requires trained users; no natural language; no Vietnamese; no document synthesis |
-| ChatGPT / Copilot | Generic; no domain KPIs; no company-specific schema; hallucination risk on financials |
-| ThoughtSpot / Sisense NLQ | English-only; no RAG; no document Q&A; expensive, US-centric |
-| Local BI vendors (VN) | No NLP layer; no AI insights; no feedback loop |
-
-### 1.2 Ideal Customer Segments
-
-**Primary (Vietnam, Year 1):**
-- Mid-market enterprises (200–2,000 employees): manufacturing, construction, oil & gas services, logistics, real estate development
-- Finance & Accounting teams (5–50 users per org) who manage monthly reporting cycles in Excel
-- Organizations already on ERP (SAP, Oracle, Bravo, MISA) but lacking an analytics layer
-
-**Secondary (Vietnam, Year 1–2):**
-- Project-driven companies: engineering/EPC firms, infrastructure contractors, energy companies
-- Organizations with large contract/document repositories (procurement, legal, compliance)
-
-**International (Year 2+):**
-- Southeast Asia mid-market: Thailand, Indonesia, Philippines (adapt NLP layer per language)
-- Vietnamese diaspora-owned businesses in US/Australia with Vietnam operations
-- Global companies with Vietnam-based F&A or operations teams
-
-**Exclusions (Fast Track):** Regulated financial institutions (banks, insurance), government entities — route these to Deep Track.
-
-### 1.3 Onboarding Flow
-
-```
-Step 1 — Sign up (self-service, 2 minutes)
-  → Email + company name + industry vertical + team size
-  → Auto-provisioned workspace (org_id isolation, Postgres schema per tenant)
-  → 14-day free trial, no credit card
-
-Step 2 — Data connection (guided, <30 minutes)
-  Option A: Upload Excel/CSV (FNA data contract template provided)
-    → Auto-validation (fna_excel_importer.py + validate_fna_source.py)
-    → Error report if schema mismatch → guided fix wizard
-    → Import completes, semantic layer auto-generated from column names
-  Option B: Connect PostgreSQL / DuckDB / data warehouse
-    → Connection string + schema selector
-    → Schema introspection → LLM auto-generates KPI definitions + table descriptions
-    → Human review step: "Does this look right?" → approve or edit
-  Option C: API push (for ERP integrations)
-    → Webhook endpoint per org; customer pushes JSON batches
-    → Schema validated on ingestion
-
-Step 3 — Document ingestion (optional, 10 minutes)
-  → Drag-and-drop PDF/DOCX/TXT (contracts, policies, reports)
-  → Auto-tagged by doc_type (contract/policy/regulation/audit)
-  → Department + project scope tagging for RBAC
-
-Step 4 — First query (immediate value)
-  → Suggested starter questions based on detected schema
-  → "Try asking: Top 5 dự án theo doanh thu tháng này"
-  → First answer < 10 seconds
-
-Step 5 — Invite team (viral loop)
-  → Admin invites analysts → email invite → role assignment (Viewer/Analyst/Admin)
-  → Usage dashboard shows team activity
-
-Step 6 — Upgrade prompt (Day 7 and Day 14)
-  → Show query count, tokens used, ROI estimate ("~4 hours of analyst time saved")
-  → Upgrade to paid plan with 1-click
-```
-
-### 1.4 Pricing Model
-
-**Model: Seat-based subscription + usage overage (hybrid)**
-
-Rationale: Seat-based is predictable for customers (budgetable), usage overage captures LLM cost pass-through without risk of margin compression.
-
-```
-┌─────────────────────────────────────────────────────────────────────┐
-│  STARTER          │  GROWTH              │  BUSINESS              │
-│  $149/month       │  $499/month          │  $1,499/month          │
-│  (3 seats)        │  (10 seats)          │  (30 seats)            │
-├───────────────────┼──────────────────────┼────────────────────────┤
-│ 1 data source     │ 5 data sources       │ Unlimited sources      │
-│ Excel/CSV only    │ + Postgres/DWH       │ + API push             │
-│ 500 queries/mo    │ 2,000 queries/mo     │ 10,000 queries/mo      │
-│ 10 RAG docs       │ 100 RAG docs         │ Unlimited RAG docs     │
-│ 7-day log         │ 90-day log           │ 1-year log + export    │
-│ Email support     │ Chat support         │ Dedicated CSM          │
-│                   │ + Feedback loop      │ + Custom KPI config    │
-│                   │ + Semantic cache     │ + White-label option   │
-└───────────────────┴──────────────────────┴────────────────────────┘
-
-ENTERPRISE: Custom pricing (see Track 2 for large orgs)
-
-Overage: $0.08/query above plan limit (covers ~$0.03 LLM cost + margin)
-Add-on seats: $39/seat/month (Starter), $29/seat (Growth), $25/seat (Business)
-
-Vietnam pricing (VND): Apply ~0.85x USD rate, billed quarterly preferred
-Annual discount: 20% off (improves CAC payback, reduces churn)
-```
-
-**Unit Economics Targets:**
-- LLM cost per query (multi-tier routing + cache): ~$0.025–$0.04 average
-- Semantic cache hit rate target: 35–45% (cuts LLM cost nearly in half)
-- Gross margin target: 72–78% (software margin, not counting CSM for Business tier)
-- Payback period: <6 months (Growth), <4 months (Starter)
-
-### 1.5 Technical Architecture Assumptions (SaaS)
-
-**Multi-tenancy model:** Schema-per-tenant in Postgres (not database-per-tenant) — balances isolation with operational cost. Each tenant gets `org_{id}.*` schema prefix. The `fna_data_contract.py` + `document_store.py` already use parameterized queries; adding `search_path = org_{id}` to the connection pool is the key change.
-
-**Infrastructure stack:**
-```
-Frontend:  Vercel (Next.js wrapper) or CloudFlare Pages
-Backend:   Kubernetes (GKE or EKS), 2–3 replicas minimum
-Database:  Cloud SQL Postgres (managed) or Supabase + pgvector
-Cache:     Redis Cloud (Upstash) for session + semantic SQL cache
-LLM:       OpenAI API (multi-tier: nano → mini → standard)
-Embeddings: OpenAI text-embedding-3-small (batch 64, cost-controlled)
-Storage:   GCS / S3 for document blobs (pre-signed URLs)
-Auth:      Auth0 or Supabase Auth (JWT → X-PTSC-User/Role headers)
-Observability: Prometheus + Grafana (latency, cost, error rate per tenant)
-```
-
-**Key SaaS build items (6–8 weeks post-Phase 2):**
-1. Multi-org workspace isolation (org_id in all DB queries)
-2. SSO/OIDC via Auth0 (replaces header-based auth)
-3. Stripe billing integration (metered + seat subscription)
-4. Self-service onboarding wizard (schema validator + guided fix)
-5. dbt YAML semantic layer (replace hardcoded KPI_DEFINITIONS)
-6. K8s Helm chart + CI/CD pipeline
-7. Admin dashboard (usage, cost, user management per org)
-
-### 1.6 Scalability and Automation Strategy
-
-**LLM cost control (already in codebase):**
-- Multi-tier routing: 70% of queries → nano model ($0.001/1K tokens), 20% → mini, 10% → standard
-- Semantic SQL cache: identical/similar questions reuse cached SQL (pgvector similarity search)
-- Few-shot promotion: high-rating queries promoted to few-shot bank → reduces tokens needed per query
-
-**Operational automation targets:**
-- Onboarding: 100% self-service (no human touch for Starter/Growth)
-- Support: AI-first (FAQ bot handles schema questions, pricing, data format issues)
-- Data refresh: Customer manages via upload or scheduled API push (no ORCA ops involvement)
-- Incident response: Auto-alert on LLM error rate >5%, latency p95 >8s, cost anomaly >2x baseline
-
-**Scaling triggers:**
-- 50 tenants: Add dedicated read replica for analytics queries
-- 200 tenants: Shard by tenant size (heavy users → dedicated Postgres instance)
-- 500 tenants: Consider Qdrant for vector store (offload pgvector at scale)
-
-### 1.7 Customer Acquisition Channels
-
-**Vietnam (Year 1):**
-1. **Direct outbound (highest ROI early):** Target CFOs/Finance Directors at EPC, O&G services, manufacturing companies. LinkedIn Sales Navigator + warm intros via PTSC network. 20 pilot prospects → 5 paid.
-2. **Partner channel:** Vietnamese ERP/accounting software vendors (MISA, Bravo, Fast) — white-label integration. MISA has 300,000+ SME customers; a native integration is a force multiplier.
-3. **Content marketing (Vietnamese):** YouTube tutorials ("Hỏi dữ liệu tài chính không cần SQL"), LinkedIn thought leadership, VietnamWorks/CafeBiz placement. Target searches: "phân tích dữ liệu không cần kỹ thuật", "AI báo cáo tài chính".
-4. **Industry events:** Vietnam Oil & Gas Forum, Finance Innovation Vietnam, Vietnam ERP Summit.
-5. **Free tier / trial:** 14-day trial with guided onboarding drives organic signups.
-
-**International (Year 2+):**
-1. **Product Hunt launch** (English UI + demo video)
-2. **G2 / Capterra listing** (BI and Analytics Tools category)
-3. **SEA-focused VC / accelerator networks** (e.g., Iterative, 500 Global SEA)
-4. **Partner with regional SIs** (Deloitte SEA, PwC Vietnam, local digital transformation firms)
-
-### 1.8 Retention and Upsell Mechanisms
-
-**Retention:**
-- **Feedback loop stickiness:** Every thumbs-up trains the customer's own few-shot bank. The longer they use it, the more accurate it gets for their specific data. Switching cost grows over time.
-- **Weekly digest email:** "Your team asked 47 questions this week. Top insight: Project X revenue down 18% vs last month." (auto-generated from query logs)
-- **Health score monitoring:** Track query volume, cache hit rate, error rate per tenant. Auto-trigger CSM intervention if weekly queries drop >30%.
-- **Semantic cache ROI report:** Monthly "Your team saved ~X hours and $Y in LLM costs this month via ORCA's smart caching."
-
-**Upsell triggers:**
-- Query limit approaching: in-app nudge + email 3 days before overage
-- New domain detected in questions (PMO, Procurement): "Looks like you're asking about project timelines — connect your PMO data to unlock deeper answers"
-- Document uploads nearing limit: upgrade prompt to unlock unlimited RAG
-- Team growing: "Add 3 more analysts for $87/month"
-
-### 1.9 Localization Considerations
-
-**Vietnam:**
-- Vietnamese NLP is the core product — already built (query planner, SQL prompt, insight generation all in Vietnamese)
-- UI: full Vietnamese + English toggle
-- Currency: VND pricing with quarterly billing (preferred by Vietnamese CFOs)
-- Data residency: Option to deploy on-premise or Vietnam-based cloud (FPT Cloud, Viettel IDC) for sensitive data policy compliance
-- Support: Vietnamese-language chat support + documentation
-- Compliance: Nghị định 13/2023/NĐ-CP (personal data protection) — PII masking required before Phase 3
-
-**International:**
-- Language layer abstraction: `INTENT_MODEL`, `SQL_SYSTEM_PROMPT`, `INSIGHT_SYSTEM_PROMPT` already parameterized by language. Adding English/Thai/Bahasa requires prompt localization + embedding model validation.
-- English UI: already available (frontend language toggle)
-- Payment: Stripe (USD/EUR) with automatic tax (Stripe Tax)
-- Data residency: Multi-region Postgres (US-East, Singapore, EU) with tenant-level region assignment
+| Does it improve semantic correctness? | Prioritize if it compounds across customers or domains. |
+| Does it improve governance or trust? | Prioritize for enterprise readiness even if it is not flashy. |
+| Does it create reusable institutional memory? | Prioritize if it is scoped and auditable. |
+| Does it improve interoperability with enterprise systems or agents? | Prioritize if it avoids one-off connector sprawl. |
+| Is it only UI polish, generic prompting, or shallow RAG? | Do only when needed for conversion, demo quality, or trust. |
+| Does it require touching prompts, planner logic, SQL allowlists, cache keys, or schema semantics? | Treat as high-impact. Verify with evals and demo scripts before calling it done. |
 
 ---
 
-## Track 2 — Deep Track: Enterprise Consulting Model
+## Current Wedge
 
-### 2.1 Enterprise Sales Approach
+The current implementation in `ptsc-chat-data/` is the wedge:
 
-**Target profile:**
-- Large enterprises (2,000+ employees) and state-owned enterprises (SOEs) in Vietnam
-- Regulated industries: banking (Vietcombank, BIDV, VP Bank), insurance, energy (PetroVietnam group), infrastructure, government-adjacent entities
-- International: Regional headquarters of MNCs with Vietnam/SEA operations requiring local-language analytics
+**Vietnamese question → planned intent → guarded SQL/RAG → rows + charts + narrative insight**
 
-**Sales motion: "Land and expand" via proof-of-value pilot**
-```
-Stage 1 — Discovery (2–4 weeks)
-  → Executive sponsor identification (CFO, CIO, or CDO)
-  → Pain mapping: current reporting cycle time, analyst headcount, data silos
-  → Demo: live on customer's sample data (3 questions, 20 minutes)
-  → Output: preliminary solution scope + ROI estimate
+This is strategically valuable because Finance/Ops analytics forces ORCA to solve hard enterprise problems early:
 
-Stage 2 — Scoping (2–4 weeks)
-  → Technical discovery: ERP/DWH landscape, data quality, security requirements
-  → Stakeholder map: IT, Finance, Compliance, Legal sign-off
-  → Output: Solution Design Document (SDD) + Statement of Work (SOW)
+- Vietnamese business language.
+- Ambiguous KPI definitions.
+- Messy ERP and Excel data.
+- RBAC and row-level scoping.
+- Auditability.
+- SQL safety.
+- Cost control.
+- Feedback-based learning.
+- Executive-grade trust.
 
-Stage 3 — Pilot (4–8 weeks)
-  → Limited deployment: 1 domain (F&A), 10–20 users, controlled data
-  → Success criteria agreed in SOW (e.g., 80% query accuracy, <5s P95 latency)
-  → Weekly steering committee review
-  → Output: Pilot report + expansion proposal
+The wedge should be sold as:
 
-Stage 4 — Expansion contract (post-pilot)
-  → Expand to 2–5 domains, 50–500 users
-  → Annual license + support retainer
-  → Strategic partnership framework (preferred vendor status)
-```
+**Conversational operational intelligence with enterprise-grade governance**
 
-**Sales team composition (Year 1):**
-- 1 Enterprise Account Executive (Vietnam-focused)
-- 1 Solution Architect (pre-sales technical demos + SDD)
-- 1 Delivery Lead (post-contract, manages implementation)
-Target: 3–5 enterprise contracts in Year 1 at $80,000–$200,000 ACV each
+Not:
 
-### 2.2 Service Packaging
+**Chatbot BI**
 
-**Package A — Foundation ($40,000–$80,000, 8–12 weeks)**
-For organizations starting from scratch with one domain (F&A):
-- Data architecture review + FNA contract mapping
-- Platform deployment (on-premise or private cloud)
-- Schema configuration + KPI definitions (up to 20 KPIs)
-- RBAC policy design + implementation
-- 1 domain document corpus ingestion (up to 500 documents)
-- End-user training (2 workshops, up to 20 users)
-- 3-month hypercare support
-- Deliverables: SDD, KPI catalog, user guide, acceptance test report
+---
 
-**Package B — Expansion ($80,000–$150,000, 12–20 weeks)**
-For organizations adding 2–4 domains (PMO, Procurement, Asset, Manpower):
-- Everything in Foundation plus:
-- Domain ontology design for each new domain
-- ERP/DWH API integration (read connector to SAP/Oracle/Bravo)
-- Custom semantic layer (dbt YAML) + version control workflow
-- Advanced RBAC (department/project/BU multi-level scoping)
-- Document corpus: up to 2,000 documents with metadata tagging
-- Change management workshop (managers + IT)
-- 6-month support retainer
-- Deliverables: integration specs, semantic layer repo, change management plan
+## Commercial Strategy
 
-**Package C — Enterprise Platform ($150,000–$350,000+, 20–36 weeks)**
-For large/regulated organizations requiring full governance:
-- Everything in Expansion plus:
-- SSO/OIDC integration (Azure AD / Entra, Google Workspace)
-- Audit trail + compliance reporting (SOC2-ready config, data residency)
-- LLM governance: prompt version control, A/B testing, shadow deployment, rollback
-- Hybrid SQL + RAG fusion (contract clause Q&A + financial metrics in one answer)
-- Custom model fine-tuning on customer feedback corpus
-- White-label branding (customer's product name, logo, color scheme)
-- DR/BCP setup (RPO <4h, RTO <1h, cross-region)
-- SLA: 99.5% uptime, <5s P95, dedicated support channel
-- Deliverables: full system documentation, runbook, governance charter, DR plan
+ORCA has two near-term motions, but one strategy.
 
-**Add-on services (sold separately):**
-- Additional domain configuration: $15,000–$30,000 per domain
-- Document corpus expansion: $5,000 per 1,000 documents
-- Custom KPI/formula development: $8,000–$15,000
-- Training workshop: $3,500/day
-- Annual optimization retainer: $24,000–$60,000/year
-- Model evaluation + quarterly accuracy report: $12,000/year
+### Motion 1 — Strategic Enterprise Pilots
 
-### 2.3 Delivery Methodology
+Purpose:
 
-**Based on a 3-phase iterative model:**
+- Prove ORCA can handle real enterprise data, politics, security, and governance.
+- Build the semantic graph from messy institutional reality.
+- Establish executive trust and referenceable outcomes.
 
-```
-Phase A — Design (2–4 weeks)
-  Sprint 1: Discovery, data audit, stakeholder alignment
-  Sprint 2: Architecture design, KPI catalog workshop, RBAC matrix
-  Gate: SDD sign-off by CIO + Finance Director
+Ideal customers:
 
-Phase B — Build & Validate (6–16 weeks)
-  Sprint 3–4: Core platform setup, data pipeline, schema configuration
-  Sprint 5–6: KPI validation with finance team (weekly review)
-  Sprint 7–8: RBAC testing, security review, penetration test (if required)
-  Sprint 9+: Domain expansion (if Package B/C)
-  Gate: UAT sign-off, accuracy benchmark vs SOW success criteria
+- EPC, oil & gas services, manufacturing, logistics, infrastructure, energy, large VN enterprises.
+- Initial buyer: CFO, COO, CIO, CDO, or Finance Transformation sponsor.
+- First domain: Finance and Operations analytics.
 
-Phase C — Operate & Optimize (ongoing)
-  Month 1–3: Hypercare (daily monitoring, <4h response SLA)
-  Month 4–6: Optimization cycle (feedback loop review, few-shot bank curation)
-  Year 2+: Annual model review, domain expansion proposals, contract renewal
-```
+Year 1 targets:
 
-**Quality gates at each sprint:** Demo to customer, acceptance criteria checklist, sign-off required before next sprint begins. This reduces scope creep and protects delivery margin.
+- 5-10 enterprise pilots.
+- 3-5 paying enterprise customers.
+- $80k-$250k ACV per serious enterprise account depending on scope.
+- Strong preference for lighthouse accounts over high-volume low-trust logos.
 
-### 2.4 Team Structure and Required Capabilities
+Packaging baseline:
 
-**Core delivery team (Year 1, shared across 3–5 projects):**
-
-| Role | Headcount | Key Skills |
+| Package | Scope | Target ACV |
 |---|---|---|
-| Solution Architect | 1 | ERP data modeling, DWH design, LLM prompt engineering, Vietnamese business domain |
-| Data Engineer | 2 | Postgres, dbt, Python (ETL scripts already in codebase: `fna_excel_importer.py`, `seed_postgres_fna.py`) |
-| AI/ML Engineer | 1 | LLM fine-tuning, RAG optimization, embedding evaluation |
-| Frontend Engineer | 1 | React/Vite, white-label customization |
-| Project Manager | 1 | Vietnamese enterprise PM experience, change management |
-| Customer Success | 1 | Post-delivery adoption, training, renewal |
+| Foundation | One domain, semantic registry, governed deployment, KPI catalog, audit, training | $40k-$100k |
+| Expansion | 2-4 domains, connectors, RBAC matrix, document corpus, domain ontology | $100k-$220k |
+| Enterprise Control | SSO, governance runtime, trust layer, hybrid SQL/RAG, SLA, compliance posture | $220k-$500k+ |
 
-**Year 2 expansion:** Add domain specialists (Finance, PMO, Procurement) as "knowledge engineers" who own KPI catalog design. These are typically hired from the industry (ex-CFOs, finance directors) rather than from engineering.
+### Motion 2 — Productized Fast Track
 
-### 2.5 Partnership Opportunities
+Purpose:
 
-**Tier 1 — System Integrators (highest leverage):**
-- FPT Software, CMC Technology, VNG (Vietnam's largest tech firms)
-- Deloitte Vietnam, PwC Vietnam, KPMG Vietnam (for regulated/banking sector)
-- Model: ORCA provides platform license + training; SI delivers implementation. Revenue split: 60% ORCA / 40% SI on license; SI keeps consulting fees.
+- Create a low-friction public funnel.
+- Standardize onboarding, templates, and tenant isolation.
+- Generate usage data and learn repeatable patterns.
+- Serve mid-market customers without custom delivery.
 
-**Tier 2 — ERP/Software vendors:**
-- SAP Vietnam, Oracle Vietnam: co-sell agreements (ORCA as analytics layer on top of their ERP)
-- MISA, Bravo, Fast Accounting: OEM integration (embed ORCA chat in their product → white-label SaaS)
+This motion is useful only if it strengthens the platform. It must not pull ORCA into a generic self-serve BI race.
 
-**Tier 3 — Industry associations:**
-- Vietnam Oil & Gas Association (PVEP network)
-- Vietnam CFO Club (Finance Director community)
-- VNPT/Viettel: potential government/SOE channel
+Year 1 targets:
 
-**Partnership economics:**
-- SI referral fee: 15–20% of first-year contract value
-- OEM revenue share: 30–40% of subscription revenue to ERP partner
-- Co-sell with SAP/Oracle: access to enterprise pipeline, ORCA provides technical validation
+- 30-50 SaaS tenants.
+- Clear onboarding funnel from public site to first useful query.
+- Starter/Growth/Business packaging can remain as a market test.
+- Product learnings should feed semantic templates, connector runtime, and trust UX.
 
-### 2.6 Pricing Structure
+Pricing baseline:
 
-```
-License component (annual, per org):
-  Platform license:         $30,000–$60,000/year (includes up to 50 seats)
-  Additional seats:         $500/seat/year (above 50)
-  Additional domains:       $8,000/domain/year
-  Document corpus:          $2,000/1,000 docs/year
+| Plan | Price | Strategic Purpose |
+|---|---:|---|
+| Starter | $149/month | Validate self-serve onboarding and small-team usage. |
+| Growth | $499/month | Main mid-market learning tier. |
+| Business | $1,499/month | Bridge to enterprise sales when governance needs increase. |
 
-Implementation (one-time):
-  Package A (Foundation):   $40,000–$80,000
-  Package B (Expansion):    $80,000–$150,000
-  Package C (Enterprise):   $150,000–$350,000+
+### Motion 3 — Partnerships
 
-Support retainer (annual, post-hypercare):
-  Standard (email + SLA 24h): $15,000/year
-  Premium (dedicated CSM + SLA 4h): $36,000/year
-  Enterprise SLA (99.5%, dedicated Slack + SLA 1h): $60,000+/year
+Purpose:
 
-Total ACV range:
-  Package A + Standard support: $85,000–$115,000
-  Package B + Premium support:  $150,000–$220,000
-  Package C + Enterprise SLA:   $240,000–$500,000+
-```
+- Turn ORCA into infrastructure inside existing enterprise ecosystems.
+- Reduce distribution friction.
+- Let SIs deliver implementation while ORCA owns the runtime and semantic layer.
 
-### 2.7 Expansion Strategy — Large Enterprises and Regulated Industries
+Priority partners:
 
-**Within an enterprise ("land and expand"):**
-- Land in F&A (fastest ROI, clearest data, fewest stakeholders)
-- Expand to PMO (project tracking), Procurement (vendor analysis), Asset (utilization KPIs)
-- Each domain expansion is a new SOW at $40,000–$80,000
-- Average 3–5 domain expansions per enterprise customer over 3 years → $200,000–$600,000 LTV per customer
+- ERP/accounting: MISA, Bravo, Fast, SAP Vietnam, Oracle Vietnam.
+- System integrators: FPT, CMC, Deloitte, KPMG, PwC.
+- Cloud and government/SOE channels: FPT Cloud, Viettel IDC, VNPT, relevant industry associations.
 
-**Regulated industries (banking, insurance):**
-- Requires: on-premise or VPC deployment (no data leaving organization), PII masking, SOC2 report or equivalent
-- Premium pricing (1.5–2x standard): security + compliance overhead is real but creates moat
-- Entry point: Compliance/audit document Q&A (RAG-only, no customer transaction data) → lower risk, faster buy-in
-- Expansion: Internal credit risk reporting, branch performance analytics
+Partner rule:
 
-**Government/SOE (Vietnam):**
-- Procurement via official tender (đấu thầu) — requires Vietnamese company entity
-- Partner with FPT Software or CMC who have existing government relationships
-- Focus: Ministry of Finance reporting tools, SOE (PetroVietnam, EVN, Vingroup) internal analytics
+ORCA can share services revenue, but should not give away the semantic registry, governance runtime, policy engine, or trust layer as mere implementation artifacts. Those are the platform.
 
 ---
 
-## Track Comparison
+## 3-Year Roadmap
 
-| Dimension | Fast Track (SaaS) | Deep Track (Enterprise) |
+### Year 1 — Win The Right To Exist
+
+Theme:
+
+**Trusted AI Analytics Infrastructure**
+
+Strategic goal:
+
+- Validate enterprise value.
+- Build the semantic moat.
+- Prove governance and trust.
+- Avoid premature mass-market scaling.
+
+Commercial targets:
+
+- 5-10 enterprise pilots.
+- 3-5 paying enterprise customers.
+- 30-50 SaaS tenants.
+- $150k-$400k ARR equivalent.
+
+Product priorities:
+
+1. **Enterprise Semantic Registry v1**
+   - Metrics, aliases, formula, grain, source tables, owners, definitions, approval status.
+   - Must support tenant/domain overrides without losing source-of-truth discipline.
+
+2. **Governance Runtime v1**
+   - RBAC, row-level security, audit, execution tracing, semantic permissions, approval workflow.
+   - Every AI action should be observable.
+
+3. **Connector Runtime v1**
+   - Do not build 100 connectors.
+   - Prioritize PostgreSQL, SQL Server, Excel, SharePoint, MISA, Bravo.
+   - Standardize data contracts and semantics over connector count.
+
+4. **Trust Layer v1**
+   - Source, confidence, SQL visibility where appropriate, lineage, reproducibility.
+   - Make answers boardroom-usable, not merely conversational.
+
+5. **Agent Capability Registry v0**
+   - Begin modeling agents, tools, permissions, owners, reliability, and cost profile.
+
+6. **MCP Gateway v0/v1**
+   - Prepare for external agents to call ORCA runtime rather than enterprise systems directly.
+
+GTM priorities:
+
+- Lead with Finance + Operations analytics.
+- Sell to enterprises where trust matters more than novelty.
+- Use public Fast Track as a lead-gen and productization lab, not as the company identity.
+- Build 1-2 ERP/SI relationships, but do not depend on channels for Year 1 survival.
+
+Year 1 success means:
+
+ORCA is known as an **AI analytics infrastructure company**, not a chatbot startup.
+
+### Year 2 — Become AI Middleware
+
+Theme:
+
+**Connect and Govern Enterprise AI**
+
+Strategic goal:
+
+- Move from analytics platform to enterprise AI runtime.
+- Let other agents, copilots, and workflows call ORCA for governed access to enterprise data and tools.
+
+Commercial targets:
+
+- 20-40 enterprise customers.
+- 200+ AI-enabled users per large organization.
+- $1M-$3M ARR equivalent.
+- At least one meaningful ERP vendor, one SI partner, and one large enterprise ecosystem using ORCA as AI layer.
+
+Product priorities:
+
+1. **ORCA MCP Platform**
+   - MCP-compatible gateway.
+   - Standardized tool execution.
+   - Policy-aware orchestration.
+
+2. **Organizational Memory Layer**
+   - Project history, vendor behavior, KPI lineage, prior decisions, operational patterns.
+   - Permission-aware and explainable.
+
+3. **Cross-Agent Orchestration**
+   - Workflow graph, capability routing, conflict resolution, evidence merge.
+
+4. **AI Observability Platform**
+   - AI cost, agent reliability, hallucination risk, execution graph, tool usage, policy violations.
+
+5. **AI Policy Engine**
+   - Example: sensitive financial query requires approval before raw export or external action.
+
+GTM priorities:
+
+- Enterprise runtime sales: governance, orchestration, trust, and AI infrastructure.
+- ERP partnerships: ORCA as the controlled runtime for ERP copilots.
+- SI ecosystem: train partners to deliver deployment while ORCA owns platform license and architecture.
+
+Year 2 success means:
+
+ORCA is no longer just where users ask questions. It is where enterprise AI requests are governed.
+
+### Year 3 — Become The AI Operating Layer
+
+Theme:
+
+**Trusted AI Layer for Enterprise Operations**
+
+Strategic goal:
+
+- Become the default semantic, governance, and execution layer for enterprise AI in Vietnam and SEA.
+
+Commercial targets:
+
+- $5M-$15M ARR potential.
+- 100+ enterprise customers.
+- Thousands of active agents and workflows governed through ORCA.
+- Distribution increasingly driven by ERP/SI ecosystems.
+
+Product priorities:
+
+1. **AI OS / Control Plane**
+   - Enterprise-wide AI topology.
+   - AI identity management.
+   - Capability governance.
+   - Orchestration fabric.
+
+2. **Autonomous Enterprise Workflows**
+   - Example: procurement anomaly → investigate → validate contract → check vendor history → estimate financial impact → draft escalation → request approval.
+
+3. **Enterprise Knowledge Graph**
+   - Move beyond metrics into people graph, process graph, dependency graph, decision graph, and operational graph.
+
+4. **Multi-Model Runtime**
+   - OpenAI, Claude, Gemini, local models, domain-specific models.
+   - Customer avoids model lock-in while ORCA preserves governance and semantics.
+
+5. **AI Compliance Layer**
+   - Auditability, explainability, reproducibility, regulatory reporting, policy compliance.
+
+Year 3 success means:
+
+ORCA has evolved from product to platform to ecosystem layer.
+
+---
+
+## Metrics That Matter
+
+### Strategic Metrics
+
+- Number of governed enterprise AI interactions.
+- Number of approved semantic definitions.
+- Number of domains mapped into the semantic graph.
+- Number of systems and agents connected through ORCA runtime.
+- Percentage of responses with source, lineage, confidence, and reproducibility.
+- Policy violations caught before execution.
+- Reusable memory objects created from feedback, audit, and decisions.
+
+### Commercial Metrics
+
+- Enterprise pilot-to-paid conversion.
+- ACV and expansion ACV by domain.
+- Gross margin after delivery effort and LLM/tool cost.
+- Sales cycle by segment.
+- Partner-sourced pipeline.
+- Tenant activation rate and first-query success rate.
+- Retention by weekly active teams and recurring executive workflows.
+
+### Product Quality Metrics
+
+- Query accuracy against accepted KPI definitions.
+- SQL validation catch rate.
+- Cache hit rate where semantics are stable.
+- Cost per governed interaction.
+- P95 response latency for analytics queries.
+- Audit completeness.
+- Evaluation pass rate for demo and customer-specific suites.
+
+---
+
+## Key Risks
+
+| Risk | Why It Matters | Response |
 |---|---|---|
-| **Revenue model** | Recurring subscription + usage overage | Implementation fees (one-time) + annual license + support retainer |
-| **ACV per customer** | $1,800–$18,000 | $85,000–$500,000 |
-| **Gross margin** | 72–78% (at scale, >200 tenants) | 45–60% (implementation heavy) |
-| **Gross margin Year 1** | 40–55% (high fixed infra, low tenant count) | 50–65% (services-heavy, but high-value) |
-| **Sales cycle** | 1–4 weeks (self-service) | 3–9 months (enterprise procurement) |
-| **Scalability** | High — each new tenant adds marginal cost only | Low — headcount-constrained (1 SA handles 2–3 projects simultaneously) |
-| **Required ops resources** | Infrastructure + SRE + customer success automation | Delivery team (SA, Data Eng, PM, CSM) — 5–7 FTEs per 3 active projects |
-| **Revenue predictability** | High (subscription, monthly churn metric) | Medium (project-based one-time + renewal risk) |
-| **CAC** | $500–$3,000 (content + trial-driven) | $15,000–$40,000 (enterprise sales team cost) |
-| **CAC payback** | 4–8 months | 8–18 months |
-| **Key risk** | Churn if onboarding friction too high; LLM cost exceeds pricing | Long sales cycles burn runway; delivery risk on complex projects |
-| **Key barrier** | Multi-tenancy + SSO build (6–8 weeks); trust for cloud data hosting | Relationship-dependent; requires Vietnamese enterprise credibility |
-| **Competitive moat** | Feedback loop stickiness + Vietnamese NLP accuracy compounding | Deep domain customization + knowledge of customer's data model |
-| **SEA expansion** | High — self-service scales across borders with language localization | Medium — each new country requires local SI partnerships + legal entity |
-| **Global expansion** | Medium — strong for Vietnamese diaspora + SEA; harder in US/EU without English NLP parity | Low near-term — language + relationship barrier |
-| **Investment required (Year 1)** | $400,000–$700,000 (infra + engineering + growth) | $600,000–$1,000,000 (delivery team + enterprise sales) |
-| **Break-even (customer count)** | ~80–120 paying tenants (Growth plan average) | ~4–6 enterprise contracts (Package B average) |
-| **5-year revenue potential** | $5M–$20M ARR (if 500–2,000 tenants) | $3M–$8M ARR (if 15–30 enterprise clients, high ACV + renewal) |
+| ORCA is perceived as "just a chatbot" | Commoditized category, weak budget authority | Lead with trusted AI infrastructure, governance, semantic layer, and operational intelligence. |
+| Product over-indexes on SaaS self-service | Pulls roadmap toward shallow onboarding and away from moat | Keep Fast Track as productization lab; enterprise trust remains the strategy. |
+| Semantic layer becomes customer-specific consulting artifact | Moat fails to compound | Build reusable registry, templates, overrides, versioning, and governance workflow. |
+| Connector roadmap becomes sprawl | Delivery burden rises without defensibility | Prioritize connector runtime and data contracts over connector count. |
+| Governance is delayed until "enterprise later" | Trust gap blocks serious buyers | Treat audit, RBAC, policy, traceability, and cost controls as core runtime. |
+| Agents commoditize faster than expected | Single-agent product loses value | Build registry, MCP gateway, orchestration, and control plane before customers have hundreds of agents. |
+| Model/vendor dependency | Margin and reliability risk | Keep ORCA model-agnostic; governance and semantics sit above model choice. |
 
 ---
 
-## Recommended Execution Sequence
+## Repository Decision Standard
 
-**Months 1–3 (Phase 2 — Validate):**
-- Run PTSC F&A pilot (10–20 users, 50+ queries/week)
-- Instrument: accuracy rate, query volume, feedback ratio, cost per query
-- Begin scoping 3–5 enterprise prospects in parallel (Deep Track pipeline building)
-- Do NOT build SaaS multi-tenancy yet — validate product-market fit first
+This document is the north star for the repo.
 
-**Months 4–6 (Post-pilot — Build SaaS foundations):**
-- Multi-org workspace isolation (schema-per-tenant)
-- Auth0 SSO integration
-- Stripe billing + self-service trial
-- Self-service onboarding wizard (schema validator + guided fix)
-- Deploy first 3 paying SaaS customers (Fast Track)
-- Close first enterprise contract (Deep Track, Package A)
+When a roadmap, ADR, UI plan, security guide, or implementation task conflicts with this strategy, prefer the option that deepens:
 
-**Months 7–12 (Scale both tracks):**
-- SaaS: reach 30–50 paying tenants, optimize onboarding funnel, activate MISA/Bravo partnership
-- Enterprise: 2–3 active implementations, 1 expansion in progress
-- Build hybrid SQL + RAG fusion (T3.21) — this is the enterprise moat feature
-- Raise seed/Series A based on PTSC pilot results + first SaaS MRR + enterprise ACV pipeline
+1. Enterprise semantic graph.
+2. AI governance runtime.
+3. Shared institutional memory.
+4. Cross-agent orchestration.
+5. Trust and verifiability.
+6. AI identity and capability registry.
 
-**Year 2 — Expand:**
-- SaaS: SEA language localization (Thai, Bahasa Indonesia), Product Hunt launch, G2 listing
-- Enterprise: First SOE/banking client (Tier 1 regulated), FPT/Deloitte SI partnership active
-- Both tracks: PMO + Procurement domain go live (doubles addressable data per customer)
+Execution docs remain useful, but they are subordinate:
 
----
+- [01-two-track-roadmap.md](01-two-track-roadmap.md) — execution planning across common, Fast Track, Deep Track.
+- [02-fast-track-website-plan.md](02-fast-track-website-plan.md) — public onboarding and SaaS funnel details.
+- [03-industry-templates-catalog.md](03-industry-templates-catalog.md) — reusable semantic template direction.
+- [04-execution-todos.md](04-execution-todos.md) — operational task backlog.
+- [06-security-implementation-guide.md](06-security-implementation-guide.md) — governance and trust hardening.
+- [07-ui-scope-freeze-report.md](07-ui-scope-freeze-report.md) — public UI release state.
 
-## Key Assumptions and Risks
+If a future task improves conversion but weakens trust, semantics, or governance, it is probably not worth doing.
 
-| Assumption | Risk if wrong | Mitigation |
-|---|---|---|
-| Phase 2 pilot achieves ≥80% query accuracy | Product doesn't meet bar; delays commercialization by 3–6 months | Run eval suite weekly; use feedback loop to improve before launch |
-| Vietnamese enterprises willing to host data on cloud | On-premise requirement slows SaaS adoption | Offer FPT Cloud / VPC deployment option for Vietnam |
-| LLM cost per query stays at $0.025–$0.04 | OpenAI price increase compresses margin | Multi-tier routing + semantic cache already reduce exposure; add Gemini/Claude API as fallback |
-| MISA/Bravo partnership is achievable | Channel takes 12+ months to activate | Run direct sales in parallel; don't rely on channel for Year 1 revenue |
-| Hybrid SQL + RAG (T3.21) ships in Phase 3 | Key enterprise moat delayed | Fast Track can sell without it; it's an upsell feature, not a prerequisite |
-| Enterprise sales cycle < 9 months | Pipeline dries up; cash burn too high | Prioritize Package A (smaller deal, faster close) for first 3 enterprise clients |
+If a future task makes ORCA a stronger control plane even before customers ask for it explicitly, it deserves serious consideration.
 
 ---
 
-## Files Modified by This Plan
+## Final Strategic Sentence
 
-None — this is a strategy document only, not a code change. No files in the repository are modified.
+AI apps will explode. AI agents will commoditize. Enterprises will not lack AI; they will lack coherence, governance, interoperability, semantic consistency, and trusted execution.
+
+ORCA wins by becoming that layer.
