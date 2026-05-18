@@ -384,6 +384,28 @@ def _m013_metric_approval_fields(conn: sqlite3.Connection) -> None:
     _add_column_if_missing(conn, "tenant_semantic_overrides", "approved_at", "TEXT")
 
 
+def _m014_pilot_tracking(conn: sqlite3.Connection) -> None:
+    """P0/A: pilot discount tracking on orgs + richer audit fields."""
+    for column_name, definition in {
+        "discount_applied_at": "TEXT",
+        "pilot_expires_at": "TEXT",
+    }.items():
+        _add_column_if_missing(conn, "orgs", column_name, definition)
+
+    for column_name, definition in {
+        "action": "TEXT NOT NULL DEFAULT ''",
+        "source": "TEXT NOT NULL DEFAULT ''",
+        "template_id": "TEXT",
+    }.items():
+        _add_column_if_missing(conn, "audit_log", column_name, definition)
+
+    if _column_exists(conn, "audit_log", "action"):
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_audit_tenant_action_created "
+            "ON audit_log (tenant_id, action, created_at)"
+        )
+
+
 _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_tenant_id", _m001_tenant_id),
     ("002_org_identity", _m002_org_identity),
@@ -398,6 +420,7 @@ _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("011_vas_views", _m011_vas_views),
     ("012_email_lifecycle", _m012_email_lifecycle),
     ("013_metric_approval_fields", _m013_metric_approval_fields),
+    ("014_pilot_tracking", _m014_pilot_tracking),
 ]
 
 

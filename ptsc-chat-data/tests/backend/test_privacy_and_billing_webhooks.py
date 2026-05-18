@@ -2,6 +2,7 @@ import base64
 import hashlib
 import hmac
 import json
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -230,5 +231,229 @@ def test_billing_webhook_updates_org_billing_state(tmp_path) -> None:
         main.settings.OPENAI_API_KEY = original_api_key
         main.settings.APP_API_KEY = original_ptsc_key
         main.settings.DATA_CONNECTOR = original_connector
+        main.settings.STRIPE_WEBHOOK_SECRET = original_webhook_secret
+        main.settings.STRIPE_PRICE_GROWTH_USD_MONTHLY = original_price
+
+
+def test_billing_webhook_persists_discount_tracking_and_audit(tmp_path) -> None:
+    original_db_path = main.DB_PATH
+    original_settings_db_path = main.settings.DB_PATH
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_ptsc_key = main.settings.APP_API_KEY
+    original_connector = main.settings.DATA_CONNECTOR
+    original_ops_store = main.settings.OPERATIONS_STORE
+    original_webhook_secret = main.settings.STRIPE_WEBHOOK_SECRET
+    original_price = main.settings.STRIPE_PRICE_GROWTH_USD_MONTHLY
+
+    main.DB_PATH = str(tmp_path / "billing_discount.db")
+    main.settings.DB_PATH = main.DB_PATH
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.APP_API_KEY = "local-secret"
+    main.settings.DATA_CONNECTOR = "sqlite"
+    main.settings.OPERATIONS_STORE = "sqlite"
+    main.settings.STRIPE_WEBHOOK_SECRET = "whsec_test"
+    main.settings.STRIPE_PRICE_GROWTH_USD_MONTHLY = "price_growth_monthly"
+
+    try:
+        with TestClient(main.app) as client:
+            create_res = client.post(
+                "/api/auth/post-signup",
+                headers={"X-App-Key": "local-secret"},
+                json={
+                    "user_id": "pilot@example.com",
+                    "email": "pilot@example.com",
+                    "org_name": "Pilot Org",
+                    "org_id": "pilot-org",
+                    "industry": "heavy_industry",
+                    "role": "admin",
+                    "plan": "trial",
+                },
+            )
+            assert create_res.status_code == 200
+
+            event = {
+                "id": "evt_subscription_discounted",
+                "type": "customer.subscription.updated",
+                "data": {
+                    "object": {
+                        "id": "sub_discounted",
+                        "customer": "cus_discounted",
+                        "status": "active",
+                        "currency": "usd",
+                        "metadata": {"org_id": "pilot-org"},
+                        "items": {"data": [{"price": {"id": "price_growth_monthly"}}]},
+                        "discount": {
+                            "end": 1780000000,
+                            "coupon": {"id": "PILOT6MO"},
+                        },
+                    }
+                },
+            }
+            raw = json.dumps(event).encode("utf-8")
+            webhook_res = client.post(
+                "/api/billing/webhook",
+                data=raw,
+                headers={
+                    "Content-Type": "application/json",
+                    "Stripe-Signature": _stripe_signature(raw, "whsec_test"),
+                },
+            )
+            assert webhook_res.status_code == 200
+            payload = webhook_res.json()
+            assert payload["processed"] is True
+            assert payload["applied"]["discount_code"] == "PILOT6MO"
+            assert payload["applied"]["discount_applied_at"]
+            assert payload["applied"]["pilot_expires_at"] == "2026-05-28T20:26:40Z"
+
+        conn = sqlite3.connect(main.DB_PATH)
+        conn.row_factory = sqlite3.Row
+        try:
+            org_row = conn.execute(
+                "SELECT discount_code, discount_applied_at, pilot_expires_at FROM orgs WHERE org_id = ?",
+                ("pilot-org",),
+            ).fetchone()
+            assert dict(org_row) == {
+                "discount_code": "PILOT6MO",
+                "discount_applied_at": org_row["discount_applied_at"],
+                "pilot_expires_at": "2026-05-28T20:26:40Z",
+            }
+            assert org_row["discount_applied_at"]
+
+            audit_row = conn.execute(
+                """
+                SELECT tenant_id, action, source, template_id
+                FROM audit_log
+                WHERE tenant_id = ?
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                ("pilot-org",),
+            ).fetchone()
+            assert dict(audit_row) == {
+                "tenant_id": "pilot-org",
+                "action": "billing.discount_applied",
+                "source": "billing_webhooks",
+                "template_id": "PILOT6MO",
+            }
+        finally:
+            conn.close()
+    finally:
+        main.DB_PATH = original_db_path
+        main.settings.DB_PATH = original_settings_db_path
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.APP_API_KEY = original_ptsc_key
+        main.settings.DATA_CONNECTOR = original_connector
+        main.settings.OPERATIONS_STORE = original_ops_store
+        main.settings.STRIPE_WEBHOOK_SECRET = original_webhook_secret
+        main.settings.STRIPE_PRICE_GROWTH_USD_MONTHLY = original_price
+
+
+def test_billing_webhook_without_discount_is_idempotent_on_replay(tmp_path) -> None:
+    original_db_path = main.DB_PATH
+    original_settings_db_path = main.settings.DB_PATH
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_ptsc_key = main.settings.APP_API_KEY
+    original_connector = main.settings.DATA_CONNECTOR
+    original_ops_store = main.settings.OPERATIONS_STORE
+    original_webhook_secret = main.settings.STRIPE_WEBHOOK_SECRET
+    original_price = main.settings.STRIPE_PRICE_GROWTH_USD_MONTHLY
+
+    main.DB_PATH = str(tmp_path / "billing_no_discount.db")
+    main.settings.DB_PATH = main.DB_PATH
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.APP_API_KEY = "local-secret"
+    main.settings.DATA_CONNECTOR = "sqlite"
+    main.settings.OPERATIONS_STORE = "sqlite"
+    main.settings.STRIPE_WEBHOOK_SECRET = "whsec_test"
+    main.settings.STRIPE_PRICE_GROWTH_USD_MONTHLY = "price_growth_monthly"
+
+    try:
+        with TestClient(main.app) as client:
+            create_res = client.post(
+                "/api/auth/post-signup",
+                headers={"X-App-Key": "local-secret"},
+                json={
+                    "user_id": "plain@example.com",
+                    "email": "plain@example.com",
+                    "org_name": "Plain Org",
+                    "org_id": "plain-org",
+                    "industry": "heavy_industry",
+                    "role": "admin",
+                    "plan": "trial",
+                },
+            )
+            assert create_res.status_code == 200
+
+            event = {
+                "id": "evt_subscription_plain",
+                "type": "customer.subscription.updated",
+                "data": {
+                    "object": {
+                        "id": "sub_plain",
+                        "customer": "cus_plain",
+                        "status": "active",
+                        "currency": "usd",
+                        "metadata": {"org_id": "plain-org"},
+                        "items": {"data": [{"price": {"id": "price_growth_monthly"}}]},
+                    }
+                },
+            }
+            raw = json.dumps(event).encode("utf-8")
+            headers = {
+                "Content-Type": "application/json",
+                "Stripe-Signature": _stripe_signature(raw, "whsec_test"),
+            }
+
+            first = client.post("/api/billing/webhook", data=raw, headers=headers)
+            assert first.status_code == 200
+            assert first.json()["processed"] is True
+            assert first.json()["applied"].get("discount_code") is None
+
+            conn = sqlite3.connect(main.DB_PATH)
+            conn.row_factory = sqlite3.Row
+            try:
+                before = conn.execute(
+                    """
+                    SELECT discount_code, discount_applied_at, pilot_expires_at, updated_at
+                    FROM orgs
+                    WHERE org_id = ?
+                    """,
+                    ("plain-org",),
+                ).fetchone()
+            finally:
+                conn.close()
+
+            second = client.post("/api/billing/webhook", data=raw, headers=headers)
+            assert second.status_code == 200
+            assert second.json()["processed"] is False
+            assert second.json()["reason"] == "duplicate_event_id"
+
+            conn = sqlite3.connect(main.DB_PATH)
+            conn.row_factory = sqlite3.Row
+            try:
+                after = conn.execute(
+                    """
+                    SELECT discount_code, discount_applied_at, pilot_expires_at, updated_at
+                    FROM orgs
+                    WHERE org_id = ?
+                    """,
+                    ("plain-org",),
+                ).fetchone()
+                assert dict(before) == dict(after)
+                assert dict(after) == {
+                    "discount_code": None,
+                    "discount_applied_at": None,
+                    "pilot_expires_at": None,
+                    "updated_at": before["updated_at"],
+                }
+            finally:
+                conn.close()
+    finally:
+        main.DB_PATH = original_db_path
+        main.settings.DB_PATH = original_settings_db_path
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.APP_API_KEY = original_ptsc_key
+        main.settings.DATA_CONNECTOR = original_connector
+        main.settings.OPERATIONS_STORE = original_ops_store
         main.settings.STRIPE_WEBHOOK_SECRET = original_webhook_secret
         main.settings.STRIPE_PRICE_GROWTH_USD_MONTHLY = original_price

@@ -84,6 +84,9 @@ def _append_audit_log(
     cache_layer: str = "",
     observability: Any = None,
     decision: Any = None,
+    action: str = "",
+    source: str = "",
+    template_id: str | None = None,
 ) -> None:
     """Insert an audit row. Optional `observability` / `decision` arguments
     let call sites pass already-built objects so the function self-extracts
@@ -125,6 +128,9 @@ def _append_audit_log(
             "completion_tokens": int(completion_tokens or 0),
             "estimated_cost_usd": float(estimated_cost_usd or 0.0),
             "cache_layer": str(cache_layer or ""),
+            "action": str(action or ""),
+            "source": str(source or ""),
+            "template_id": template_id,
             "created_at": utcnow_iso(),
         }
     )

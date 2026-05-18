@@ -5,6 +5,7 @@ import hmac
 import json
 import threading
 import time
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import HTTPException
@@ -66,6 +67,15 @@ def _org_id_from_object(obj: dict[str, Any]) -> str:
         or obj.get("client_reference_id")
         or ""
     ).strip()
+
+
+def _epoch_to_iso(value: Any) -> str | None:
+    if value in (None, ""):
+        return None
+    try:
+        return datetime.fromtimestamp(int(value), tz=timezone.utc).isoformat().replace("+00:00", "Z")
+    except Exception:
+        return None
 
 
 def process_billing_event(event: dict[str, Any]) -> dict[str, Any]:
@@ -151,6 +161,9 @@ def process_billing_event(event: dict[str, Any]) -> dict[str, Any]:
         if event_type == "customer.subscription.trial_will_end" and not stripe_status:
             stripe_status = "trialing"
         new_status = ssm.apply_stripe_status(stripe_status) if stripe_status else current_billing_status
+        discount = obj.get("discount") if isinstance(obj.get("discount"), dict) else {}
+        coupon = discount.get("coupon") if isinstance(discount.get("coupon"), dict) else {}
+        discount_code = str(coupon.get("id") or "").strip() or None
         updates = {
             "stripe_customer_id": str(obj.get("customer") or ""),
             "stripe_subscription_id": str(obj.get("id") or ""),
@@ -159,6 +172,10 @@ def process_billing_event(event: dict[str, Any]) -> dict[str, Any]:
         }
         if plan:
             updates["plan"] = plan
+        if discount_code:
+            updates["discount_code"] = discount_code
+            updates["discount_applied_at"] = utcnow_iso()
+            updates["pilot_expires_at"] = _epoch_to_iso(discount.get("end"))
     elif event_type in {"invoice.payment_failed", "invoice.paid"}:
         new_status = ssm.apply_stripe_status("past_due" if event_type == "invoice.payment_failed" else "active")
         updates = {
@@ -184,7 +201,17 @@ def process_billing_event(event: dict[str, Any]) -> dict[str, Any]:
         "org_id": org_id,
         "applied": updated,
     }
-    _append_webhook_audit(event_id=event_id, event_type=event_type, org_id=org_id, status="ok")
+    discount_action = ""
+    if event_type in {"customer.subscription.created", "customer.subscription.updated"} and updates.get("discount_code"):
+        discount_action = "billing.discount_applied"
+    _append_webhook_audit(
+        event_id=event_id,
+        event_type=event_type,
+        org_id=org_id,
+        status="ok",
+        action=discount_action,
+        template_id=str(updates.get("discount_code") or "") or None,
+    )
     return result
 
 
@@ -198,7 +225,16 @@ def parse_billing_event(raw_body: bytes) -> dict[str, Any]:
     return payload
 
 
-def _append_webhook_audit(*, event_id: str, event_type: str, org_id: str, status: str, reason: str = "") -> None:
+def _append_webhook_audit(
+    *,
+    event_id: str,
+    event_type: str,
+    org_id: str,
+    status: str,
+    reason: str = "",
+    action: str = "",
+    template_id: str | None = None,
+) -> None:
     try:
         from operational_store import OperationalStore
 
@@ -219,6 +255,9 @@ def _append_webhook_audit(*, event_id: str, event_type: str, org_id: str, status
                 "connector": "stripe",
                 "status": status,
                 "error": reason or None,
+                "action": action or "billing.webhook",
+                "source": "billing_webhooks",
+                "template_id": template_id,
                 "created_at": utcnow_iso(),
             }
         )

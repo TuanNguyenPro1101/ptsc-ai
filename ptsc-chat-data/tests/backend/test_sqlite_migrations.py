@@ -37,6 +37,8 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         "012_email_lifecycle",
         # F-SEM.2 metric approval fields
         "013_metric_approval_fields",
+        # P0 pre-launch
+        "014_pilot_tracking",
     ]
     assert run_migrations(db_path) == _ALL
     assert run_migrations(db_path) == []
@@ -82,6 +84,12 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         # F-SEM.2 metric approval columns
         assert "approved_by" in _columns(conn, "tenant_semantic_overrides")
         assert "approved_at" in _columns(conn, "tenant_semantic_overrides")
+        # P0 pre-launch columns/tables
+        assert "discount_applied_at" in _columns(conn, "orgs")
+        assert "pilot_expires_at" in _columns(conn, "orgs")
+        assert "action" in _columns(conn, "audit_log")
+        assert "source" in _columns(conn, "audit_log")
+        assert "template_id" in _columns(conn, "audit_log")
 
         applied = conn.execute(
             "SELECT name FROM _schema_migrations ORDER BY name"

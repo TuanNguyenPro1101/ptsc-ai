@@ -9,6 +9,17 @@ from config import settings
 from observability import utcnow, utcnow_iso
 from request_context import get_current_org_id
 
+_ORG_SELECT_COLUMNS = """
+    org_id, org_name, industry, company_size, country, phone, onboarding_completed_at,
+    active_import_batch_id, active_sqlite_db_path, active_import_source_path, active_imported_at,
+    plan, billing_status, billing_currency,
+    stripe_customer_id, stripe_subscription_id, billing_email, plan_updated_at,
+    trial_ends_at, created_at, updated_at,
+    discount_code, discount_applied_at, pilot_expires_at,
+    vn_company_legal_name, vn_tax_code, vn_tax_address, vn_vat_rate, vn_invoice_email,
+    audit_retention_days
+"""
+
 
 def _slugify_org_id(value: str) -> str:
     normalized = re.sub(r"[^a-zA-Z0-9_-]+", "-", str(value or "").strip().lower())
@@ -96,6 +107,9 @@ def ensure_org_tables_sqlite(conn: sqlite3.Connection) -> None:
         "stripe_subscription_id": "TEXT",
         "billing_email": "TEXT",
         "plan_updated_at": "TEXT",
+        "discount_code": "TEXT",
+        "discount_applied_at": "TEXT",
+        "pilot_expires_at": "TEXT",
         "vn_company_legal_name": "TEXT",
         "vn_tax_code": "TEXT",
         "vn_tax_address": "TEXT",
@@ -157,6 +171,9 @@ def ensure_org_tables_postgres(conn: Any) -> None:
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS stripe_subscription_id TEXT")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS billing_email TEXT")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS plan_updated_at TIMESTAMPTZ")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS discount_code TEXT")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS discount_applied_at TIMESTAMPTZ")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS pilot_expires_at TIMESTAMPTZ")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS vn_company_legal_name TEXT")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS vn_tax_code TEXT")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS vn_tax_address TEXT")
@@ -298,14 +315,8 @@ def get_org(org_id: str | None = None) -> dict[str, Any] | None:
     if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
         with _postgres_connect() as conn:
             row = conn.execute(
-                """
-                SELECT org_id, org_name, industry, company_size, country, phone, onboarding_completed_at,
-                       active_import_batch_id, active_sqlite_db_path, active_import_source_path, active_imported_at,
-                       plan, billing_status, billing_currency,
-                       stripe_customer_id, stripe_subscription_id, billing_email, plan_updated_at,
-                       trial_ends_at, created_at, updated_at,
-                       vn_company_legal_name, vn_tax_code, vn_tax_address, vn_vat_rate, vn_invoice_email,
-                       audit_retention_days
+                f"""
+                SELECT {_ORG_SELECT_COLUMNS}
                 FROM public.orgs
                 WHERE org_id = %s
                 """,
@@ -315,14 +326,8 @@ def get_org(org_id: str | None = None) -> dict[str, Any] | None:
     conn = _sqlite_connect()
     try:
         row = conn.execute(
-            """
-            SELECT org_id, org_name, industry, company_size, country, phone, onboarding_completed_at,
-                   active_import_batch_id, active_sqlite_db_path, active_import_source_path, active_imported_at,
-                   plan, billing_status, billing_currency,
-                   stripe_customer_id, stripe_subscription_id, billing_email, plan_updated_at,
-                   trial_ends_at, created_at, updated_at,
-                   vn_company_legal_name, vn_tax_code, vn_tax_address, vn_vat_rate, vn_invoice_email,
-                   audit_retention_days
+            f"""
+            SELECT {_ORG_SELECT_COLUMNS}
             FROM orgs
             WHERE org_id = ?
             """,
@@ -490,6 +495,9 @@ def update_org_billing_state(
     stripe_customer_id: str | None = None,
     stripe_subscription_id: str | None = None,
     billing_email: str | None = None,
+    discount_code: str | None = None,
+    discount_applied_at: str | None = None,
+    pilot_expires_at: str | None = None,
 ) -> dict[str, Any] | None:
     ensure_org_tables()
     values = {
@@ -499,6 +507,9 @@ def update_org_billing_state(
         "stripe_customer_id": stripe_customer_id,
         "stripe_subscription_id": stripe_subscription_id,
         "billing_email": billing_email,
+        "discount_code": discount_code,
+        "discount_applied_at": discount_applied_at,
+        "pilot_expires_at": pilot_expires_at,
     }
     if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
         assignments = []
@@ -652,14 +663,8 @@ def find_org_by_billing_refs(*, stripe_customer_id: str = "", stripe_subscriptio
     if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
         with _postgres_connect() as conn:
             row = conn.execute(
-                """
-                SELECT org_id, org_name, industry, company_size, country, phone, onboarding_completed_at,
-                       active_import_batch_id, active_sqlite_db_path, active_import_source_path, active_imported_at,
-                       plan, billing_status, billing_currency,
-                       stripe_customer_id, stripe_subscription_id, billing_email, plan_updated_at,
-                       trial_ends_at, created_at, updated_at,
-                       vn_company_legal_name, vn_tax_code, vn_tax_address, vn_vat_rate, vn_invoice_email,
-                       audit_retention_days
+                f"""
+                SELECT {_ORG_SELECT_COLUMNS}
                 FROM public.orgs
                 WHERE (%s <> '' AND stripe_customer_id = %s)
                    OR (%s <> '' AND stripe_subscription_id = %s)
@@ -672,14 +677,8 @@ def find_org_by_billing_refs(*, stripe_customer_id: str = "", stripe_subscriptio
     conn = _sqlite_connect()
     try:
         row = conn.execute(
-            """
-            SELECT org_id, org_name, industry, company_size, country, phone, onboarding_completed_at,
-                   active_import_batch_id, active_sqlite_db_path, active_import_source_path, active_imported_at,
-                   plan, billing_status, billing_currency,
-                   stripe_customer_id, stripe_subscription_id, billing_email, plan_updated_at,
-                   trial_ends_at, created_at, updated_at,
-                   vn_company_legal_name, vn_tax_code, vn_tax_address, vn_vat_rate, vn_invoice_email,
-                   audit_retention_days
+            f"""
+            SELECT {_ORG_SELECT_COLUMNS}
             FROM orgs
             WHERE (? <> '' AND stripe_customer_id = ?)
                OR (? <> '' AND stripe_subscription_id = ?)

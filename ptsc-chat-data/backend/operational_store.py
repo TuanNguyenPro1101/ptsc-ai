@@ -123,6 +123,18 @@ class OperationalStore:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_user_created ON audit_log(user_id, created_at)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_created_at ON audit_log(created_at)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_tenant_created ON audit_log(tenant_id, created_at)")
+            columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(audit_log)").fetchall()}
+            for column_name, ddl in {
+                "action": "TEXT NOT NULL DEFAULT ''",
+                "source": "TEXT NOT NULL DEFAULT ''",
+                "template_id": "TEXT",
+            }.items():
+                if column_name not in columns:
+                    conn.execute(f"ALTER TABLE audit_log ADD COLUMN {column_name} {ddl}")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_audit_tenant_action_created "
+                "ON audit_log(tenant_id, action, created_at)"
+            )
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS demo_ip_usage (
@@ -204,6 +216,13 @@ class OperationalStore:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_user_created ON audit_log(user_id, created_at)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_created_at ON audit_log(created_at)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_tenant_created ON audit_log(tenant_id, created_at)")
+            conn.execute("ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS action TEXT NOT NULL DEFAULT ''")
+            conn.execute("ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT ''")
+            conn.execute("ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS template_id TEXT")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_audit_tenant_action_created "
+                "ON audit_log(tenant_id, action, created_at)"
+            )
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS demo_ip_usage (
@@ -261,6 +280,9 @@ class OperationalStore:
             "completion_tokens": int(row.get("completion_tokens") or 0),
             "estimated_cost_usd": float(row.get("estimated_cost_usd") or 0.0),
             "cache_layer": row.get("cache_layer", ""),
+            "action": row.get("action", ""),
+            "source": row.get("source", ""),
+            "template_id": row.get("template_id"),
             "created_at": row.get("created_at") or utcnow_iso(),
         }
         values = tuple(payload.values())
@@ -287,7 +309,7 @@ class OperationalStore:
             SELECT tenant_id, query_id, session_id, question, sql, tables_used, row_count,
                    duration_ms, connector, status, error,
                    decision_mode, llm_tier, prompt_tokens, completion_tokens,
-                   estimated_cost_usd, cache_layer, created_at
+                   estimated_cost_usd, cache_layer, action, source, template_id, created_at
             FROM audit_log
             WHERE query_id = {placeholder} AND tenant_id = {placeholder}
             ORDER BY id DESC LIMIT 1
