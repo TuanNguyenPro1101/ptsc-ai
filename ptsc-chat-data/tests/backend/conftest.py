@@ -24,19 +24,28 @@ if str(BACKEND_DIR) not in sys.path:
 
 @pytest.fixture(autouse=True)
 def _default_stores_to_sqlite():
-    """Reset OPERATIONS_STORE + LEARNING_STORE to sqlite before each backend test.
+    """Reset OPERATIONS_STORE / LEARNING_STORE / DATA_CONNECTOR to sqlite before each
+    backend test.
 
     Restores the original values after the test so a follow-up test that explicitly
     sets them (e.g. to test a Postgres path) still works.
+
+    DATA_CONNECTOR was added 2026-05-20 after activation-key sprint exposed 16
+    tests failing because `.env` sets DATA_CONNECTOR=postgres for the live
+    deployment, causing the per-tenant SELECT in org_store.get_org to query a
+    Postgres `orgs` table that hadn't been migrated for new columns.
     """
     from config import settings
 
     original_operations_store = settings.OPERATIONS_STORE
     original_learning_store = settings.LEARNING_STORE
+    original_data_connector = settings.DATA_CONNECTOR
     settings.OPERATIONS_STORE = "sqlite"
     settings.LEARNING_STORE = "sqlite"
+    settings.DATA_CONNECTOR = "sqlite"
     try:
         yield
     finally:
         settings.OPERATIONS_STORE = original_operations_store
         settings.LEARNING_STORE = original_learning_store
+        settings.DATA_CONNECTOR = original_data_connector
