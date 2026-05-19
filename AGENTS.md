@@ -176,6 +176,121 @@ Nếu task liên quan đến bất kỳ mục nào trên mà chưa có explicit 
 
 ---
 
+## 5b. Dev commit discipline — sprint sign-off protocol
+
+> Thêm vào 2026-05-19 sau incident "A-F sprint reported done với 0 commit landed". Toàn bộ work nằm uncommitted trong worktree, không có rollback path, có rủi ro mất do iCloud sync conflict. CTO phải stage + commit lại sau review.
+
+Áp dụng cho **mọi sprint hoặc batch task** (>1 commit's worth of code).
+
+### 5b.1 Commit thường xuyên, không gộp cuối sprint
+
+- **Mỗi task subgroup logically xong = 1 commit.** Không gộp 6 task vào "commit cuối sprint".
+- Nếu task có 4 cluster (e.g. backend + frontend + tests + docs) → tối thiểu 4 commit, không phải 1.
+- Lý do: rollback granularity, code review per concern, audit trail rõ.
+
+### 5b.2 Không leave work uncommitted qua đêm
+
+- Repo này nằm trong **iCloud Drive** (`~/Library/Mobile Documents/com~apple~CloudDocs/`). iCloud sync có thể tạo duplicate files (`X 2.tsx`) hoặc conflict mid-edit.
+- Uncommitted work = no recovery khi iCloud conflict ăn file.
+- Trước khi nghỉ / pause session: **commit hoặc stash, không leave dirty worktree.**
+- Đã có precedent: pytest tmpdir flake bị fix bằng cách move ra khỏi iCloud (commit `52f455a`).
+
+### 5b.3 Sprint report PHẢI kèm commit SHA
+
+Không nhận sprint report dạng:
+```
+"Đã xong A-F. Backend 852 pass, frontend 72 pass, build clean."
+```
+
+PHẢI có format:
+```
+Task A — Workspace readiness: commit <SHA1>
+Task B — RBAC lockdown: commit <SHA2>
+...
+Verified: pytest tests/backend -q → <N> pass / <M> skip
+         frontend npm run test:run → <N> pass
+         demo 9q → 9/9
+         schema sync → clean
+```
+
+CTO sẽ verify từng commit SHA exist trong git log + chạy lại gates. **Không có SHA = report bị reject, work chưa được counted as done.**
+
+### 5b.4 Verify gates FULL trước khi báo (không partial)
+
+Dev hay chạy `pytest tests/backend/test_member_invites.py` (targeted) thấy pass rồi báo "done". CTO chạy `pytest tests/backend -q` (full) thấy fail vì test pollution / order-dependent.
+
+**Trước mỗi sprint sign-off, BẮT BUỘC chạy FULL gate, không partial:**
+```bash
+cd ptsc-chat-data
+.venv/bin/pytest tests/backend -q              # FULL, không filter
+cd frontend && npm run test:run                # FULL
+.venv/bin/python scripts/verify_demo_9q_local.py
+.venv/bin/python scripts/check_schema_sync.py
+```
+
+Nếu task chạm `tests/load/` → chạy thêm `.venv/bin/pytest tests/load -m load -q`.
+
+### 5b.5 Báo cáo phải honest về test count
+
+Nếu dev báo "852 pass" nhưng full suite chạy thực tế trả "849 pass / 3 fail" → đây là **trust break**.
+
+Trước khi báo:
+- Run full suite 1 lần
+- Copy số chính xác từ output (không estimate, không cache cũ)
+- Nếu có flake → flag explicit ("852 pass + 1 flake in test_X, re-run pass") thay vì giấu
+
+### 5b.6 Don't commit noise
+
+Không commit các file sau (đã được gitignore hoặc cần ignore):
+- `pytest_output.txt`, `test_output.txt` (debug logs)
+- `pytest-tmp/`, `.pytest_cache/`
+- `tenant_overrides/` (runtime artifacts)
+- `docs/demo-results/*_YYYYMMDD.json` (eval result snapshots — chỉ commit khi explicit yêu cầu)
+- iCloud duplicates: `X 2.tsx`, `X 3.tsx`, etc.
+
+Nếu không chắc file gì → `git status` + hỏi owner.
+
+### 5b.7 Sprint workflow chuẩn (cheatsheet)
+
+```bash
+# 1. Bắt đầu task
+git checkout v7-fast-track && git pull
+# Read CLAUDE.md + AGENTS.md + relevant ADRs
+
+# 2. Implement Task A
+# ... code ...
+
+# 3. Verify gate FULL
+cd ptsc-chat-data && .venv/bin/pytest tests/backend -q
+
+# 4. Commit Task A NGAY khi xong + verify pass
+git add <files in scope>
+git commit -m "feat(scope): Task A — <description>"
+
+# 5. Implement Task B
+# ... code ...
+
+# 6. Verify gate FULL again (catch regression sớm)
+# 7. Commit Task B
+
+# Repeat for C, D, E, F
+
+# 8. Final sprint report:
+git log --oneline -<N>  # paste vào report
+.venv/bin/pytest tests/backend -q  # paste output
+# etc.
+```
+
+### 5b.8 Nếu phát hiện latent bug khi review
+
+Khi CTO review tìm thấy bug latent (pre-existing, không phải dev gây ra):
+- Dev/CTO fix inline trong sprint review nếu nhỏ (<1 ngày), commit riêng với prefix `fix(infra):` hoặc `fix(<area>):`
+- Nếu lớn → flag follow-up task, KHÔNG silent-fix
+
+Commit message phải explicit: "Latent bug surfaced by <test/sprint>, fix is CTO-discovered while reviewing".
+
+---
+
 ## 6. Branding
 
 Sản phẩm tên là **ORCA**. Tên **PTSC** là legacy demo customer — chỉ xuất hiện trong tên thư mục `ptsc-chat-data/` (không đổi vì deploy paths). Không dùng PTSC trong content mới (docs, UI strings, commit messages, comments).

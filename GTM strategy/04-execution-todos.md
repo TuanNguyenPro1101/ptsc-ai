@@ -40,6 +40,44 @@ How-to
 
 ---
 
+## Sprint outcome 2026-05-19 — admin/member orchestration v2 (A-F)
+
+Branch `v7-fast-track`, 3 new commits closing the orchestration gap surfaced by anh's 2026-05-19 audit. **6/6 task done** after 2 CTO inline fixes for latent bugs.
+
+### Commits landed
+```
+4a5c3e3  feat(orchestration): admin/member separation — frontend (E-F)
+25de24d  feat(orchestration): admin/member separation — backend (A-D)
+8bbe4ae  fix(infra): quote postgres schema identifier + default test stores to sqlite  ← CTO inline fix
+```
+
+### Tasks closed
+- **A — Workspace readiness API:** `backend/readiness.py` + endpoint `GET /api/orgs/current/readiness` + 60s in-process cache. Ready = template + data (per PM decision, no plan/member gate).
+- **B — RBAC audit + lockdown:** `docs/audit/rbac-2026-05-18.md` 47-row endpoint inventory, 18 admin-only endpoints enforced via `_require_admin_role()` Depends, parametrized 26 contract tests (allow admin / block member).
+- **C — First-admin auto-provisioning:** `/api/auth/post-signup` branches on JWT `email_verified` → `claim_org_invite()` (pre-invited path) or `create_org_with_admin()` (first user). Idempotent.
+- **D — Member invite + 7-day expiry + claim sync:** `invite_org_member()` pre-creates row with `invite_token`, Supabase magic-link via SUPABASE_SERVICE_ROLE_KEY, `claim_org_invite()` consumes token. Audit `member.invited` + `member.joined`. Migration 017 adds invite tracking columns.
+- **E — SetupWizard linear 4-step page:** `frontend/src/components/SetupWizard.tsx` (466 LOC). Template → Data → Members → Plan. Plan step opens Stripe checkout for paid (no `org.plan` mutation in FE). "Back to chat" exit. No React Router added.
+- **F — AppShell readiness banner + member lockdown:** 60s polling, persistent warning bubble for admin when not-ready, member redirect from `/setup` → `/dashboard`, member empty-state copy "Liên hệ admin để hoàn tất setup", trial/upgrade banners hidden from member.
+
+### 2 latent bugs surfaced + fixed inline
+1. **`postgres_pool.acquire`** — `SET search_path TO org_<id>` was unquoted. Dash-containing org_ids (allowed by C1.1 regex) produced `syntax error at or near "-"`. Fix: double-quote schema identifier. **Production-critical** when `OPERATIONS_STORE=postgres` + dash org_id.
+2. **`.env` `OPERATIONS_STORE=postgres` leak into pytest** — BaseSettings auto-loads .env even in tests; new tests reading SQLite audit_log directly saw empty tables because writes routed to Postgres. Fix: `tests/backend/conftest.py` autouse fixture forces OPERATIONS_STORE + LEARNING_STORE to sqlite per test, restores after.
+
+### Final test baseline (2026-05-19 EOD)
+- `pytest tests/backend -q` → **852 pass / 23 skip** (3× consecutive runs, 0 flake)
+- `pytest tests/load -m load` → 5 pass / 1 skip
+- Frontend vitest → **72/72** (was 60 + 12 new for AppShell + SetupWizard + api)
+- Frontend `npm run build` clean
+- All 5 evals + demo 9/9 + schema sync clean
+
+### 🟡 Operational issue surfaced (process gap)
+Dev claimed "A-F done" with detailed report but **0 commits landed**. All work sat uncommitted in worktree — at risk from iCloud sync + no rollback path. CTO had to stage + commit 3 logical commits. Captured as new section "Dev commit discipline" in `AGENTS.md` to prevent repeat.
+
+### Pre-launch remaining — unchanged from 2026-05-18 close
+All engineering closed. Anh's operational tasks (Stripe live + Resend/Inngest/Sentry + counsel sign-off) + Luxta data wait.
+
+---
+
 ## Sprint outcome 2026-05-18 — pre-launch engineering close
 
 Branch `v7-fast-track`, 16 commits ahead of `main`. **All P0/P1 engineering done.** Launch waits on operational setup (anh) + Luxta data (external).
@@ -119,9 +157,9 @@ d5b79dd  feat(template): mechanical_manufacturing sample data + Excel + corpus
 | **MCP Gateway v0/v1** | Not implemented. Current API endpoints can become governed tools, but no MCP gateway exists. | Add design spike in Part F. Decide whether Year 1 delivers prototype gateway or only architecture. |
 | **Fast Track GTM funnel** | Vite public site exists (`/`, `/pricing`, `/signup`, legal pages, sitemap/robots). Full Next.js SEO site is not built. Email lifecycle is missing. | **P0:** PM ratifies Vite public v1 vs Next.js. Build F1.5 email lifecycle if self-serve conversion matters. |
 
-### Active P0 Queue — updated 2026-05-18 EOD
+### Active P0 Queue — updated 2026-05-19 EOD
 
-All engineering P0/P1 đã đóng. Còn lại operational + external waits.
+All engineering P0/P1 + admin/member orchestration đã đóng. Còn lại operational + external waits.
 
 1. ✅ **Fix Heavy Industry eval regression** — S0 done, 6/6 PASS
 2. 🟡 **Legal package** — drafts published, anh đang xử lý counsel sign-off (S-D6: dùng draft hiện tại trong lúc chờ)
@@ -132,7 +170,7 @@ All engineering P0/P1 đã đóng. Còn lại operational + external waits.
 7. 🟡 **S3 Stripe live test 5 scenarios** — code ready, chờ Stripe live keys + anh chạy Stripe Clock
 8. 🟡 **S14 Luxta pilot smoke** — `mechanical_manufacturing` template ready, chờ Luxta gửi 1 quý data
 
-### PM Decisions — resolved 2026-05-18
+### PM Decisions — resolved 2026-05-18 + 2026-05-19
 
 | # | Decision | Resolution |
 |---|---|---|
@@ -153,6 +191,10 @@ All engineering P0/P1 đã đóng. Còn lại operational + external waits.
 | D8 | Luxta anonymization | ✅ Không anonymize (giữ số tiền thật để test KPI accuracy) |
 | D9 | Pilot expiration lifecycle | ✅ Option X — post-expiry 7-day grace (warning email + read-only Day 187 hard cutoff). NOTE: brief acceptance khác với D9 prose; em chọn Option X (industry-standard dunning pattern) |
 | D11 | Card upfront Day 7 | ✅ Day 7 email push + Day 11 hard block nếu chưa add `payment_method_added_at`, pilot bypass |
+| D-orch-1 | Member invite mechanism | ✅ Pre-create row + magic link (Supabase invite via service-role key). Year 1 enforce single-org-per-user; multi-org defer Year 2 |
+| D-orch-2 | Workspace ready criteria | ✅ Template + data có sẵn (plan/member NOT in criteria). Trial users với sample data = ready |
+| D-orch-3 | Setup page scope | ✅ 4 step linear: Template → Data → Members → Plan. Skip allowed cho Members, Data, Plan; Template required |
+| D-orch-4 | Setup gating | ✅ Soft-gate admin (chat ngay + persistent banner + CTA), hard-gate member (redirect from /setup, surfaces hidden) |
 
 ---
 
