@@ -9,8 +9,8 @@ This folder is the canonical source of truth for running and developing the PTSC
 | Item | Value |
 |------|-------|
 | Branch | `v3-production` |
-| Last updated | 2026-04-30 |
-| Backend tests | 357 passed, 16 skipped (0 failed) |
+| Last updated | 2026-05-19 |
+| Backend tests | 880 passed (0 failed) |
 | Demo suite | 15/15 questions (run `python scripts/run_demo_15q.py`) |
 | Demo DB | `backend/ptsc_demo.db` — freeze before demo day (do not overwrite or re-seed) |
 
@@ -32,6 +32,15 @@ This folder is the canonical source of truth for running and developing the PTSC
 1. Copy `.env.example` to `.env` in `ptsc-chat-data`.
 2. Set `OPENAI_API_KEY` in `.env`.
 3. Optional: adjust CORS and runtime limits in `.env`.
+
+## Trial & Activation
+
+New users sign up → get a 14-day free trial with pre-loaded `heavy_industry` sample data.
+
+- Trial role (`role=trial`) can query for 14 days.
+- After 14 days (or on demand via "Activate" button), enter an ops-issued activation key: `ORCA-GROWTH-7K3M9P2A`
+- To issue a key: `python scripts/issue_activation_key.py --tier growth --email customer@company.vn --issued-by you@orca.ai`
+- See [docs/runbook/activation-keys.md](docs/runbook/activation-keys.md) and [ADR-017](docs/adr/ADR-017-activation-key-model.md).
 
 ### Production Runtime Controls
 

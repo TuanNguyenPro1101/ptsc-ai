@@ -19,6 +19,9 @@ Base URL (local dev): `http://127.0.0.1:8010`
 | GET | `/api/sessions/{session_id}` | — | `ChatSessionDetail` |
 | POST | `/api/sessions` | `ChatSessionUpsertRequest` | `ChatSessionDetail` |
 | DELETE | `/api/sessions/{session_id}` | — | 204 |
+| GET | `/api/orgs/current` | — | `OrgSummaryResponse` |
+| POST | `/api/orgs/current/activate` | `OrgActivationRequest` | `OrgActivationResponse` |
+| POST | `/api/members/invite` | `InviteMemberRequest` | 201 (admin only) |
 
 ## Query Request / Response
 
@@ -67,9 +70,37 @@ Defined in [backend/schemas.py](../backend/schemas.py):
 ## Error Conventions
 
 - `400` — invalid request body (Pydantic validation)
-- `409` — ambiguity requires clarification (see `AmbiguityDebug`)
+- `402` — activation required (trial role attempting admin-only action, or trial expired with no key)
+- `409` — ambiguity requires clarification (see `AmbiguityDebug`); or key already redeemed
 - `429` — rate limit hit (only when `RATE_LIMIT_ENABLED=true`)
 - `500` — internal pipeline failure (surfaced via `StreamEnvelope.error` for streaming)
+
+## Activation Key Endpoint
+
+`POST /api/orgs/current/activate` — available to `trial` role only.
+
+```jsonc
+// Request
+{ "key": "ORCA-GROWTH-7K3M9P2A" }
+
+// Response 200
+{
+  "org_id": "org_abc",
+  "tier": "growth",
+  "seat_limit": 10,
+  "plan": "active",
+  "activated_at": "2026-05-19T08:00:00Z",
+  "features": ["fna", "templates", "kpi_editor", "members"]
+}
+```
+
+Errors:
+- `400` — key does not match format `ORCA-(STARTER|GROWTH|BUSINESS)-[A-HJ-NP-Z2-9]{8}`
+- `403` — key was issued for a different email address
+- `404` — key not found
+- `409` — key already redeemed by another org
+
+See [docs/runbook/activation-keys.md](runbook/activation-keys.md) and [ADR-017](adr/ADR-017-activation-key-model.md) for full details.
 
 ## Related
 
