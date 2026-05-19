@@ -36,6 +36,8 @@ FastAPI · Python 3.10+ · aiosqlite · OpenAI SDK · Redis (optional, prod) · 
 - **Personas modulate narrative tone only, never SQL or numbers.** The persona hint flows into the insight prompt via `personas.persona_scope()` ContextVar set in the query handlers.
 - **Frontend lives in [ptsc-chat-data/frontend/](ptsc-chat-data/frontend/).** The root `/package.json` and `/src/` are an unrelated AI Studio scaffold — don't edit them.
 - **Never amend commits, never `--no-verify`, never force-push** without explicit user confirmation.
+- **New signups get `role="trial"`, NOT `"admin"`.** `_auto_provision_org_for_principal` in `routers/auth.py` provisions trial role + `heavy_industry` sample data. Trial is gated at 14 days. Promotion to admin requires an activation key (`POST /api/orgs/current/activate`). See [ADR-017](ptsc-chat-data/docs/adr/ADR-017-activation-key-model.md).
+- **Do not touch Stripe files** (`billing_webhooks.py`, `stripe_state_machine.py`, `billing.py` Stripe sections) — kept dormant for non-VN markets. Activation key model is Year 1 VN primary path.
 
 ## Quick Start
 
