@@ -40,6 +40,8 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         # P0 pre-launch
         "014_pilot_tracking", "015_trial_upfront_card", "016_welcome_trigger",
         "017_member_invite_tracking",
+        # Activation key model (VN Year 1)
+        "018_activation_keys", "019_org_activation", "020_trial_role",
     ]
     assert run_migrations(db_path) == _ALL
     assert run_migrations(db_path) == []
@@ -98,9 +100,106 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         assert "invite_token" in _columns(conn, "org_members")
         assert "invited_at" in _columns(conn, "org_members")
 
+        # 018 — activation_keys table
+        assert "key" in _columns(conn, "activation_keys")
+        assert "tier" in _columns(conn, "activation_keys")
+        assert "seat_limit" in _columns(conn, "activation_keys")
+        assert "issued_to_email" in _columns(conn, "activation_keys")
+        assert "issued_by" in _columns(conn, "activation_keys")
+        assert "redeemed_by_org_id" in _columns(conn, "activation_keys")
+        assert "redeemed_by_user_id" in _columns(conn, "activation_keys")
+        assert "redeemed_at" in _columns(conn, "activation_keys")
+
+        # 019 — org tier + activation columns
+        assert "activation_key" in _columns(conn, "orgs")
+        assert "tier" in _columns(conn, "orgs")
+        assert "seat_limit" in _columns(conn, "orgs")
+        assert "activated_at" in _columns(conn, "orgs")
+
         applied = conn.execute(
             "SELECT name FROM _schema_migrations ORDER BY name"
         ).fetchall()
-        assert [row[0] for row in applied] == _ALL
+        assert [row[0] for row in applied] == sorted(_ALL)
+    finally:
+        conn.close()
+
+
+def test_m018_activation_keys_idempotent(tmp_path) -> None:
+    """Migration 018: activation_keys table created and re-run is a no-op."""
+    db_path = tmp_path / "m018.db"
+    run_migrations(db_path)
+    # Re-run must not raise
+    run_migrations(db_path)
+
+    conn = sqlite3.connect(db_path)
+    try:
+        cols = _columns(conn, "activation_keys")
+        assert cols >= {"key", "tier", "seat_limit", "issued_to_email", "issued_by",
+                        "issued_at", "redeemed_by_org_id", "redeemed_by_user_id",
+                        "redeemed_at", "notes"}
+    finally:
+        conn.close()
+
+
+def test_m019_org_activation_backfill(tmp_path) -> None:
+    """Migration 019: adds tier/seat_limit/activated_at; backfills orgs with admin."""
+    db_path = tmp_path / "m019.db"
+    # Apply up through 017 first so orgs + org_members exist
+    from sqlite_migrations import _MIGRATIONS, _table_exists
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS _schema_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (datetime('now')))"
+        )
+        conn.commit()
+        # Run 001-017 only
+        for name, fn in _MIGRATIONS:
+            if name in ("018_activation_keys", "019_org_activation", "020_trial_role"):
+                break
+            fn(conn)
+            conn.execute("INSERT OR IGNORE INTO _schema_migrations (name) VALUES (?)", (name,))
+        conn.commit()
+        # Insert a test org with an admin member
+        conn.execute("INSERT INTO orgs (org_id, org_name, industry, plan, billing_status, created_at, updated_at) VALUES ('org_test', 'Test', 'heavy_industry', 'trial', 'trialing', datetime('now'), datetime('now'))")
+        conn.execute("INSERT INTO org_members (org_id, user_id, user_email, role, joined_at) VALUES ('org_test', 'u1', 'a@b.com', 'admin', datetime('now'))")
+        conn.commit()
+    finally:
+        conn.close()
+
+    # Now run all migrations (018, 019, 020 will apply)
+    run_migrations(db_path)
+
+    conn = sqlite3.connect(db_path)
+    try:
+        assert "tier" in _columns(conn, "orgs")
+        assert "seat_limit" in _columns(conn, "orgs")
+        assert "activated_at" in _columns(conn, "orgs")
+        assert "activation_key" in _columns(conn, "orgs")
+
+        row = conn.execute("SELECT tier, seat_limit, activated_at FROM orgs WHERE org_id='org_test'").fetchone()
+        assert row is not None
+        assert row[0] == "starter"
+        assert row[1] == 3
+        assert row[2] is not None  # backfilled
+    finally:
+        conn.close()
+
+
+def test_m019_org_activation_new_org_not_backfilled(tmp_path) -> None:
+    """New orgs with no admin member are NOT backfilled (tier stays NULL)."""
+    db_path = tmp_path / "m019_new.db"
+    run_migrations(db_path)
+
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(
+            "INSERT INTO orgs (org_id, org_name, industry, plan, billing_status, created_at, updated_at) VALUES ('org_new', 'New', 'heavy_industry', 'trial', 'trialing', datetime('now'), datetime('now'))"
+        )
+        # No org_members row → not backfilled
+        conn.commit()
+        row = conn.execute("SELECT tier, seat_limit, activated_at FROM orgs WHERE org_id='org_new'").fetchone()
+        assert row is not None
+        assert row[0] is None   # tier not backfilled
+        assert row[1] is None   # seat_limit not backfilled
     finally:
         conn.close()

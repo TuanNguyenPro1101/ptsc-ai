@@ -441,6 +441,79 @@ def _m017_member_invite_tracking(conn: sqlite3.Connection) -> None:
         )
 
 
+def _m018_activation_keys(conn: sqlite3.Connection) -> None:
+    """Activation key model — VN Year 1 direct sales flow.
+
+    Creates activation_keys table for manual key issuance + redemption.
+    One key redeems into one org (1:1), no Stripe required.
+    """
+    if not _table_exists(conn, "activation_keys"):
+        conn.execute(
+            """
+            CREATE TABLE activation_keys (
+                key TEXT PRIMARY KEY,
+                tier TEXT NOT NULL,
+                seat_limit INTEGER NOT NULL,
+                issued_to_email TEXT,
+                issued_by TEXT NOT NULL,
+                issued_at TEXT NOT NULL,
+                redeemed_by_org_id TEXT,
+                redeemed_by_user_id TEXT,
+                redeemed_at TEXT,
+                notes TEXT,
+                CHECK (tier IN ('starter', 'growth', 'business'))
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_activation_keys_email ON activation_keys(issued_to_email)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_activation_keys_redeemed ON activation_keys(redeemed_by_org_id)"
+        )
+
+
+def _m019_org_activation(conn: sqlite3.Connection) -> None:
+    """Extend orgs with activation tier + seat_limit columns.
+
+    Backfills existing orgs that already have an admin member as legacy-starter
+    so they are grandfathered with tier='starter', seat_limit=3.
+    """
+    _add_column_if_missing(conn, "orgs", "activation_key", "TEXT")
+    _add_column_if_missing(conn, "orgs", "tier", "TEXT")
+    _add_column_if_missing(conn, "orgs", "seat_limit", "INTEGER")
+    _add_column_if_missing(conn, "orgs", "activated_at", "TEXT")
+
+    # Backfill: orgs that have an admin member and no activated_at yet
+    if _table_exists(conn, "orgs") and _table_exists(conn, "org_members"):
+        conn.execute(
+            """
+            UPDATE orgs
+            SET tier = 'starter',
+                seat_limit = 3,
+                activated_at = datetime('now')
+            WHERE activated_at IS NULL
+              AND org_id IN (
+                  SELECT DISTINCT org_id FROM org_members WHERE role = 'admin'
+              )
+            """
+        )
+
+
+def _m020_trial_role(conn: sqlite3.Connection) -> None:
+    """Add 'trial' to allowed org_members.role values.
+
+    SQLite does not enforce CHECK constraints added via ALTER TABLE on existing
+    rows, so this migration is primarily a schema documentation marker and
+    creates no data changes.  New signups will receive role='trial' from the
+    auth provisioning code.
+    """
+    # SQLite CHECK constraints on existing tables cannot be altered in place.
+    # We record this migration as applied so the runner marks it done; the
+    # application-layer already validates roles before writes.
+    pass
+
+
 _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_tenant_id", _m001_tenant_id),
     ("002_org_identity", _m002_org_identity),
@@ -459,6 +532,9 @@ _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("015_trial_upfront_card", _m015_trial_upfront_card),
     ("016_welcome_trigger", _m016_welcome_trigger),
     ("017_member_invite_tracking", _m017_member_invite_tracking),
+    ("018_activation_keys", _m018_activation_keys),
+    ("019_org_activation", _m019_org_activation),
+    ("020_trial_role", _m020_trial_role),
 ]
 
 
