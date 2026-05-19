@@ -146,6 +146,9 @@ async def _build_access_context(request: Request) -> dict[str, Any]:
 
 async def _require_admin_role(request: Request) -> dict[str, Any]:
     access_context = await _build_access_context(request)
+    role = _normalized_role(access_context.get("role"))
+    if role == "trial":
+        raise HTTPException(status_code=402, detail="Activation required")
     if not _has_admin_role(access_context.get("role")):
         raise HTTPException(status_code=403, detail="Admin role required")
     return access_context
@@ -354,6 +357,13 @@ def _trial_gate_snapshot(access_context: dict[str, Any]) -> dict[str, Any]:
         if created_at is not None:
             days_since_signup = max(0, (datetime.now(timezone.utc) - created_at.astimezone(timezone.utc)).days)
         has_payment_method = bool(str(org.get("payment_method_added_at") or "").strip())
+        # Activation key model: block if trial has expired (14+ days, no activation key)
+        activation_key = str(org.get("activation_key") or "").strip()
+        trial_expired_no_key = (
+            days_since_signup >= 14
+            and not activation_key
+            and not has_payment_method
+        )
         return {
             "enforced": True,
             "org": org,
@@ -363,6 +373,7 @@ def _trial_gate_snapshot(access_context: dict[str, Any]) -> dict[str, Any]:
             "should_warn_on_success": count >= (_TRIAL_WARNING_COUNT - 1),
             "should_block_for_limit": count >= (_TRIAL_BLOCK_COUNT - 1),
             "should_block_for_card": days_since_signup >= _TRIAL_CARD_BLOCK_DAY and not has_payment_method,
+            "should_block_trial_expired": trial_expired_no_key,
         }
     except Exception:
         return {"enforced": False}
@@ -372,6 +383,8 @@ def _enforce_trial_query_access(access_context: dict[str, Any]) -> dict[str, Any
     snapshot = _trial_gate_snapshot(access_context)
     if not snapshot.get("enforced"):
         return snapshot
+    if snapshot.get("should_block_trial_expired"):
+        raise HTTPException(status_code=402, detail="Trial expired. Activate your account to continue.")
     if snapshot.get("should_block_for_limit"):
         raise HTTPException(status_code=402, detail="Trial query limit reached")
     if snapshot.get("should_block_for_card"):

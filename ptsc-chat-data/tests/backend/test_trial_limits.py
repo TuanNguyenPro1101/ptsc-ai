@@ -4,6 +4,7 @@ import json
 import sqlite3
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -285,7 +286,10 @@ def test_trial_day_11_without_payment_method_blocks(tmp_path) -> None:
             )
             assert create_res.status_code == 200
 
-            _update_org(main.DB_PATH, "trial-org", created_at="2026-05-01T00:00:00Z")
+            # Use a dynamic date so org stays exactly 12 days old (within card-block zone,
+            # below 14-day trial-expired threshold added in Task D)
+            _twelve_days_ago = (datetime.now(timezone.utc) - timedelta(days=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            _update_org(main.DB_PATH, "trial-org", created_at=_twelve_days_ago)
             query_res = client.post(
                 "/api/query",
                 headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "trial-org"},

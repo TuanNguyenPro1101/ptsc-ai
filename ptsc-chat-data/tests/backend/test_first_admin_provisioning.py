@@ -92,10 +92,10 @@ def test_verified_principal_auto_provisions_first_admin_org(tmp_path, monkeypatc
         assert res.status_code == 200
         payload = res.json()
         assert payload["org_id"] == "org_cafebabecafebabe"
-        assert payload["role"] == "admin"
+        assert payload["role"] == "trial"  # Task D: new signups get trial role
         assert payload["plan"] == "trial"
         assert payload["trial_started_at"]
-        assert payload["industry"] == ""
+        assert payload["industry"] == "heavy_industry"  # Task D: default industry
         assert _count_rows(main.DB_PATH, "orgs") == 1
         assert _count_rows(main.DB_PATH, "org_members") == 1
     finally:

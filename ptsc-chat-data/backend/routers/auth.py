@@ -110,18 +110,18 @@ def _auto_provision_org_for_principal(principal: AuthPrincipal) -> dict[str, obj
         user_email=user_email,
         org_id=f"org_{secrets.token_hex(8)}",
         org_name="",
-        industry="",
-        role="admin",
+        industry="heavy_industry",
+        role="trial",
         plan="trial",
     )
     _append_membership_audit_log(
         org_id=str(org.get("org_id") or "default"),
         user_id=user_id,
-        user_role="admin",
+        user_role="trial",
         action="org.auto_provisioned",
         source="post_signup",
     )
-    return _org_response_payload(org, role="admin")
+    return _org_response_payload(org, role="trial")
 
 
 @router.get("/api/auth/status", response_model=AuthStatusResponse)

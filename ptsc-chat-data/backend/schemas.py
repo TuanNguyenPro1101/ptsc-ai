@@ -486,7 +486,7 @@ class AuthPostSignupRequest(BaseModel):
     org_id: Optional[str] = Field(default=None, max_length=63, pattern=r"^[A-Za-z0-9_-]+$")
     org_name: Optional[str] = Field(default=None, max_length=200)
     industry: str = Field(default="heavy_industry", max_length=100)
-    role: Literal["admin", "analyst", "viewer"] = "admin"
+    role: Literal["admin", "analyst", "viewer", "trial"] = "admin"
     plan: str = Field(default="trial", max_length=50)
 
 
