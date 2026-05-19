@@ -390,12 +390,26 @@ export interface OrgSummaryResponse {
   pilot_expires_at?: string | null;
   payment_method_added_at?: string | null;
   trial_query_count?: number;
+  // Activation key model (Task B)
+  activation_key?: string | null;
+  tier?: string | null;
+  seat_limit?: number | null;
+  activated_at?: string | null;
   vn_company_legal_name?: string | null;
   vn_tax_code?: string | null;
   vn_tax_address?: string | null;
   vn_vat_rate?: number | null;
   vn_invoice_email?: string | null;
   audit_retention_days?: number | null;
+}
+
+export interface OrgActivationResponse {
+  org_id: string;
+  tier: string;
+  seat_limit: number;
+  plan: string;
+  activated_at: string;
+  features: string[];
 }
 
 export interface VnTaxUpdateRequest {

@@ -19,6 +19,7 @@ import {
   BillingPriceSelectionResponse,
   BillingCheckoutSessionResponse,
   BillingPortalSessionResponse,
+  OrgActivationResponse,
 } from './types';
 import { PUBLIC_DEMO_MODE } from './publicDemo';
 
@@ -491,6 +492,16 @@ export async function getCurrentOrg(): Promise<OrgSummaryResponse> {
   const payload = normalizeApiPayload(await res.json());
   persistWorkspaceIdentity(payload);
   return payload;
+}
+
+export async function activateOrg(key: string): Promise<OrgActivationResponse> {
+  const res = await apiFetch('/orgs/current/activate', {
+    method: 'POST',
+    headers: { ...pilotHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return (await res.json()) as OrgActivationResponse;
 }
 
 export async function postSignupSync(): Promise<OrgSummaryResponse> {

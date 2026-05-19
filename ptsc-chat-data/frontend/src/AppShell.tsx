@@ -7,6 +7,7 @@ import { WorkspaceStatusCard } from './components/WorkspaceStatusCard';
 import { TrialBanner } from './components/TrialBanner';
 import { UpgradeBanner } from './components/UpgradeBanner';
 import { UsageDashboard } from './components/UsageDashboard';
+import { ActivateKeyModal } from './components/ActivateKeyModal';
 import { getCurrentOrg, getCurrentOrgReadiness, getCurrentOrgUsage, getStoredWorkspaceOrgId } from './api';
 import { supabase } from './lib/supabase';
 import type { OrgReadinessResponse, OrgSummaryResponse, OrgUsageResponse } from './types';
@@ -43,6 +44,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
   const [workspaceError, setWorkspaceError] = useState('');
   const [showUsageDashboard, setShowUsageDashboard] = useState(false);
+  const [showActivateModal, setShowActivateModal] = useState(false);
   const {
     messages,
     suggestions,
@@ -63,6 +65,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const latestData = [...messages].reverse().find(m => m.role === 'assistant' && m.data)?.data;
   const workspaceRole = String(workspaceOrg?.role || '').trim().toLowerCase();
   const isAdminRole = workspaceRole === 'admin';
+  const isTrialRole = workspaceRole === 'trial';
   const hasPilotBypass = String(workspaceOrg?.discount_code || '').trim().toUpperCase() === 'PILOT6MO';
   const isTrialEnded =
     workspaceOrg?.billing_status === 'trial_ended' || workspaceOrg?.plan === 'trial_ended';
@@ -76,7 +79,14 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
     workspaceOrg?.plan === 'trial' &&
     !hasPilotBypass &&
     Number(workspaceOrg?.trial_query_count || 0) >= 49;
-  const lockedReason = isPilotEnded
+  // Activation key model: trial expired if 14+ days with no activation key
+  const isTrialExpiredNoKey =
+    isTrialRole &&
+    !workspaceOrg?.activation_key &&
+    daysSinceCreated(workspaceOrg?.created_at) >= 14;
+  const lockedReason = isTrialExpiredNoKey
+    ? 'Thời gian dùng thử đã hết — Vui lòng nhập key kích hoạt để tiếp tục.'
+    : isPilotEnded
     ? 'Pilot đã kết thúc — Nâng cấp để tiếp tục truy vấn.'
     : isTrialEnded
     ? 'Subscription Required — Thời gian dùng thử đã hết. Vui lòng thêm phương thức thanh toán để tiếp tục chat.'
@@ -163,6 +173,19 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
 
   return (
     <div className="app-shell flex w-full h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] font-sans overflow-hidden print:h-auto print:overflow-visible print:bg-white flex-col">
+      {/* Activation key modal — shown when trial user clicks "Nhập key" or trial expired */}
+      {showActivateModal && (
+        <ActivateKeyModal
+          required={false}
+          onDismiss={() => setShowActivateModal(false)}
+          onSuccess={async () => {
+            setShowActivateModal(false);
+            // Reload workspace state so role/tier update is reflected
+            const org = await getCurrentOrg().catch(() => null);
+            if (org) setWorkspaceOrg(org);
+          }}
+        />
+      )}
       <div className="relative flex-1 flex overflow-hidden lg:flex-row flex-col">
         <button
           type="button"
@@ -243,7 +266,12 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
             </button>
           </div>
 
-          {workspaceOrg && isAdminRole && <TrialBanner org={workspaceOrg} />}
+          {workspaceOrg && (isAdminRole || isTrialRole) && (
+            <TrialBanner
+              org={workspaceOrg}
+              onActivateClick={() => setShowActivateModal(true)}
+            />
+          )}
           {workspaceUsage && isAdminRole && <UpgradeBanner usage={workspaceUsage} />}
 
           {(workspaceLoading || workspaceError || (workspaceOrg && workspaceUsage)) && (

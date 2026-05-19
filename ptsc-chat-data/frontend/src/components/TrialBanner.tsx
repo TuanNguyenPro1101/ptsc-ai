@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertCircle, X } from 'lucide-react';
+import { AlertCircle, X, KeyRound } from 'lucide-react';
 import type { OrgSummaryResponse } from '../types';
 
 const TRIAL_DAYS = 14;
@@ -21,10 +21,49 @@ function daysRemaining(trialEndsAt: string): number {
 
 interface Props {
   org: OrgSummaryResponse;
+  onActivateClick?: () => void;
 }
 
-export function TrialBanner({ org }: Props) {
+export function TrialBanner({ org, onActivateClick }: Props) {
   const [dismissed, setDismissed] = useState(false);
+
+  // Activation key model: show banner for trial-role users (not yet activated)
+  const isTrialRole = String(org.role || '').trim().toLowerCase() === 'trial';
+  const isActivated = Boolean(org.activation_key || org.activated_at);
+  if (isTrialRole && !isActivated) {
+    const elapsedDays = org.created_at ? daysSinceCreated(org.created_at) : 0;
+    const daysLeft = Math.max(0, TRIAL_DAYS - elapsedDays);
+    const isExpired = elapsedDays >= TRIAL_DAYS;
+    const urgent = isExpired;
+    const wrapCls = urgent
+      ? 'bg-red-50 border-red-200 text-red-800'
+      : 'bg-blue-50 border-blue-200 text-blue-800';
+    return (
+      <div className={`mx-4 my-2 rounded-lg border px-4 py-2.5 flex items-center gap-3 print:hidden ${wrapCls}`}>
+        <AlertCircle className="h-4 w-4 flex-none opacity-70" />
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider opacity-60">Dùng thử</span>
+            <span className="text-sm font-medium">
+              {isExpired
+                ? 'Thời gian dùng thử đã hết — Nhập key kích hoạt để tiếp tục.'
+                : `Bạn đang dùng thử ORCA — còn ${daysLeft} ngày`}
+            </span>
+          </div>
+        </div>
+        {onActivateClick && (
+          <button
+            type="button"
+            onClick={onActivateClick}
+            className="flex-none flex items-center gap-1 rounded-md border border-current px-2.5 py-1 text-xs font-semibold hover:opacity-80 transition-opacity whitespace-nowrap"
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            Nhập key →
+          </button>
+        )}
+      </div>
+    );
+  }
 
   const isTrialing = org.billing_status === 'trialing' || org.billing_status === 'trial';
   const isTrialEnded = org.billing_status === 'trial_ended' || org.plan === 'trial_ended';
