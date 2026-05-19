@@ -11,9 +11,9 @@ import {
   autoSuggestColumnDescription,
   commitCurrentOrgImport,
   createCurrentOrgCheckoutSession,
-  createCurrentOrgMember,
   createCurrentOrgPortalSession,
   getCurrentOrgDefinitions,
+  inviteCurrentOrgMember,
   listCurrentOrgMembers,
   listTemplates,
   previewCurrentOrgImport,
@@ -84,7 +84,7 @@ export function WorkspaceSetupPanel({
   const [definitionSaving, setDefinitionSaving] = useState(false);
   const [autoSuggestLoading, setAutoSuggestLoading] = useState(false);
   const [bootstrapSampleCorpus, setBootstrapSampleCorpus] = useState(false);
-  const [selectedTemplate, setSelectedTemplate] = useState(org.industry || 'heavy_industry');
+  const [selectedTemplate, setSelectedTemplate] = useState(org.industry || '');
   const [previewTemplate, setPreviewTemplate] = useState<TemplateCatalogEntry | null>(null);
   const [switchTarget, setSwitchTarget] = useState<TemplateCatalogEntry | null>(null);
   const [contactSalesTemplate, setContactSalesTemplate] = useState<TemplateCatalogEntry | null>(null);
@@ -131,7 +131,7 @@ export function WorkspaceSetupPanel({
       country: org.country || 'Vietnam',
       phone: org.phone || '',
     });
-    setSelectedTemplate(org.industry || 'heavy_industry');
+    setSelectedTemplate(org.industry || '');
   }, [org]);
 
   useEffect(() => {
@@ -211,7 +211,9 @@ export function WorkspaceSetupPanel({
 
   const atDocLimit = usage.usage.rag_docs_uploaded >= usage.limits.rag_doc_limit && usage.limits.rag_doc_limit > 0;
 
-  const currentTemplate = templates.find((item) => item.slug === selectedTemplate) || null;
+  const appliedTemplateSlug = String(org.industry || '').trim();
+  const selectedTemplateEntry = templates.find((item) => item.slug === selectedTemplate) || null;
+  const currentTemplate = templates.find((item) => item.slug === appliedTemplateSlug) || selectedTemplateEntry;
   const selectedMetric = useMemo(
     () => definitions?.metrics.find((item) => item.name === selectedMetricName) || definitions?.metrics[0] || null,
     [definitions, selectedMetricName],
@@ -245,7 +247,7 @@ export function WorkspaceSetupPanel({
   const setupSteps = [
     Boolean(org.company_size || org.country || org.phone),
     Boolean(org.plan && org.plan !== 'trial'),
-    Boolean(currentTemplate),
+    Boolean(appliedTemplateSlug),
     Boolean(org.active_import_batch_id || importCommit?.batch_id || importPreview?.table_summaries?.length),
     Boolean((definitions?.metric_override_count || 0) + (definitions?.column_override_count || 0)),
     members.length > 1,
@@ -342,17 +344,17 @@ export function WorkspaceSetupPanel({
     setActionError('');
     setActionMessage('');
     try {
-      const member = await createCurrentOrgMember({
-        userId: memberDraft.email.trim(),
-        userEmail: memberDraft.email.trim(),
+      const member = await inviteCurrentOrgMember({
+        email: memberDraft.email.trim(),
         role: memberDraft.role,
       });
-      setMembers((prev) => [...prev.filter((item) => item.user_id !== member.user_id), member]);
+      const refreshedMembers = await listCurrentOrgMembers();
+      setMembers(refreshedMembers);
       setMemberDraft({ email: '', role: 'viewer' });
       await Promise.resolve(onWorkspaceRefresh());
-      setActionMessage('Đã thêm thành viên vào workspace.');
+      setActionMessage(`Đã gửi lời mời thành viên. Hết hạn: ${member.expires_at}`);
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Không thể thêm thành viên.');
+      setActionError(error instanceof Error ? error.message : 'Không thể gửi lời mời thành viên.');
     } finally {
       setMemberLoading(false);
     }

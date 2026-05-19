@@ -8,6 +8,8 @@ import {
   FeedbackRating,
   TemplateCatalogEntry,
   OrgSummaryResponse,
+  OrgReadinessResponse,
+  OrgMemberInviteResponse,
   OrgUsageResponse,
   OrgTemplateApplyResponse,
   OrgMemberRecord,
@@ -22,6 +24,8 @@ import { PUBLIC_DEMO_MODE } from './publicDemo';
 
 const CONFIGURED_API_BASE = String(import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '');
 const DEFAULT_STREAM_TIMEOUT_MS = 90_000;
+const ORG_ID_STORAGE_KEY = 'orca_org_id';
+const ORG_ROLE_STORAGE_KEY = 'orca_org_role';
 const WINDOWS_1252_REVERSE_MAP = new Map<string, number>([
   ['€', 0x80], ['‚', 0x82], ['ƒ', 0x83], ['„', 0x84], ['…', 0x85], ['†', 0x86], ['‡', 0x87],
   ['ˆ', 0x88], ['‰', 0x89], ['Š', 0x8a], ['‹', 0x8b], ['Œ', 0x8c], ['Ž', 0x8e], ['‘', 0x91],
@@ -58,6 +62,49 @@ function connectionError(lastError?: unknown): Error {
   return new Error(`Không thể kết nối tới máy chủ API. Đã thử: ${apiBaseCandidates().join(', ')}${detail}`);
 }
 
+function readStoredValue(key: string): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return String(window.localStorage.getItem(key) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function getStoredWorkspaceOrgId(): string {
+  return readStoredValue(ORG_ID_STORAGE_KEY);
+}
+
+export function persistWorkspaceIdentity(payload: Pick<OrgSummaryResponse, 'org_id' | 'role'>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const orgId = String(payload.org_id || '').trim();
+    const role = String(payload.role || '').trim();
+    if (orgId) {
+      window.localStorage.setItem(ORG_ID_STORAGE_KEY, orgId);
+    } else {
+      window.localStorage.removeItem(ORG_ID_STORAGE_KEY);
+    }
+    if (role) {
+      window.localStorage.setItem(ORG_ROLE_STORAGE_KEY, role);
+    } else {
+      window.localStorage.removeItem(ORG_ROLE_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage failures
+  }
+}
+
+export function clearWorkspaceIdentity(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(ORG_ID_STORAGE_KEY);
+    window.localStorage.removeItem(ORG_ROLE_STORAGE_KEY);
+  } catch {
+    // ignore storage failures
+  }
+}
+
 async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
   let lastError: unknown = null;
@@ -76,9 +123,9 @@ async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
 function pilotHeaders(): Record<string, string> {
   const headers: Record<string, string> = {};
   const user = String(import.meta.env.VITE_APP_USER || '').trim();
-  const role = String(import.meta.env.VITE_APP_ROLE || '').trim();
+  const role = String(import.meta.env.VITE_APP_ROLE || '').trim() || readStoredValue(ORG_ROLE_STORAGE_KEY);
   const department = String(import.meta.env.VITE_APP_DEPARTMENT || '').trim();
-  const orgId = String(import.meta.env.VITE_APP_ORG_ID || '').trim();
+  const orgId = String(import.meta.env.VITE_APP_ORG_ID || '').trim() || readStoredValue(ORG_ID_STORAGE_KEY);
   const key = String(import.meta.env.VITE_APP_KEY || '').trim();
   const bearerToken = String(import.meta.env.VITE_AUTH_TOKEN || '').trim();
   if (key) headers['X-App-Key'] = key;
@@ -441,7 +488,20 @@ export async function listPersonas(templateSlug: string): Promise<PersonaItem[]>
 export async function getCurrentOrg(): Promise<OrgSummaryResponse> {
   const res = await apiFetch('/orgs/current', { headers: pilotHeaders() });
   if (!res.ok) throw new Error(await parseErrorMessage(res));
-  return normalizeApiPayload(await res.json());
+  const payload = normalizeApiPayload(await res.json());
+  persistWorkspaceIdentity(payload);
+  return payload;
+}
+
+export async function postSignupSync(): Promise<OrgSummaryResponse> {
+  const res = await apiFetch('/auth/post-signup', {
+    method: 'POST',
+    headers: pilotHeaders(),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  const payload = normalizeApiPayload(await res.json());
+  persistWorkspaceIdentity(payload);
+  return payload;
 }
 
 export async function updateCurrentOrgProfile(payload: {
@@ -496,6 +556,12 @@ export async function getCurrentOrgUsage(): Promise<OrgUsageResponse> {
   return normalizeApiPayload(await res.json());
 }
 
+export async function getCurrentOrgReadiness(): Promise<OrgReadinessResponse> {
+  const res = await apiFetch('/orgs/current/readiness', { headers: pilotHeaders() });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
 export async function applyCurrentOrgTemplate(
   templateSlug: string,
   bootstrapSampleCorpus = false,
@@ -531,6 +597,22 @@ export async function createCurrentOrgMember(payload: {
     body: JSON.stringify({
       user_id: payload.userId,
       user_email: payload.userEmail,
+      role: payload.role || 'viewer',
+    }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function inviteCurrentOrgMember(payload: {
+  email: string;
+  role?: 'admin' | 'analyst' | 'viewer';
+}): Promise<OrgMemberInviteResponse> {
+  const res = await apiFetch('/orgs/current/members/invite', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify({
+      email: payload.email,
       role: payload.role || 'viewer',
     }),
   });

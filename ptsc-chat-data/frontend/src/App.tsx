@@ -1,5 +1,6 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useAuth } from './hooks/useAuth';
+import { clearWorkspaceIdentity, getStoredWorkspaceOrgId, postSignupSync } from './api';
 import { CookieConsentBanner, useCookieConsent } from './components/CookieConsent';
 import { isSupabaseConfigured } from './lib/supabase';
 import { Loader2 } from 'lucide-react';
@@ -27,6 +28,8 @@ export default function App() {
   const { consent, accept: acceptCookies } = useCookieConsent();
   const { user, loading: authLoading } = useAuth();
   const [showLogin, setShowLogin] = useState(false);
+  const [postSignupLoading, setPostSignupLoading] = useState(false);
+  const [postSignupError, setPostSignupError] = useState('');
   const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
   const isEnglishRoute = pathname === '/en' || pathname.startsWith('/en/');
   const isAuthCallback = pathname === '/auth/callback';
@@ -47,12 +50,51 @@ export default function App() {
   ) as 'privacy' | 'terms' | 'dpa' | null;
   const cookieBanner = consent === null ? <CookieConsentBanner onAccept={acceptCookies} /> : null;
 
+  useEffect(() => {
+    if (!(AUTH_ENABLED && isSupabaseConfigured)) return;
+    if (authLoading) return;
+
+    if (!user) {
+      clearWorkspaceIdentity();
+      setPostSignupLoading(false);
+      setPostSignupError('');
+      return;
+    }
+
+    const shouldSync = isAuthCallback || !getStoredWorkspaceOrgId();
+    if (!shouldSync) {
+      setPostSignupLoading(false);
+      setPostSignupError('');
+      return;
+    }
+
+    let cancelled = false;
+    setPostSignupLoading(true);
+    setPostSignupError('');
+
+    postSignupSync()
+      .catch((error) => {
+        if (!cancelled) {
+          setPostSignupError(error instanceof Error ? error.message : 'Không thể hoàn tất khởi tạo workspace.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setPostSignupLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, isAuthCallback, user]);
+
   // Auth callback: magic link and OAuth both land here after Supabase redirect.
   // detectSessionInUrl processes the token automatically; we forward authenticated
   // users into the app shell, or back to /signup on failure.
   if (isAuthCallback) {
-    if (authLoading) return <PageFallback />;
-    if (user) {
+    if (authLoading || postSignupLoading) return <PageFallback />;
+    if (user && !postSignupError) {
       window.location.replace('/workspace');
       return <PageFallback />;
     }
@@ -70,7 +112,7 @@ export default function App() {
 
   if (isSignupRoute) {
     // Already authenticated — send straight to the app
-    if (AUTH_ENABLED && isSupabaseConfigured && !authLoading && user) {
+    if (AUTH_ENABLED && isSupabaseConfigured && !authLoading && !postSignupLoading && user && !postSignupError) {
       window.location.replace('/workspace');
       return <PageFallback />;
     }
@@ -86,7 +128,7 @@ export default function App() {
 
   if (isMarketingRoute) {
     // Authenticated user on home page (e.g. magic link lands here) → go to app
-    if (AUTH_ENABLED && isSupabaseConfigured && !authLoading && user && pathname === '/') {
+    if (AUTH_ENABLED && isSupabaseConfigured && !authLoading && !postSignupLoading && user && !postSignupError && pathname === '/') {
       window.location.replace('/workspace');
       return <PageFallback />;
     }
@@ -130,7 +172,7 @@ export default function App() {
   }
 
   if (AUTH_ENABLED && isSupabaseConfigured) {
-    if (authLoading) {
+    if (authLoading || postSignupLoading) {
       return <PageFallback />;
     }
     if (!user) {

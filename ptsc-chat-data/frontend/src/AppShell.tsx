@@ -1,14 +1,15 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useChat } from './hooks/useChat';
 import { ChatPanel } from './components/ChatPanel';
+import { SetupWizard } from './components/SetupWizard';
+import { WorkspaceReadinessBanner } from './components/WorkspaceReadinessBanner';
 import { WorkspaceStatusCard } from './components/WorkspaceStatusCard';
-import { WorkspaceSetupPanel } from './components/WorkspaceSetupPanel';
 import { TrialBanner } from './components/TrialBanner';
 import { UpgradeBanner } from './components/UpgradeBanner';
 import { UsageDashboard } from './components/UsageDashboard';
-import { getCurrentOrg, getCurrentOrgUsage } from './api';
+import { getCurrentOrg, getCurrentOrgReadiness, getCurrentOrgUsage, getStoredWorkspaceOrgId } from './api';
 import { supabase } from './lib/supabase';
-import type { OrgSummaryResponse, OrgUsageResponse } from './types';
+import type { OrgReadinessResponse, OrgSummaryResponse, OrgUsageResponse } from './types';
 import { Activity, BarChart2, Database, Loader2, MessageSquare, Sparkles, X } from 'lucide-react';
 
 const ResultPanel = lazy(async () => {
@@ -28,10 +29,17 @@ function daysSinceCreated(createdAt?: string | null): number {
   return Math.max(0, Math.floor((Date.now() - created) / 86_400_000));
 }
 
+function normalizePathname(value: string): string {
+  return value.replace(/\/+$/, '') || '/';
+}
+
 export default function AppShell({ showSignOut = false, userEmail }: AppShellProps) {
+  const [currentPath, setCurrentPath] = useState(() => normalizePathname(window.location.pathname));
+  const isSetupRoute = currentPath === '/dashboard/setup';
   const [isMobileChatOpen, setIsMobileChatOpen] = useState(false);
   const [workspaceOrg, setWorkspaceOrg] = useState<OrgSummaryResponse | null>(null);
   const [workspaceUsage, setWorkspaceUsage] = useState<OrgUsageResponse | null>(null);
+  const [workspaceReadiness, setWorkspaceReadiness] = useState<OrgReadinessResponse | null>(null);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
   const [workspaceError, setWorkspaceError] = useState('');
   const [showUsageDashboard, setShowUsageDashboard] = useState(false);
@@ -53,6 +61,8 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   } = useChat();
 
   const latestData = [...messages].reverse().find(m => m.role === 'assistant' && m.data)?.data;
+  const workspaceRole = String(workspaceOrg?.role || '').trim().toLowerCase();
+  const isAdminRole = workspaceRole === 'admin';
   const hasPilotBypass = String(workspaceOrg?.discount_code || '').trim().toUpperCase() === 'PILOT6MO';
   const isTrialEnded =
     workspaceOrg?.billing_status === 'trial_ended' || workspaceOrg?.plan === 'trial_ended';
@@ -77,16 +87,28 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
     : undefined;
   const hasWorkspaceContext = Boolean(
     String(import.meta.env.VITE_APP_ORG_ID || '').trim() ||
-    String(import.meta.env.VITE_AUTH_TOKEN || '').trim()
+    String(import.meta.env.VITE_AUTH_TOKEN || '').trim() ||
+    getStoredWorkspaceOrgId() ||
+    userEmail
   );
+
+  function navigateWithinApp(path: string) {
+    window.history.replaceState({}, '', path);
+    setCurrentPath(normalizePathname(path));
+  }
 
   async function loadWorkspaceState() {
     setWorkspaceLoading(true);
     setWorkspaceError('');
     try {
-      const [org, usage] = await Promise.all([getCurrentOrg(), getCurrentOrgUsage()]);
+      const [org, usage, readiness] = await Promise.all([
+        getCurrentOrg(),
+        getCurrentOrgUsage(),
+        getCurrentOrgReadiness(),
+      ]);
       setWorkspaceOrg(org);
       setWorkspaceUsage(usage);
+      setWorkspaceReadiness(readiness);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Không thể tải trạng thái workspace.';
       setWorkspaceError(message);
@@ -94,6 +116,14 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
       setWorkspaceLoading(false);
     }
   }
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setCurrentPath(normalizePathname(window.location.pathname));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   useEffect(() => {
     if (!isMobileChatOpen) return;
@@ -114,9 +144,22 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   }, [hasWorkspaceContext]);
 
   useEffect(() => {
+    if (!hasWorkspaceContext) return;
+    const timer = window.setInterval(() => {
+      loadWorkspaceState().catch(() => undefined);
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [hasWorkspaceContext]);
+
+  useEffect(() => {
     if (!hasWorkspaceContext || !latestData?.query_id) return;
     loadWorkspaceState().catch(() => undefined);
   }, [hasWorkspaceContext, latestData?.query_id]);
+
+  useEffect(() => {
+    if (!workspaceOrg || !isSetupRoute || isAdminRole) return;
+    navigateWithinApp('/dashboard');
+  }, [workspaceOrg, isSetupRoute, isAdminRole]);
 
   return (
     <div className="app-shell flex w-full h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] font-sans overflow-hidden print:h-auto print:overflow-visible print:bg-white flex-col">
@@ -200,8 +243,8 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
             </button>
           </div>
 
-          {workspaceOrg && <TrialBanner org={workspaceOrg} />}
-          {workspaceUsage && <UpgradeBanner usage={workspaceUsage} />}
+          {workspaceOrg && isAdminRole && <TrialBanner org={workspaceOrg} />}
+          {workspaceUsage && isAdminRole && <UpgradeBanner usage={workspaceUsage} />}
 
           {(workspaceLoading || workspaceError || (workspaceOrg && workspaceUsage)) && (
             <div className="border-b border-slate-200 bg-white/80 px-4 py-3 backdrop-blur print:hidden">
@@ -257,14 +300,44 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
             </div>
           )}
 
-          {workspaceOrg && workspaceUsage && (
-            <div className="border-b border-slate-200 bg-[radial-gradient(circle_at_top_left,_rgba(14,165,198,0.10),_transparent_38%),linear-gradient(180deg,#f8fbfd_0%,#eef4f8_100%)] px-4 py-4 print:hidden">
-              <WorkspaceSetupPanel
-                org={workspaceOrg}
-                usage={workspaceUsage}
-                onWorkspaceRefresh={loadWorkspaceState}
-                onSendStarterQuestion={sendMessage}
+          {workspaceOrg && workspaceUsage && workspaceReadiness && !isSetupRoute && !workspaceReadiness.is_ready && isAdminRole && (
+            <div className="border-b border-slate-200 bg-[radial-gradient(circle_at_top_left,_rgba(251,191,36,0.10),_transparent_38%),linear-gradient(180deg,#fffdf7_0%,#fff8e6_100%)] px-4 py-4 print:hidden">
+              <WorkspaceReadinessBanner
+                readiness={workspaceReadiness}
+                isAdmin={isAdminRole}
+                actionHref={isAdminRole ? '/dashboard/setup' : undefined}
+                actionLabel={isAdminRole ? 'Hoàn tất setup →' : undefined}
               />
+            </div>
+          )}
+
+          {workspaceOrg && workspaceUsage && workspaceReadiness && isSetupRoute && isAdminRole && (
+            <div className="border-b border-slate-200 bg-[radial-gradient(circle_at_top_left,_rgba(14,165,198,0.10),_transparent_38%),linear-gradient(180deg,#f8fbfd_0%,#eef4f8_100%)] px-4 py-4 print:hidden">
+              <div className="mx-auto max-w-6xl space-y-4">
+                <WorkspaceReadinessBanner
+                  readiness={workspaceReadiness}
+                  isAdmin={isAdminRole}
+                  forceVisible={true}
+                  actionHref={workspaceReadiness.is_ready ? '/dashboard' : undefined}
+                  actionLabel={workspaceReadiness.is_ready ? 'Vào dashboard' : undefined}
+                />
+
+                <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white/90 px-5 py-4 shadow-sm lg:flex-row lg:items-center lg:justify-between">
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-cyan-700">Dashboard Setup</p>
+                    <h2 className="mt-1 text-xl font-bold text-slate-900">Hoàn tất cấu hình workspace</h2>
+                    <p className="mt-1 text-sm leading-relaxed text-slate-600">
+                      Flow riêng cho admin: template, data, members và plan. Bạn có thể quay lại chat bất kỳ lúc nào.
+                    </p>
+                  </div>
+                </div>
+
+                <SetupWizard
+                  org={workspaceOrg}
+                  onWorkspaceRefresh={loadWorkspaceState}
+                  onExit={() => navigateWithinApp('/dashboard')}
+                />
+              </div>
             </div>
           )}
 
@@ -274,32 +347,44 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
             </Suspense>
           ) : (
             <div className="flex-1 flex items-center justify-center p-8">
-              <div className="text-center max-w-2xl w-full orca-card p-8">
-                <div className="mx-auto mb-5 flex items-center justify-center">
-                  <img src="/assets/logo-orca-512.png" alt="ORCA" className="h-20 w-20 rounded-full object-cover" />
+              {workspaceReadiness && !workspaceReadiness.is_ready && !isAdminRole ? (
+                <div className="text-center max-w-2xl w-full orca-card p-8">
+                  <div className="mx-auto mb-5 flex items-center justify-center">
+                    <img src="/assets/logo-orca-512.png" alt="ORCA" className="h-20 w-20 rounded-full object-cover" />
+                  </div>
+                  <h3 className="text-lg font-bold text-slate-900">Workspace chưa có dữ liệu</h3>
+                  <p className="mt-2 text-sm text-slate-600 leading-relaxed">
+                    Liên hệ admin để hoàn tất setup. Bạn vẫn có thể dùng khung chat bên trái, nhưng kết quả sẽ chỉ ổn định sau khi template và dữ liệu đã sẵn sàng.
+                  </p>
                 </div>
-                <h3 className="text-lg font-bold text-slate-900">ORCA Intelligence | Analytics & Insights</h3>
-                <p className="mt-2 text-sm text-slate-600 leading-relaxed">
-                    Chọn một truy vấn mẫu hoặc mô tả nhu cầu phân tích để ORCA xử lý cho bạn.
-                </p>
-                <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-3 text-left">
-                  {[
-                    { icon: <Database className="h-4 w-4" />, label: 'Hiệu quả dự án', text: 'Top 5 dự án có lợi nhuận cao nhất trong năm nay?' },
-                    { icon: <Activity className="h-4 w-4" />, label: 'Biến động chi phí', text: 'Dự án nào có chi phí tăng đột biến trong 12 tháng gần nhất?' },
-                    { icon: <Sparkles className="h-4 w-4" />, label: 'Rủi ro tiến độ', text: 'Dự án nào đang trễ tiến độ và có billing thấp nhất so với kế hoạch?' },
-                  ].map((item, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => sendMessage(item.text)}
-                      className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 transition-colors"
-                    >
-                      <span className="inline-flex items-center gap-2 font-semibold text-slate-800 mb-1">{item.icon} {item.label}</span>
-                      <span className="block text-xs leading-relaxed text-slate-600">{item.text}</span>
-                    </button>
-                  ))}
+              ) : (
+                <div className="text-center max-w-2xl w-full orca-card p-8">
+                  <div className="mx-auto mb-5 flex items-center justify-center">
+                    <img src="/assets/logo-orca-512.png" alt="ORCA" className="h-20 w-20 rounded-full object-cover" />
+                  </div>
+                  <h3 className="text-lg font-bold text-slate-900">ORCA Intelligence | Analytics & Insights</h3>
+                  <p className="mt-2 text-sm text-slate-600 leading-relaxed">
+                      Chọn một truy vấn mẫu hoặc mô tả nhu cầu phân tích để ORCA xử lý cho bạn.
+                  </p>
+                  <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-3 text-left">
+                    {[
+                      { icon: <Database className="h-4 w-4" />, label: 'Hiệu quả dự án', text: 'Top 5 dự án có lợi nhuận cao nhất trong năm nay?' },
+                      { icon: <Activity className="h-4 w-4" />, label: 'Biến động chi phí', text: 'Dự án nào có chi phí tăng đột biến trong 12 tháng gần nhất?' },
+                      { icon: <Sparkles className="h-4 w-4" />, label: 'Rủi ro tiến độ', text: 'Dự án nào đang trễ tiến độ và có billing thấp nhất so với kế hoạch?' },
+                    ].map((item, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => sendMessage(item.text)}
+                        className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 transition-colors"
+                      >
+                        <span className="inline-flex items-center gap-2 font-semibold text-slate-800 mb-1">{item.icon} {item.label}</span>
+                        <span className="block text-xs leading-relaxed text-slate-600">{item.text}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           )}
         </main>

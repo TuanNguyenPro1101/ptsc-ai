@@ -364,6 +364,8 @@ export interface OrgSummaryResponse {
   org_id: string;
   org_name: string;
   industry: string;
+  role?: string | null;
+  is_pre_invited?: boolean | null;
   company_size?: string | null;
   country?: string | null;
   phone?: string | null;
@@ -379,6 +381,7 @@ export interface OrgSummaryResponse {
   stripe_subscription_id?: string | null;
   billing_email?: string | null;
   plan_updated_at?: string | null;
+  trial_started_at?: string | null;
   trial_ends_at?: string | null;
   created_at?: string | null;
   updated_at?: string | null;
@@ -442,7 +445,24 @@ export interface OrgMemberRecord {
   user_email?: string | null;
   role: string;
   invited_by?: string | null;
+  invited_at?: string | null;
+  invite_pending?: boolean;
   joined_at: string;
+  welcome_email_sent_at?: string | null;
+}
+
+export interface OrgMemberInviteResponse {
+  invite_id: string;
+  invited_at: string;
+  expires_at: string;
+}
+
+export interface OrgReadinessResponse {
+  is_ready: boolean;
+  template_applied: boolean;
+  has_data: boolean;
+  missing_steps: string[];
+  checked_at: string;
 }
 
 export interface DataImportPreviewTable {

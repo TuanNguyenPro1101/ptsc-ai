@@ -6,8 +6,10 @@ import {
   createCurrentOrgCheckoutSession,
   createCurrentOrgMember,
   createCurrentOrgPortalSession,
+  getCurrentOrgReadiness,
   getCurrentOrgUsage,
   getCurrentOrgDefinitions,
+  inviteCurrentOrgMember,
   listCurrentOrgMembers,
   listTemplates,
   previewCurrentOrgImport,
@@ -385,6 +387,54 @@ describe('api.askQuestion', () => {
     expect(org.company_size).toBe('50-200');
     expect(members[0].role).toBe('admin');
     expect(member.user_id).toBe('analyst@alpha.com');
+  });
+
+  it('reads workspace readiness for setup gating', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        is_ready: false,
+        template_applied: false,
+        has_data: false,
+        missing_steps: ['template', 'data'],
+        checked_at: '2026-05-19T08:30:00Z',
+      }),
+    } as Response);
+
+    const readiness = await getCurrentOrgReadiness();
+
+    expect(readiness.is_ready).toBe(false);
+    expect(readiness.missing_steps).toEqual(['template', 'data']);
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringMatching(/\/api\/orgs\/current\/readiness$/),
+      expect.objectContaining({ headers: expect.any(Object) }),
+    );
+  });
+
+  it('uses the invite endpoint for pending member setup', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        invite_id: 'invite_demo123',
+        invited_at: '2026-05-19T08:35:00Z',
+        expires_at: '2026-05-26T08:35:00Z',
+      }),
+    } as Response);
+
+    const member = await inviteCurrentOrgMember({
+      email: 'invitee@alpha.com',
+      role: 'viewer',
+    });
+
+    expect(member.invite_id).toBe('invite_demo123');
+    expect(member.expires_at).toBe('2026-05-26T08:35:00Z');
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringMatching(/\/api\/orgs\/current\/members\/invite$/),
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ email: 'invitee@alpha.com', role: 'viewer' }),
+      }),
+    );
   });
 
   it('creates an import preview request with multipart form data', async () => {
