@@ -40,6 +40,78 @@ How-to
 
 ---
 
+## Sprint outcome 2026-05-19/20 — Activation key model (replace Stripe self-checkout, VN Year 1)
+
+Branch `v7-fast-track`, 11 commits closing the pivot to manual activation-key model. **6/6 dev task done + 3 follow-up gaps fixed by CTO.**
+
+### Strategic context
+Anh pivot từ Stripe self-checkout sang manual activation-key model cho VN early-stage market. Direct sales motion, không tự động hóa billing Year 1. Stripe code giữ dormant (chưa xóa, dễ revive Year 2 khi expand quốc tế).
+
+### Commits landed (chronological, most recent first)
+```
+17a5faa  fix(activation): align Business tier seat_limit 25 → 30 with pricing page
+a001811  fix(trial+pricing): seed heavy_industry mock data on signup + VND@26500
+2ecf072  fix(infra): Postgres migration 012 + DATA_CONNECTOR test default  ← CTO inline fix
+da1cc8f  docs(claude): trial-role + activation key critical rules (Task F)
+aebff60  docs(adr): ADR-017 activation key model + API/README (Task F)
+3ba5d74  feat(frontend): ActivateKeyModal + trial banner + role hide (Task E)
+4d9a2fd  feat(rbac): trial role signup + 402 gate + 14-day expiry + tests (Task D)
+a943919  feat(cli): issue_activation_key.py + runbook + CLI tests (Task C)
+a08a77d  feat(activation): backend module + endpoint + redemption (Task B)
+fbd7148  feat(migration): activation_keys table + org tier columns (Task A)
+```
+
+### Tasks closed
+- **A — Migrations 018/019/020**: `activation_keys` table (key/tier/seat_limit/email/issued_by/redeemed_*) + `orgs` extends (activation_key/tier/seat_limit/activated_at) + `org_members.role` schema marker cho 'trial'. Backfill: existing admin orgs grandfathered as starter tier.
+- **B — Activation backend**: `backend/activation.py` (key gen Crockford alphabet, validate regex, redeem atomic `BEGIN IMMEDIATE`), `POST /api/orgs/current/activate` (any role), Pydantic DTOs, audit `action='org.activated'`.
+- **C — CLI + runbook**: `scripts/issue_activation_key.py --tier/--email/--list/--lookup`, `docs/runbook/activation-keys.md` (171 LOC: issuance + tier matrix + email template).
+- **D — Trial signup + RBAC + 14d expiry**: new signups get `role='trial' + plan='trial' + industry='heavy_industry'`. `_require_admin_role()` reject trial với 402. Day 14+ → query block "Activation required".
+- **E — ActivateKeyModal + role hide**: VN-copy modal w/ regex validate, 4 error states (404/409/403/format), persistent `required` mode for trial expired. Trial role hides settings/billing/upload/template-switch surfaces.
+- **F — ADR-017 + docs**: complete strategic context, tier feature matrix, migration path back to Stripe Year 2. CLAUDE.md + README + API.md updated.
+
+### 3 latent bugs / gaps fixed inline by CTO
+1. **Missing Postgres migration** (commit `2ecf072`) — Dev shipped SQLite migrations 018/019/020 but didn't mirror to `infra/postgres/init/`. Postgres `orgs` SELECT crashed with `UndefinedColumn: activation_key` on **every query path** that resolves an org. Would have broken production deploy. Fix: `infra/postgres/init/012_org_activation.sql` (full mirror).
+2. **Test DATA_CONNECTOR leak from .env** (commit `2ecf072`) — `.env` ships with `DATA_CONNECTOR=postgres` for deployment, pytest's BaseSettings auto-loaded it; 16 tests fell through to Postgres path + hit the missing-column error. Fix: conftest.py autouse fixture extended to also force `DATA_CONNECTOR=sqlite` per test (mirroring OPERATIONS_STORE/LEARNING_STORE pattern em added 2026-05-18).
+3. **Trial workspace empty data** (commit `a001811`) — Brief Task D.1 specified pre-loaded heavy_industry sample data so trial workspace có gì để query. Dev skipped helper. Fix: `backend/trial_workspace.py:seed_trial_workspace()` copies `ptsc_demo.db` → `tenant_datasets/{org_id}.db`, sets `orgs.active_sqlite_db_path`, audit `action='org.trial_seeded'`. Idempotent. Plus `ensure_org_tables_sqlite` defensive ALTER block extended cho activation columns (fresh-DB issue mirror of Postgres fix).
+4. **Pricing/seat mismatch + VND conversion** (commits `a001811` + `17a5faa`):
+   - VND estimates recomputed @ 26,500 rate (Starter 3.65M → 3.95M · Growth 12.2M → 13.22M · Business 36.8M → 39.72M)
+   - Business tier seat alignment: pricing page = 30 seats, activation key = 25 → bumped to 30 (4 file edits: activation.py + 2 tests + ADR-017 + runbook). No migration needed (seat_limit written into orgs at redemption).
+
+### PM Decisions — activation sprint
+| # | Decision | Resolution |
+|---|---|---|
+| D-act-1 | Tier structure | ✅ 3 tier: Starter (3 seats) / Growth (10 seats) / Business (**30 seats** — aligned 2026-05-20) |
+| D-act-2 | Trial mock data scope | ✅ Pre-loaded heavy_industry sample data via `seed_trial_workspace()` (server copies `ptsc_demo.db`) |
+| D-act-3 | Stripe legacy code | ✅ Keep dormant + disable from FE (pricing page giữ visible, anh muốn dùng làm reference cho customer) |
+| D-act-4 | Key format + lifecycle | ✅ `ORCA-{TIER}-{8charBase32}` Crockford alphabet, 1-shot redemption, CLI-issued manually |
+| D-act-5 | Pricing display VN market | ✅ USD primary + VND estimate @ 26,500 rate. 3 tier không đổi cho VN — direct sales motion handle objection |
+
+### Pricing VN market assessment (recorded 2026-05-20)
+ORCA ~1.32M VND/seat positioned **mid-premium** — cao gấp 3-4× Misa/Base local SMB tools nhưng thấp hơn Tableau/Salesforce. Hợp lý cho target 50+ employee orgs với CFO/data team. Sticker shock risk cho SMB <50 user; mitigation = direct-sales explain ROI ("save 1 analyst FTE 15M/tháng = ORCA Growth"). Defer "Starter Lite" hoặc pricing reduction tới sau 3+ pilot data.
+
+### Final test baseline (2026-05-20 EOD)
+- `pytest tests/backend -q` → **883 pass / 23 skip** (2× consecutive runs, 0 flake)
+- `pytest tests/load -m load -q` → 5 pass / 1 skip (RAG without OPENAI_API_KEY)
+- Frontend `npm run test:run` → **79/79** (was 72 + 7 new for ActivateKeyModal)
+- Frontend `npm run build` → clean
+- `scripts/verify_demo_9q_local.py` → 9/9 PASS
+- `scripts/check_schema_sync.py` → clean
+- All 4 template evals: Heavy 6/6 · Commerce 6/6 · Real Estate 6/6 · **Mechanical Manufacturing 5/6** (Luxta-ready)
+- Hybrid eval: 15/15 P95 14ms
+- CLI smoke: `issue_activation_key.py` end-to-end verified, `--list` shows test keys
+
+### ⚠️ Process gap (repeat offender)
+Dev báo "Sprint complete, all 6 tasks committed" nhưng không full-verify trước khi báo. Em chạy full pytest → **16 fail / 863 pass**. AGENTS.md §5b.4 đã thêm 2026-05-19 nhưng dev vẫn skip. Anh đã handle gap này — em flag để future sprints.
+
+### Pre-launch remaining (unchanged from 2026-05-18 base)
+All engineering closed. Anh's operational + Luxta data wait:
+- Resend DNS + Inngest signing key + Sentry DSN setup
+- Counsel sign-off (calendar)
+- Luxta gửi data → S14 pilot smoke với `mechanical_manufacturing` template
+- Anh issue test key cho Luxta admin → end-to-end verify activation flow
+
+---
+
 ## Sprint outcome 2026-05-19 — admin/member orchestration v2 (A-F)
 
 Branch `v7-fast-track`, 3 new commits closing the orchestration gap surfaced by anh's 2026-05-19 audit. **6/6 task done** after 2 CTO inline fixes for latent bugs.
@@ -157,9 +229,9 @@ d5b79dd  feat(template): mechanical_manufacturing sample data + Excel + corpus
 | **MCP Gateway v0/v1** | Not implemented. Current API endpoints can become governed tools, but no MCP gateway exists. | Add design spike in Part F. Decide whether Year 1 delivers prototype gateway or only architecture. |
 | **Fast Track GTM funnel** | Vite public site exists (`/`, `/pricing`, `/signup`, legal pages, sitemap/robots). Full Next.js SEO site is not built. Email lifecycle is missing. | **P0:** PM ratifies Vite public v1 vs Next.js. Build F1.5 email lifecycle if self-serve conversion matters. |
 
-### Active P0 Queue — updated 2026-05-19 EOD
+### Active P0 Queue — updated 2026-05-20 EOD
 
-All engineering P0/P1 + admin/member orchestration đã đóng. Còn lại operational + external waits.
+All engineering P0/P1 + admin/member orchestration + activation key model đã đóng. Stripe code dormant per anh's pivot. Còn lại operational + external waits.
 
 1. ✅ **Fix Heavy Industry eval regression** — S0 done, 6/6 PASS
 2. 🟡 **Legal package** — drafts published, anh đang xử lý counsel sign-off (S-D6: dùng draft hiện tại trong lúc chờ)
@@ -170,7 +242,7 @@ All engineering P0/P1 + admin/member orchestration đã đóng. Còn lại opera
 7. 🟡 **S3 Stripe live test 5 scenarios** — code ready, chờ Stripe live keys + anh chạy Stripe Clock
 8. 🟡 **S14 Luxta pilot smoke** — `mechanical_manufacturing` template ready, chờ Luxta gửi 1 quý data
 
-### PM Decisions — resolved 2026-05-18 + 2026-05-19
+### PM Decisions — resolved 2026-05-18 / 19 / 20
 
 | # | Decision | Resolution |
 |---|---|---|
@@ -195,6 +267,11 @@ All engineering P0/P1 + admin/member orchestration đã đóng. Còn lại opera
 | D-orch-2 | Workspace ready criteria | ✅ Template + data có sẵn (plan/member NOT in criteria). Trial users với sample data = ready |
 | D-orch-3 | Setup page scope | ✅ 4 step linear: Template → Data → Members → Plan. Skip allowed cho Members, Data, Plan; Template required |
 | D-orch-4 | Setup gating | ✅ Soft-gate admin (chat ngay + persistent banner + CTA), hard-gate member (redirect from /setup, surfaces hidden) |
+| D-act-1 | Tier structure (2026-05-19) | ✅ 3 tier: Starter (3 seats) / Growth (10) / Business (**30** — aligned 2026-05-20 với pricing page) |
+| D-act-2 | Trial mock data scope (2026-05-19) | ✅ Pre-loaded heavy_industry sample data via `seed_trial_workspace()` server-side copy |
+| D-act-3 | Stripe legacy code (2026-05-19) | ✅ Keep dormant, disable from FE. Pricing page giữ visible (anh muốn customer dùng làm reference) |
+| D-act-4 | Activation key format (2026-05-19) | ✅ `ORCA-{TIER}-{8charBase32}` Crockford alphabet, 1-shot redemption, CLI-issued manually |
+| D-act-5 | Pricing VN market (2026-05-20) | ✅ USD primary + VND estimate @ 26,500 rate. 3 tier không đổi, ~1.32M/seat mid-premium positioning. Sticker shock mitigation = direct-sales ROI explanation |
 
 ---
 
