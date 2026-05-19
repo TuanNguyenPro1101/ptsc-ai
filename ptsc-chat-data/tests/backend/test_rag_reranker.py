@@ -2,8 +2,7 @@
 import json
 import sys
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
 if str(BACKEND_DIR) not in sys.path:
@@ -11,7 +10,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 import rag_reranker
 
-_PATCH = "rag_reranker._openai.OpenAI"
+_PATCH = "rag_reranker.generate_text_sync"
 
 
 def _make_hits(n: int, doc_type: str = "contract") -> list[dict]:
@@ -35,17 +34,14 @@ def _make_hits(n: int, doc_type: str = "contract") -> list[dict]:
     ]
 
 
-def _mock_openai_response(ranked_indices: list[int]):
-    choice = SimpleNamespace(message=SimpleNamespace(content=json.dumps(ranked_indices)))
-    return SimpleNamespace(choices=[choice])
+def _mock_llm_text(ranked_indices: list[int]) -> str:
+    return json.dumps(ranked_indices)
 
 
 def test_rerank_reorders_hits_by_llm_response():
     hits = _make_hits(4)
-    mock_client = MagicMock()
-    mock_client.chat.completions.create.return_value = _mock_openai_response([2, 3, 0, 1])
 
-    with patch("rag_reranker.settings") as mock_settings, patch(_PATCH, return_value=mock_client):
+    with patch("rag_reranker.settings") as mock_settings, patch(_PATCH, return_value=_mock_llm_text([2, 3, 0, 1])):
         mock_settings.RAG_RERANKER_ENABLED = True
         mock_settings.RAG_RERANKER_MODEL = "gpt-5.4-nano-2026-03-17"
         mock_settings.RAG_RERANKER_TOP_N = 3
@@ -72,10 +68,8 @@ def test_rerank_returns_original_when_disabled():
 
 def test_rerank_returns_original_on_llm_failure():
     hits = _make_hits(3)
-    mock_client = MagicMock()
-    mock_client.chat.completions.create.side_effect = RuntimeError("API unavailable")
 
-    with patch("rag_reranker.settings") as mock_settings, patch(_PATCH, return_value=mock_client):
+    with patch("rag_reranker.settings") as mock_settings, patch(_PATCH, side_effect=RuntimeError("API unavailable")):
         mock_settings.RAG_RERANKER_ENABLED = True
         mock_settings.RAG_RERANKER_MODEL = "gpt-5.4-nano-2026-03-17"
         mock_settings.RAG_RERANKER_TOP_N = 3
@@ -89,11 +83,8 @@ def test_rerank_returns_original_on_llm_failure():
 def test_rerank_handles_markdown_codeblock_response():
     hits = _make_hits(3)
     raw = "```json\n[1, 0, 2]\n```"
-    choice = SimpleNamespace(message=SimpleNamespace(content=raw))
-    mock_client = MagicMock()
-    mock_client.chat.completions.create.return_value = SimpleNamespace(choices=[choice])
 
-    with patch("rag_reranker.settings") as mock_settings, patch(_PATCH, return_value=mock_client):
+    with patch("rag_reranker.settings") as mock_settings, patch(_PATCH, return_value=raw):
         mock_settings.RAG_RERANKER_ENABLED = True
         mock_settings.RAG_RERANKER_MODEL = "gpt-5.4-nano-2026-03-17"
         mock_settings.RAG_RERANKER_TOP_N = 3
@@ -108,10 +99,8 @@ def test_rerank_handles_markdown_codeblock_response():
 
 def test_rerank_appends_omitted_indices():
     hits = _make_hits(4)
-    mock_client = MagicMock()
-    mock_client.chat.completions.create.return_value = _mock_openai_response([3, 1])
 
-    with patch("rag_reranker.settings") as mock_settings, patch(_PATCH, return_value=mock_client):
+    with patch("rag_reranker.settings") as mock_settings, patch(_PATCH, return_value=_mock_llm_text([3, 1])):
         mock_settings.RAG_RERANKER_ENABLED = True
         mock_settings.RAG_RERANKER_MODEL = "gpt-5.4-nano-2026-03-17"
         mock_settings.RAG_RERANKER_TOP_N = 4
@@ -140,10 +129,8 @@ def test_rerank_single_hit_skips_llm():
 def test_rerank_prompt_includes_doc_type_and_system_role():
     """Verify system role is sent and doc_type label appears in formatted chunks."""
     hits = _make_hits(2, doc_type="audit")
-    mock_client = MagicMock()
-    mock_client.chat.completions.create.return_value = _mock_openai_response([0, 1])
 
-    with patch("rag_reranker.settings") as mock_settings, patch(_PATCH, return_value=mock_client):
+    with patch("rag_reranker.settings") as mock_settings, patch(_PATCH, return_value=_mock_llm_text([0, 1])) as mock_generate:
         mock_settings.RAG_RERANKER_ENABLED = True
         mock_settings.RAG_RERANKER_MODEL = "gpt-5.4-nano-2026-03-17"
         mock_settings.RAG_RERANKER_TOP_N = 2
@@ -151,15 +138,10 @@ def test_rerank_prompt_includes_doc_type_and_system_role():
 
         rag_reranker.rerank("Kiểm toán phát hiện gì?", hits)
 
-    call_kwargs = mock_client.chat.completions.create.call_args
-    messages = call_kwargs.kwargs.get("messages") or call_kwargs.args[0] if call_kwargs.args else []
-    if not messages:
-        messages = call_kwargs[1].get("messages", [])
+    call_kwargs = mock_generate.call_args.kwargs
+    assert call_kwargs["system_prompt"] == rag_reranker._SYSTEM_PROMPT
 
-    roles = [m["role"] for m in messages]
-    assert "system" in roles, "system role must be present"
-
-    user_content = next(m["content"] for m in messages if m["role"] == "user")
+    user_content = call_kwargs["user_prompt"]
     assert "Báo cáo kiểm toán" in user_content, "doc_type label must appear in user prompt"
     assert "[0]" in user_content and "[1]" in user_content
 

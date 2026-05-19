@@ -183,27 +183,24 @@ def detect_with_llm_fallback(text: str, *, force_llm: bool = False) -> list[Span
 def _llm_detect(text: str) -> list[Span]:
     """Call LLM to identify PII spans. Returns empty list on any error."""
     import json
-    try:
-        from openai import OpenAI
-    except ImportError:
-        return []
 
     from config import settings
+    from llm import generate_text_sync
 
-    client = OpenAI()
     prompt = (
         "You are a PII detector. Given the following text, return a JSON array of objects "
         'with keys "start" (int), "end" (int), "type" (string). '
         "Types: EMAIL, CREDIT_CARD, VN_ID, VN_PHONE, VN_TAX_CODE, IP_ADDRESS, IBAN, OTHER_PII. "
         "Return only valid JSON, no explanation.\n\nText:\n" + text
     )
-    resp = client.chat.completions.create(
-        model=settings.SAVING_MODEL,
-        messages=[{"role": "user", "content": prompt}],
-        extra_body={"max_completion_tokens": 512},
-        temperature=0,
-    )
-    raw = (resp.choices[0].message.content or "").strip()
+    raw = generate_text_sync(
+        kind="pii_detect",
+        system_prompt="",
+        user_prompt=prompt,
+        temperature=0.0,
+        force_model=settings.SAVING_MODEL,
+        max_output_tokens=512,
+    ).strip()
     try:
         items = json.loads(raw)
     except Exception:

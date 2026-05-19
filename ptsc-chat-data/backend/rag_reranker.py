@@ -18,9 +18,8 @@ from __future__ import annotations
 import json
 import logging
 
-import openai as _openai
-
 from config import settings
+from llm import generate_text_sync
 
 logger = logging.getLogger(__name__)
 
@@ -68,23 +67,19 @@ def rerank(question: str, hits: list[dict], top_n: int | None = None) -> list[di
         return hits
 
     try:
-        client = _openai.OpenAI(api_key=settings.OPENAI_API_KEY)
-
         chunks_text = _format_chunks(hits)
         user_prompt = _RERANK_PROMPT.format(
             question=question, chunks_text=chunks_text, n=len(hits)
         )
 
-        response = client.chat.completions.create(
-            model=settings.RAG_RERANKER_MODEL,
-            messages=[
-                {"role": "system", "content": _SYSTEM_PROMPT},
-                {"role": "user", "content": user_prompt},
-            ],
+        raw = generate_text_sync(
+            kind="rag_reranker",
+            system_prompt=_SYSTEM_PROMPT,
+            user_prompt=user_prompt,
             temperature=0.0,
-            extra_body={"max_completion_tokens": 256},
+            force_model=settings.RAG_RERANKER_MODEL,
+            max_output_tokens=256,
         )
-        raw = (response.choices[0].message.content or "").strip()
 
         # Extract JSON array from response (handle markdown code blocks)
         if "```" in raw:

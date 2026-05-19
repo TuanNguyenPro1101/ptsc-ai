@@ -17,6 +17,7 @@ from config import settings
 from data_uploader import import_excel
 from definitions_store import get_org_definitions, update_org_definitions
 from import_preview import preview_import_source
+from llm import generate_text_sync
 from mdm import mdm_resolver
 from observability import utcnow, utcnow_iso
 from org_store import (
@@ -283,7 +284,7 @@ async def update_current_org_definitions(req: OrgDefinitionsUpdateRequest, reque
 async def definitions_auto_suggest(req: DefinitionsAutoSuggestRequest, request: Request):
     """LLM-based column description generator (F4.3).
 
-    Uses gpt-4o-mini to suggest a business-friendly description for a given
+    Uses the configured saving-tier model to suggest a business-friendly description for a given
     table.column, optionally seeded with up to 5 sample values.
     Rate limit: 50 calls/org/day enforced via usage_metrics.
     Degrades to an empty suggestion when OPENAI_API_KEY is absent.
@@ -326,15 +327,14 @@ async def definitions_auto_suggest(req: DefinitionsAutoSuggestRequest, request: 
 
     def _call_llm() -> str:
         try:
-            from openai import OpenAI
-            client = OpenAI(api_key=api_key)
-            resp = client.chat.completions.create(
-                model=settings.SAVING_MODEL,
-                messages=[{"role": "user", "content": prompt}],
-                extra_body={"max_completion_tokens": 150},
+            return generate_text_sync(
+                kind="definitions_auto_suggest",
+                system_prompt="",
+                user_prompt=prompt,
                 temperature=0.3,
+                force_model=settings.SAVING_MODEL,
+                max_output_tokens=150,
             )
-            return (resp.choices[0].message.content or "").strip()
         except Exception:
             return ""
 

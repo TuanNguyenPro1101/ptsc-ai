@@ -1,11 +1,11 @@
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, OpenAI
 import json
 import logging
 import time
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
@@ -30,6 +30,12 @@ def get_client() -> AsyncOpenAI:
     if not settings.OPENAI_API_KEY:
         raise ValueError("OPENAI_API_KEY is not set.")
     return AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
+
+
+def get_sync_client() -> OpenAI:
+    if not settings.OPENAI_API_KEY:
+        raise ValueError("OPENAI_API_KEY is not set.")
+    return OpenAI(api_key=settings.OPENAI_API_KEY)
 
 
 def _truncate(text: str) -> str:
@@ -92,6 +98,212 @@ def _log_llm_interaction(
         )
     except Exception:
         logger.exception("Failed to record observability metrics for LLM call")
+
+
+def _field(obj: Any, name: str, default: Any = None) -> Any:
+    if isinstance(obj, dict):
+        return obj.get(name, default)
+    return getattr(obj, name, default)
+
+
+def _normalize_usage(usage: Any) -> dict:
+    if usage is None:
+        return {}
+
+    if isinstance(usage, dict):
+        payload = dict(usage)
+    elif hasattr(usage, "model_dump"):
+        payload = usage.model_dump()
+    else:
+        payload = {}
+
+    if not payload:
+        return {}
+
+    input_tokens = int(payload.get("input_tokens", payload.get("prompt_tokens", 0)) or 0)
+    output_tokens = int(payload.get("output_tokens", payload.get("completion_tokens", 0)) or 0)
+    total_tokens = int(payload.get("total_tokens", input_tokens + output_tokens) or 0)
+    details = payload.get("input_tokens_details") or payload.get("prompt_tokens_details") or {}
+    if not isinstance(details, dict):
+        details = {}
+
+    cached_tokens_raw = details.get("cached_tokens", payload.get("cached_prompt_tokens", 0))
+    try:
+        cached_tokens = max(int(cached_tokens_raw or 0), 0)
+    except (TypeError, ValueError):
+        cached_tokens = 0
+
+    normalized = dict(payload)
+    normalized["prompt_tokens"] = input_tokens
+    normalized["completion_tokens"] = output_tokens
+    normalized["total_tokens"] = total_tokens
+    if details or cached_tokens:
+        normalized["prompt_tokens_details"] = {
+            **details,
+            "cached_tokens": cached_tokens,
+        }
+    return normalized
+
+
+def _build_response_input(system_prompt: str, user_prompt: str) -> list[dict[str, str]]:
+    items: list[dict[str, str]] = []
+    if system_prompt:
+        items.append({"role": "system", "content": system_prompt})
+    items.append({"role": "user", "content": user_prompt})
+    return items
+
+
+def _extract_response_text(response: Any) -> str:
+    direct_text = _field(response, "output_text", "")
+    if isinstance(direct_text, str) and direct_text.strip():
+        return direct_text.strip()
+
+    parts: list[str] = []
+    for item in _field(response, "output", []) or []:
+        if _field(item, "type", "") != "message":
+            continue
+        for chunk in _field(item, "content", []) or []:
+            chunk_type = _field(chunk, "type", "")
+            if chunk_type == "output_text":
+                text = str(_field(chunk, "text", "") or "").strip()
+                if text:
+                    parts.append(text)
+            elif chunk_type == "refusal":
+                refusal = str(_field(chunk, "refusal", "") or "").strip()
+                if refusal:
+                    parts.append(refusal)
+
+    return "".join(parts).strip()
+
+
+def _resolve_model_and_mode(
+    *,
+    kind: str,
+    user_prompt: str,
+    force_mode: str | None = None,
+    force_model: str | None = None,
+) -> tuple[str, str]:
+    selected_model, work_mode = _select_model_for_kind(kind, user_prompt, force_mode=force_mode)
+    if force_model:
+        selected_model = force_model
+    return selected_model, work_mode
+
+
+def _build_response_kwargs(
+    *,
+    model: str,
+    system_prompt: str,
+    user_prompt: str,
+    temperature: float,
+    timeout: float | None,
+    max_output_tokens: int | None = None,
+) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {
+        "model": model,
+        "input": _build_response_input(system_prompt, user_prompt),
+        "temperature": temperature,
+        "timeout": timeout or settings.SQL_TIMEOUT_SECONDS,
+    }
+    if max_output_tokens is not None:
+        kwargs["max_output_tokens"] = max(int(max_output_tokens), 1)
+    return kwargs
+
+
+async def _responses_text_create(
+    *,
+    model: str,
+    system_prompt: str,
+    user_prompt: str,
+    temperature: float,
+    timeout: float | None,
+    max_output_tokens: int | None = None,
+) -> tuple[str, str, dict]:
+    response = await get_client().responses.create(
+        **_build_response_kwargs(
+            model=model,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            temperature=temperature,
+            timeout=timeout,
+            max_output_tokens=max_output_tokens,
+        )
+    )
+    return (
+        _extract_response_text(response),
+        _field(response, "model", model) or model,
+        _normalize_usage(_field(response, "usage")),
+    )
+
+
+def _responses_text_create_sync(
+    *,
+    model: str,
+    system_prompt: str,
+    user_prompt: str,
+    temperature: float,
+    timeout: float | None,
+    max_output_tokens: int | None = None,
+) -> tuple[str, str, dict]:
+    response = get_sync_client().responses.create(
+        **_build_response_kwargs(
+            model=model,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            temperature=temperature,
+            timeout=timeout,
+            max_output_tokens=max_output_tokens,
+        )
+    )
+    return (
+        _extract_response_text(response),
+        _field(response, "model", model) or model,
+        _normalize_usage(_field(response, "usage")),
+    )
+
+
+async def _responses_parse(
+    *,
+    model: str,
+    system_prompt: str,
+    user_prompt: str,
+    model_type: type[T],
+    temperature: float,
+    timeout: float | None,
+) -> tuple[T, str, dict, str]:
+    response = await get_client().responses.parse(
+        **_build_response_kwargs(
+            model=model,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            temperature=temperature,
+            timeout=timeout,
+        ),
+        text_format=model_type,
+    )
+
+    parsed = _field(response, "output_parsed")
+    if parsed is None:
+        raise RuntimeError("Structured output parse result missing")
+
+    if isinstance(parsed, model_type):
+        value = parsed
+    elif isinstance(parsed, dict):
+        value = model_type.model_validate(parsed)
+    elif hasattr(parsed, "model_dump"):
+        value = model_type.model_validate(parsed.model_dump())
+    else:
+        value = model_type.model_validate(parsed)
+
+    response_text = _extract_response_text(response)
+    if not response_text:
+        response_text = json.dumps(value.model_dump(), ensure_ascii=False)
+
+    return (
+        value,
+        _field(response, "model", model) or model,
+        _normalize_usage(_field(response, "usage")),
+        response_text,
+    )
 
 
 def _extract_question_from_user_prompt(user_prompt: str) -> str:
@@ -244,38 +456,26 @@ async def generate_structured_output(
     # NĐ13 / P3: strip PII from user question before it leaves the system
     user_prompt = _pii_mask(user_prompt)
     started = time.perf_counter()
-    selected_model, work_mode = _select_model_for_kind(kind, user_prompt, force_mode=force_mode)
-    if force_model:
-        selected_model = force_model
+    selected_model, work_mode = _resolve_model_and_mode(
+        kind=kind,
+        user_prompt=user_prompt,
+        force_mode=force_mode,
+        force_model=force_model,
+    )
 
     last_response_text = ""
     try:
-        response = await get_client().chat.completions.create(
+        value, response_model, usage, last_response_text = await _responses_parse(
             model=selected_model,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            model_type=model_type,
             temperature=temperature,
-            tools=[_function_tool_for_model(model_type, schema_name)],
-            tool_choice={"type": "function", "function": {"name": schema_name}},
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
             timeout=settings.SQL_TIMEOUT_SECONDS,
         )
-
-        message = response.choices[0].message
-        tool_calls = message.tool_calls or []
-        if not tool_calls:
-            raise RuntimeError(f"Structured output function call missing for kind={kind}")
-
-        function_call = tool_calls[0].function
-        if not function_call or not function_call.arguments:
-            raise RuntimeError(f"Structured output arguments missing for kind={kind}")
-
-        last_response_text = function_call.arguments.strip()
-        usage = response.usage.model_dump() if response.usage else {}
         _log_llm_interaction(
             kind=kind,
-            model=response.model or selected_model,
+            model=response_model,
             temperature=temperature,
             system_prompt=system_prompt,
             user_prompt=user_prompt,
@@ -284,10 +484,8 @@ async def generate_structured_output(
             duration_ms=int((time.perf_counter() - started) * 1000),
             work_mode=work_mode,
         )
-
-        payload = json.loads(last_response_text)
-        return model_type.model_validate(payload)
-    except (ValidationError, json.JSONDecodeError, RuntimeError) as e:
+        return value
+    except (ValidationError, RuntimeError) as e:
         _log_llm_interaction(
             kind=kind,
             model=selected_model,
@@ -318,27 +516,23 @@ async def generate_sql(system_prompt: str, user_prompt: str) -> str:
     # NĐ13 / P3: strip PII from user question before it leaves the system
     user_prompt = _pii_mask(user_prompt)
     started = time.perf_counter()
-    selected_model, work_mode = _select_model_for_kind("sql", user_prompt)
+    selected_model, work_mode = _resolve_model_and_mode(kind="sql", user_prompt=user_prompt)
     try:
-        response = await get_client().chat.completions.create(
+        result, response_model, usage = await _responses_text_create(
             model=selected_model,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
             temperature=0.0,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt}
-            ],
-            timeout=settings.SQL_TIMEOUT_SECONDS
+            timeout=settings.SQL_TIMEOUT_SECONDS,
         )
-        result = (response.choices[0].message.content or "").strip()
         if "```sql" in result:
             result = result.split("```sql")[1].split("```")[0].strip()
         elif "```" in result:
             result = result.split("```")[1].strip()
 
-        usage = response.usage.model_dump() if response.usage else {}
         _log_llm_interaction(
             kind="sql",
-            model=response.model or selected_model,
+            model=response_model,
             temperature=0.0,
             system_prompt=system_prompt,
             user_prompt=user_prompt,
@@ -368,27 +562,27 @@ async def generate_insight(system_prompt: str, user_prompt: str, force_mode: str
     # NĐ13 / P3: strip PII from user question before it leaves the system
     user_prompt = _pii_mask(user_prompt)
     started = time.perf_counter()
-    selected_model, work_mode = _select_model_for_kind("insight", user_prompt, force_mode=force_mode)
+    selected_model, work_mode = _resolve_model_and_mode(
+        kind="insight",
+        user_prompt=user_prompt,
+        force_mode=force_mode,
+    )
     try:
-        response = await get_client().chat.completions.create(
+        result, response_model, usage = await _responses_text_create(
             model=selected_model,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
             temperature=0.2,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt}
-            ],
-            timeout=settings.SQL_TIMEOUT_SECONDS
+            timeout=settings.SQL_TIMEOUT_SECONDS,
         )
-        result = (response.choices[0].message.content or "").strip()
         if result and "```json" in result:
             result = result.split("```json")[1].split("```")[0].strip()
         elif result and "```" in result:
             result = result.split("```")[1].strip()
 
-        usage = response.usage.model_dump() if response.usage else {}
         _log_llm_interaction(
             kind="insight",
-            model=response.model or selected_model,
+            model=response_model,
             temperature=0.2,
             system_prompt=system_prompt,
             user_prompt=user_prompt,
@@ -416,3 +610,58 @@ async def generate_insight(system_prompt: str, user_prompt: str, force_mode: str
             "trends": [], "anomalies": [], "causes": [],
             "actions": [], "confidence": 0.0, "data_sources": []
         }
+
+
+def generate_text_sync(
+    *,
+    kind: str,
+    system_prompt: str,
+    user_prompt: str,
+    temperature: float,
+    force_mode: str | None = None,
+    force_model: str | None = None,
+    max_output_tokens: int | None = None,
+    timeout: float | None = None,
+) -> str:
+    started = time.perf_counter()
+    selected_model, work_mode = _resolve_model_and_mode(
+        kind=kind,
+        user_prompt=user_prompt,
+        force_mode=force_mode,
+        force_model=force_model,
+    )
+    response_text = ""
+    try:
+        response_text, response_model, usage = _responses_text_create_sync(
+            model=selected_model,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            temperature=temperature,
+            timeout=timeout or settings.SQL_TIMEOUT_SECONDS,
+            max_output_tokens=max_output_tokens,
+        )
+        _log_llm_interaction(
+            kind=kind,
+            model=response_model,
+            temperature=temperature,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            response_text=response_text,
+            usage=usage,
+            duration_ms=int((time.perf_counter() - started) * 1000),
+            work_mode=work_mode,
+        )
+        return response_text
+    except Exception as e:
+        _log_llm_interaction(
+            kind=kind,
+            model=selected_model,
+            temperature=temperature,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            response_text=response_text,
+            error=str(e),
+            duration_ms=int((time.perf_counter() - started) * 1000),
+            work_mode=work_mode,
+        )
+        raise RuntimeError(f"LLM text generation failed for kind={kind}: {e}")

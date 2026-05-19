@@ -13,6 +13,7 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import Any
 
+from llm import generate_text_sync
 from pii import mask as _pii_mask
 
 
@@ -181,20 +182,19 @@ def fuse_responses(
     )
 
     try:
-        from openai import OpenAI
         from config import settings
 
         if not str(getattr(settings, "OPENAI_API_KEY", "") or "").strip().startswith("sk-"):
             return result
 
-        client = OpenAI(api_key=settings.OPENAI_API_KEY)
-        resp = client.chat.completions.create(
-            model=settings.SAVING_MODEL,
-            messages=[{"role": "user", "content": prompt}],
-            extra_body={"max_completion_tokens": max_tokens},
+        narrative = generate_text_sync(
+            kind="fusion",
+            system_prompt="",
+            user_prompt=prompt,
             temperature=0.2,
-        )
-        narrative = (resp.choices[0].message.content or "").strip()
+            force_model=settings.SAVING_MODEL,
+            max_output_tokens=max_tokens,
+        ).strip()
         if narrative:
             result.narrative = narrative
             result.is_fused = True
