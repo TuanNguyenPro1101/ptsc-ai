@@ -104,6 +104,14 @@ def _verify_api_key(request: Request) -> None:
         raise HTTPException(status_code=401, detail="Invalid or missing pilot API key")
 
 
+def _normalized_role(value: Any) -> str:
+    return str(value or "").strip().lower()
+
+
+def _has_admin_role(value: Any) -> bool:
+    return _normalized_role(value) in {"admin", "owner"}
+
+
 def _get_user_policy_sync(user_id: str, role: str) -> dict[str, list[str]]:
     return _ops_store().get_user_policy(user_id, role)
 
@@ -134,6 +142,13 @@ async def _build_access_context(request: Request) -> dict[str, Any]:
         "rbac_enabled": bool(settings.RBAC_ENABLED and user["role"] != "Admin"),
         "policy": policy,
     }
+
+
+async def _require_admin_role(request: Request) -> dict[str, Any]:
+    access_context = await _build_access_context(request)
+    if not _has_admin_role(access_context.get("role")):
+        raise HTTPException(status_code=403, detail="Admin role required")
+    return access_context
 
 
 def _extract_forwarded_ip(request: Request) -> str:

@@ -425,6 +425,22 @@ def _m016_welcome_trigger(conn: sqlite3.Connection) -> None:
     _add_column_if_missing(conn, "org_members", "welcome_email_sent_at", "TEXT")
 
 
+def _m017_member_invite_tracking(conn: sqlite3.Connection) -> None:
+    """Admin/member orchestration v2 foundations.
+
+    Adds trial_started_at to orgs and invite tracking columns to org_members.
+    Uses additive schema changes only to preserve existing composite-key rows.
+    """
+    _add_column_if_missing(conn, "orgs", "trial_started_at", "TEXT")
+    _add_column_if_missing(conn, "org_members", "invite_token", "TEXT")
+    _add_column_if_missing(conn, "org_members", "invited_at", "TEXT")
+    _add_column_if_missing(conn, "org_members", "welcome_email_sent_at", "TEXT")
+    if _table_exists(conn, "org_members"):
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_org_members_email_user ON org_members (user_email, user_id)"
+        )
+
+
 _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_tenant_id", _m001_tenant_id),
     ("002_org_identity", _m002_org_identity),
@@ -442,6 +458,7 @@ _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("014_pilot_tracking", _m014_pilot_tracking),
     ("015_trial_upfront_card", _m015_trial_upfront_card),
     ("016_welcome_trigger", _m016_welcome_trigger),
+    ("017_member_invite_tracking", _m017_member_invite_tracking),
 ]
 
 

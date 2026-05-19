@@ -47,7 +47,7 @@ def test_import_preview_accepts_template_csv_and_reports_shape(tmp_path) -> None
 
             preview_res = client.post(
                 "/api/orgs/current/data/import-preview",
-                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "import-preview-org"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "import-preview-org", "X-PTSC-Role": "Admin"},
                 files={"file": ("dim_business_unit.csv", csv_bytes, "text/csv")},
             )
             assert preview_res.status_code == 200

@@ -104,6 +104,12 @@ def test_post_signup_creates_org_and_member_in_sqlite(tmp_path) -> None:
 
     try:
         with TestClient(main.app) as client:
+            admin_headers = {
+                "X-App-Key": "local-secret",
+                "X-App-Org-Id": "acme-epc",
+                "X-App-User": "alice@example.com",
+                "X-App-Role": "admin",
+            }
             create_res = client.post(
                 "/api/auth/post-signup",
                 headers={"X-App-Key": "local-secret"},
@@ -122,14 +128,14 @@ def test_post_signup_creates_org_and_member_in_sqlite(tmp_path) -> None:
 
             org_res = client.get(
                 "/api/orgs/current",
-                headers={"X-PTSC-Org-Id": "acme-epc", "X-App-Key": "local-secret"},
+                headers=admin_headers,
             )
             assert org_res.status_code == 200
             assert org_res.json()["org_name"] == "Acme EPC"
 
             members_res = client.get(
                 "/api/orgs/current/members",
-                headers={"X-PTSC-Org-Id": "acme-epc", "X-App-Key": "local-secret"},
+                headers=admin_headers,
             )
             assert members_res.status_code == 200
             members = members_res.json()

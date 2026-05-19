@@ -213,6 +213,11 @@ def test_org_patch_updates_org_name(tmp_path: Path) -> None:
     main.DB_PATH = str(tmp_path / "ptsc_demo.db")
     main.settings.DB_PATH = main.DB_PATH
     org_id = "test-patch-org-name-xyz"
+    admin_headers = {
+        "X-App-Org-Id": org_id,
+        "X-App-User": "test-owner-patchtest",
+        "X-App-Role": "admin",
+    }
 
     with TestClient(main.app) as client:
         # Create
@@ -233,14 +238,14 @@ def test_org_patch_updates_org_name(tmp_path: Path) -> None:
         # Patch
         patch_res = client.patch(
             "/api/orgs/current",
-            headers={"X-PTSC-Org-Id": org_id},
+            headers=admin_headers,
             json={"org_name": "Updated Test Name"},
         )
         assert patch_res.status_code == 200, f"PATCH failed: {patch_res.text}"
         assert patch_res.json()["org_name"] == "Updated Test Name"
 
         # Verify read-back
-        get_res = client.get("/api/orgs/current", headers={"X-PTSC-Org-Id": org_id})
+        get_res = client.get("/api/orgs/current", headers=admin_headers)
         assert get_res.status_code == 200
         assert get_res.json()["org_name"] == "Updated Test Name"
 

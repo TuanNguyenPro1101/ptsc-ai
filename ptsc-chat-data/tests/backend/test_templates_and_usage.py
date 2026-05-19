@@ -69,7 +69,7 @@ def test_template_catalog_and_usage_summary_are_org_scoped(tmp_path) -> None:
 
             apply_res = client.post(
                 "/api/orgs/current/template",
-                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "alpha-logistics"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "alpha-logistics", "X-PTSC-Role": "Admin"},
                 json={"template_slug": "commerce_logistics", "bootstrap_sample_corpus": False},
             )
             assert apply_res.status_code == 200
@@ -80,14 +80,14 @@ def test_template_catalog_and_usage_summary_are_org_scoped(tmp_path) -> None:
 
             add_member_one = client.post(
                 "/api/orgs/current/members",
-                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "alpha-logistics"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "alpha-logistics", "X-PTSC-Role": "Admin"},
                 json={"user_id": "analyst@alpha.com", "user_email": "analyst@alpha.com", "role": "analyst"},
             )
             assert add_member_one.status_code == 200
 
             add_member_two = client.post(
                 "/api/orgs/current/members",
-                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "alpha-logistics"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "alpha-logistics", "X-PTSC-Role": "Admin"},
                 json={"user_id": "viewer@alpha.com", "user_email": "viewer@alpha.com", "role": "viewer"},
             )
             assert add_member_two.status_code == 200
@@ -213,7 +213,7 @@ def test_template_switch_fresh_resets_dataset_pointers_in_sqlite(tmp_path) -> No
 
             apply_res = client.post(
                 "/api/orgs/current/template",
-                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "fresh-reset-org"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "fresh-reset-org", "X-PTSC-Role": "Admin"},
                 json={
                     "template_slug": "commerce_logistics",
                     "bootstrap_sample_corpus": False,

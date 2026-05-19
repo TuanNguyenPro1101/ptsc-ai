@@ -25,6 +25,12 @@ def test_current_org_profile_can_be_updated_and_marked_complete(tmp_path) -> Non
 
     try:
         with TestClient(main.app) as client:
+            admin_headers = {
+                "X-App-Key": "local-secret",
+                "X-App-Org-Id": "setup-org",
+                "X-App-User": "owner@example.com",
+                "X-App-Role": "admin",
+            }
             create_res = client.post(
                 "/api/auth/post-signup",
                 headers={"X-App-Key": "local-secret"},
@@ -42,7 +48,7 @@ def test_current_org_profile_can_be_updated_and_marked_complete(tmp_path) -> Non
 
             update_res = client.patch(
                 "/api/orgs/current",
-                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "setup-org"},
+                headers=admin_headers,
                 json={
                     "org_name": "Setup Org Updated",
                     "company_size": "50-200",

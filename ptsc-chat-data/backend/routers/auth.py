@@ -4,18 +4,45 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import secrets
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 
 from auth import AuthPrincipal
 from config import settings
 from jobs.email_lifecycle import send_welcome
-from org_store import create_org_with_admin, get_org, get_org_member, mark_welcome_email_sent
-from routers._deps import _verify_api_key
+from observability import utcnow_iso
+from org_store import claim_org_invite, create_org_with_admin, get_org, get_org_member, mark_welcome_email_sent
+from routers._deps import _ops_store, _verify_api_key
 from schemas import AuthPostSignupRequest, AuthStatusResponse, OrgSummaryResponse
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+def _org_response_payload(org: dict[str, object], *, role: str, is_pre_invited: bool = False) -> dict[str, object]:
+    payload = dict(org)
+    payload["role"] = role
+    payload["is_pre_invited"] = is_pre_invited
+    return payload
+
+
+def _append_membership_audit_log(*, org_id: str, user_id: str, user_role: str, action: str, source: str) -> None:
+    try:
+        store = _ops_store()
+        store.ensure_tables()
+        store.append_audit_log(
+            {
+                "tenant_id": org_id,
+                "user_id": user_id,
+                "user_role": user_role,
+                "action": action,
+                "source": source,
+                "created_at": utcnow_iso(),
+            }
+        )
+    except Exception:
+        logger.exception("Failed to append %s audit log for user_id=%s", action, user_id)
 
 
 def _is_email_verified(principal: AuthPrincipal) -> bool:
@@ -48,6 +75,55 @@ def _maybe_send_verified_welcome(principal: AuthPrincipal) -> None:
         logger.exception("Failed to send welcome email for org_id=%s user_id=%s", org_id, user_id)
 
 
+def _auto_provision_org_for_principal(principal: AuthPrincipal) -> dict[str, object]:
+    user_id = str(principal.user_id or "").strip()
+    user_email = str(principal.email or "").strip()
+    if not user_id:
+        raise HTTPException(status_code=400, detail="Missing principal user id")
+    if not _is_email_verified(principal):
+        raise HTTPException(status_code=403, detail="Email not verified")
+
+    try:
+        claimed_membership, is_pre_invited = claim_org_invite(user_id=user_id, user_email=user_email)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if claimed_membership:
+        org = get_org(str(claimed_membership.get("org_id") or "default"))
+        if not org:
+            raise HTTPException(status_code=404, detail="Organization not found")
+        if is_pre_invited:
+            _append_membership_audit_log(
+                org_id=str(claimed_membership.get("org_id") or "default"),
+                user_id=user_id,
+                user_role=str(claimed_membership.get("role") or "viewer"),
+                action="member.joined",
+                source="post_signup",
+            )
+        return _org_response_payload(
+            org,
+            role=str(claimed_membership.get("role") or "viewer"),
+            is_pre_invited=is_pre_invited,
+        )
+
+    org = create_org_with_admin(
+        user_id=user_id,
+        user_email=user_email,
+        org_id=f"org_{secrets.token_hex(8)}",
+        org_name="",
+        industry="",
+        role="admin",
+        plan="trial",
+    )
+    _append_membership_audit_log(
+        org_id=str(org.get("org_id") or "default"),
+        user_id=user_id,
+        user_role="admin",
+        action="org.auto_provisioned",
+        source="post_signup",
+    )
+    return _org_response_payload(org, role="admin")
+
+
 @router.get("/api/auth/status", response_model=AuthStatusResponse)
 async def auth_status(request: Request):
     principal = getattr(request.state, "auth_principal", None)
@@ -78,8 +154,15 @@ async def auth_status(request: Request):
 
 
 @router.post("/api/auth/post-signup", response_model=OrgSummaryResponse)
-async def auth_post_signup(req: AuthPostSignupRequest, request: Request):
+async def auth_post_signup(request: Request, req: AuthPostSignupRequest | None = None):
+    principal = getattr(request.state, "auth_principal", None)
+    if isinstance(principal, AuthPrincipal):
+        payload = await asyncio.to_thread(_auto_provision_org_for_principal, principal)
+        return OrgSummaryResponse(**payload)
+
     _verify_api_key(request)
+    if req is None:
+        raise HTTPException(status_code=400, detail="Request body required")
     org = await asyncio.to_thread(
         create_org_with_admin,
         user_id=req.user_id,
@@ -90,4 +173,4 @@ async def auth_post_signup(req: AuthPostSignupRequest, request: Request):
         role=req.role,
         plan=req.plan,
     )
-    return OrgSummaryResponse(**org)
+    return OrgSummaryResponse(**_org_response_payload(org, role=req.role))

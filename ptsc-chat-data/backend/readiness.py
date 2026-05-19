@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+import sqlite3
+import time
+from pathlib import Path
+from typing import Any
+
+from config import settings
+from observability import utcnow_iso
+from postgres_pool import acquire
+
+_READINESS_CACHE_TTL_SECONDS = 60.0
+_READINESS_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+
+_PRIMARY_FACT_TABLE_CANDIDATES: dict[str, tuple[str, ...]] = {
+    "heavy_industry": ("fact_project_finance",),
+    "commerce_logistics": ("fact_sales_order", "fact_sales"),
+    "real_estate_services": ("fact_unit", "fact_sales"),
+    "mechanical_manufacturing": ("fact_production_run", "fact_sales_order"),
+}
+
+
+def build_org_readiness(org: dict[str, Any] | None, *, public_demo_mode: bool | None = None) -> dict[str, Any]:
+    if bool(settings.PUBLIC_DEMO_MODE if public_demo_mode is None else public_demo_mode):
+        return {
+            "is_ready": True,
+            "template_applied": True,
+            "has_data": True,
+            "missing_steps": [],
+            "checked_at": utcnow_iso(),
+        }
+
+    org_payload = dict(org or {})
+    org_id = str(org_payload.get("org_id") or "default").strip() or "default"
+    template_slug = str(org_payload.get("industry") or "").strip()
+    signature = _cache_signature(org_payload, template_slug)
+    cached = _READINESS_CACHE.get(signature)
+    now = time.monotonic()
+    if cached and now - cached[0] <= _READINESS_CACHE_TTL_SECONDS:
+        return dict(cached[1])
+
+    template_applied = bool(template_slug)
+    has_data = _has_workspace_data(
+        org_id=org_id,
+        template_slug=template_slug,
+        active_sqlite_db_path=str(org_payload.get("active_sqlite_db_path") or "").strip(),
+    ) if template_applied else False
+
+    missing_steps: list[str] = []
+    if not template_applied:
+        missing_steps.append("template")
+    if not has_data:
+        missing_steps.append("data")
+
+    payload = {
+        "is_ready": bool(template_applied and has_data),
+        "template_applied": template_applied,
+        "has_data": has_data,
+        "missing_steps": missing_steps,
+        "checked_at": utcnow_iso(),
+    }
+    _READINESS_CACHE[signature] = (now, payload)
+    return dict(payload)
+
+
+def _cache_signature(org: dict[str, Any], template_slug: str) -> str:
+    parts = (
+        str(org.get("org_id") or "default").strip() or "default",
+        template_slug,
+        str(org.get("active_sqlite_db_path") or "").strip(),
+        str(org.get("active_imported_at") or "").strip(),
+        str(org.get("updated_at") or "").strip(),
+        str(settings.DATA_CONNECTOR or "sqlite").strip().lower(),
+        str(bool(settings.PUBLIC_DEMO_MODE)),
+    )
+    return "|".join(parts)
+
+
+def _has_workspace_data(*, org_id: str, template_slug: str, active_sqlite_db_path: str) -> bool:
+    tables = _PRIMARY_FACT_TABLE_CANDIDATES.get(template_slug, ())
+    if not tables:
+        return False
+
+    connector = str(settings.DATA_CONNECTOR or "sqlite").strip().lower()
+    if connector == "postgres":
+        return _postgres_has_data(org_id=org_id, candidate_tables=tables)
+    return _sqlite_has_data(active_sqlite_db_path=active_sqlite_db_path, candidate_tables=tables)
+
+
+def _sqlite_has_data(*, active_sqlite_db_path: str, candidate_tables: tuple[str, ...]) -> bool:
+    if not active_sqlite_db_path:
+        return False
+    db_path = Path(active_sqlite_db_path)
+    if not db_path.exists():
+        return False
+
+    conn = sqlite3.connect(str(db_path))
+    try:
+        for table_name in candidate_tables:
+            if not _sqlite_table_exists(conn, table_name):
+                continue
+            row = conn.execute(f"SELECT 1 FROM {table_name} LIMIT 1").fetchone()
+            if row is not None:
+                return True
+        return False
+    finally:
+        conn.close()
+
+
+def _sqlite_table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1",
+        (table_name,),
+    ).fetchone()
+    return row is not None
+
+
+def _postgres_has_data(*, org_id: str, candidate_tables: tuple[str, ...]) -> bool:
+    if not str(settings.DATABASE_URL or "").strip():
+        return False
+
+    with acquire(settings.DATABASE_URL, org_id=org_id) as conn:
+        for table_name in candidate_tables:
+            try:
+                row = conn.execute(f"SELECT 1 FROM {table_name} LIMIT 1").fetchone()
+            except Exception:
+                continue
+            if row is not None:
+                return True
+    return False

@@ -48,7 +48,7 @@ def test_billing_selection_checkout_and_portal_scaffolds(tmp_path) -> None:
 
             selection_res = client.post(
                 "/api/orgs/current/billing/selection",
-                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "billing-flow-org"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "billing-flow-org", "X-PTSC-Role": "Admin"},
                 json={"plan": "growth", "currency": "USD", "cycle": "monthly", "start_trial": True},
             )
             assert selection_res.status_code == 200
@@ -59,7 +59,7 @@ def test_billing_selection_checkout_and_portal_scaffolds(tmp_path) -> None:
 
             checkout_res = client.post(
                 "/api/orgs/current/billing/checkout-session",
-                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "billing-flow-org"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "billing-flow-org", "X-PTSC-Role": "Admin"},
                 json={"plan": "growth", "currency": "USD", "cycle": "monthly"},
             )
             assert checkout_res.status_code == 200
@@ -71,7 +71,7 @@ def test_billing_selection_checkout_and_portal_scaffolds(tmp_path) -> None:
 
             portal_res = client.post(
                 "/api/orgs/current/billing/portal-session",
-                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "billing-flow-org"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "billing-flow-org", "X-PTSC-Role": "Admin"},
                 json={},
             )
             assert portal_res.status_code == 200

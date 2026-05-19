@@ -45,7 +45,7 @@ def test_org_definitions_follow_template_and_persist_overrides(tmp_path) -> None
 
             definitions_res = client.get(
                 "/api/orgs/current/definitions",
-                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "alpha-logistics"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "alpha-logistics", "X-PTSC-Role": "Admin"},
             )
             assert definitions_res.status_code == 200
             definitions = definitions_res.json()
@@ -55,7 +55,7 @@ def test_org_definitions_follow_template_and_persist_overrides(tmp_path) -> None
 
             update_res = client.patch(
                 "/api/orgs/current/definitions",
-                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "alpha-logistics"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "alpha-logistics", "X-PTSC-Role": "Admin"},
                 json={
                     "metrics": [
                         {
@@ -139,7 +139,7 @@ def test_definitions_auto_suggest_uses_central_llm_wrapper(tmp_path, monkeypatch
 
             suggest_res = client.post(
                 "/api/orgs/current/definitions/auto-suggest",
-                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "alpha-logistics"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "alpha-logistics", "X-PTSC-Role": "Admin"},
                 json={
                     "table_name": "fact_sales",
                     "column_name": "channel",

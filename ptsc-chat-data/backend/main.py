@@ -37,7 +37,7 @@ if settings.SENTRY_DSN:
         before_send=lambda event, hint: event,
     )
 
-from auth import get_header_value, resolve_request_principal
+from auth import get_header_value, hydrate_principal_membership, resolve_request_principal
 from conversation_store import build_conversation_state_store
 from document_store import ensure_document_tables
 from evals import get_latest_eval_result, run_all_evals  # noqa: F401 (re-exported for tests)
@@ -188,6 +188,7 @@ _BACKGROUND_TASKS: list[asyncio.Task] = []
 @app.middleware("http")
 async def request_context_middleware(request: Request, call_next):
     principal = resolve_request_principal(request)
+    principal = hydrate_principal_membership(principal)
     request.state.auth_principal = principal
     ctx = RequestContext(
         org_id=(principal.org_id if principal else (str(get_header_value(request, settings.AUTH_ORG_HEADER, "default") or "default").strip() or "default")),

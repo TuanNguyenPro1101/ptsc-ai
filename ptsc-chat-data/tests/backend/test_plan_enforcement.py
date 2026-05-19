@@ -58,9 +58,14 @@ def test_seat_limit_blocks_extra_member_invite(tmp_path) -> None:
             assert create_res.status_code == 200
 
             invite_res = client.post(
-                "/api/orgs/current/members",
-                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "seat-bound"},
-                json={"user_id": "new@example.com", "user_email": "new@example.com", "role": "viewer"},
+                "/api/orgs/current/members/invite",
+                headers={
+                    "X-App-Key": "local-secret",
+                    "X-PTSC-Org-Id": "seat-bound",
+                    "X-PTSC-Role": "Admin",
+                    "X-PTSC-User": "owner@example.com",
+                },
+                json={"email": "new@example.com", "role": "viewer"},
             )
             assert invite_res.status_code == 403
             payload = invite_res.json()["detail"]

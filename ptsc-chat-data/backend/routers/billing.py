@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from billing import (
     billing_status,
@@ -14,7 +14,7 @@ from billing import (
 )
 from billing_webhooks import parse_billing_event, process_billing_event, verify_stripe_signature
 from config import settings
-from routers._deps import _build_access_context
+from routers._deps import _build_access_context, _require_admin_role
 from schemas import (
     BillingCheckoutSessionRequest,
     BillingCheckoutSessionResponse,
@@ -35,8 +35,10 @@ async def billing_catalog():
 
 
 @router.post("/api/orgs/current/billing/selection", response_model=BillingPlanSelectionResponse)
-async def current_org_billing_selection(req: BillingPlanSelectionRequest, request: Request):
-    access_context = await _build_access_context(request)
+async def current_org_billing_selection(
+    req: BillingPlanSelectionRequest,
+    access_context: dict[str, str] = Depends(_require_admin_role),
+):
     try:
         payload = await asyncio.to_thread(
             select_billing_plan,
@@ -52,8 +54,10 @@ async def current_org_billing_selection(req: BillingPlanSelectionRequest, reques
 
 
 @router.post("/api/orgs/current/billing/checkout-session", response_model=BillingCheckoutSessionResponse)
-async def current_org_checkout_session(req: BillingCheckoutSessionRequest, request: Request):
-    access_context = await _build_access_context(request)
+async def current_org_checkout_session(
+    req: BillingCheckoutSessionRequest,
+    access_context: dict[str, str] = Depends(_require_admin_role),
+):
     try:
         payload = await asyncio.to_thread(
             create_checkout_session_scaffold,
@@ -71,8 +75,10 @@ async def current_org_checkout_session(req: BillingCheckoutSessionRequest, reque
 
 
 @router.post("/api/orgs/current/billing/portal-session", response_model=BillingPortalSessionResponse)
-async def current_org_portal_session(req: BillingPortalSessionRequest, request: Request):
-    access_context = await _build_access_context(request)
+async def current_org_portal_session(
+    req: BillingPortalSessionRequest,
+    access_context: dict[str, str] = Depends(_require_admin_role),
+):
     try:
         payload = await asyncio.to_thread(
             create_portal_session_scaffold,

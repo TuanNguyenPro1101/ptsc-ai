@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from config import settings
@@ -14,17 +14,51 @@ _ORG_SELECT_COLUMNS = """
     active_import_batch_id, active_sqlite_db_path, active_import_source_path, active_imported_at,
     plan, billing_status, billing_currency,
     stripe_customer_id, stripe_subscription_id, billing_email, plan_updated_at,
-    trial_ends_at, created_at, updated_at,
+    trial_started_at, trial_ends_at, created_at, updated_at,
     discount_code, discount_applied_at, pilot_expires_at, payment_method_added_at,
     vn_company_legal_name, vn_tax_code, vn_tax_address, vn_vat_rate, vn_invoice_email,
     audit_retention_days
 """
+
+_INVITE_TTL_DAYS = 7
 
 
 def _slugify_org_id(value: str) -> str:
     normalized = re.sub(r"[^a-zA-Z0-9_-]+", "-", str(value or "").strip().lower())
     normalized = normalized.strip("-_")
     return normalized[:63] or "org"
+
+
+def _normalize_email(value: str) -> str:
+    return str(value or "").strip().lower()
+
+
+def _parse_iso_datetime(value: str | None) -> datetime | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    normalized = raw.replace("Z", "+00:00") if raw.endswith("Z") else raw
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    return parsed
+
+
+def invite_expires_at(invited_at: str | None) -> str | None:
+    invited_dt = _parse_iso_datetime(invited_at)
+    if invited_dt is None:
+        return None
+    return (invited_dt + timedelta(days=_INVITE_TTL_DAYS)).isoformat() + "Z"
+
+
+def is_invite_expired(invited_at: str | None) -> bool:
+    invited_dt = _parse_iso_datetime(invited_at)
+    if invited_dt is None:
+        return False
+    return invited_dt + timedelta(days=_INVITE_TTL_DAYS) < utcnow()
 
 
 def derive_org_identity(*, email: str = "", org_name: str = "", org_id: str = "") -> tuple[str, str]:
@@ -35,6 +69,19 @@ def derive_org_identity(*, email: str = "", org_name: str = "", org_id: str = ""
         resolved_name = "New Workspace"
     resolved_org_id = str(org_id or "").strip() or _slugify_org_id(resolved_name)
     return resolved_org_id, resolved_name
+
+
+def _normalize_record_values(record: dict[str, Any] | None) -> dict[str, Any] | None:
+    if record is None:
+        return None
+    normalized = dict(record)
+    for key, value in list(normalized.items()):
+        if hasattr(value, "isoformat"):
+            try:
+                normalized[key] = value.isoformat()
+            except Exception:
+                normalized[key] = str(value)
+    return normalized
 
 
 def _sqlite_connect() -> sqlite3.Connection:
@@ -71,6 +118,7 @@ def ensure_org_tables_sqlite(conn: sqlite3.Connection) -> None:
             stripe_subscription_id TEXT,
             billing_email TEXT,
             plan_updated_at TEXT,
+            trial_started_at TEXT,
             trial_ends_at TEXT,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
@@ -85,6 +133,9 @@ def ensure_org_tables_sqlite(conn: sqlite3.Connection) -> None:
             user_email TEXT,
             role TEXT NOT NULL,
             invited_by TEXT,
+            invite_token TEXT,
+            invited_at TEXT,
+            welcome_email_sent_at TEXT,
             joined_at TEXT NOT NULL,
             PRIMARY KEY (org_id, user_id)
         )
@@ -107,6 +158,7 @@ def ensure_org_tables_sqlite(conn: sqlite3.Connection) -> None:
         "stripe_subscription_id": "TEXT",
         "billing_email": "TEXT",
         "plan_updated_at": "TEXT",
+        "trial_started_at": "TEXT",
         "discount_code": "TEXT",
         "discount_applied_at": "TEXT",
         "pilot_expires_at": "TEXT",
@@ -129,8 +181,13 @@ def ensure_org_tables_sqlite(conn: sqlite3.Connection) -> None:
         if column_name not in existing:
             conn.execute(f"ALTER TABLE orgs ADD COLUMN {column_name} {ddl}")
     member_columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(org_members)").fetchall()}
+    if "invite_token" not in member_columns:
+        conn.execute("ALTER TABLE org_members ADD COLUMN invite_token TEXT")
+    if "invited_at" not in member_columns:
+        conn.execute("ALTER TABLE org_members ADD COLUMN invited_at TEXT")
     if "welcome_email_sent_at" not in member_columns:
         conn.execute("ALTER TABLE org_members ADD COLUMN welcome_email_sent_at TEXT")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_org_members_email_user ON org_members(user_email, user_id)")
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS org_usage_counters (
@@ -164,6 +221,7 @@ def ensure_org_tables_postgres(conn: Any) -> None:
             stripe_subscription_id TEXT,
             billing_email TEXT,
             plan_updated_at TIMESTAMPTZ,
+            trial_started_at TIMESTAMPTZ,
             trial_ends_at TIMESTAMPTZ,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -184,6 +242,7 @@ def ensure_org_tables_postgres(conn: Any) -> None:
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS stripe_subscription_id TEXT")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS billing_email TEXT")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS plan_updated_at TIMESTAMPTZ")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS trial_started_at TIMESTAMPTZ")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS discount_code TEXT")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS discount_applied_at TIMESTAMPTZ")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS pilot_expires_at TIMESTAMPTZ")
@@ -209,13 +268,19 @@ def ensure_org_tables_postgres(conn: Any) -> None:
             user_email TEXT,
             role TEXT NOT NULL,
             invited_by TEXT,
+            invite_token TEXT,
+            invited_at TIMESTAMPTZ,
+            welcome_email_sent_at TIMESTAMPTZ,
             joined_at TIMESTAMPTZ NOT NULL DEFAULT now(),
             PRIMARY KEY (org_id, user_id)
         )
         """
     )
+    conn.execute("ALTER TABLE public.org_members ADD COLUMN IF NOT EXISTS invite_token TEXT")
+    conn.execute("ALTER TABLE public.org_members ADD COLUMN IF NOT EXISTS invited_at TIMESTAMPTZ")
     conn.execute("ALTER TABLE public.org_members ADD COLUMN IF NOT EXISTS welcome_email_sent_at TIMESTAMPTZ")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_org_members_org_role ON public.org_members(org_id, role)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_org_members_email_user ON public.org_members(user_email, user_id)")
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS public.org_usage_counters (
@@ -246,33 +311,44 @@ def create_org_with_admin(
     user_email: str = "",
     org_id: str = "",
     org_name: str = "",
-    industry: str = "heavy_industry",
+    industry: str | None = "heavy_industry",
     role: str = "admin",
     plan: str = "trial",
 ) -> dict[str, Any]:
     ensure_org_tables()
     resolved_org_id, resolved_org_name = derive_org_identity(email=user_email, org_name=org_name, org_id=org_id)
+    resolved_industry = str(industry or "").strip()
     trial_ends_at = utcnow() + timedelta(days=int(settings.BILLING_TRIAL_DAYS or 14))
+    trial_started_at = utcnow_iso()
 
     if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
         from tenant_provisioner import provision_tenant
 
-        provision_tenant(resolved_org_id, industry=industry)
+        if resolved_industry:
+            provision_tenant(resolved_org_id, industry=resolved_industry)
         with _postgres_connect() as conn:
             ensure_org_tables_postgres(conn)
             conn.execute(
                 """
-                INSERT INTO public.orgs (org_id, org_name, industry, plan, trial_ends_at, created_at, updated_at)
-                VALUES (%s, %s, %s, %s, %s, now(), now())
+                INSERT INTO public.orgs (org_id, org_name, industry, plan, trial_started_at, trial_ends_at, created_at, updated_at)
+                VALUES (%s, %s, %s, %s, %s, %s, now(), now())
                 ON CONFLICT (org_id)
                 DO UPDATE SET org_name = EXCLUDED.org_name,
                               industry = EXCLUDED.industry,
                               plan = EXCLUDED.plan,
                               billing_status = 'trialing',
+                              trial_started_at = EXCLUDED.trial_started_at,
                               trial_ends_at = EXCLUDED.trial_ends_at,
                               updated_at = now()
                 """,
-                (resolved_org_id, resolved_org_name, industry, plan, trial_ends_at.isoformat()),
+                (
+                    resolved_org_id,
+                    resolved_org_name,
+                    resolved_industry,
+                    plan,
+                    trial_started_at,
+                    trial_ends_at.isoformat(),
+                ),
             )
             conn.execute(
                 """
@@ -290,22 +366,24 @@ def create_org_with_admin(
             now = utcnow_iso()
             conn.execute(
                 """
-                INSERT INTO orgs (org_id, org_name, industry, plan, billing_status, trial_ends_at, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO orgs (org_id, org_name, industry, plan, billing_status, trial_started_at, trial_ends_at, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(org_id)
                 DO UPDATE SET org_name = excluded.org_name,
                               industry = excluded.industry,
                               plan = excluded.plan,
                               billing_status = excluded.billing_status,
+                              trial_started_at = excluded.trial_started_at,
                               trial_ends_at = excluded.trial_ends_at,
                               updated_at = excluded.updated_at
                 """,
                 (
                     resolved_org_id,
                     resolved_org_name,
-                    industry,
+                    resolved_industry,
                     plan,
                     "trialing",
+                    trial_started_at,
                     trial_ends_at.isoformat(),
                     now,
                     now,
@@ -327,8 +405,9 @@ def create_org_with_admin(
     return get_org(resolved_org_id) or {
         "org_id": resolved_org_id,
         "org_name": resolved_org_name,
-        "industry": industry,
+        "industry": resolved_industry,
         "plan": plan,
+        "trial_started_at": trial_started_at,
         "trial_ends_at": trial_ends_at.isoformat(),
     }
 
@@ -363,8 +442,46 @@ def get_org(org_id: str | None = None) -> dict[str, Any] | None:
         finally:
             conn.close()
     if result is not None:
+        result = _normalize_record_values(result)
         result["trial_query_count"] = get_trial_query_count(resolved_org_id)
     return result
+
+
+def get_org_membership_by_user(user_id: str) -> dict[str, Any] | None:
+    resolved_user_id = _normalize_email(user_id) or str(user_id or "").strip()
+    if not resolved_user_id:
+        return None
+    ensure_org_tables()
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        with _postgres_connect() as conn:
+            row = conn.execute(
+                """
+                SELECT org_id, user_id, user_email, role, invited_by, invite_token, invited_at, joined_at, welcome_email_sent_at
+                FROM public.org_members
+                WHERE LOWER(COALESCE(user_id, '')) = LOWER(%s)
+                   OR LOWER(COALESCE(user_email, '')) = LOWER(%s)
+                ORDER BY joined_at ASC
+                LIMIT 1
+                """,
+                (resolved_user_id, resolved_user_id),
+            ).fetchone()
+            return _normalize_record_values(dict(row)) if row else None
+    conn = _sqlite_connect()
+    try:
+        row = conn.execute(
+            """
+            SELECT org_id, user_id, user_email, role, invited_by, invite_token, invited_at, joined_at, welcome_email_sent_at
+            FROM org_members
+            WHERE LOWER(COALESCE(user_id, '')) = LOWER(?)
+               OR LOWER(COALESCE(user_email, '')) = LOWER(?)
+            ORDER BY joined_at ASC
+            LIMIT 1
+            """,
+            (resolved_user_id, resolved_user_id),
+        ).fetchone()
+        return _normalize_record_values(dict(row)) if row else None
+    finally:
+        conn.close()
 
 
 def list_org_members(org_id: str | None = None) -> list[dict[str, Any]]:
@@ -374,28 +491,152 @@ def list_org_members(org_id: str | None = None) -> list[dict[str, Any]]:
         with _postgres_connect() as conn:
             rows = conn.execute(
                 """
-                SELECT org_id, user_id, user_email, role, invited_by, joined_at
+                SELECT org_id, user_id, user_email, role, invited_by, invite_token, invited_at, joined_at, welcome_email_sent_at
                 FROM public.org_members
                 WHERE org_id = %s
                 ORDER BY joined_at ASC
                 """,
                 (resolved_org_id,),
             ).fetchall()
-            return [dict(row) for row in rows]
+            return [_normalize_record_values(dict(row)) or {} for row in rows]
     conn = _sqlite_connect()
     try:
         rows = conn.execute(
             """
-            SELECT org_id, user_id, user_email, role, invited_by, joined_at
+            SELECT org_id, user_id, user_email, role, invited_by, invite_token, invited_at, joined_at, welcome_email_sent_at
             FROM org_members
             WHERE org_id = ?
             ORDER BY joined_at ASC
             """,
             (resolved_org_id,),
         ).fetchall()
-        return [dict(row) for row in rows]
+        return [_normalize_record_values(dict(row)) or {} for row in rows]
     finally:
         conn.close()
+
+
+def invite_org_member(
+    *,
+    org_id: str,
+    email: str,
+    role: str = "viewer",
+    invited_by: str = "",
+    invite_token: str,
+) -> dict[str, Any]:
+    ensure_org_tables()
+    normalized_email = _normalize_email(email)
+    if not normalized_email:
+        raise ValueError("Invite email is required")
+
+    existing_membership = get_org_membership_by_user(normalized_email)
+    if existing_membership and str(existing_membership.get("org_id") or "") != org_id:
+        raise ValueError("User already belongs to another organization")
+    if existing_membership and not existing_membership.get("invite_token"):
+        raise ValueError("Member already exists in this organization")
+
+    invited_at = utcnow_iso()
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        with _postgres_connect() as conn:
+            ensure_org_tables_postgres(conn)
+            conn.execute(
+                """
+                INSERT INTO public.org_members (
+                    org_id, user_id, user_email, role, invited_by, invite_token, invited_at, joined_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, now())
+                ON CONFLICT (org_id, user_id)
+                DO UPDATE SET user_email = EXCLUDED.user_email,
+                              role = EXCLUDED.role,
+                              invited_by = EXCLUDED.invited_by,
+                              invite_token = EXCLUDED.invite_token,
+                              invited_at = EXCLUDED.invited_at
+                """,
+                (org_id, normalized_email, normalized_email, role, invited_by or None, invite_token, invited_at),
+            )
+    else:
+        conn = _sqlite_connect()
+        try:
+            ensure_org_tables_sqlite(conn)
+            conn.execute(
+                """
+                INSERT INTO org_members (
+                    org_id, user_id, user_email, role, invited_by, invite_token, invited_at, joined_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(org_id, user_id)
+                DO UPDATE SET user_email = excluded.user_email,
+                              role = excluded.role,
+                              invited_by = excluded.invited_by,
+                              invite_token = excluded.invite_token,
+                              invited_at = excluded.invited_at
+                """,
+                (org_id, normalized_email, normalized_email, role, invited_by or None, invite_token, invited_at, invited_at),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    return get_org_member(org_id=org_id, user_id=normalized_email) or {
+        "org_id": org_id,
+        "user_id": normalized_email,
+        "user_email": normalized_email,
+        "role": role,
+        "invited_by": invited_by or None,
+        "invite_token": invite_token,
+        "invited_at": invited_at,
+        "joined_at": invited_at,
+    }
+
+
+def claim_org_invite(*, user_id: str, user_email: str = "") -> tuple[dict[str, Any] | None, bool]:
+    resolved_user_id = _normalize_email(user_id) or str(user_id or "").strip()
+    resolved_user_email = _normalize_email(user_email)
+    membership = get_org_membership_by_user(resolved_user_id or resolved_user_email)
+    if membership is None and resolved_user_email and resolved_user_email != resolved_user_id:
+        membership = get_org_membership_by_user(resolved_user_email)
+    if not membership:
+        return None, False
+
+    invite_token = str(membership.get("invite_token") or "").strip()
+    if not invite_token:
+        return membership, False
+    if is_invite_expired(str(membership.get("invited_at") or "")):
+        raise ValueError("Invite expired, ask admin to resend")
+
+    resolved_email = resolved_user_email or _normalize_email(str(membership.get("user_email") or membership.get("user_id") or ""))
+    joined_at = utcnow_iso()
+    org_id = str(membership.get("org_id") or "default")
+    member_user_id = str(membership.get("user_id") or resolved_user_id or resolved_email).strip()
+
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        with _postgres_connect() as conn:
+            conn.execute(
+                """
+                UPDATE public.org_members
+                SET user_email = %s,
+                    invite_token = NULL,
+                    joined_at = %s
+                WHERE org_id = %s AND user_id = %s
+                """,
+                (resolved_email or None, joined_at, org_id, member_user_id),
+            )
+    else:
+        conn = _sqlite_connect()
+        try:
+            conn.execute(
+                """
+                UPDATE org_members
+                SET user_email = ?,
+                    invite_token = NULL,
+                    joined_at = ?
+                WHERE org_id = ? AND user_id = ?
+                """,
+                (resolved_email or None, joined_at, org_id, member_user_id),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    return get_org_member(org_id=org_id, user_id=member_user_id), True
 
 
 def add_org_member(
@@ -413,10 +654,13 @@ def add_org_member(
             ensure_org_tables_postgres(conn)
             conn.execute(
                 """
-                INSERT INTO public.org_members (org_id, user_id, user_email, role, invited_by, joined_at)
-                VALUES (%s, %s, %s, %s, %s, now())
+                INSERT INTO public.org_members (org_id, user_id, user_email, role, invited_by, invite_token, joined_at)
+                VALUES (%s, %s, %s, %s, %s, NULL, now())
                 ON CONFLICT (org_id, user_id)
-                DO UPDATE SET user_email = EXCLUDED.user_email, role = EXCLUDED.role, invited_by = EXCLUDED.invited_by
+                DO UPDATE SET user_email = EXCLUDED.user_email,
+                              role = EXCLUDED.role,
+                              invited_by = EXCLUDED.invited_by,
+                              invite_token = NULL
                 """,
                 (org_id, user_id, user_email or None, role, invited_by or None),
             )
@@ -426,10 +670,13 @@ def add_org_member(
             ensure_org_tables_sqlite(conn)
             conn.execute(
                 """
-                INSERT INTO org_members (org_id, user_id, user_email, role, invited_by, joined_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO org_members (org_id, user_id, user_email, role, invited_by, invite_token, joined_at)
+                VALUES (?, ?, ?, ?, ?, NULL, ?)
                 ON CONFLICT(org_id, user_id)
-                DO UPDATE SET user_email = excluded.user_email, role = excluded.role, invited_by = excluded.invited_by
+                DO UPDATE SET user_email = excluded.user_email,
+                              role = excluded.role,
+                              invited_by = excluded.invited_by,
+                              invite_token = NULL
                 """,
                 (org_id, user_id, user_email or None, role, invited_by or None, joined_at),
             )
@@ -654,24 +901,24 @@ def get_org_member(*, org_id: str, user_id: str) -> dict[str, Any] | None:
         with _postgres_connect() as conn:
             row = conn.execute(
                 """
-                SELECT org_id, user_id, user_email, role, invited_by, joined_at, welcome_email_sent_at
+                SELECT org_id, user_id, user_email, role, invited_by, invite_token, invited_at, joined_at, welcome_email_sent_at
                 FROM public.org_members
                 WHERE org_id = %s AND user_id = %s
                 """,
                 (org_id, user_id),
             ).fetchone()
-            return dict(row) if row else None
+            return _normalize_record_values(dict(row)) if row else None
     conn = _sqlite_connect()
     try:
         row = conn.execute(
             """
-            SELECT org_id, user_id, user_email, role, invited_by, joined_at, welcome_email_sent_at
+            SELECT org_id, user_id, user_email, role, invited_by, invite_token, invited_at, joined_at, welcome_email_sent_at
             FROM org_members
             WHERE org_id = ? AND user_id = ?
             """,
             (org_id, user_id),
         ).fetchone()
-        return dict(row) if row else None
+        return _normalize_record_values(dict(row)) if row else None
     finally:
         conn.close()
 

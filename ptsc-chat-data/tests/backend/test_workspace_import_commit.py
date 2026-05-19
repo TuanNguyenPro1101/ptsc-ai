@@ -90,7 +90,7 @@ def test_workspace_import_commit_creates_isolated_sqlite_mart(tmp_path) -> None:
 
             import_res = client.post(
                 "/api/orgs/current/data/import",
-                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "commerce-org"},
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "commerce-org", "X-PTSC-Role": "Admin"},
                 files={"file": ("commerce.xlsx", _commerce_workbook_bytes(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
             )
             assert import_res.status_code == 200

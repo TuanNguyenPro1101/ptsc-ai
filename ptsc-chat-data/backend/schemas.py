@@ -496,13 +496,18 @@ class OrgMemberRecord(BaseModel):
     user_email: Optional[str] = None
     role: str
     invited_by: Optional[str] = None
+    invited_at: Optional[str] = None
+    invite_pending: bool = False
     joined_at: str
+    welcome_email_sent_at: Optional[str] = None
 
 
 class OrgSummaryResponse(BaseModel):
     org_id: str
     org_name: str
     industry: str
+    role: Optional[str] = None
+    is_pre_invited: Optional[bool] = None
     company_size: Optional[str] = None
     country: Optional[str] = None
     phone: Optional[str] = None
@@ -518,6 +523,7 @@ class OrgSummaryResponse(BaseModel):
     stripe_subscription_id: Optional[str] = None
     billing_email: Optional[str] = None
     plan_updated_at: Optional[str] = None
+    trial_started_at: Optional[str] = None
     trial_ends_at: Optional[str] = None
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
@@ -535,6 +541,14 @@ class OrgSummaryResponse(BaseModel):
     audit_retention_days: Optional[int] = None
 
 
+class OrgReadinessResponse(BaseModel):
+    is_ready: bool
+    template_applied: bool
+    has_data: bool
+    missing_steps: list[str] = Field(default_factory=list)
+    checked_at: str
+
+
 class VnTaxUpdateRequest(BaseModel):
     vn_company_legal_name: Optional[str] = Field(default=None, max_length=300)
     vn_tax_code: Optional[str] = Field(default=None, max_length=20)
@@ -548,6 +562,17 @@ class OrgMemberCreateRequest(BaseModel):
     user_id: str = Field(..., min_length=1, max_length=200)
     user_email: Optional[str] = Field(default=None, max_length=320)
     role: Literal["admin", "analyst", "viewer"] = "viewer"
+
+
+class OrgMemberInviteRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=320)
+    role: Literal["admin", "analyst", "viewer"] = "viewer"
+
+
+class OrgMemberInviteResponse(BaseModel):
+    invite_id: str
+    invited_at: str
+    expires_at: str
 
 
 class OrgProfileUpdateRequest(BaseModel):

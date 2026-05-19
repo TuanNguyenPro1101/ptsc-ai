@@ -118,6 +118,31 @@ class AuthPrincipal:
     claims: dict[str, Any] | None = None
 
 
+def hydrate_principal_membership(principal: AuthPrincipal | None) -> AuthPrincipal | None:
+    if principal is None or principal.source != "jwt":
+        return principal
+
+    from org_store import get_org_membership_by_user
+
+    membership = get_org_membership_by_user(principal.user_id)
+    if membership is None and principal.email:
+        membership = get_org_membership_by_user(principal.email)
+    if not membership:
+        return principal
+
+    resolved_role = str(membership.get("role") or principal.role).strip() or principal.role
+    resolved_org_id = str(membership.get("org_id") or principal.org_id).strip() or principal.org_id
+    return AuthPrincipal(
+        user_id=principal.user_id,
+        role=resolved_role,
+        department=principal.department,
+        org_id=resolved_org_id,
+        email=principal.email,
+        source=principal.source,
+        claims=principal.claims,
+    )
+
+
 def _b64url_decode(segment: str) -> bytes:
     padded = segment + "=" * (-len(segment) % 4)
     return base64.urlsafe_b64decode(padded.encode("ascii"))

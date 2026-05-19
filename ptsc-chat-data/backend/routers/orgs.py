@@ -5,12 +5,15 @@ from __future__ import annotations
 
 import asyncio
 import datetime as _dt
+import hashlib
 import logging
 import tempfile
+import secrets
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+import httpx
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 
 from cache import cache
 from config import settings
@@ -23,6 +26,8 @@ from observability import utcnow, utcnow_iso
 from org_store import (
     add_org_member,
     get_org,
+    invite_expires_at,
+    invite_org_member,
     list_org_members,
     update_org_dataset_state,
     update_org_profile,
@@ -30,7 +35,8 @@ from org_store import (
 )
 from plan_enforcement import seat_limit_status
 from privacy_ops import delete_org_bundle, export_org_bundle, prune_audit_log
-from routers._deps import _build_access_context, _raise_plan_limit_http
+from readiness import build_org_readiness
+from routers._deps import _build_access_context, _ops_store, _raise_plan_limit_http, _require_admin_role
 from schemas import (
     DataImportCommitResponse,
     DataImportPreviewResponse,
@@ -40,7 +46,10 @@ from schemas import (
     OrgDefinitionsResponse,
     OrgDefinitionsUpdateRequest,
     OrgDeleteResponse,
+    OrgMemberInviteResponse,
+    OrgReadinessResponse,
     OrgMemberCreateRequest,
+    OrgMemberInviteRequest,
     OrgMemberRecord,
     OrgProfileUpdateRequest,
     OrgSummaryResponse,
@@ -59,18 +68,90 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
+def _member_response_payload(member: dict[str, Any]) -> dict[str, Any]:
+    payload = dict(member)
+    payload["invite_pending"] = bool(member.get("invite_token"))
+    return payload
+
+
+def _invite_response_payload(*, invite_token: str, invited_at: str) -> dict[str, str]:
+    invite_hash = hashlib.sha256(invite_token.encode("utf-8")).hexdigest()[:24]
+    return {
+        "invite_id": f"invite_{invite_hash}",
+        "invited_at": invited_at,
+        "expires_at": invite_expires_at(invited_at) or utcnow_iso(),
+    }
+
+
+def _append_membership_audit_log(*, org_id: str, user_id: str, user_role: str, action: str, source: str) -> None:
+    store = _ops_store()
+    store.ensure_tables()
+    store.append_audit_log(
+        {
+            "tenant_id": org_id,
+            "user_id": user_id,
+            "user_role": user_role,
+            "action": action,
+            "source": source,
+            "created_at": utcnow_iso(),
+        }
+    )
+
+
+def _send_supabase_email_invite(*, email: str, org_id: str, role: str, invite_token: str) -> None:
+    supabase_url = str(settings.SUPABASE_URL or "").strip().rstrip("/")
+    service_role_key = str(settings.SUPABASE_SERVICE_ROLE_KEY or "").strip()
+    if not supabase_url or not service_role_key:
+        logger.info("Skipping Supabase invite delivery for email=%s because auth admin config is incomplete", email)
+        return
+
+    payload = {
+        "email": email,
+        "data": {
+            "org_id": org_id,
+            "role": role,
+            "invite_token": invite_token,
+        },
+    }
+    headers = {
+        "apikey": service_role_key,
+        "Authorization": f"Bearer {service_role_key}",
+        "Content-Type": "application/json",
+    }
+    with httpx.Client(timeout=10.0) as client:
+        response = client.post(f"{supabase_url}/auth/v1/invite", headers=headers, json=payload)
+        response.raise_for_status()
+
+
 @router.get("/api/orgs/current", response_model=OrgSummaryResponse)
 async def current_org(request: Request):
     access_context = await _build_access_context(request)
     org = await asyncio.to_thread(get_org, str(access_context.get("org_id") or "default"))
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
+    org = dict(org)
+    org["role"] = str(access_context.get("role") or "")
     return OrgSummaryResponse(**org)
 
 
-@router.patch("/api/orgs/current", response_model=OrgSummaryResponse)
-async def update_current_org(req: OrgProfileUpdateRequest, request: Request):
+@router.get("/api/orgs/current/readiness", response_model=OrgReadinessResponse)
+async def current_org_readiness(request: Request):
+    if settings.PUBLIC_DEMO_MODE:
+        return OrgReadinessResponse(**build_org_readiness(None, public_demo_mode=True))
+
     access_context = await _build_access_context(request)
+    org = await asyncio.to_thread(get_org, str(access_context.get("org_id") or "default"))
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    payload = await asyncio.to_thread(build_org_readiness, org)
+    return OrgReadinessResponse(**payload)
+
+
+@router.patch("/api/orgs/current", response_model=OrgSummaryResponse)
+async def update_current_org(
+    req: OrgProfileUpdateRequest,
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
     org = await asyncio.to_thread(
         update_org_profile,
         org_id=str(access_context.get("org_id") or "default"),
@@ -87,8 +168,10 @@ async def update_current_org(req: OrgProfileUpdateRequest, request: Request):
 
 
 @router.patch("/api/orgs/current/vn-tax", response_model=OrgSummaryResponse)
-async def update_current_org_vn_tax(req: VnTaxUpdateRequest, request: Request):
-    access_context = await _build_access_context(request)
+async def update_current_org_vn_tax(
+    req: VnTaxUpdateRequest,
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
     org = await asyncio.to_thread(
         update_org_vn_tax,
         org_id=str(access_context.get("org_id") or "default"),
@@ -111,15 +194,16 @@ async def current_org_usage(request: Request):
 
 
 @router.get("/api/orgs/current/members", response_model=list[OrgMemberRecord])
-async def current_org_members(request: Request):
-    access_context = await _build_access_context(request)
+async def current_org_members(access_context: dict[str, Any] = Depends(_require_admin_role)):
     members = await asyncio.to_thread(list_org_members, str(access_context.get("org_id") or "default"))
-    return [OrgMemberRecord(**member) for member in members]
+    return [OrgMemberRecord(**_member_response_payload(member)) for member in members]
 
 
 @router.post("/api/orgs/current/members", response_model=OrgMemberRecord)
-async def create_current_org_member(req: OrgMemberCreateRequest, request: Request):
-    access_context = await _build_access_context(request)
+async def create_current_org_member(
+    req: OrgMemberCreateRequest,
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
     org_id = str(access_context.get("org_id") or "default")
     seat_payload = seat_limit_status(org_id, prospective_user_id=req.user_id)
     if not seat_payload.get("allowed"):
@@ -132,12 +216,62 @@ async def create_current_org_member(req: OrgMemberCreateRequest, request: Reques
         role=req.role,
         invited_by=str(access_context.get("user_id") or ""),
     )
-    return OrgMemberRecord(**member)
+    return OrgMemberRecord(**_member_response_payload(member))
+
+
+@router.post("/api/orgs/current/members/invite", response_model=OrgMemberInviteResponse)
+async def invite_current_org_member(
+    req: OrgMemberInviteRequest,
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
+    org_id = str(access_context.get("org_id") or "default")
+    normalized_email = str(req.email or "").strip().lower()
+    if "@" not in normalized_email:
+        raise HTTPException(status_code=400, detail="Valid invite email is required")
+
+    seat_payload = seat_limit_status(org_id, prospective_user_id=normalized_email)
+    if not seat_payload.get("allowed"):
+        _raise_plan_limit_http(seat_payload)
+
+    invite_token = secrets.token_urlsafe(24)
+    try:
+        member = await asyncio.to_thread(
+            invite_org_member,
+            org_id=org_id,
+            email=normalized_email,
+            role=req.role,
+            invited_by=str(access_context.get("user_id") or ""),
+            invite_token=invite_token,
+        )
+        await asyncio.to_thread(
+            _send_supabase_email_invite,
+            email=normalized_email,
+            org_id=org_id,
+            role=req.role,
+            invite_token=invite_token,
+        )
+        await asyncio.to_thread(
+            _append_membership_audit_log,
+            org_id=org_id,
+            user_id=str(access_context.get("user_id") or ""),
+            user_role=str(access_context.get("role") or ""),
+            action="member.invited",
+            source="members_invite",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        logger.exception("Failed to deliver Supabase invite for org_id=%s email=%s", org_id, normalized_email)
+        raise HTTPException(status_code=502, detail="Failed to send invite email") from exc
+    invited_at = str(member.get("invited_at") or utcnow_iso())
+    return OrgMemberInviteResponse(**_invite_response_payload(invite_token=invite_token, invited_at=invited_at))
 
 
 @router.post("/api/orgs/current/template", response_model=OrgTemplateApplyResponse)
-async def apply_current_org_template(req: OrgTemplateApplyRequest, request: Request):
-    access_context = await _build_access_context(request)
+async def apply_current_org_template(
+    req: OrgTemplateApplyRequest,
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
     try:
         payload = await asyncio.to_thread(
             apply_template_to_org,
@@ -153,10 +287,9 @@ async def apply_current_org_template(req: OrgTemplateApplyRequest, request: Requ
 
 @router.post("/api/orgs/current/data/import-preview", response_model=DataImportPreviewResponse)
 async def current_org_data_import_preview(
-    request: Request,
+    access_context: dict[str, Any] = Depends(_require_admin_role),
     file: UploadFile = File(...),
 ):
-    access_context = await _build_access_context(request)
     org = await asyncio.to_thread(get_org, str(access_context.get("org_id") or "default"))
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
@@ -183,10 +316,9 @@ async def current_org_data_import_preview(
 
 @router.post("/api/orgs/current/data/import", response_model=DataImportCommitResponse)
 async def current_org_data_import(
-    request: Request,
+    access_context: dict[str, Any] = Depends(_require_admin_role),
     file: UploadFile = File(...),
 ):
-    access_context = await _build_access_context(request)
     org_id = str(access_context.get("org_id") or "default")
     org = await asyncio.to_thread(get_org, org_id)
     if not org:
@@ -249,8 +381,7 @@ async def current_org_data_import(
 
 
 @router.get("/api/orgs/current/definitions", response_model=OrgDefinitionsResponse)
-async def current_org_definitions(request: Request):
-    access_context = await _build_access_context(request)
+async def current_org_definitions(access_context: dict[str, Any] = Depends(_require_admin_role)):
     org_id = str(access_context.get("org_id") or "default")
     org = await asyncio.to_thread(get_org, org_id)
     if not org:
@@ -264,8 +395,10 @@ async def current_org_definitions(request: Request):
 
 
 @router.patch("/api/orgs/current/definitions", response_model=OrgDefinitionsResponse)
-async def update_current_org_definitions(req: OrgDefinitionsUpdateRequest, request: Request):
-    access_context = await _build_access_context(request)
+async def update_current_org_definitions(
+    req: OrgDefinitionsUpdateRequest,
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
     org_id = str(access_context.get("org_id") or "default")
     org = await asyncio.to_thread(get_org, org_id)
     if not org:
@@ -281,7 +414,10 @@ async def update_current_org_definitions(req: OrgDefinitionsUpdateRequest, reque
 
 
 @router.post("/api/orgs/current/definitions/auto-suggest", response_model=DefinitionsAutoSuggestResponse)
-async def definitions_auto_suggest(req: DefinitionsAutoSuggestRequest, request: Request):
+async def definitions_auto_suggest(
+    req: DefinitionsAutoSuggestRequest,
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
     """LLM-based column description generator (F4.3).
 
     Uses the configured saving-tier model to suggest a business-friendly description for a given
@@ -289,7 +425,6 @@ async def definitions_auto_suggest(req: DefinitionsAutoSuggestRequest, request: 
     Rate limit: 50 calls/org/day enforced via usage_metrics.
     Degrades to an empty suggestion when OPENAI_API_KEY is absent.
     """
-    access_context = await _build_access_context(request)
     org_id = str(access_context.get("org_id") or "default")
 
     table = str(req.table_name or "").strip()
@@ -352,9 +487,8 @@ async def definitions_auto_suggest(req: DefinitionsAutoSuggestRequest, request: 
 
 
 @router.get("/api/orgs/current/semantic", response_model=SemanticOverrideResponse)
-async def get_current_org_semantic(request: Request):
+async def get_current_org_semantic(access_context: dict[str, Any] = Depends(_require_admin_role)):
     """C4.1 — Return latest semantic override YAML + version history."""
-    access_context = await _build_access_context(request)
     org_id = str(access_context.get("org_id") or "default")
     from semantic_overrides import load_latest_override, list_override_versions
     import yaml as _yaml
@@ -374,9 +508,11 @@ async def get_current_org_semantic(request: Request):
 
 
 @router.put("/api/orgs/current/semantic", response_model=SemanticOverrideResponse)
-async def put_current_org_semantic(req: SemanticOverrideSaveRequest, request: Request):
+async def put_current_org_semantic(
+    req: SemanticOverrideSaveRequest,
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
     """C4.1 — Save a new semantic override version; atomic, prunes history to 10."""
-    access_context = await _build_access_context(request)
     org_id = str(access_context.get("org_id") or "default")
     user_id = str(access_context.get("user_id") or "")
     from semantic_overrides import save_semantic_override, load_latest_override, list_override_versions
@@ -410,10 +546,10 @@ async def put_current_org_semantic(req: SemanticOverrideSaveRequest, request: Re
 
 
 @router.get("/api/orgs/current/export", response_model=OrgDataExportResponse)
-async def current_org_export(request: Request, mask_pii: bool = False):
-    access_context = await _build_access_context(request)
-    if str(access_context.get("role") or "").strip().lower() not in {"admin", "owner"}:
-        raise HTTPException(status_code=403, detail="Only admins can export org data")
+async def current_org_export(
+    mask_pii: bool = False,
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
     export = await asyncio.to_thread(
         export_org_bundle,
         org_id=str(access_context.get("org_id") or "default"),
@@ -423,10 +559,7 @@ async def current_org_export(request: Request, mask_pii: bool = False):
 
 
 @router.delete("/api/orgs/current", response_model=OrgDeleteResponse)
-async def current_org_delete(request: Request):
-    access_context = await _build_access_context(request)
-    if str(access_context.get("role") or "").strip().lower() not in {"admin", "owner"}:
-        raise HTTPException(status_code=403, detail="Only admins can delete org data")
+async def current_org_delete(access_context: dict[str, Any] = Depends(_require_admin_role)):
     deleted = await asyncio.to_thread(
         delete_org_bundle,
         org_id=str(access_context.get("org_id") or "default"),
@@ -435,11 +568,11 @@ async def current_org_delete(request: Request):
 
 
 @router.post("/api/orgs/current/audit/prune")
-async def current_org_audit_prune(request: Request, dry_run: bool = False):
+async def current_org_audit_prune(
+    dry_run: bool = False,
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
     """C7.6 — Prune audit_log rows older than the org's retention window (floor: 90 days)."""
-    access_context = await _build_access_context(request)
-    if str((access_context or {}).get("role") or "").strip().lower() not in {"admin", "owner"}:
-        raise HTTPException(status_code=403, detail="Admin role required to prune audit log.")
     result = await asyncio.to_thread(
         prune_audit_log,
         org_id=str((access_context or {}).get("org_id") or "default"),
