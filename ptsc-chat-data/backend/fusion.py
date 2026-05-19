@@ -191,7 +191,7 @@ def fuse_responses(
         resp = client.chat.completions.create(
             model=settings.SAVING_MODEL,
             messages=[{"role": "user", "content": prompt}],
-            max_tokens=max_tokens,
+            extra_body={"max_completion_tokens": max_tokens},
             temperature=0.2,
         )
         narrative = (resp.choices[0].message.content or "").strip()

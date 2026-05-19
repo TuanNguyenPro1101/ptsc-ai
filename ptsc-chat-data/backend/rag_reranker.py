@@ -82,7 +82,7 @@ def rerank(question: str, hits: list[dict], top_n: int | None = None) -> list[di
                 {"role": "user", "content": user_prompt},
             ],
             temperature=0.0,
-            max_tokens=256,
+            extra_body={"max_completion_tokens": 256},
         )
         raw = (response.choices[0].message.content or "").strip()
 

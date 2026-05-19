@@ -200,7 +200,7 @@ def _llm_detect(text: str) -> list[Span]:
     resp = client.chat.completions.create(
         model=settings.SAVING_MODEL,
         messages=[{"role": "user", "content": prompt}],
-        max_tokens=512,
+        extra_body={"max_completion_tokens": 512},
         temperature=0,
     )
     raw = (resp.choices[0].message.content or "").strip()

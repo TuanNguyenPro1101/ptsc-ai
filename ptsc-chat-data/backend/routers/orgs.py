@@ -331,7 +331,7 @@ async def definitions_auto_suggest(req: DefinitionsAutoSuggestRequest, request: 
             resp = client.chat.completions.create(
                 model=settings.SAVING_MODEL,
                 messages=[{"role": "user", "content": prompt}],
-                max_tokens=150,
+                extra_body={"max_completion_tokens": 150},
                 temperature=0.3,
             )
             return (resp.choices[0].message.content or "").strip()
