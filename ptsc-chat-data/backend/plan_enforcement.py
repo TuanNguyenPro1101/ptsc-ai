@@ -94,20 +94,36 @@ def seat_limit_status(org_id: str, *, prospective_user_id: str = "") -> dict[str
             "reason": "existing_member_update",
         }
 
-    usage = org_usage_summary(org_id)
-    limit = int(((usage.get("limits") or {}).get("seat_limit")) or 0)
-    current = int(((usage.get("usage") or {}).get("seats_used")) or 0)
+    # Use orgs.seat_limit if explicitly set (activation key model), else fall
+    # back to billing-catalog limit from usage_metrics.
+    org_seat_limit = org.get("seat_limit")
+    if org_seat_limit is not None and int(org_seat_limit) > 0:
+        limit = int(org_seat_limit)
+        current = len(members)
+    else:
+        usage = org_usage_summary(org_id)
+        limit = int(((usage.get("limits") or {}).get("seat_limit")) or 0)
+        current = int(((usage.get("usage") or {}).get("seats_used")) or 0)
+
+    # Trial orgs (no seat_limit set, no plan-catalog limit) default to 1 seat
+    if limit == 0:
+        limit = 1
+        current = len(members)
+
+    plan = str(org.get("plan") or "trial").strip()
+    tier = str(org.get("tier") or "").strip()
+
     if limit > 0 and current >= limit:
-        plan = str(usage.get("plan") or "trial").strip()
+        tier_label = tier or plan
         payload = _limit_payload(
             org_id=org_id,
             code="seat_limit_reached",
             title="Seat limit reached",
-            detail=f"Workspace {org_id} already uses {current}/{limit} seats on plan '{plan}'.",
+            detail=f"Workspace {org_id} already uses {current}/{limit} seats on tier '{tier_label}'. Upgrade to add more.",
             limit=limit,
             current=current,
             dimension="seats",
-            notes=list(usage.get("notes") or []),
+            notes=[f"Current tier: {tier_label}"] if tier_label else [],
         )
         payload["options"] = [
             {"id": "upgrade_plan", "label": "Upgrade plan"},

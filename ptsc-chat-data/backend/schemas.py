@@ -539,6 +539,24 @@ class OrgSummaryResponse(BaseModel):
     vn_vat_rate: Optional[float] = None
     vn_invoice_email: Optional[str] = None
     audit_retention_days: Optional[int] = None
+    # Activation key model (VN Year 1)
+    activation_key: Optional[str] = None
+    tier: Optional[str] = None
+    seat_limit: Optional[int] = None
+    activated_at: Optional[str] = None
+
+
+class OrgActivationRequest(BaseModel):
+    key: str = Field(..., min_length=10, max_length=40, description="Activation key in ORCA-TIER-XXXXXXXX format")
+
+
+class OrgActivationResponse(BaseModel):
+    org_id: str
+    tier: str
+    seat_limit: int
+    plan: str
+    activated_at: str
+    features: list[str]
 
 
 class OrgReadinessResponse(BaseModel):

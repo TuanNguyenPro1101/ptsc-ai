@@ -37,11 +37,14 @@ from plan_enforcement import seat_limit_status
 from privacy_ops import delete_org_bundle, export_org_bundle, prune_audit_log
 from readiness import build_org_readiness
 from routers._deps import _build_access_context, _ops_store, _raise_plan_limit_http, _require_admin_role
+from activation import TIER_FEATURES, lookup_key, redeem_key, validate_key
 from schemas import (
     DataImportCommitResponse,
     DataImportPreviewResponse,
     DefinitionsAutoSuggestRequest,
     DefinitionsAutoSuggestResponse,
+    OrgActivationRequest,
+    OrgActivationResponse,
     OrgDataExportResponse,
     OrgDefinitionsResponse,
     OrgDefinitionsUpdateRequest,
@@ -132,6 +135,73 @@ async def current_org(request: Request):
     org = dict(org)
     org["role"] = str(access_context.get("role") or "")
     return OrgSummaryResponse(**org)
+
+
+@router.post("/api/orgs/current/activate", response_model=OrgActivationResponse)
+async def activate_current_org(req: OrgActivationRequest, request: Request):
+    """Redeem an activation key and promote the calling user to admin.
+
+    Accessible by any authenticated role including 'trial'.
+    Returns the updated org tier/plan on success.
+    """
+    access_context = await _build_access_context(request)
+    org_id = str(access_context.get("org_id") or "default")
+    user_id = str(access_context.get("user_id") or "")
+    user_email = ""
+    principal = getattr(request.state, "auth_principal", None)
+    if principal is not None:
+        user_email = str(getattr(principal, "email", "") or "")
+
+    key = str(req.key or "").strip().upper()
+
+    # Format check
+    import re as _re
+    if not _re.match(r"^ORCA-(STARTER|GROWTH|BUSINESS)-[A-HJ-NP-Z2-9]{8}$", key):
+        raise HTTPException(status_code=400, detail="Invalid activation key format")
+
+    # Lookup (unredeemed)
+    key_row = await asyncio.to_thread(validate_key, key)
+    if key_row is None:
+        # Distinguish "redeemed" from "not found"
+        existing = await asyncio.to_thread(lookup_key, key)
+        if existing is not None:
+            raise HTTPException(status_code=409, detail="Activation key has already been redeemed")
+        raise HTTPException(status_code=404, detail="Activation key not found")
+
+    # issued_to_email mismatch check
+    issued_to = str(key_row.get("issued_to_email") or "").strip().lower()
+    if issued_to and user_email and issued_to != user_email.lower():
+        raise HTTPException(status_code=403, detail="This activation key was issued to a different email address")
+
+    try:
+        redeemed = await asyncio.to_thread(
+            redeem_key,
+            key=key,
+            org_id=org_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+    except ValueError as exc:
+        msg = str(exc)
+        if msg == "already_redeemed":
+            raise HTTPException(status_code=409, detail="Activation key has already been redeemed") from exc
+        if msg == "email_mismatch":
+            raise HTTPException(status_code=403, detail="This activation key was issued to a different email address") from exc
+        raise HTTPException(status_code=404, detail="Activation key not found") from exc
+
+    tier = str(redeemed.get("tier") or "starter").lower()
+    from activation import TIER_SEAT_LIMITS
+    seat_limit = TIER_SEAT_LIMITS.get(tier, 3)
+    features = TIER_FEATURES.get(tier, [])
+
+    return OrgActivationResponse(
+        org_id=org_id,
+        tier=tier,
+        seat_limit=seat_limit,
+        plan="active",
+        activated_at=str(redeemed.get("redeemed_at") or utcnow_iso()),
+        features=features,
+    )
 
 
 @router.get("/api/orgs/current/readiness", response_model=OrgReadinessResponse)

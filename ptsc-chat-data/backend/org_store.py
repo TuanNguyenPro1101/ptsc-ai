@@ -17,7 +17,8 @@ _ORG_SELECT_COLUMNS = """
     trial_started_at, trial_ends_at, created_at, updated_at,
     discount_code, discount_applied_at, pilot_expires_at, payment_method_added_at,
     vn_company_legal_name, vn_tax_code, vn_tax_address, vn_vat_rate, vn_invoice_email,
-    audit_retention_days
+    audit_retention_days,
+    activation_key, tier, seat_limit, activated_at
 """
 
 _INVITE_TTL_DAYS = 7
