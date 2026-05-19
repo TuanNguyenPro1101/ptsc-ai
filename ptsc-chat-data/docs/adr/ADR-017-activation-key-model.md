@@ -43,7 +43,7 @@ Replace Stripe self-checkout as the primary upgrade path with an **ops-issued ac
 |------|-----------|
 | STARTER | 3 |
 | GROWTH | 10 |
-| BUSINESS | 25 |
+| BUSINESS | 30 |
 
 ---
 

@@ -2,7 +2,7 @@
 
 > **Model**: ORCA Year-1 activation key model (replaces Stripe self-checkout for VN market).  
 > **Key format**: `ORCA-{TIER}-{8charBase32}` — e.g. `ORCA-GROWTH-7K3M9P2A`  
-> **Tiers**: `starter` (3 seats) · `growth` (10 seats) · `business` (25 seats)
+> **Tiers**: `starter` (3 seats) · `growth` (10 seats) · `business` (30 seats)
 
 ---
 
@@ -66,7 +66,7 @@ ORCA-GROWTH-7K3M9P2A  [✓ REDEEMED]  tier=growth  seats=10
 
 ## 3  Tier Feature Matrix
 
-| Feature                    | Starter (3 seats) | Growth (10 seats) | Business (25 seats) |
+| Feature                    | Starter (3 seats) | Growth (10 seats) | Business (30 seats) |
 |----------------------------|:-----------------:|:-----------------:|:-------------------:|
 | SQL query (chat)           | ✓                 | ✓                 | ✓                   |
 | FNA / financial analysis   | ✗                 | ✓                 | ✓                   |

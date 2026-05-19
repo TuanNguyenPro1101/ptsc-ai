@@ -146,7 +146,7 @@ def test_generate_key_all_tiers_unique() -> None:
 
 
 def test_tier_seat_limits() -> None:
-    assert TIER_SEAT_LIMITS == {"starter": 3, "growth": 10, "business": 25}
+    assert TIER_SEAT_LIMITS == {"starter": 3, "growth": 10, "business": 30}
 
 
 def test_tier_features_starter_subset_of_growth() -> None:
@@ -298,7 +298,7 @@ def test_activate_key_is_source_of_truth_for_tier(tmp_path: Path) -> None:
         assert resp.status_code == 200
         data = resp.json()
         assert data["tier"] == "business"
-        assert data["seat_limit"] == 25
+        assert data["seat_limit"] == 30
     finally:
         _restore_settings(originals)
 

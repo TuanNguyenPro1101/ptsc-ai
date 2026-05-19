@@ -19,7 +19,7 @@ from observability import utcnow_iso
 TIER_SEAT_LIMITS: dict[str, int] = {
     "starter": 3,
     "growth": 10,
-    "business": 25,
+    "business": 30,
 }
 
 TIER_FEATURES: dict[str, list[str]] = {
