@@ -196,13 +196,36 @@ def _select_model_for_kind(kind: str, user_prompt: str, force_mode: str | None =
     return selected_model, work_mode
 
 
+def _make_strict_schema(schema: dict) -> dict:
+    """Recursively add additionalProperties=false and ensure all properties are
+    listed in required — both required by OpenAI strict=True function calling."""
+    schema = dict(schema)
+    if schema.get("type") == "object" or "properties" in schema:
+        schema["additionalProperties"] = False
+        if "properties" in schema:
+            schema["properties"] = {
+                k: _make_strict_schema(v)
+                for k, v in schema["properties"].items()
+            }
+            schema["required"] = list(schema["properties"].keys())
+    if "items" in schema:
+        schema["items"] = _make_strict_schema(schema["items"])
+    for key in ("$defs", "definitions"):
+        if key in schema:
+            schema[key] = {k: _make_strict_schema(v) for k, v in schema[key].items()}
+    for key in ("anyOf", "allOf", "oneOf"):
+        if key in schema:
+            schema[key] = [_make_strict_schema(s) for s in schema[key]]
+    return schema
+
+
 def _function_tool_for_model(model_type: type[BaseModel], name: str) -> dict:
     return {
         "type": "function",
         "function": {
             "name": name,
             "strict": True,
-            "parameters": model_type.model_json_schema(),
+            "parameters": _make_strict_schema(model_type.model_json_schema()),
         },
     }
 
