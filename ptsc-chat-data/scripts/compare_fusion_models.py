@@ -1,4 +1,4 @@
-"""Compare gpt-4o-mini vs gpt-4o for hybrid SQL+RAG fusion narrative.
+"""Compare gpt-5.4-nano vs gpt-5.4-mini for hybrid SQL+RAG fusion narrative.
 
 Runs 20 VN hybrid questions through the fusion prompt with both models and
 produces a Markdown comparison table + aggregate metrics.
@@ -69,7 +69,7 @@ def _call_model(client, model: str, question: str, max_tokens: int = 512) -> dic
         resp = client.chat.completions.create(
             model=model,
             messages=[{"role": "user", "content": prompt}],
-            max_tokens=max_tokens,
+            extra_body={"max_completion_tokens": max_tokens},
             temperature=0.2,
         )
         elapsed_ms = int((time.perf_counter() - t0) * 1000)
@@ -123,7 +123,7 @@ def main(out_path: str) -> None:
         row: dict = {"id": f"Q{i:02d}", "question": question[:80]}
         for model in MODELS:
             result = _call_model(client, model, question)
-            key = "mini" if model == "gpt-4o-mini" else "4o"
+            key = "nano" if "nano" in model else "mini"
             passed = bool(result["text"] and not result["error"])
             row[f"{key}_pass"] = passed
             row[f"{key}_quality"] = ""  # fill manually after review
@@ -148,7 +148,7 @@ def main(out_path: str) -> None:
 
     agg: dict[str, dict] = {}
     for model in MODELS:
-        key = "mini" if model == "gpt-4o-mini" else "4o"
+        key = "nano" if "nano" in model else "mini"
         lats = latencies[model]
         agg[key] = {
             "accuracy": f"{pass_counts[model]}/{len(questions)}",
@@ -165,30 +165,30 @@ def main(out_path: str) -> None:
 
     # Aggregate table
     lines.append("## Aggregate metrics\n")
-    lines.append("| Metric | gpt-4o-mini | gpt-4o |")
+    lines.append("| Metric | gpt-5.4-nano (saving) | gpt-5.4-mini (standard) |")
     lines.append("|---|---|---|")
     for k in ["accuracy", "p50_ms", "p95_ms", "total_cost_usd"]:
         label = {"accuracy": "Accuracy", "p50_ms": "P50 latency (ms)", "p95_ms": "P95 latency (ms)", "total_cost_usd": "Total cost (USD)"}[k]
-        lines.append(f"| {label} | {agg['mini'][k]} | {agg['4o'][k]} |")
+        lines.append(f"| {label} | {agg['nano'][k]} | {agg['mini'][k]} |")
 
     # Per-question table
     lines.append("\n## Per-question results\n")
-    lines.append("| ID | Question (truncated) | mini_pass | 4o_pass | mini_quality | 4o_quality | mini_ms | 4o_ms | mini_$ | 4o_$ |")
+    lines.append("| ID | Question (truncated) | nano_pass | mini_pass | nano_quality | mini_quality | nano_ms | mini_ms | nano_$ | mini_$ |")
     lines.append("|---|---|---|---|---|---|---|---|---|---|")
     for row in rows:
         lines.append(
-            f"| {row['id']} | {row['question'][:50]} | {row['mini_pass']} | {row['4o_pass']} "
-            f"| {row['mini_quality']} | {row['4o_quality']} "
-            f"| {row['mini_latency_ms']} | {row['4o_latency_ms']} "
-            f"| ${row['mini_cost_usd']:.4f} | ${row['4o_cost_usd']:.4f} |"
+            f"| {row['id']} | {row['question'][:50]} | {row['nano_pass']} | {row['mini_pass']} "
+            f"| {row['nano_quality']} | {row['mini_quality']} "
+            f"| {row['nano_latency_ms']} | {row['mini_latency_ms']} "
+            f"| ${row['nano_cost_usd']:.4f} | ${row['mini_cost_usd']:.4f} |"
         )
 
     # Full responses (for manual quality review)
     lines.append("\n## Full responses (for manual quality rating 1-5)\n")
     for row in rows:
         lines.append(f"### {row['id']}: {row['question'][:80]}\n")
-        lines.append(f"**gpt-4o-mini:**\n{row.get('mini_text', '')}\n")
-        lines.append(f"**gpt-4o:**\n{row.get('4o_text', '')}\n")
+        lines.append(f"**gpt-5.4-nano:**\n{row.get('nano_text', '')}\n")
+        lines.append(f"**gpt-5.4-mini:**\n{row.get('mini_text', '')}\n")
 
     output = "\n".join(lines)
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)

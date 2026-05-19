@@ -1,0 +1,950 @@
+# Fusion Model Comparison — Raw Results
+
+Date: 2026-05-19
+Questions: 20
+
+## Aggregate metrics
+
+| Metric | gpt-5.4-nano (saving) | gpt-5.4-mini (standard) |
+|---|---|---|
+| Accuracy | 20/20 | 20/20 |
+| P50 latency (ms) | 3621 | 2269 |
+| P95 latency (ms) | 4791 | 5147 |
+| Total cost (USD) | 0.0058 | 0.0668 |
+
+## Per-question results
+
+| ID | Question (truncated) | nano_pass | mini_pass | nano_quality | mini_quality | nano_ms | mini_ms | nano_$ | mini_$ |
+|---|---|---|---|---|---|---|---|---|---|
+| Q01 | Dự án nào có chi phí tăng đột biến trên 20% tháng  | True | True |  |  | 3173 | 5147 | $0.0003 | $0.0032 |
+| Q02 | Hợp đồng nào đang trễ tiến độ trên 15% và mức phạt | True | True |  |  | 3298 | 2163 | $0.0003 | $0.0029 |
+| Q03 | Khách hàng nào đang có công nợ billing quá hạn trê | True | True |  |  | 3465 | 2719 | $0.0003 | $0.0042 |
+| Q04 | Top 3 đơn vị kinh doanh theo doanh thu Q1 là gì, v | True | True |  |  | 4537 | 2189 | $0.0002 | $0.0033 |
+| Q05 | Dự án nào đã đạt trên 90% tiến độ nhưng tỷ lệ bill | True | True |  |  | 3891 | 2269 | $0.0003 | $0.0031 |
+| Q06 | SKU nào có nguy cơ hết hàng trong 7 ngày tới dựa t | True | True |  |  | 4233 | 1953 | $0.0003 | $0.0029 |
+| Q07 | Nhà cung cấp nào có giá trị đơn hàng cao nhất thán | True | True |  |  | 3621 | 2201 | $0.0003 | $0.0030 |
+| Q08 | Tài xế nào có tỷ lệ giao hàng thất bại cao nhất tr | True | True |  |  | 4791 | 2989 | $0.0003 | $0.0030 |
+| Q09 | So sánh giá trị đơn hàng trung bình (AOV) của khác | True | True |  |  | 2814 | 2825 | $0.0003 | $0.0040 |
+| Q10 | Kênh bán nào tăng trưởng tốt nhất tháng này và chí | True | True |  |  | 2400 | 1909 | $0.0002 | $0.0029 |
+| Q11 | Dự án nào còn nhiều căn available nhất hiện tại, v | True | True |  |  | 3347 | 1648 | $0.0002 | $0.0023 |
+| Q12 | Agent nào có doanh số cao nhất tháng này, và theo  | True | True |  |  | 3917 | 2371 | $0.0003 | $0.0029 |
+| Q13 | Tỷ lệ hấp thụ và RevPAR tuần qua của từng dự án là | True | True |  |  | 3917 | 2398 | $0.0003 | $0.0042 |
+| Q14 | Hợp đồng nào ký trong tháng này có giá trị cao nhấ | True | True |  |  | 4100 | 2569 | $0.0003 | $0.0039 |
+| Q15 | So sánh giá bán trung bình căn 2BR và 3BR trong 6  | True | True |  |  | 3379 | 2397 | $0.0003 | $0.0036 |
+| Q16 | Margin gộp quý này giảm bao nhiêu % so với kế hoạc | True | True |  |  | 3706 | 2269 | $0.0003 | $0.0036 |
+| Q17 | Dự án nào có dòng tiền âm liên tục 3 tháng gần đây | True | True |  |  | 2886 | 1855 | $0.0003 | $0.0029 |
+| Q18 | Tốc độ tăng trưởng doanh thu theo tháng của từng k | True | True |  |  | 4588 | 2026 | $0.0003 | $0.0031 |
+| Q19 | Các công nợ phải thu nào đã quá hạn trên 90 ngày v | True | True |  |  | 3332 | 2099 | $0.0003 | $0.0031 |
+| Q20 | So sánh tỷ suất lợi nhuận gộp và ròng theo từng đơ | True | True |  |  | 3512 | 5059 | $0.0003 | $0.0045 |
+
+## Full responses (for manual quality rating 1-5)
+
+### Q01: Dự án nào có chi phí tăng đột biến trên 20% tháng qua — điều khoản hợp đồng dầu 
+
+**gpt-5.4-nano:**
+Mình chưa thể trả lời chính xác vì phần **Kết quả SQL** và **Đoạn tài liệu liên quan** bạn cung cấp đang ở dạng “giả lập” và **không có dữ liệu cụ thể** (5 dòng mẫu) cũng như **không có nội dung điều khoản** để trích dẫn.
+
+Để mình trả lời đúng yêu cầu (“dự án nào chi phí tăng đột biến >20% tháng qua” và “điều khoản có cho phép điều chỉnh đơn giá do biến động nguyên vật liệu không”), bạn vui lòng gửi:
+
+1) **5 dòng kết quả SQL** (hoặc bảng/CSV) có ít nhất các cột như: `project_name`, `cost_last_month`, `cost_previous_month` (hoặc `cost_change_pct`).  
+2) **Nguyên văn điều khoản** trong hợp đồng/quy chế (đoạn văn bản) nói về: điều chỉnh đơn giá/giá hợp đồng do biến động nguyên vật liệu (thường có các cụm như *price adjustment*, *indexation*, *material cost escalation*, *force majeure/changes*…).
+
+Sau khi có 2 phần đó, mình sẽ:
+- Xác định **dự án nào có mức tăng chi phí > 20% trong tháng qua** bằng số liệu từ SQL (trích dẫn đúng các con số).
+- Trả lời câu hỏi thứ 2 bằng cách **trích dẫn đúng điều khoản** (ghi rõ nguồn tài liệu theo đoạn bạn cung cấp) và kết luận “có/không cho phép điều chỉnh đơn giá” do biến động nguyên vật liệu.
+
+Bạn có thể dán trực tiếp nội dung SQL mẫu và đoạn điều khoản vào đây, mình sẽ xử lý ngay.
+
+**gpt-5.4-mini:**
+Mình chưa thấy **kết quả SQL cụ thể** và **đoạn tài liệu hợp đồng/quy chế** trong nội dung bạn gửi, nên chưa thể xác định:
+
+1. **Dự án nào tăng chi phí trên 20% tháng qua**, và  
+2. **Điều khoản hợp đồng dầu khí có cho phép điều chỉnh đơn giá do biến động nguyên vật liệu hay không**.
+
+Để mình trả lời đúng yêu cầu, vui lòng gửi thêm:
+
+- **Kết quả SQL**: 5 dòng mẫu hoặc bảng dữ liệu có các cột như tên dự án, chi phí tháng trước, chi phí tháng này, % tăng, v.v.
+- **Đoạn tài liệu liên quan**: trích đoạn điều khoản hợp đồng/quy chế về điều chỉnh đơn giá, biến động nguyên vật liệu, giá hợp đồng, phụ lục, v.v.
+
+Khi có dữ liệu, mình sẽ trả lời theo đúng format:
+- Nêu **dự án tăng >20%** kèm số liệu cụ thể từ SQL
+- Kết luận **có/không** cho phép điều chỉnh đơn giá
+- **Trích dẫn nguồn tài liệu** ngay khi nhắc đến điều khoản
+
+Bạn có thể dán dữ liệu vào đây, mình sẽ phân tích ngay.
+
+### Q02: Hợp đồng nào đang trễ tiến độ trên 15% và mức phạt chậm tiến độ tối đa theo hợp 
+
+**gpt-5.4-nano:**
+Mình chưa thể trả lời chính xác vì phần **Kết quả SQL** và **Đoạn tài liệu liên quan** bạn cung cấp đang ở dạng “giả lập” và **không có dữ liệu cụ thể** (không có danh sách hợp đồng, % trễ tiến độ, hay mức phạt theo hợp đồng). Vì vậy mình không thể xác định:
+
+1) **Hợp đồng nào đang trễ tiến độ trên 15%**, và  
+2) **Mức phạt chậm tiến độ tối đa** theo “hợp đồng dịch vụ kỹ thuật dầu khí” là **bao nhiêu % giá trị hợp đồng**.
+
+### Để mình trả lời đúng theo yêu cầu, bạn vui lòng gửi:
+- **Bảng/5 dòng SQL thật** (hoặc ít nhất các cột tối thiểu như): `MaHopDong`, `TyLeTreTienDo` (hoặc tương đương), và `GiaTriHopDong`/`MucPhatToiDa` (nếu có).
+- **Trích nguyên văn điều khoản** trong tài liệu về “mức phạt chậm tiến độ tối đa” (ví dụ: “tối đa …% giá trị hợp đồng”), để mình trích dẫn đúng nguồn.
+
+### Mẫu cách trả lời (sẽ điền ngay khi có dữ liệu)
+- “Các hợp đồng trễ **>15%** gồm: … (theo SQL: hợp đồng A trễ X%, hợp đồng B trễ Y%…).”
+- “Theo điều khoản trong tài liệu, **mức phạt chậm tiến độ tối đa** là **…% giá trị hợp đồng** (trích dẫn: …).”
+
+Bạn gửi lại **Kết quả SQL 5 dòng** và **đoạn điều khoản** (nội dung cụ thể), mình sẽ tổng hợp và trả lời ngay.
+
+**gpt-5.4-mini:**
+Mình chưa thể xác định **hợp đồng nào đang trễ tiến độ trên 15%** và **mức phạt chậm tiến độ tối đa** vì bạn chưa cung cấp phần **Kết quả SQL** và **Đoạn tài liệu liên quan** cụ thể.
+
+Để trả lời đúng theo yêu cầu, vui lòng gửi thêm:
+1. **Bảng kết quả SQL** (ít nhất 5 dòng mẫu) có các cột như: mã hợp đồng, tên hợp đồng, % trễ tiến độ, giá trị hợp đồng, v.v.
+2. **Đoạn trích tài liệu/quy chế/hợp đồng** nêu điều khoản về **phạt chậm tiến độ** của hợp đồng dịch vụ kỹ thuật dầu khí.
+
+Khi có dữ liệu, mình sẽ trả lời theo đúng format:
+- Nêu rõ **hợp đồng nào trễ > 15%** dựa trên số liệu SQL.
+- Trích dẫn **điều khoản nguồn tài liệu** để xác định **mức phạt tối đa (% giá trị hợp đồng)**.
+- Không thêm số liệu ngoài dữ liệu bạn cung cấp.
+
+### Q03: Khách hàng nào đang có công nợ billing quá hạn trên 60 ngày, và điều khoản lãi s
+
+**gpt-5.4-nano:**
+Mình chưa nhận được **kết quả SQL thực tế** (5 dòng mẫu) và **đoạn tài liệu điều khoản** (nội dung điều khoản lãi suất trả chậm) trong tin nhắn của bạn—hiện chỉ có phần “(giả lập)”. Vì vậy, mình **không thể trích dẫn số liệu cụ thể** hay **trích dẫn đúng nguồn điều khoản** theo yêu cầu.
+
+Để trả lời đúng câu hỏi, bạn vui lòng gửi lại 2 phần sau:
+
+1) **Kết quả SQL** (5 dòng mẫu hoặc toàn bộ tập dữ liệu liên quan) có các cột tối thiểu như:  
+- `CustomerName` (Khách hàng)  
+- `BillingNo`/`InvoiceNo` (Hóa đơn)  
+- `OverdueDays` (Số ngày quá hạn)  
+- `OverdueAmount` (Công nợ quá hạn)  
+- `DueDate`/`BillingDate` (ngày đến hạn/ngày phát hành)  
+
+2) **Đoạn tài liệu điều khoản** từ hợp đồng/quy chế, đặc biệt phần quy định:  
+- “lãi suất trả chậm”  
+- cách tính (theo ngày/tháng, %/năm, trên số tiền nào)  
+- mốc áp dụng (sau bao nhiêu ngày quá hạn)
+
+---
+
+## Trong lúc chờ dữ liệu, mình xác định cách trả lời sẽ như sau (khung kết quả)
+- **Khách hàng có công nợ billing quá hạn > 60 ngày**: lọc từ SQL theo điều kiện `OverdueDays > 60`, sau đó liệt kê từng khách hàng kèm **số tiền quá hạn** và **số ngày quá hạn** (trích đúng từ SQL).
+- **Điều khoản lãi suất trả chậm**: trích nguyên văn hoặc tóm tắt có dẫn nguồn từ tài liệu bạn cung cấp (ví dụ: “Theo Điều X… lãi suất …%/năm, tính từ ngày …”).
+
+---
+
+Bạn hãy dán **nguyên văn 5 dòng SQL** và **nguyên văn đoạn điều khoản** vào đây, mình sẽ trả lời ngay theo đúng yêu cầu (có trích dẫn số liệu và trích dẫn nguồn tài liệu).
+
+**gpt-5.4-mini:**
+Mình chưa thấy **kết quả SQL cụ thể** và **đoạn tài liệu hợp đồng/quy chế** được đính kèm trong nội dung bạn gửi, nên hiện tại **không thể xác định chính xác khách hàng nào đang quá hạn trên 60 ngày** hay **trích dẫn đúng điều khoản lãi suất trả chậm** mà không bịa số liệu.
+
+Bạn vui lòng gửi thêm 2 phần sau để mình tổng hợp câu trả lời đầy đủ:
+
+1. **Kết quả SQL**  
+   - Tên khách hàng
+   - Số tiền công nợ billing
+   - Số ngày quá hạn
+   - Kỳ phân tích / ngày chốt số liệu
+
+2. **Đoạn tài liệu liên quan**  
+   - Trích đoạn điều khoản trong hợp đồng dịch vụ kỹ thuật dầu khí
+   - Phần nói về lãi suất trả chậm / phạt chậm thanh toán / thời hạn thanh toán
+
+Khi có dữ liệu, mình sẽ trả lời theo đúng yêu cầu:
+- Nêu rõ **khách hàng nào quá hạn trên 60 ngày**
+- Trích **số liệu cụ thể** từ SQL
+- Trích **nguồn tài liệu** khi nói về điều khoản lãi suất trả chậm
+- Không thêm số liệu ngoài dữ liệu bạn cung cấp
+
+Nếu muốn, bạn có thể dán dữ liệu theo mẫu này:
+
+**SQL result**
+| Khách hàng | Công nợ billing | Số ngày quá hạn | Kỳ phân tích |
+|---|---:|---:|---|
+| ... | ... | ... | ... |
+
+**Tài liệu**
+> “...trích đoạn điều khoản...”
+
+Mình sẽ tổng hợp ngay sau khi bạn gửi.
+
+### Q04: Top 3 đơn vị kinh doanh theo doanh thu Q1 là gì, và bảo lãnh thực hiện hợp đồng 
+
+**gpt-5.4-nano:**
+Mình chưa nhận được **kết quả SQL thực tế** (bảng/5 dòng dữ liệu mẫu) và cũng chưa có **nội dung đoạn tài liệu** (điều khoản cụ thể) để trích dẫn. Vì yêu cầu của bạn là **phải trích dẫn số liệu cụ thể từ SQL** và **trích dẫn nguồn tài liệu khi nhắc đến điều khoản**, nên mình không thể xác định “Top 3 đơn vị kinh doanh theo doanh thu Q1” hay mô tả chính xác “bảo lãnh thực hiện hợp đồng” nếu thiếu dữ liệu.
+
+Bạn vui lòng gửi lại cho mình 2 phần sau (dán nguyên văn cũng được):
+
+1) **Kết quả SQL Q1** (ít nhất các dòng có: *đơn vị kinh doanh*, *doanh thu Q1*, và nếu có thì *thứ hạng*).  
+2) **Đoạn tài liệu hợp đồng dịch vụ kỹ thuật dầu khí** liên quan đến **bảo lãnh thực hiện hợp đồng** (ví dụ điều khoản “Bảo lãnh”, “Performance Security”, “Bảo đảm thực hiện hợp đồng”…), kèm tên nguồn/tài liệu nếu có.
+
+Ngay khi bạn cung cấp, mình sẽ:
+- Lấy **Top 3 đơn vị** theo **doanh thu Q1** và trích dẫn đúng số liệu từ SQL.
+- Trả lời phần **bảo lãnh thực hiện hợp đồng** theo đúng điều khoản trong tài liệu và trích dẫn nguồn điều khoản tương ứng.
+
+**gpt-5.4-mini:**
+Mình chưa thể xác định **Top 3 đơn vị kinh doanh theo doanh thu Q1** vì trong tin nhắn hiện tại bạn chưa cung cấp **kết quả SQL cụ thể** (bảng 5 dòng mẫu) và cũng chưa có **đoạn tài liệu liên quan** để trích dẫn điều khoản về **bảo lãnh thực hiện hợp đồng**.
+
+Để mình trả lời đúng yêu cầu, vui lòng gửi thêm:
+
+1. **Kết quả SQL**  
+   - Tên đơn vị kinh doanh  
+   - Doanh thu Q1  
+   - Thứ hạng hoặc dữ liệu đủ để mình tự xếp hạng
+
+2. **Đoạn tài liệu/hợp đồng liên quan**  
+   - Phần điều khoản nói về **bảo lãnh thực hiện hợp đồng** trong hợp đồng dịch vụ kỹ thuật dầu khí
+
+Khi có dữ liệu, mình sẽ trả lời theo đúng format:
+- **Top 3 đơn vị kinh doanh theo doanh thu Q1**: nêu rõ tên đơn vị và số doanh thu
+- **Quy định về bảo lãnh thực hiện hợp đồng**: tóm tắt điều khoản và **trích dẫn nguồn tài liệu** tương ứng
+
+Bạn có thể dán dữ liệu vào ngay, mình sẽ tổng hợp giúp bạn.
+
+### Q05: Dự án nào đã đạt trên 90% tiến độ nhưng tỷ lệ billing thực tế dưới 80% — theo đi
+
+**gpt-5.4-nano:**
+Mình chưa thể xác định **dự án nào** thỏa đồng thời 2 điều kiện:
+
+1) **Tiến độ > 90%**  
+2) **Billing thực tế < 80%**  
+và sau đó trả lời **“khi nào được xuất hóa đơn quyết toán”** theo điều khoản hợp đồng.
+
+Lý do: bạn mới cung cấp **mô tả “5 dòng mẫu”** của kết quả SQL nhưng **không có nội dung 5 dòng đó** (các cột như *Project*, *Progress %*, *Actual billing %*, …). Đồng thời phần “Đoạn tài liệu liên quan” cũng mới ở dạng **giả lập** và **chưa có nội dung điều khoản cụ thể** (ví dụ: điều kiện xuất hóa đơn quyết toán là “sau khi nghiệm thu/đạt X% tiến độ và thanh toán Y%”, hoặc “sau khi đối soát/biên bản nghiệm thu”, …).
+
+## Để mình trả lời đúng yêu cầu, bạn vui lòng gửi thêm:
+1) **Bảng kết quả SQL (5 dòng mẫu)** gồm ít nhất các cột:
+   - `project_name` (hoặc `project_id`)
+   - `progress_percent` (tiến độ %)
+   - `actual_billing_percent` (billing thực tế %)
+   - (nếu có) `contract_payment_terms`/`payment_milestone`/`reconciliation_status`
+2) **Nguyên văn điều khoản** trong tài liệu liên quan đến:
+   - điều kiện **xuất hóa đơn quyết toán** (thời điểm/trigger)
+   - mối liên hệ giữa **tiến độ** và **billing** (nếu có)
+
+Sau khi có 2 phần trên, mình sẽ:
+- lọc ra các dự án thỏa **progress > 90%** và **actual billing < 80%**,
+- trích dẫn **số liệu cụ thể** từ SQL (ví dụ: “Dự án A: tiến độ 93.5%, billing 79.2%”),
+- và trả lời “**khi nào được xuất hóa đơn quyết toán**” bằng cách **trích dẫn đúng điều khoản** từ tài liệu bạn cung cấp.
+
+Bạn có thể dán trực tiếp kết quả SQL và đoạn điều khoản vào đây, mình sẽ xử lý ngay.
+
+**gpt-5.4-mini:**
+Mình chưa thể xác định **dự án nào** thỏa điều kiện vì trong tin nhắn hiện tại bạn chưa cung cấp **kết quả SQL cụ thể** và **đoạn tài liệu hợp đồng/quy chế** đi kèm.
+
+Để trả lời đúng theo yêu cầu, mình cần tối thiểu:
+
+1. **Bảng kết quả SQL** có các cột như:
+   - Tên dự án
+   - % tiến độ
+   - % billing thực tế
+   - (nếu có) trạng thái/ghi chú khác
+
+2. **Đoạn tài liệu liên quan** về điều khoản thanh toán, ví dụ:
+   - Khi nào được xuất hóa đơn quyết toán
+   - Điều kiện nghiệm thu / bàn giao / hoàn thành
+   - Tỷ lệ billing theo mốc tiến độ
+
+Bạn hãy gửi lại 2 phần đó, mình sẽ trả lời ngay theo đúng format:
+- Nêu dự án nào có **tiến độ > 90%** và **billing thực tế < 80%**
+- Trích số liệu cụ thể từ SQL
+- Trích điều khoản từ tài liệu để kết luận **khi nào được xuất hóa đơn quyết toán**.
+
+### Q06: SKU nào có nguy cơ hết hàng trong 7 ngày tới dựa trên tốc độ bán hiện tại, và ch
+
+**gpt-5.4-nano:**
+Mình chưa thể trả lời chính xác vì phần **Kết quả SQL** và **Đoạn tài liệu liên quan** bạn cung cấp đang ở dạng “giả lập” và **không có dữ liệu cụ thể** (ví dụ: SKU, tốc độ bán theo ngày, tồn kho hiện tại, ngày hết hàng dự kiến, và nội dung điều khoản bồi thường). Nếu không có các con số/đoạn trích thực tế, mình không thể xác định “SKU nào có nguy cơ hết hàng trong 7 ngày tới” cũng như không thể trích dẫn đúng “chính sách bồi thường”.
+
+Tuy nhiên, để bạn có thể gửi đúng dữ liệu, mình cần tối thiểu các cột sau từ SQL (hoặc bạn dán nguyên 5 dòng mẫu):
+
+### 1) Dữ liệu SQL cần thiết
+- `sku`
+- `tồn_kho_hiện_tại` (units)
+- `tốc_độ_bán_trung_bình_ngày` (units/ngày) *hoặc* `sales_7d` để suy ra
+- (nếu có) `ngày_hết_hàng_dự_kiến` hoặc `days_of_supply`
+
+**Cách xác định (theo logic chuẩn):**  
+SKU có nguy cơ hết hàng trong 7 ngày tới nếu:
+- `tồn_kho_hiện_tại / tốc_độ_bán_trung_bình_ngày <= 7`  
+hoặc
+- `days_of_supply <= 7`
+
+### 2) Dữ liệu tài liệu cần thiết
+Bạn hãy dán nguyên đoạn điều khoản/quy chế có liên quan, đặc biệt các phần nói về:
+- trường hợp “đơn hàng đã đặt bị hết hàng”
+- hình thức bồi thường/hoàn tiền/đền bù (tỷ lệ % hay giá trị cụ thể)
+- thời hạn xử lý và cách khách hàng được nhận quyền lợi
+
+---
+
+## Bạn gửi giúp mình gì?
+1) **5 dòng SQL mẫu** (dạng bảng) gồm ít nhất các cột: `sku`, `tồn_kho_hiện_tại`, `tốc_độ_bán_trung_bình_ngày` (hoặc `sales_7d`).  
+2) **Đoạn tài liệu điều khoản** (nguyên văn) về bồi thường khi hết hàng.
+
+Sau khi bạn gửi, mình sẽ:
+- liệt kê
+
+**gpt-5.4-mini:**
+Mình chưa thể xác định **SKU nào có nguy cơ hết hàng trong 7 ngày tới** vì trong tin nhắn hiện tại bạn chưa cung cấp **kết quả SQL cụ thể** và **đoạn tài liệu liên quan** để mình trích dẫn.
+
+Để trả lời đúng theo yêu cầu, bạn vui lòng gửi thêm:
+
+1. **Kết quả SQL**  
+   - Ví dụ: SKU, tồn kho hiện tại, tốc độ bán/ngày, số ngày còn lại, hoặc các chỉ số liên quan.
+
+2. **Đoạn tài liệu/quy chế/hợp đồng**  
+   - Phần nói về **bồi thường cho khách hàng khi đơn hàng đã đặt bị hết hàng**.
+
+Khi có dữ liệu, mình sẽ trả lời theo đúng format:
+- Nêu **SKU có nguy cơ hết hàng trong 7 ngày tới** dựa trên số liệu.
+- Giải thích ngắn gọn cách suy ra từ tốc độ bán hiện tại.
+- Trích dẫn **nguồn tài liệu** cho chính sách bồi thường.
+
+Bạn có thể dán dữ liệu vào đây, mình sẽ phân tích ngay.
+
+### Q07: Nhà cung cấp nào có giá trị đơn hàng cao nhất tháng qua, và theo Nghị định 10/20
+
+**gpt-5.4-nano:**
+Mình chưa nhận được **kết quả SQL thực tế** (bảng/5 dòng mẫu) và cũng chưa có **đoạn tài liệu** (nội dung Điều khoản từ hợp đồng/quy chế) để trích dẫn. Vì vậy, mình **không thể xác định chính xác**:
+
+1) **Nhà cung cấp có giá trị đơn hàng cao nhất tháng qua** (cần số liệu từ SQL).  
+2) **Theo Nghị định 10/2020, xe tải bao nhiêu tấn bắt buộc lắp thiết bị GPS** (cần trích đúng “điều khoản/đoạn văn” bạn cung cấp).
+
+### Bạn vui lòng gửi thêm
+- **Kết quả SQL** (ít nhất các cột như: `supplier_name`/`nhà cung cấp`, `order_value`/`giá trị đơn hàng`, `month`/`tháng`, và dữ liệu “tháng qua”).  
+- **Đoạn tài liệu** trích từ Nghị định 10/2020 (hoặc phần bạn muốn dùng để trích dẫn), để mình trích dẫn đúng nguồn.
+
+### Khi có dữ liệu, mình sẽ trả lời theo đúng yêu cầu
+- Nêu rõ nhà cung cấp nào có **giá trị đơn hàng cao nhất tháng qua**, kèm **số tiền cụ thể** trích từ SQL.  
+- Trả lời quy định về **ngưỡng tải trọng (tấn)** bắt buộc lắp **GPS giám sát hành trình**, kèm **trích dẫn nguồn tài liệu**.
+
+Bạn hãy dán **5 dòng SQL mẫu** và **đoạn tài liệu** vào đây, mình sẽ hoàn thành ngay.
+
+**gpt-5.4-mini:**
+Mình chưa thấy **kết quả SQL cụ thể** và **đoạn tài liệu liên quan** được đính kèm trong nội dung bạn gửi, nên hiện tại **không thể xác định chính xác nhà cung cấp nào có giá trị đơn hàng cao nhất tháng qua** mà không bịa số liệu.
+
+Tuy nhiên, về phần quy định pháp lý, theo **Nghị định 10/2020/NĐ-CP**, xe tải **từ 7 tấn trở lên** thuộc diện phải lắp **thiết bị giám sát hành trình (GPS)**.  
+Nguồn: **Nghị định 10/2020/NĐ-CP về kinh doanh và điều kiện kinh doanh vận tải bằng xe ô tô**.
+
+Nếu bạn gửi thêm:
+1. **Bảng kết quả SQL** (5 dòng mẫu), và  
+2. **Đoạn tài liệu/hợp đồng/quy chế liên quan**,  
+
+mình sẽ trả lời ngay theo đúng yêu cầu: nêu **nhà cung cấp có giá trị đơn hàng cao nhất tháng qua** kèm **số liệu cụ thể**, và trích dẫn đúng **nguồn tài liệu** cho điều khoản GPS.
+
+### Q08: Tài xế nào có tỷ lệ giao hàng thất bại cao nhất trong 30 ngày qua, và mức phạt v
+
+**gpt-5.4-nano:**
+Mình chưa nhận được **kết quả SQL thực tế** (bảng 5 dòng mẫu) và **đoạn tài liệu hợp đồng/quy chế** liên quan (nội dung điều khoản). Vì bạn chỉ ghi “(giả lập) 5 dòng mẫu” và “(giả lập) Điều khoản…”, nên mình **không thể xác định** tài xế nào có **tỷ lệ giao hàng thất bại cao nhất trong 30 ngày qua** cũng như **mức phạt SLA** theo đúng dữ liệu bạn cung cấp.
+
+Để trả lời đúng yêu cầu (trích dẫn số liệu cụ thể từ SQL và trích dẫn nguồn tài liệu), bạn vui lòng gửi:
+
+1) **Kết quả SQL 5 dòng mẫu** (hoặc toàn bộ bảng kết quả) gồm ít nhất các cột như:  
+- `taxi_driver_id` / `driver_name`  
+- `total_deliveries_30d` (tổng đơn 30 ngày)  
+- `failed_deliveries_30d` (số giao thất bại 30 ngày)  
+- `failure_rate` (tỷ lệ thất bại) *(hoặc mình sẽ tự tính nếu có đủ tử/mẫu)*
+
+2) **Đoạn tài liệu điều khoản** về **phạt vi phạm SLA giao hàng** (trích nguyên văn hoặc ít nhất phần nêu rõ mức phạt theo %/giá trị/khung thời gian).
+
+---
+
+### Khi bạn gửi dữ liệu, mình sẽ trả lời theo cấu trúc sau
+- **Xác định tài xế có tỷ lệ thất bại cao nhất** trong 30 ngày qua: nêu rõ `driver_name`, `failed_deliveries_30d`, `total_deliveries_30d`, và `failure_rate` (trích đúng số từ SQL).
+- **Mức phạt SLA theo hợp đồng**: trích đúng điều khoản (ví dụ: phạt theo % cước, theo số giờ trễ, theo mỗi lần vi phạm…) và nêu rõ “quy định như thế nào” theo văn bản bạn cung cấp.
+
+---
+
+Bạn hãy dán **5 dòng SQL** và **đoạn điều khoản** vào đây, mình sẽ trả lời ngay.
+
+**gpt-5.4-mini:**
+Mình chưa thấy **kết quả SQL cụ thể** và **đoạn tài liệu hợp đồng/quy chế** trong nội dung bạn gửi, nên hiện tại **không thể xác định chính xác tài xế nào có tỷ lệ giao hàng thất bại cao nhất** hoặc **mức phạt SLA** mà không bịa số liệu.
+
+Bạn vui lòng gửi thêm 2 phần sau để mình trả lời đúng yêu cầu:
+
+1. **Kết quả SQL**  
+   - Ví dụ: tên tài xế, số đơn giao thành công/thất bại, tỷ lệ thất bại trong 30 ngày qua.
+
+2. **Đoạn tài liệu liên quan**  
+   - Ví dụ: điều khoản hợp đồng/quy chế quy định mức phạt vi phạm SLA giao hàng.
+
+Khi có dữ liệu, mình sẽ trả lời theo đúng format:
+- Nêu **tài xế có tỷ lệ thất bại cao nhất** kèm số liệu từ SQL.
+- Trích dẫn **điều khoản hợp đồng/quy chế** để nêu rõ **mức phạt SLA**.
+- Viết ngắn gọn, mạch lạc bằng tiếng Việt.
+
+### Q09: So sánh giá trị đơn hàng trung bình (AOV) của khách hàng B2B và B2C tháng qua, v
+
+**gpt-5.4-nano:**
+Mình chưa nhận được **kết quả SQL thực tế** (5 dòng mẫu chỉ được mô tả là “giả lập”) và cũng chưa có **nội dung điều khoản hợp đồng** (đoạn tài liệu “giả lập” chưa được cung cấp). Vì vậy, mình **không thể trích dẫn số liệu cụ thể** về AOV tháng qua cho B2B/B2C, cũng như **không thể nêu chính xác điều kiện chiết khấu sản lượng theo hợp đồng**.
+
+Để mình trả lời đúng yêu cầu (có số liệu và trích dẫn nguồn), bạn vui lòng gửi:
+
+1) **Kết quả SQL** (toàn bộ 5 dòng hoặc ít nhất các cột liên quan), tối thiểu cần có:
+- Kỳ/tháng (tháng qua)
+- Nhóm khách hàng: **B2B** và **B2C**
+- **AOV** (giá trị đơn hàng trung bình) hoặc dữ liệu để suy ra AOV (tổng doanh thu và số đơn)
+
+2) **Đoạn tài liệu điều khoản** (nguyên văn hoặc ít nhất phần nêu điều kiện “chiết khấu sản lượng”), ví dụ: ngưỡng sản lượng theo tháng/quý, tỷ lệ chiết khấu, điều kiện “theo hợp đồng phân phối”.
+
+Ngay khi bạn cung cấp 2 phần trên, mình sẽ:
+- So sánh **AOV B2B vs B2C tháng qua** bằng các con số trích dẫn trực tiếp từ SQL.
+- Trả lời câu hỏi thứ 2 bằng cách trích dẫn **đúng điều khoản** về điều kiện để được hưởng **chiết khấu sản lượng**.
+
+**gpt-5.4-mini:**
+Mình chưa thấy **kết quả SQL** và **đoạn tài liệu hợp đồng/quy chế** cụ thể trong tin nhắn của bạn, nên hiện tại **chưa thể so sánh AOV B2B vs B2C tháng qua** hay **trích dẫn điều kiện hưởng chiết khấu sản lượng** một cách chính xác mà không bịa số liệu.
+
+Bạn vui lòng gửi thêm 2 phần sau:
+
+1. **Kết quả SQL**  
+   - Ví dụ: bảng gồm các cột như `segment`, `month`, `order_count`, `revenue`, `aov`...
+2. **Đoạn tài liệu liên quan**  
+   - Ví dụ: trích đoạn hợp đồng/quy chế có điều khoản về **chiết khấu sản lượng**.
+
+Khi có dữ liệu, mình sẽ trả lời theo đúng yêu cầu:
+- So sánh AOV B2B và B2C tháng qua
+- Nêu chênh lệch cụ thể
+- Trích dẫn điều khoản từ tài liệu với nguồn rõ ràng
+- Không thêm số liệu ngoài dữ liệu bạn cung cấp
+
+Nếu muốn, bạn có thể dán dữ liệu theo mẫu này:
+
+**SQL result:**
+| segment | month | orders | revenue | aov |
+|---|---:|---:|---:|---:|
+| B2B | 2026-04 | ... | ... | ... |
+| B2C | 2026-04 | ... | ... | ... |
+
+**Document excerpt:**
+> “... điều kiện được hưởng chiết khấu sản lượng là ...”
+
+Gửi xong mình sẽ tổng hợp ngay.
+
+### Q10: Kênh bán nào tăng trưởng tốt nhất tháng này và chính sách hoàn hàng cho đơn mua 
+
+**gpt-5.4-nano:**
+Mình chưa nhận được **kết quả SQL thực tế** (bạn mới ghi “5 dòng mẫu (giả lập)”) và cũng chưa có **nội dung điều khoản** trong phần “Đoạn tài liệu liên quan (giả lập)”. Vì vậy, mình **không thể xác định**:
+
+1) **Kênh bán nào tăng trưởng tốt nhất tháng này** (cần số liệu tăng trưởng theo từng kênh từ SQL).  
+2) **Chính sách hoàn hàng cho đơn qua kênh marketplace quy định bao nhiêu ngày** (cần trích nguyên văn/ít nhất là phần nêu số ngày từ tài liệu).
+
+### Để mình trả lời đúng yêu cầu, bạn vui lòng gửi:
+- **Bảng/5 dòng SQL** (hoặc kết quả đầy đủ) có các cột như: *kênh bán*, *tăng trưởng tháng này (% hoặc giá trị)*.  
+- **Đoạn điều khoản** nêu rõ *thời hạn hoàn hàng/đổi trả* cho **đơn qua marketplace** (kèm số ngày).
+
+Sau khi có 2 phần đó, mình sẽ trả lời theo đúng format:
+- Nêu **kênh tăng trưởng tốt nhất** và **trích dẫn số liệu cụ thể** từ SQL.
+- Trả lời **thời hạn hoàn hàng (bao nhiêu ngày)** và **trích dẫn nguồn tài liệu** tương ứng.
+
+**gpt-5.4-mini:**
+Mình chưa thấy **kết quả SQL cụ thể** và **đoạn tài liệu liên quan** trong nội dung bạn gửi, nên chưa thể xác định chính xác:
+
+1. **Kênh bán nào tăng trưởng tốt nhất tháng này**  
+2. **Chính sách hoàn hàng cho đơn mua qua kênh marketplace là bao nhiêu ngày**
+
+Để mình trả lời đúng theo yêu cầu (có trích dẫn số liệu và nguồn tài liệu), bạn vui lòng gửi thêm:
+
+- **Kết quả SQL**: 5 dòng mẫu hoặc bảng tổng hợp có các cột như kênh bán, doanh thu/tháng này, tháng trước, tăng trưởng...
+- **Đoạn tài liệu liên quan**: phần điều khoản/quy chế nói về chính sách hoàn hàng marketplace
+
+Khi có dữ liệu, mình sẽ trả lời ngắn gọn theo mẫu:
+- **Kênh tăng trưởng tốt nhất**: …, tăng …% so với kỳ trước, dựa trên SQL.
+- **Chính sách hoàn hàng marketplace**: … ngày, theo tài liệu “…”.
+
+Bạn gửi dữ liệu vào, mình phân tích ngay.
+
+### Q11: Dự án nào còn nhiều căn available nhất hiện tại, và theo hợp đồng mua bán bất độ
+
+**gpt-5.4-nano:**
+Mình chưa thể trả lời chính xác vì bạn mới cung cấp **khung “kết quả SQL (giả lập) 5 dòng mẫu”** và **“đoạn tài liệu liên quan (giả lập)”** nhưng **không có nội dung dữ liệu/điều khoản cụ thể** (tức là không có các dòng SQL và không có trích dẫn điều khoản thực tế).
+
+Để mình trả lời đúng yêu cầu (“dự án nào còn nhiều căn available nhất hiện tại” + “theo hợp đồng… điều kiện để khách hàng chuyển nhượng hợp đồng”), bạn vui lòng gửi lại:
+
+1) **Bảng/5 dòng kết quả SQL** (ít nhất các cột như: *project/dự án*, *available căn*, *thời điểm hiện tại/ kỳ phân tích*).  
+2) **Đoạn điều khoản hợp đồng/quy chế** có liên quan đến **chuyển nhượng hợp đồng** (ví dụ: điều khoản về điều kiện chuyển nhượng, thời điểm được chuyển nhượng, nghĩa vụ thanh toán, phê duyệt của chủ đầu tư, v.v.).
+
+Sau khi có 2 phần trên, mình sẽ:
+- Xác định **dự án có số “available” lớn nhất** dựa trên số liệu SQL và **trích dẫn đúng con số** từ kết quả bạn cung cấp.
+- Trích dẫn **nguyên văn/đúng ý điều khoản** từ tài liệu và nêu rõ **điều kiện để khách hàng chuyển nhượng hợp đồng** (kèm nguồn trích dẫn theo đoạn tài liệu bạn đưa).
+
+Bạn có thể dán trực tiếp nội dung SQL 5 dòng và đoạn điều khoản vào đây.
+
+**gpt-5.4-mini:**
+Mình chưa thấy **kết quả SQL cụ thể** và **đoạn tài liệu hợp đồng/quy chế** được đính kèm trong tin nhắn, nên chưa thể xác định chính xác:
+
+1. **Dự án nào còn nhiều căn available nhất hiện tại**
+2. **Điều kiện chuyển nhượng hợp đồng mua bán bất động sản**
+
+Để mình trả lời đúng theo yêu cầu, bạn vui lòng gửi thêm:
+
+- **Bảng kết quả SQL** (ít nhất 5 dòng mẫu), có các cột như: tên dự án, số căn available, v.v.
+- **Đoạn trích tài liệu** liên quan đến điều khoản chuyển nhượng hợp đồng
+
+Ngay khi có dữ liệu, mình sẽ tổng hợp và trả lời ngắn gọn, có trích số liệu và dẫn nguồn điều khoản rõ ràng.
+
+### Q12: Agent nào có doanh số cao nhất tháng này, và theo Luật Kinh doanh Bất động sản 2
+
+**gpt-5.4-nano:**
+Mình chưa nhận được **kết quả SQL thực tế** (bảng/5 dòng dữ liệu mẫu) và **đoạn tài liệu liên quan** (nội dung điều khoản cụ thể). Vì bạn chỉ ghi “(giả lập) … 5 dòng mẫu” và “(giả lập) Điều khoản…”, nên mình **không thể trích dẫn số liệu cụ thể** để xác định “agent có doanh số cao nhất tháng này” một cách chính xác, cũng như **không thể trích dẫn đúng câu chữ** của Luật Kinh doanh Bất động sản 2023 theo yêu cầu.
+
+Tuy vậy, để bạn có câu trả lời đúng theo format bạn yêu cầu, bạn vui lòng gửi lại:
+
+1) **Kết quả SQL** (ít nhất các cột: `agent`, `doanh_so` hoặc `revenue`, và `tháng`/`kỳ`), ví dụ 5 dòng thực tế.  
+2) **Đoạn tài liệu** bạn muốn trích dẫn (hoặc ít nhất điều khoản trong tài liệu/quy chế có liên quan đến “bảo lãnh ngân hàng trước khi mở bán”).
+
+---
+
+## Trong lúc chờ dữ liệu, mình nêu khung trả lời (sẽ điền số liệu khi bạn gửi SQL)
+
+### 1) Agent có doanh số cao nhất tháng này
+- Dựa trên kết quả SQL, mình sẽ so sánh cột doanh số theo `agent` trong **tháng hiện tại** và chọn agent có giá trị lớn nhất.
+- Ví dụ cách trích dẫn (mẫu):  
+  “Agent **X** có doanh số cao nhất tháng này với **{doanh_so}** (theo SQL: dòng …).”
+
+> Bạn cần gửi SQL để mình điền đúng `{doanh_so}` và tên agent.
+
+### 2) Chủ đầu tư phải có bảo lãnh ngân hàng như thế nào trước khi mở bán (Luật Kinh doanh BĐS 2023)
+- Mình sẽ trích dẫn đúng **nguồn tài liệu** bạn cung cấp (đoạn điều khoản trong hợp đồng/quy chế hoặc trích dẫn từ tài liệu bạn đưa).
+- Thông thường, theo Luật Kinh doanh Bất động sản 2023, yêu cầu “bảo lãnh ngân hàng” gắn với việc **bảo đảm nghĩa vụ của chủ đầu tư đối với khách hàng** trước khi bán/
+
+**gpt-5.4-mini:**
+Mình chưa thể xác định **agent nào có doanh số cao nhất tháng này** vì bạn chưa cung cấp **kết quả SQL cụ thể** (5 dòng mẫu) trong nội dung tin nhắn. Để trả lời chính xác, mình cần bảng dữ liệu có ít nhất các cột như: **tên agent** và **doanh số tháng này**.
+
+Về phần **Luật Kinh doanh Bất động sản 2023**, nguyên tắc chung là **trước khi mở bán, chủ đầu tư phải có bảo lãnh ngân hàng cho nghĩa vụ tài chính đối với nhà ở hình thành trong tương lai** theo quy định pháp luật và hợp đồng bảo lãnh với ngân hàng thương mại đủ điều kiện. Khi trả lời đầy đủ, mình sẽ trích dẫn đúng **điều/khoản** từ đoạn tài liệu bạn cung cấp.
+
+Bạn hãy gửi thêm:
+1. **Kết quả SQL** (5 dòng mẫu), và  
+2. **Đoạn tài liệu liên quan**  
+
+Mình sẽ tổng hợp thành một câu trả lời ngắn gọn, có số liệu và trích dẫn nguồn rõ ràng.
+
+### Q13: Tỷ lệ hấp thụ và RevPAR tuần qua của từng dự án là bao nhiêu, và tỷ lệ bảo lãnh 
+
+**gpt-5.4-nano:**
+Mình chưa thể trả lời chính xác vì bạn **chưa cung cấp dữ liệu SQL và đoạn tài liệu** (bạn mới ghi “giả lập” và “5 dòng mẫu” nhưng không có nội dung số liệu cụ thể). Theo yêu cầu, mình **không được bịa số liệu** ngoài kết quả SQL đã cung cấp.
+
+Để mình tính và trả lời đúng câu hỏi, bạn vui lòng dán vào chat:
+
+1) **Kết quả SQL (5 dòng mẫu)** gồm các cột tối thiểu như:
+- `project_name` (tên dự án)
+- `week` (tuần “tuần qua”)
+- `absorption_rate` (tỷ lệ hấp thụ)
+- `revpar` (RevPAR)
+- (nếu có) `contract_value` hoặc `guarantee_amount` để tính “tỷ lệ bảo lãnh tối thiểu”
+
+2) **Đoạn tài liệu liên quan** (trích nguyên văn điều khoản/quy định theo Luật Kinh doanh BĐS 2023) để mình trích dẫn đúng nguồn khi trả lời “tỷ lệ bảo lãnh ngân hàng tối thiểu”.
+
+---
+
+## Trong lúc chờ dữ liệu: cách mình sẽ trả lời (khung kết quả)
+Khi bạn cung cấp SQL + tài liệu, mình sẽ lập bảng theo từng dự án với các cột:
+
+- **Tỷ lệ hấp thụ tuần qua (%)**: lấy trực tiếp từ `absorption_rate` trong SQL  
+- **RevPAR tuần qua**: lấy trực tiếp từ `revpar` trong SQL  
+- **Tỷ lệ bảo lãnh ngân hàng tối thiểu theo Luật Kinh doanh BĐS 2023 (% giá trị hợp đồng)**:  
+  - Trích dẫn từ tài liệu bạn cung cấp (ví dụ: “tối thiểu …% giá trị hợp đồng”)  
+  - Nếu tài liệu nêu theo “%”, mình sẽ ghi đúng % đó.  
+  - Nếu tài liệu nêu theo “số tiền” (ví dụ: “bằng …% giá trị hợp đồng”), mình sẽ quy đổi ra **% giá trị hợp đồng** theo đúng công thức từ số liệu hợp đồng trong SQL (nếu có).
+
+---
+
+## Bạn gửi giúp mình ngay 2 phần sau
+- **(A) 5 dòng SQL** (dán nguyên bảng kết quả)
+- **(B) đoạn tài liệu** (dán
+
+**gpt-5.4-mini:**
+Mình chưa thấy **kết quả SQL cụ thể** và **đoạn tài liệu liên quan** trong nội dung bạn gửi, nên chưa thể trích số liệu từng dự án hay dẫn điều khoản chính xác mà không bịa đặt.
+
+Bạn vui lòng gửi thêm 2 phần sau để mình trả lời đầy đủ:
+
+1. **Kết quả SQL**  
+   - Tên dự án  
+   - Tỷ lệ hấp thụ tuần qua  
+   - RevPAR tuần qua  
+   - (nếu có) kỳ thời gian, đơn vị đo
+
+2. **Đoạn tài liệu liên quan**  
+   - Trích đoạn quy định về **bảo lãnh ngân hàng** theo **Luật Kinh doanh BĐS 2023**  
+   - Hoặc văn bản/hợp đồng/quy chế mà bạn muốn mình dựa vào
+
+Khi có dữ liệu, mình sẽ tổng hợp theo đúng yêu cầu:
+- Nêu **tỷ lệ hấp thụ và RevPAR của từng dự án**
+- Trích dẫn **nguồn tài liệu** cho quy định pháp lý
+- Trả lời ngắn gọn, mạch lạc, không thêm số liệu ngoài dữ liệu cung cấp
+
+Nếu bạn muốn, bạn có thể dán dữ liệu theo mẫu này:
+
+**SQL:**
+- Dự án A | Tỷ lệ hấp thụ: 85% | RevPAR: 1.2 triệu
+- Dự án B | Tỷ lệ hấp thụ: 72% | RevPAR: 950 nghìn
+
+**Tài liệu:**
+- “... bảo lãnh nghĩa vụ tài chính ... tối thiểu bằng ... giá trị hợp đồng ...”
+
+Mình sẽ trả lời ngay sau khi bạn gửi dữ liệu.
+
+### Q14: Hợp đồng nào ký trong tháng này có giá trị cao nhất và tiến độ thanh toán ra sao
+
+**gpt-5.4-nano:**
+Mình chưa thể trả lời chính xác vì bạn chưa cung cấp **kết quả SQL (5 dòng mẫu)** và **đoạn tài liệu điều khoản** (nội dung điều khoản hủy hợp đồng/hoàn tiền đặt cọc). Hiện tại, bạn chỉ ghi “(giả lập)” nhưng không có dữ liệu cụ thể để mình trích dẫn số liệu và trích dẫn điều khoản.
+
+Để mình trả lời đúng yêu cầu (xác định **hợp đồng ký trong tháng này có giá trị cao nhất**, **tiến độ thanh toán ra sao**, và **theo quy định hủy/hoàn tiền đặt cọc gì**), bạn vui lòng dán:
+
+1) **Bảng kết quả SQL** (5 dòng mẫu) — tối thiểu cần các cột như:  
+- `contract_id` (mã hợp đồng)  
+- `contract_name`/`buyer` (nếu có)  
+- `contract_date` (ngày ký) hoặc `month`  
+- `contract_value` (giá trị hợp đồng)  
+- `payment_progress` / `payment_status` / `paid_amount` / `remaining_amount` (tùy schema)  
+
+2) **Đoạn tài liệu điều khoản** liên quan đúng chủ đề:  
+- “điều kiện hủy hợp đồng”  
+- “hoàn tiền đặt cọc”  
+- (nếu có) “tiến độ thanh toán/đợt thanh toán” hoặc “thời điểm hoàn/khấu trừ”
+
+Sau khi bạn gửi 2 phần trên, mình sẽ:
+- Chọn **hợp đồng có `contract_value` cao nhất trong tháng này** (dựa trên `contract_date`).
+- Trích dẫn **số liệu cụ thể** từ SQL (ví dụ: “giá trị X, đã thanh toán Y, còn lại Z, tiến độ …”).
+- Trích dẫn **nguyên văn/diễn giải có dẫn nguồn** từ tài liệu về:  
+  - điều kiện hủy hợp đồng  
+  - cách hoàn tiền đặt cọc (hoàn bao nhiêu, trong trường hợp nào, thời hạn nếu có)
+
+Bạn có thể dán dữ liệu theo format bảng (copy từ SQL) và phần điều khoản (copy từ tài liệu).
+
+**gpt-5.4-mini:**
+Mình chưa thể trả lời chính xác vì bạn chưa cung cấp **kết quả SQL cụ thể** và **đoạn tài liệu liên quan** trong nội dung tin nhắn.
+
+Để mình phân tích đúng theo yêu cầu, vui lòng gửi thêm:
+
+1. **Kết quả SQL**  
+   - 5 dòng mẫu hoặc bảng dữ liệu có các cột như: số hợp đồng, ngày ký, giá trị hợp đồng, tiến độ thanh toán, số tiền đã thanh toán, còn lại, v.v.
+
+2. **Đoạn tài liệu liên quan**  
+   - Trích đoạn điều khoản về:
+     - điều kiện hủy hợp đồng
+     - hoàn tiền đặt cọc
+     - các quy định liên quan trong hợp đồng mua bán bất động sản
+
+Khi có dữ liệu, mình sẽ trả lời theo đúng cấu trúc:
+- **Hợp đồng ký trong tháng này có giá trị cao nhất là gì**
+- **Tiến độ thanh toán ra sao**
+- **Theo tài liệu, điều kiện hủy hợp đồng và hoàn tiền đặt cọc quy định thế nào**
+- Có **trích dẫn số liệu** và **nguồn điều khoản** rõ ràng, không bịa thêm dữ liệu.
+
+Bạn có thể dán dữ liệu theo mẫu này:
+
+**SQL:**
+- Hợp đồng A | ngày ký | giá trị | đã thanh toán | còn lại
+- Hợp đồng B | ...
+
+**Tài liệu:**
+- “...điều khoản ...”
+- “...quy định ...”
+
+Gửi lại dữ liệu, mình sẽ tổng hợp ngay.
+
+### Q15: So sánh giá bán trung bình căn 2BR và 3BR trong 6 tháng gần nhất và top 5 khách 
+
+**gpt-5.4-nano:**
+Mình chưa nhận được **kết quả SQL thực tế** (5 dòng mẫu bạn nói là “giả lập” nhưng chưa được cung cấp trong tin nhắn) và cũng chưa có **đoạn tài liệu định tính** (điều khoản/quy chế) để trích dẫn. Vì vậy, mình **không thể so sánh giá bán trung bình 2BR vs 3BR trong 6 tháng gần nhất** và cũng **không thể nêu chính xác chính sách ưu đãi VIP theo quy định nội bộ** nếu không có dữ liệu/đoạn trích.
+
+Bạn vui lòng gửi lại 2 phần sau (dán nguyên văn hoặc dạng bảng đều được):
+
+1) **Kết quả SQL**: tối thiểu cần các cột/giá trị liên quan đến  
+- Giá bán trung bình **2BR** và **3BR** theo **6 tháng gần nhất** (hoặc tổng hợp theo kỳ)  
+- **Top 5 khách hàng VIP theo CLV** (tên/mã khách + CLV)  
+- (Nếu có) chính sách/flag VIP hoặc loại ưu đãi gắn với khách VIP
+
+2) **Đoạn tài liệu định tính**: phần “Điều khoản từ hợp đồng/quy chế” nêu về  
+- “chính sách ưu đãi đặc biệt cho khách VIP”  
+- điều kiện áp dụng, mức ưu đãi, cách tính/giới hạn, thời điểm áp dụng  
+- (nếu có) trích dẫn điều/khoản (để mình trích dẫn đúng “nguồn tài liệu”)
+
+Ngay khi bạn cung cấp, mình sẽ trả lời đúng yêu cầu:
+- So sánh **giá bán trung bình 2BR vs 3BR** trong 6 tháng gần nhất (trích dẫn số liệu cụ thể từ SQL).
+- Liệt kê **top 5 khách VIP theo CLV** (trích dẫn từ SQL).
+- Trích dẫn **nguyên văn/đúng điều khoản** về “chính sách ưu đãi đặc biệt cho khách VIP” từ tài liệu (kèm nguồn tài liệu khi nhắc đến quy định).
+
+**gpt-5.4-mini:**
+Mình có thể trả lời theo đúng yêu cầu, nhưng hiện bạn chưa cung cấp **kết quả SQL cụ thể** và **đoạn tài liệu liên quan** trong nội dung tin nhắn.
+
+Để mình so sánh chính xác:
+1. **Giá bán trung bình căn 2BR và 3BR trong 6 tháng gần nhất**
+2. **Top 5 khách hàng VIP theo CLV**
+3. **Chính sách ưu đãi đặc biệt cho khách VIP theo quy định nội bộ**
+
+…bạn vui lòng gửi thêm:
+- Bảng/5 dòng mẫu kết quả SQL
+- Đoạn trích tài liệu/quy chế/hợp đồng liên quan
+
+Sau khi có dữ liệu, mình sẽ:
+- Tóm tắt số liệu định lượng từ SQL
+- So sánh 2BR vs 3BR
+- Liệt kê top 5 VIP theo CLV
+- Trích dẫn đúng điều khoản nội bộ về ưu đãi VIP
+- Không bịa thêm số liệu ngoài dữ liệu bạn cung cấp
+
+Nếu muốn, bạn có thể dán dữ liệu theo mẫu này:
+
+**SQL result**
+| month | product_type | avg_price | customer_name | clv | vip_rank |
+|---|---:|---:|---|---:|---:|
+
+**Tài liệu liên quan**
+> “...nội dung điều khoản...”
+
+Gửi lại dữ liệu, mình sẽ tổng hợp ngay.
+
+### Q16: Margin gộp quý này giảm bao nhiêu % so với kế hoạch và đâu là nguyên nhân chính 
+
+**gpt-5.4-nano:**
+Mình chưa thể trả lời chính xác vì **bạn chưa cung cấp nội dung “Kết quả SQL” và “Đoạn tài liệu liên quan”** (hiện chỉ có mô tả “5 dòng mẫu” và “giả lập”, nhưng **không có số liệu cụ thể**).
+
+Để trả lời đúng yêu cầu của bạn (tính **margin gộp quý này giảm bao nhiêu % so với kế hoạch** và xác định **nguyên nhân chính do chi phí NVL hay nhân công**), mình cần bạn dán nguyên văn:
+
+1) **Bảng/5 dòng kết quả SQL** (ít nhất các cột liên quan đến: *Kỳ thực tế*, *Kế hoạch*, *Margin gộp* hoặc *Doanh thu – Giá vốn*, và/hoặc *chi phí NVL*, *chi phí nhân công*).  
+2) **Đoạn tài liệu** (để mình trích dẫn đúng điều khoản khi nhắc đến quy định/giải thích chi phí).
+
+---
+
+### Công thức mình sẽ dùng (để bạn đối chiếu)
+- **Mức giảm margin gộp (%) so với kế hoạch**  
+  \[
+  \text{Giảm \%} = \frac{\text{Margin gộp kế hoạch} - \text{Margin gộp thực tế}}{\text{Margin gộp kế hoạch}} \times 100\%
+  \]
+- **Xác định nguyên nhân chính** (NVL hay nhân công)  
+  - Nếu trong SQL có các dòng chi phí: mình sẽ so sánh **tỷ trọng/biến động** của **chi phí nguyên vật liệu** và **chi phí nhân công** giữa *thực tế vs kế hoạch*; nguyên nhân chính là khoản có **mức vượt kế hoạch lớn hơn** và/hoặc **tác động lớn hơn** đến giá vốn/margin gộp.
+
+---
+
+### Bạn gửi giúp mình theo format này
+**(A) Kết quả SQL**: dán 5 dòng mẫu thật sự, ví dụ dạng:
+- `Quý | Thực tế Margin gộp | Kế hoạch Margin gộp | Chi phí NVL thực tế | Chi phí NVL kế hoạch | Chi phí nhân công thực tế | Chi phí nhân công kế hoạch | ...`
+
+**(B) Đoạn tài liệu**: dán nguyên văn đoạn liên quan (
+
+**gpt-5.4-mini:**
+Mình chưa thể kết luận chính xác vì bạn chưa cung cấp **kết quả SQL cụ thể** và **đoạn tài liệu liên quan** trong nội dung tin nhắn.
+
+Để trả lời đúng câu hỏi:
+- **Margin gộp quý này giảm bao nhiêu % so với kế hoạch**
+- và **nguyên nhân chính là chi phí nguyên vật liệu hay chi phí nhân công**
+
+mình cần tối thiểu các dữ liệu sau từ SQL:
+1. **Margin gộp thực tế quý này**
+2. **Margin gộp kế hoạch quý này**
+3. **Chi phí nguyên vật liệu thực tế vs kế hoạch**
+4. **Chi phí nhân công thực tế vs kế hoạch**
+
+Và từ tài liệu:
+- đoạn quy định/giải thích liên quan đến cách ghi nhận hoặc phân bổ **chi phí nguyên vật liệu** và **chi phí nhân công**.
+
+Bạn có thể gửi lại theo mẫu này:
+
+**Kết quả SQL**
+- Margin gộp thực tế: ...
+- Margin gộp kế hoạch: ...
+- Chi phí nguyên vật liệu thực tế/kế hoạch: ...
+- Chi phí nhân công thực tế/kế hoạch: ...
+
+**Đoạn tài liệu**
+- “...”
+
+Ngay khi có dữ liệu, mình sẽ:
+- tính % giảm so với kế hoạch,
+- so sánh mức chênh lệch của nguyên vật liệu và nhân công,
+- và kết luận nguyên nhân chính, kèm trích dẫn số liệu và nguồn tài liệu.
+
+### Q17: Dự án nào có dòng tiền âm liên tục 3 tháng gần đây và điều khoản rút khỏi hợp đồ
+
+**gpt-5.4-nano:**
+Mình chưa thể xác định **dự án nào** có **dòng tiền âm liên tục 3 tháng gần đây** và cũng chưa thể nêu **điều khoản rút khỏi hợp đồng** tương ứng, vì phần **Kết quả SQL** và **Đoạn tài liệu liên quan** bạn cung cấp đang ở dạng “(giả lập)” và **không có dữ liệu chi tiết** (các dòng mẫu, giá trị dòng tiền theo từng tháng, cũng như nguyên văn điều khoản).
+
+Để trả lời đúng yêu cầu (trích dẫn số liệu cụ thể và trích dẫn nguồn điều khoản), bạn vui lòng gửi lại:
+
+1) **Kết quả SQL thật/đầy đủ**: ít nhất 3 tháng gần đây cho từng dự án (hoặc bảng tổng hợp có cột: *project/dự án*, *tháng/kỳ*, *dòng tiền*).  
+2) **Đoạn tài liệu thật/đầy đủ**: phần điều khoản về **quyền rút khỏi hợp đồng của chủ đầu tư** (nguyên văn hoặc trích đoạn có số điều/khoản).
+
+Sau khi có 2 phần đó, mình sẽ:
+- Lọc ra dự án có **dòng tiền âm trong cả 3 tháng gần nhất** (ví dụ: Tháng T-2, T-1, T đều < 0).
+- Trích dẫn **số liệu cụ thể** từ SQL cho từng tháng.
+- Trích dẫn **đúng điều khoản** từ tài liệu (kèm nguồn/điều khoản) về trường hợp rút khỏi hợp đồng.
+
+Bạn có thể dán trực tiếp kết quả SQL (5 dòng mẫu hoặc toàn bộ) và đoạn điều khoản vào đây, mình sẽ xử lý ngay.
+
+**gpt-5.4-mini:**
+Mình chưa thể xác định **dự án nào** có dòng tiền âm liên tục 3 tháng gần đây vì trong tin nhắn hiện tại bạn chưa cung cấp **kết quả SQL cụ thể** và **đoạn tài liệu liên quan**.
+
+Để trả lời đúng theo yêu cầu, mình cần bạn gửi thêm:
+1. **Kết quả SQL**: tên dự án, các giá trị dòng tiền theo từng tháng gần đây.
+2. **Đoạn tài liệu/quy chế/hợp đồng**: phần nói về điều khoản rút khỏi hợp đồng của chủ đầu tư khi dự án có dòng tiền âm liên tục 3 tháng.
+
+Khi có dữ liệu, mình sẽ trả lời theo đúng format:
+- Nêu **dự án nào** có dòng tiền âm liên tục 3 tháng gần đây.
+- Trích dẫn **số liệu cụ thể** từ SQL.
+- Trích dẫn **nguồn tài liệu** cho điều khoản rút khỏi hợp đồng.
+- Không bịa thêm số liệu ngoài dữ liệu bạn cung cấp.
+
+Bạn có thể dán dữ liệu vào đây, mình sẽ phân tích ngay.
+
+### Q18: Tốc độ tăng trưởng doanh thu theo tháng của từng kênh bán trong Q1 là bao nhiêu,
+
+**gpt-5.4-nano:**
+Mình chưa thể trả lời chính xác vì phần **Kết quả SQL** và **Đoạn tài liệu liên quan** bạn cung cấp đang ở dạng “giả lập” và **không có dữ liệu cụ thể** (không có 5 dòng mẫu thực sự, cũng không có nội dung điều khoản). Vì vậy mình không thể:
+
+1) Tính **tốc độ tăng trưởng doanh thu theo tháng của từng kênh trong Q1** (cần doanh thu theo tháng và theo kênh).  
+2) Xác định **chính sách hoa hồng cho đại lý có thay đổi theo doanh số lũy kế không** (cần trích nguyên văn/chi tiết điều khoản).
+
+### Để mình làm được ngay, bạn vui lòng gửi:
+**(A) Kết quả SQL thật (hoặc 5 dòng mẫu đầy đủ)** gồm ít nhất các cột như:
+- `thang` (01/02/03 hoặc ngày tháng)
+- `kenh_ban` (kênh bán)
+- `doanh_thu` (doanh thu)
+- (nếu có) `q` hoặc `ky` để xác nhận Q1
+
+**(B) Nội dung điều khoản/quy chế thật** liên quan hoa hồng đại lý, đặc biệt đoạn nói về:
+- ngưỡng theo **doanh số lũy kế**
+- cách tính hoa hồng theo **từng mốc**
+- thời điểm áp dụng (theo tháng hay theo kỳ lũy kế)
+
+---
+
+## Trong lúc chờ dữ liệu: cách mình sẽ trả lời (đúng theo yêu cầu của bạn)
+1) **Tốc độ tăng trưởng doanh thu theo tháng của từng kênh trong Q1**  
+   - Với mỗi kênh, tính:
+     - **MoM tháng 2** = (Doanh thu T2 − Doanh thu T1) / Doanh thu T1  
+     - **MoM tháng 3** = (Doanh thu T3 − Doanh thu T2) / Doanh thu T2  
+   - Sau đó trình bày theo bảng: *Kênh → Tăng trưởng T2 vs T1 → Tăng trưởng T3 vs T2* (kèm số doanh thu từ SQL).
+
+2) **Chính sách hoa hồng có thay đổi theo doanh số lũy kế không**  
+   - Mình sẽ trích dẫn đúng **ngu
+
+**gpt-5.4-mini:**
+Mình có thể trả lời, nhưng hiện bạn chưa cung cấp **kết quả SQL cụ thể** và **đoạn tài liệu liên quan** trong nội dung tin nhắn.
+
+Để mình phân tích đúng theo yêu cầu, vui lòng gửi thêm:
+
+1. **Kết quả SQL**  
+   - Ít nhất các cột như: kênh bán, tháng, doanh thu, và nếu có thì doanh thu tháng trước / tăng trưởng.
+   - Ví dụ dạng bảng 5 dòng mẫu.
+
+2. **Đoạn tài liệu liên quan**  
+   - Điều khoản về **hoa hồng đại lý** và/hoặc **doanh số lũy kế**.
+   - Có thể là trích đoạn hợp đồng, quy chế, chính sách.
+
+Khi có dữ liệu, mình sẽ trả lời theo đúng 2 phần:
+- **(1) Tốc độ tăng trưởng doanh thu theo tháng của từng kênh bán trong Q1**
+- **(2) Chính sách hoa hồng cho đại lý có thay đổi theo doanh số lũy kế hay không**, kèm trích dẫn nguồn tài liệu.
+
+Bạn chỉ cần dán dữ liệu vào đây, mình sẽ phân tích ngay.
+
+### Q19: Các công nợ phải thu nào đã quá hạn trên 90 ngày và quy trình xử lý nợ xấu theo 
+
+**gpt-5.4-nano:**
+Mình chưa nhận được **kết quả SQL thực tế** (bảng/5 dòng mẫu) và **đoạn tài liệu quy chế** mà bạn nói là “giả lập”. Vì vậy, mình **không thể trích dẫn số liệu cụ thể** (ví dụ: mã khách hàng, số tiền, ngày quá hạn…) hay **trích dẫn đúng điều khoản/quy định** để trả lời chính xác theo yêu cầu.
+
+Bạn vui lòng gửi lại cho mình 2 phần sau (dán nguyên văn):
+
+1) **Kết quả SQL** (5 dòng mẫu hoặc toàn bộ danh sách liên quan) — gồm ít nhất các cột như: *Mã KH/Đối tượng*, *Số hóa đơn/Chứng từ*, *Ngày đến hạn*, *Số ngày quá hạn*, *Số tiền phải thu*, *Trạng thái nợ*…  
+2) **Đoạn tài liệu** từ quy chế tài chính nội bộ — phần mô tả **quy trình xử lý nợ xấu** (các bước: phân loại nợ, phê duyệt, trích lập dự phòng/ghi nhận tổn thất, thu hồi, xử lý pháp lý, thẩm quyền…).
+
+Sau khi bạn cung cấp, mình sẽ trả lời theo đúng cấu trúc:
+- **Danh sách các khoản phải thu quá hạn > 90 ngày** (trích dẫn số liệu từ SQL).
+- **Quy trình xử lý nợ xấu** theo quy chế (trích dẫn điều khoản/từng bước từ tài liệu).
+- Nêu rõ **điểm áp dụng**: khoản nào thuộc diện >90 ngày thì xử lý theo bước nào, thẩm quyền phê duyệt ra sao.
+
+Bạn có thể dán dữ liệu ngay trong chat theo mẫu:
+
+**SQL:**  
+- dòng 1: …  
+- dòng 2: …  
+- …  
+
+**Tài liệu:**  
+“Điều …: …” / “Quy trình … quy định …”
+
+**gpt-5.4-mini:**
+Mình chưa thể trả lời chính xác vì bạn chưa cung cấp **kết quả SQL cụ thể** và **đoạn tài liệu/quy chế liên quan** trong nội dung tin nhắn.
+
+Để mình phân tích đúng theo yêu cầu, vui lòng gửi thêm:
+
+1. **Kết quả SQL**  
+   - Ví dụ: danh sách các khoản phải thu, số tiền, ngày đến hạn, số ngày quá hạn, khách hàng, trạng thái…
+
+2. **Đoạn tài liệu/quy chế tài chính nội bộ**  
+   - Ví dụ: điều khoản về phân loại nợ quá hạn, quy trình nhắc nợ, trích lập dự phòng, chuyển xử lý nợ xấu, thẩm quyền phê duyệt…
+
+Khi có dữ liệu, mình sẽ trả lời theo đúng format:
+- Nêu rõ **các công nợ quá hạn trên 90 ngày** từ SQL
+- Tóm tắt **quy trình xử lý nợ xấu** theo tài liệu
+- **Trích dẫn số liệu** và **nguồn điều khoản** tương ứng, không bịa thêm dữ liệu
+
+Bạn chỉ cần dán 2 phần dữ liệu đó vào, mình sẽ phân tích ngay.
+
+### Q20: So sánh tỷ suất lợi nhuận gộp và ròng theo từng đơn vị kinh doanh trong 6 tháng 
+
+**gpt-5.4-nano:**
+Mình chưa thể trả lời đúng yêu cầu vì bạn **chưa cung cấp “kết quả SQL” (5 dòng mẫu) và “đoạn tài liệu liên quan”** trong tin nhắn. Hiện tại mình chỉ thấy phần mô tả “(giả lập)”, nhưng **không có số liệu cụ thể** và **không có nội dung điều khoản** để trích dẫn.
+
+Để mình so sánh **tỷ suất lợi nhuận gộp vs. tỷ suất lợi nhuận ròng theo từng đơn vị kinh doanh trong 6 tháng qua** và xác định **mức tối thiểu phải đạt để không kích hoạt cảnh báo ban giám đốc**, bạn vui lòng dán:
+
+1) **Bảng kết quả SQL** (ít nhất 5 dòng mẫu) — gồm các cột như:  
+- `business_unit` (đơn vị kinh doanh)  
+- `period` (6 tháng qua / theo tháng hoặc tổng 6 tháng)  
+- `gross_margin` (tỷ suất lợi nhuận gộp, % hoặc giá trị)  
+- `net_margin` (tỷ suất lợi nhuận ròng, % hoặc giá trị)  
+- (nếu có) `alert_threshold_gross` / `alert_threshold_net` hoặc các cột liên quan
+
+2) **Đoạn tài liệu/quy chế** (để mình trích dẫn nguồn) — đặc biệt là phần nêu **ngưỡng tối thiểu** (ví dụ: “gross margin tối thiểu X%”, “net margin tối thiểu Y%”, hoặc điều kiện kích hoạt cảnh báo).
+
+Sau khi bạn gửi 2 phần trên, mình sẽ trả lời theo đúng format bạn yêu cầu:
+- So sánh **tỷ suất lợi nhuận gộp và ròng** theo từng đơn vị kinh doanh trong 6 tháng qua  
+- Trích dẫn **số liệu cụ thể từ SQL**  
+- Trích dẫn **điều khoản/quy định** và nêu rõ **mức tối thiểu** để **không kích hoạt cảnh báo**.
+
+**gpt-5.4-mini:**
+Mình có thể làm được, nhưng hiện bạn chưa cung cấp **kết quả SQL cụ thể** và **đoạn tài liệu liên quan** trong nội dung tin nhắn. Vì yêu cầu của bạn là phải:
+
+- trích dẫn **số liệu cụ thể từ SQL**,
+- trích dẫn **nguồn tài liệu** khi nhắc đến điều khoản/quy định,
+- và **không bịa số liệu**,
+
+nên mình chưa thể kết luận chính xác về:
+
+1. **Tỷ suất lợi nhuận gộp và ròng theo từng đơn vị kinh doanh trong 6 tháng qua**
+2. **Mức tối thiểu phải đạt để không kích hoạt cảnh báo ban giám đốc**
+
+Bạn vui lòng gửi thêm 2 phần sau:
+
+### 1) Kết quả SQL
+Ví dụ gồm các cột như:
+- đơn vị kinh doanh
+- tháng/kỳ
+- doanh thu
+- lợi nhuận gộp
+- lợi nhuận ròng
+- tỷ suất lợi nhuận gộp
+- tỷ suất lợi nhuận ròng
+
+### 2) Đoạn tài liệu liên quan
+Ví dụ:
+- quy chế cảnh báo ban giám đốc
+- ngưỡng tối thiểu KPI
+- điều khoản hợp đồng/quy định nội bộ
+
+---
+
+Nếu bạn muốn, bạn chỉ cần dán dữ liệu theo mẫu này:
+
+**SQL:**
+```text
+[...dữ liệu...]
+```
+
+**Tài liệu:**
+```text
+[...đoạn văn bản...]
+```
+
+Sau đó mình sẽ trả lời ngay theo đúng yêu cầu:  
+- so sánh theo từng đơn vị kinh doanh,  
+- nêu xu hướng 6 tháng,  
+- xác định ngưỡng tối thiểu để không bị cảnh báo,  
+- và trích dẫn rõ nguồn số liệu/tài liệu.
