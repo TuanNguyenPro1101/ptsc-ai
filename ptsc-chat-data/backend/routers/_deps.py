@@ -109,6 +109,20 @@ def _get_user_policy_sync(user_id: str, role: str) -> dict[str, list[str]]:
 
 
 async def _build_access_context(request: Request) -> dict[str, Any]:
+    # JWT principal already resolved by middleware — use it directly, skip
+    # legacy header/API-key auth so Supabase-authenticated users can query.
+    principal: AuthPrincipal | None = getattr(request.state, "auth_principal", None)
+    if principal is not None:
+        policy = await asyncio.to_thread(_get_user_policy_sync, principal.user_id, principal.role)
+        return {
+            "user_id": principal.user_id,
+            "role": principal.role,
+            "department": principal.department,
+            "org_id": principal.org_id,
+            "rbac_enabled": bool(settings.RBAC_ENABLED and principal.role != "Admin"),
+            "policy": policy,
+        }
+    # Fallback: legacy header / API-key auth (pilot/demo mode without Supabase)
     _verify_api_key(request)
     user = _get_pilot_user(request)
     policy = await asyncio.to_thread(_get_user_policy_sync, user["user_id"], user["role"])
