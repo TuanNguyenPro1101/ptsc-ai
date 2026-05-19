@@ -178,6 +178,11 @@ def ensure_org_tables_sqlite(conn: sqlite3.Connection) -> None:
         "fiscal_year_start": "TEXT NOT NULL DEFAULT '01-01'",
         "base_currency": "TEXT NOT NULL DEFAULT 'VND'",
         "loai_hinh_dn": "TEXT",
+        # Activation key model — migration 019
+        "activation_key": "TEXT",
+        "tier": "TEXT",
+        "seat_limit": "INTEGER",
+        "activated_at": "TEXT",
     }.items():
         if column_name not in existing:
             conn.execute(f"ALTER TABLE orgs ADD COLUMN {column_name} {ddl}")

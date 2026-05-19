@@ -1,0 +1,110 @@
+"""Trial workspace seeding — verify the post-signup helper copies the demo seed
+DB and sets orgs.active_sqlite_db_path.
+"""
+from __future__ import annotations
+
+import shutil
+import sqlite3
+import sys
+from pathlib import Path
+
+import pytest
+
+BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+import main
+from org_store import create_org_with_admin
+from trial_workspace import seed_trial_workspace
+
+
+def _seed_origin() -> Path:
+    return Path(__file__).resolve().parents[2] / "ptsc_demo.db"
+
+
+def test_seed_copies_demo_db_and_sets_path(tmp_path, monkeypatch) -> None:
+    """Happy path: trial signup → seed helper copies demo DB and updates orgs row."""
+    org_db = tmp_path / "ops.db"
+    tenant_dir = tmp_path / "tenant_datasets"
+    monkeypatch.setattr(main, "DB_PATH", str(org_db))
+    monkeypatch.setattr(main.settings, "DB_PATH", str(org_db))
+    monkeypatch.setattr(main.settings, "DATA_CONNECTOR", "sqlite")
+    monkeypatch.setattr(main.settings, "TENANT_DATASET_DIR", str(tenant_dir))
+
+    create_org_with_admin(
+        user_id="trial@example.com",
+        user_email="trial@example.com",
+        org_id="org_trial1",
+        org_name="Trial One",
+        industry="heavy_industry",
+        role="trial",
+        plan="trial",
+    )
+
+    result = seed_trial_workspace(org_id="org_trial1", db_path=str(org_db))
+
+    assert result["seeded"] is True
+    assert result["reason"] == "ok"
+    seeded_path = Path(result["active_sqlite_db_path"])
+    assert seeded_path.exists()
+    assert seeded_path.stat().st_size == _seed_origin().stat().st_size
+
+    conn = sqlite3.connect(str(org_db))
+    try:
+        row = conn.execute(
+            "SELECT active_sqlite_db_path, active_imported_at, active_import_batch_id FROM orgs WHERE org_id = ?",
+            ("org_trial1",),
+        ).fetchone()
+    finally:
+        conn.close()
+    assert row is not None
+    assert row[0] == str(seeded_path)
+    assert row[1]  # active_imported_at set
+    assert row[2].startswith("trial_seed_")
+
+
+def test_seed_is_idempotent(tmp_path, monkeypatch) -> None:
+    """Re-running on an already-seeded org → no-op, no file rewrite."""
+    org_db = tmp_path / "ops.db"
+    tenant_dir = tmp_path / "tenant_datasets"
+    monkeypatch.setattr(main, "DB_PATH", str(org_db))
+    monkeypatch.setattr(main.settings, "DB_PATH", str(org_db))
+    monkeypatch.setattr(main.settings, "DATA_CONNECTOR", "sqlite")
+    monkeypatch.setattr(main.settings, "TENANT_DATASET_DIR", str(tenant_dir))
+
+    create_org_with_admin(
+        user_id="trial@example.com",
+        user_email="trial@example.com",
+        org_id="org_trial2",
+        org_name="Trial Two",
+        industry="heavy_industry",
+        role="trial",
+        plan="trial",
+    )
+
+    first = seed_trial_workspace(org_id="org_trial2", db_path=str(org_db))
+    assert first["seeded"] is True
+
+    second = seed_trial_workspace(org_id="org_trial2", db_path=str(org_db))
+    assert second["seeded"] is False
+    assert second["reason"] == "already_seeded"
+
+
+def test_seed_skips_postgres_mode(tmp_path, monkeypatch) -> None:
+    """Postgres mode is handled by tenant_provisioner separately."""
+    monkeypatch.setattr(main.settings, "DATA_CONNECTOR", "postgres")
+    result = seed_trial_workspace(org_id="org_x", db_path=str(tmp_path / "ops.db"))
+    assert result["seeded"] is False
+    assert result["reason"] == "postgres_mode_deferred"
+
+
+def test_seed_handles_missing_demo_db(tmp_path, monkeypatch) -> None:
+    """Defensive: if the canonical demo DB is missing, helper returns gracefully."""
+    import trial_workspace as tw_mod
+
+    monkeypatch.setattr(main.settings, "DATA_CONNECTOR", "sqlite")
+    monkeypatch.setattr(tw_mod, "_demo_seed_path", lambda: tmp_path / "nonexistent.db")
+    result = seed_trial_workspace(org_id="org_y", db_path=str(tmp_path / "ops.db"))
+    assert result["seeded"] is False
+    assert result["reason"] == "seed_db_missing"

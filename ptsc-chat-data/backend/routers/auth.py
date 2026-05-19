@@ -15,6 +15,7 @@ from observability import utcnow_iso
 from org_store import claim_org_invite, create_org_with_admin, get_org, get_org_member, mark_welcome_email_sent
 from routers._deps import _ops_store, _verify_api_key
 from schemas import AuthPostSignupRequest, AuthStatusResponse, OrgSummaryResponse
+from trial_workspace import seed_trial_workspace
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -114,13 +115,29 @@ def _auto_provision_org_for_principal(principal: AuthPrincipal) -> dict[str, obj
         role="trial",
         plan="trial",
     )
+    org_id = str(org.get("org_id") or "default")
     _append_membership_audit_log(
-        org_id=str(org.get("org_id") or "default"),
+        org_id=org_id,
         user_id=user_id,
         user_role="trial",
         action="org.auto_provisioned",
         source="post_signup",
     )
+    # Seed heavy_industry sample data so trial users have something to query immediately.
+    try:
+        import main as _main  # picks up patched DB_PATH in tests
+        seed_result = seed_trial_workspace(org_id=org_id, db_path=str(_main.DB_PATH))
+        if seed_result.get("seeded"):
+            _append_membership_audit_log(
+                org_id=org_id,
+                user_id=user_id,
+                user_role="trial",
+                action="org.trial_seeded",
+                source="post_signup",
+            )
+            org = get_org(org_id) or org  # refresh to surface active_sqlite_db_path
+    except Exception:
+        logger.exception("Failed to seed trial workspace for org_id=%s", org_id)
     return _org_response_payload(org, role="trial")
 
 
