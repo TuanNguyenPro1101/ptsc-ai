@@ -131,6 +131,14 @@ async def current_org(request: Request):
     access_context = await _build_access_context(request)
     org = await asyncio.to_thread(get_org, str(access_context.get("org_id") or "default"))
     if not org:
+        # Auto-provision for JWT users whose org record was never created (e.g.
+        # signup during a backend outage that prevented post-signup sync).
+        from auth import AuthPrincipal
+        principal = getattr(request.state, "auth_principal", None)
+        if isinstance(principal, AuthPrincipal):
+            from routers.auth import _auto_provision_org_for_principal
+            payload = await asyncio.to_thread(_auto_provision_org_for_principal, principal)
+            return OrgSummaryResponse(**payload)
         raise HTTPException(status_code=404, detail="Organization not found")
     org = dict(org)
     org["role"] = str(access_context.get("role") or "")

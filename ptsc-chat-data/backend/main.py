@@ -164,27 +164,70 @@ app.add_middleware(
 )
 
 
-@app.middleware("http")
-async def _security_headers(request: Request, call_next):
-    # Catch unhandled exceptions that escape the route handler before Starlette's
-    # anyio TaskGroup converts them into the opaque `RuntimeError: No response
-    # returned.` This is a known Starlette/BaseHTTPMiddleware + anyio issue where
-    # exceptions raised inside call_next can't be cleanly wrapped as HTTP 500.
-    try:
-        response = await call_next(request)
-    except Exception as exc:  # pragma: no cover
-        _logger = logging.getLogger(__name__)
-        _logger.exception("Unhandled exception escaped route handler: %s", request.url.path)
-        if settings.SENTRY_DSN:
-            import sentry_sdk as _sentry
-            _sentry.capture_exception(exc)
-        from fastapi.responses import JSONResponse
-        response = JSONResponse({"detail": "Internal server error"}, status_code=500)
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    response.headers["X-XSS-Protection"] = "0"
-    return response
+class _SecurityAndErrorMiddleware:
+    """Pure-ASGI replacement for the former BaseHTTPMiddleware security-headers handler.
+
+    BaseHTTPMiddleware wraps ``call_next`` in an anyio TaskGroup, so exceptions
+    that escape route handlers surface as BaseExceptionGroup or CancelledError
+    (both BaseException subclasses) — invisible to ``except Exception``.  A
+    pure-ASGI middleware receives the inner app's exceptions directly without
+    that TaskGroup layer, so ``except Exception`` works as intended.
+    """
+
+    __slots__ = ("app",)
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        response_started = False
+
+        async def _send(message):
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+                headers = list(message.get("headers") or [])
+                headers += [
+                    (b"x-content-type-options", b"nosniff"),
+                    (b"x-frame-options", b"DENY"),
+                    (b"referrer-policy", b"strict-origin-when-cross-origin"),
+                    (b"x-xss-protection", b"0"),
+                ]
+                message = {**message, "headers": headers}
+            await send(message)
+
+        try:
+            await self.app(scope, receive, _send)
+        except Exception as exc:  # pragma: no cover
+            if response_started:
+                raise  # headers already flushed; cannot start a new response
+            _logger = logging.getLogger(__name__)
+            _logger.exception(
+                "Unhandled exception escaped route handler: %s",
+                scope.get("path", ""),
+            )
+            if settings.SENTRY_DSN:
+                import sentry_sdk as _sentry
+                _sentry.capture_exception(exc)
+            body = b'{"detail":"Internal server error"}'
+            await send({
+                "type": "http.response.start",
+                "status": 500,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode()),
+                    (b"x-content-type-options", b"nosniff"),
+                    (b"x-frame-options", b"DENY"),
+                ],
+            })
+            await send({"type": "http.response.body", "body": body})
+
+
+app.add_middleware(_SecurityAndErrorMiddleware)
 
 
 DB_PATH = settings.DB_PATH
