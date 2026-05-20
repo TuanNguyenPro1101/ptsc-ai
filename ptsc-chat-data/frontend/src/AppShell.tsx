@@ -8,11 +8,10 @@ import { TrialBanner } from './components/TrialBanner';
 import { UpgradeBanner } from './components/UpgradeBanner';
 import { UsageDashboard } from './components/UsageDashboard';
 import { ActivateKeyModal } from './components/ActivateKeyModal';
-import { PersonaSelector } from './components/PersonaSelector';
 import { getCurrentOrg, getCurrentOrgReadiness, getCurrentOrgUsage, getStoredWorkspaceOrgId } from './api';
 import { supabase } from './lib/supabase';
 import type { OrgReadinessResponse, OrgSummaryResponse, OrgUsageResponse } from './types';
-import { Activity, BarChart2, Database, Loader2, MessageSquare, Sparkles, X } from 'lucide-react';
+import { Activity, Database, Loader2, MessageSquare, Sparkles, X } from 'lucide-react';
 import { useBackendStatus } from './hooks/useBackendStatus';
 import { useOfflineCache } from './hooks/useOfflineCache';
 import { OfflineBanner } from './components/OfflineBanner';
@@ -304,25 +303,12 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
           {(workspaceLoading || workspaceError || (workspaceOrg && workspaceUsage)) && (
             <div className="border-b border-slate-200 bg-white/80 px-4 py-3 backdrop-blur print:hidden">
               {workspaceOrg && workspaceUsage ? (
-                <div className="flex items-center gap-3">
-                  <div className="flex-1 min-w-0">
-                    <WorkspaceStatusCard org={workspaceOrg} usage={workspaceUsage} />
-                  </div>
-                  <div className="flex-none flex items-center gap-2 self-start">
-                    {workspaceOrg.industry && (
-                      <PersonaSelector templateSlug={String(workspaceOrg.industry || '')} />
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setShowUsageDashboard(v => !v)}
-                      className="flex items-center gap-1.5 rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors"
-                      title="Xem chi tiết sử dụng"
-                    >
-                      <BarChart2 className="h-3.5 w-3.5" />
-                      <span className="hidden sm:inline">Chi tiết</span>
-                    </button>
-                  </div>
-                </div>
+                <WorkspaceStatusCard
+                  org={workspaceOrg}
+                  usage={workspaceUsage}
+                  onToggleDetails={() => setShowUsageDashboard(v => !v)}
+                  detailsOpen={showUsageDashboard}
+                />
               ) : (
                 <WorkspaceStatusCard
                   org={{
@@ -402,9 +388,11 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
           )}
 
           {effectiveLatestData ? (
-            <Suspense fallback={<div className="p-6 text-sm text-slate-500">Đang tải bảng kết quả...</div>}>
-              <ResultPanel data={effectiveLatestData} />
-            </Suspense>
+            <div className="flex-1 min-h-0 flex flex-col print:h-auto print:overflow-visible">
+              <Suspense fallback={<div className="p-6 text-sm text-slate-500">Đang tải bảng kết quả...</div>}>
+                <ResultPanel data={effectiveLatestData} />
+              </Suspense>
+            </div>
           ) : (
             <div className="flex-1 flex items-center justify-center p-8">
               {workspaceReadiness && !workspaceReadiness.is_ready && !isAdminRole ? (

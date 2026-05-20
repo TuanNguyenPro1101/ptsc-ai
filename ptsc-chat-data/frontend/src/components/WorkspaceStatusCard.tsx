@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, ChevronUp } from 'lucide-react';
+import { BarChart2, ChevronDown, ChevronUp } from 'lucide-react';
+import { PersonaSelector } from './PersonaSelector';
 import type { OrgSummaryResponse, OrgUsageResponse } from '../types';
 
 interface WorkspaceStatusCardProps {
@@ -7,6 +8,8 @@ interface WorkspaceStatusCardProps {
   usage: OrgUsageResponse;
   loading?: boolean;
   error?: string;
+  onToggleDetails?: () => void;
+  detailsOpen?: boolean;
 }
 
 function formatPercent(value: number): string {
@@ -20,9 +23,16 @@ function formatDate(value?: string | null): string {
   return parsed.toLocaleDateString('vi-VN', { year: 'numeric', month: '2-digit', day: '2-digit' });
 }
 
-export function WorkspaceStatusCard({ org, usage, loading = false, error = '' }: WorkspaceStatusCardProps) {
+export function WorkspaceStatusCard({
+  org,
+  usage,
+  loading = false,
+  error = '',
+  onToggleDetails,
+  detailsOpen = false,
+}: WorkspaceStatusCardProps) {
   // Auto-collapse on mobile after 5s so the card doesn't fill the screen; users
-  // can re-open it with the chevron.
+  // re-open it with the chevron.
   const [collapsed, setCollapsed] = useState(false);
   useEffect(() => {
     if (loading || error) return;
@@ -60,51 +70,63 @@ export function WorkspaceStatusCard({ org, usage, loading = false, error = '' }:
   const planLabel = isTrial ? 'Dùng thử' : org.plan;
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white/95 px-4 py-3 shadow-sm backdrop-blur sm:py-4">
-      <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex rounded-full bg-slate-900 px-2.5 py-1 text-[11px] font-bold uppercase tracking-[0.14em] text-white">
-              {planLabel}
+    <section className="rounded-2xl border border-slate-200 bg-white/95 px-4 py-2.5 shadow-sm backdrop-blur">
+      {/* Header: identity badges (left) + controls (right) */}
+      <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          <span className="inline-flex rounded-full bg-slate-900 px-2.5 py-1 text-[11px] font-bold uppercase tracking-[0.14em] text-white">
+            {planLabel}
+          </span>
+          <span className="inline-flex rounded-full bg-cyan-50 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-cyan-800">
+            {org.industry.replace(/_/g, ' ')}
+          </span>
+          {usage.upgrade_recommended && (
+            <span className="inline-flex rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
+              Sắp chạm giới hạn
             </span>
-            <span className="inline-flex rounded-full bg-cyan-50 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-cyan-800">
-              {org.industry.replace(/_/g, ' ')}
-            </span>
-            {usage.upgrade_recommended && (
-              <span className="inline-flex rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
-                Sắp chạm giới hạn
-              </span>
-            )}
-          </div>
-          {/* Compact summary always visible (esp. when collapsed on mobile) */}
-          <p className="mt-2 text-sm text-slate-700">
-            <span className="font-semibold text-slate-900">{org.org_name}</span>
-            <span className="text-slate-400"> · </span>
-            {usage.usage.queries_this_month}/{queryLimit} truy vấn
-          </p>
+          )}
         </div>
-        <button
-          type="button"
-          onClick={() => setCollapsed((v) => !v)}
-          aria-label={collapsed ? 'Mở rộng thông tin workspace' : 'Thu gọn thông tin workspace'}
-          aria-expanded={!collapsed}
-          className="flex-none rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors"
-        >
-          {collapsed ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
-        </button>
+        <div className="flex flex-none items-center gap-1.5">
+          {org.industry && <PersonaSelector templateSlug={String(org.industry || '')} />}
+          {onToggleDetails && (
+            <button
+              type="button"
+              onClick={onToggleDetails}
+              aria-pressed={detailsOpen}
+              className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                detailsOpen
+                  ? 'border-cyan-300 bg-cyan-50 text-cyan-700'
+                  : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+              }`}
+              title="Xem chi tiết sử dụng"
+            >
+              <BarChart2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Chi tiết</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setCollapsed((v) => !v)}
+            aria-label={collapsed ? 'Mở rộng thông tin workspace' : 'Thu gọn thông tin workspace'}
+            aria-expanded={!collapsed}
+            className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors"
+          >
+            {collapsed ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
+          </button>
+        </div>
       </div>
 
       {!collapsed && (
         <>
-          <p className="mt-2 text-sm text-slate-600">
-            Billing: <span className="font-semibold text-slate-800">{org.billing_status || 'trialing'}</span>
-            {' · '}
+          <p className="mt-2 text-xs text-slate-500">
             {isTrial ? 'Dùng thử đến ' : 'Trial đến '}
-            <span className="font-semibold text-slate-800">{formatDate(org.trial_ends_at)}</span>
+            <span className="font-semibold text-slate-700">{formatDate(org.trial_ends_at)}</span>
+            <span className="text-slate-300"> · </span>
+            Billing: <span className="font-semibold text-slate-700">{org.billing_status || 'trialing'}</span>
           </p>
 
-          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
-            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3">
+          <div className="mt-2.5 grid grid-cols-3 gap-2">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
               <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">Truy vấn</p>
               <p className="mt-1 text-lg font-bold text-slate-900">
                 {usage.usage.queries_this_month}/{queryLimit}
@@ -115,7 +137,7 @@ export function WorkspaceStatusCard({ org, usage, loading = false, error = '' }:
                   : `Đã dùng ${formatPercent(usage.utilization.queries_ratio)}`}
               </p>
             </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
               <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">Thành viên</p>
               <p className="mt-1 text-lg font-bold text-slate-900">
                 {inviteDisabled ? usage.usage.seats_used : `${usage.usage.seats_used}/${usage.limits.seat_limit}`}
@@ -124,7 +146,7 @@ export function WorkspaceStatusCard({ org, usage, loading = false, error = '' }:
                 {inviteDisabled ? 'Không mời thành viên' : `Đã dùng ${formatPercent(usage.utilization.seats_ratio)}`}
               </p>
             </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
               <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">Tài liệu RAG</p>
               {ragUnavailable ? (
                 <>
@@ -142,7 +164,7 @@ export function WorkspaceStatusCard({ org, usage, loading = false, error = '' }:
             </div>
           </div>
 
-          <div className="mt-3 flex flex-col gap-2 border-t border-slate-100 pt-3 text-sm text-slate-600 lg:flex-row lg:items-center lg:justify-between">
+          <div className="mt-2.5 flex flex-col gap-1 border-t border-slate-100 pt-2.5 text-xs text-slate-600 sm:flex-row sm:items-center sm:justify-between">
             <p>
               Cache tiết kiệm ước tính{' '}
               <span className="font-semibold text-slate-900">${usage.usage.estimated_cost_saved_usd.toFixed(2)}</span>{' '}

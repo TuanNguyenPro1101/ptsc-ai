@@ -43,7 +43,6 @@ export function TrialBanner({ org, onActivateClick }: Props) {
         <AlertCircle className="h-4 w-4 flex-none opacity-70" />
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
-            <span className="text-[10px] font-bold uppercase tracking-wider opacity-60">Dùng thử</span>
             <span className="text-sm font-medium">
               {isExpired
                 ? 'Thời gian dùng thử đã hết — Nhập key kích hoạt để tiếp tục.'
