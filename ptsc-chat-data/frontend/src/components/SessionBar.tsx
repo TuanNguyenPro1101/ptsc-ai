@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { History, MessageSquare, Pencil, Plus } from 'lucide-react';
-import { PersonaSelector } from './PersonaSelector';
 
 interface Props {
   title: string;
@@ -9,10 +8,9 @@ interface Props {
   onShowHistory: () => void;
   onNewChat: () => void;
   historyEnabled?: boolean;
-  templateSlug?: string;
 }
 
-export function SessionBar({ title, hasMessages, onRename, onShowHistory, onNewChat, historyEnabled = true, templateSlug = '' }: Props) {
+export function SessionBar({ title, hasMessages, onRename, onShowHistory, onNewChat, historyEnabled = true }: Props) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(title);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -101,7 +99,6 @@ export function SessionBar({ title, hasMessages, onRename, onShowHistory, onNewC
       </div>
 
       <div className="flex items-center gap-1 flex-none">
-        {templateSlug && <PersonaSelector templateSlug={templateSlug} />}
         {historyEnabled && (
           <button
             type="button"

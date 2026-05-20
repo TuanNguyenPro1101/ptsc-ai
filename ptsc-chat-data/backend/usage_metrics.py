@@ -87,7 +87,12 @@ def org_usage_summary(org_id: str | None = None) -> dict[str, Any]:
         "billing_status": "trialing",
         "trial_ends_at": None,
     }
-    limits, notes = _resolve_plan_limits(str(org.get("plan") or "trial"))
+    plan_slug = str(org.get("plan") or "trial").strip().lower()
+    limits, notes = _resolve_plan_limits(plan_slug)
+    is_trial = plan_slug == "trial"
+    # Note: trial entitlement display (50 queries, no RAG, no invite) is rendered
+    # on the frontend WorkspaceStatusCard so we don't alter seat/RAG *enforcement*
+    # limits here. Only the cost-saved estimate is reframed for trial below.
     audit_usage = OperationalStore(settings.DB_PATH).query_usage_summary(
         since=utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat() + "Z"
     )
@@ -125,9 +130,14 @@ def org_usage_summary(org_id: str | None = None) -> dict[str, Any]:
             "seats_used": seat_count,
             "rag_docs_uploaded": rag_docs_uploaded,
             "cache_hits_this_month": cache_hits_this_month,
-            # F6.3: cache LLM savings + analyst time saved (0.5h × $25/h per query)
+            # Trial: honest cache-only LLM savings (avoids the inflated analyst-hour
+            # valuation that made the figure look arbitrary on the trial card).
+            # Paid plans keep F6.3: cache LLM savings + analyst time (0.5h × $25/query).
             "estimated_cost_saved_usd": round(
-                cache_hits_this_month * 0.03 + queries_this_month * 0.5 * 25, 2
+                cache_hits_this_month * 0.04
+                if is_trial
+                else cache_hits_this_month * 0.03 + queries_this_month * 0.5 * 25,
+                2,
             ),
         },
         "utilization": {

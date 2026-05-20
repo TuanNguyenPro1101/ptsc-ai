@@ -8,6 +8,7 @@ import { TrialBanner } from './components/TrialBanner';
 import { UpgradeBanner } from './components/UpgradeBanner';
 import { UsageDashboard } from './components/UsageDashboard';
 import { ActivateKeyModal } from './components/ActivateKeyModal';
+import { PersonaSelector } from './components/PersonaSelector';
 import { getCurrentOrg, getCurrentOrgReadiness, getCurrentOrgUsage, getStoredWorkspaceOrgId } from './api';
 import { supabase } from './lib/supabase';
 import type { OrgReadinessResponse, OrgSummaryResponse, OrgUsageResponse } from './types';
@@ -245,7 +246,6 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
             onDeleteSession={deleteSession}
             onNewChat={newChat}
             lockedReason={effectiveLockReason}
-            templateSlug={String(workspaceOrg?.industry || '')}
           />
         </aside>
 
@@ -308,15 +308,20 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
                   <div className="flex-1 min-w-0">
                     <WorkspaceStatusCard org={workspaceOrg} usage={workspaceUsage} />
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowUsageDashboard(v => !v)}
-                    className="flex-none flex items-center gap-1.5 rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors"
-                    title="Xem chi tiết sử dụng"
-                  >
-                    <BarChart2 className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Chi tiết</span>
-                  </button>
+                  <div className="flex-none flex items-center gap-2 self-start">
+                    {workspaceOrg.industry && (
+                      <PersonaSelector templateSlug={String(workspaceOrg.industry || '')} />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowUsageDashboard(v => !v)}
+                      className="flex items-center gap-1.5 rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors"
+                      title="Xem chi tiết sử dụng"
+                    >
+                      <BarChart2 className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">Chi tiết</span>
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <WorkspaceStatusCard

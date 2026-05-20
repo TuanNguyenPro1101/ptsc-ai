@@ -140,7 +140,14 @@ export function ActivateKeyModal({ onSuccess, onDismiss, required = false }: Pro
         {!success && (
           <div className="rounded-b-2xl border-t border-slate-100 bg-slate-50 px-6 py-3">
             <p className="text-xs text-slate-400">
-              Chưa có key? Liên hệ <span className="font-medium text-slate-500">brian@orca-analytics.vn</span>
+              Chưa có key? Liên hệ{' '}
+              <a href="mailto:brian.nguyen@thegeng.com" className="font-medium text-slate-600 hover:text-blue-600">
+                brian.nguyen@thegeng.com
+              </a>{' '}
+              ·{' '}
+              <a href="tel:+84347670303" className="font-medium text-slate-600 hover:text-blue-600">
+                (+84) 034.767.0303
+              </a>
             </p>
           </div>
         )}

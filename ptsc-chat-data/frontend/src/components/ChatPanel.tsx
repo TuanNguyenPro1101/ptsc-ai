@@ -21,7 +21,6 @@ interface Props {
   onDeleteSession: (id: string) => void;
   onNewChat: () => void;
   lockedReason?: string;
-  templateSlug?: string;
 }
 
 export function ChatPanel({
@@ -39,7 +38,6 @@ export function ChatPanel({
   onDeleteSession,
   onNewChat,
   lockedReason,
-  templateSlug = '',
 }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [showHistory, setShowHistory] = useState(false);
@@ -89,7 +87,6 @@ export function ChatPanel({
           }}
           onNewChat={onNewChat}
           historyEnabled={historyEnabled}
-          templateSlug={templateSlug}
         />
         {historyEnabled && showHistory && (
           <HistoryDropdown

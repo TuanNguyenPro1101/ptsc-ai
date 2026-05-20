@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { User } from 'lucide-react';
+import { Info, User } from 'lucide-react';
 import { listPersonas, type PersonaItem } from '../api';
 
 interface Props {
@@ -58,10 +58,15 @@ export function PersonaSelector({ templateSlug, storageKey = DEFAULT_STORAGE_KEY
 
   if (!templateSlug || (!personas.length && !loading && !error)) return null;
 
-  const labelTitle = personas.find((p) => p.id === selected)?.narrative_style || 'Chọn persona để cá nhân hoá tone/insight';
+  const selectedPersona = personas.find((p) => p.id === selected);
+  const meaning = selectedPersona
+    ? `${selectedPersona.narrative_style}${
+        selectedPersona.focus?.length ? ` · Tập trung: ${selectedPersona.focus.join(', ')}` : ''
+      }`
+    : 'Chọn một persona để cá nhân hoá tone & góc nhìn của phần insight (không thay đổi số liệu).';
 
   return (
-    <div className="inline-flex items-center gap-1.5" title={labelTitle}>
+    <div className="inline-flex items-center gap-1.5">
       <User className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
       <label htmlFor="persona-selector" className="sr-only">
         Persona
@@ -80,6 +85,17 @@ export function PersonaSelector({ templateSlug, storageKey = DEFAULT_STORAGE_KEY
           </option>
         ))}
       </select>
+      {/* Hover bubble explaining what the selected persona does */}
+      <span className="group relative inline-flex">
+        <Info className="h-3.5 w-3.5 cursor-help text-slate-400 hover:text-slate-600" aria-hidden="true" />
+        <span
+          role="tooltip"
+          className="pointer-events-none absolute right-0 top-full z-20 mt-1.5 hidden w-64 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] leading-relaxed text-slate-600 shadow-lg group-hover:block"
+        >
+          {selectedPersona && <span className="block font-semibold text-slate-800">{selectedPersona.label}</span>}
+          {meaning}
+        </span>
+      </span>
       {error && <span className="text-[11px] text-rose-600">{error}</span>}
     </div>
   );

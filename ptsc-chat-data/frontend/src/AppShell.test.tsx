@@ -47,6 +47,10 @@ vi.mock('./components/UsageDashboard', () => ({
   UsageDashboard: () => <div data-testid="usage-dashboard">usage dashboard</div>,
 }));
 
+vi.mock('./components/PersonaSelector', () => ({
+  PersonaSelector: () => <div data-testid="persona-selector">persona</div>,
+}));
+
 vi.mock('./components/ResultPanel', () => ({
   ResultPanel: () => <div data-testid="result-panel">result panel</div>,
 }));
