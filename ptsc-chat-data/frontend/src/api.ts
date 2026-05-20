@@ -1,4 +1,5 @@
 import { getAccessToken, isSupabaseConfigured } from './lib/supabase';
+import { clearOfflineSnapshots } from './hooks/useOfflineCache';
 import {
   QueryResponse,
   QueryStreamEvent,
@@ -101,6 +102,7 @@ export function clearWorkspaceIdentity(): void {
   try {
     window.localStorage.removeItem(ORG_ID_STORAGE_KEY);
     window.localStorage.removeItem(ORG_ROLE_STORAGE_KEY);
+    clearOfflineSnapshots();
   } catch {
     // ignore storage failures
   }

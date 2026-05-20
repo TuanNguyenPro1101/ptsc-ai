@@ -40,8 +40,9 @@ function normalizePathname(value: string): string {
 export default function AppShell({ showSignOut = false, userEmail }: AppShellProps) {
   const [currentPath, setCurrentPath] = useState(() => normalizePathname(window.location.pathname));
   const isSetupRoute = currentPath === '/dashboard/setup';
-  const { isOffline, lastOnlineAt, recheck } = useBackendStatus();
-  const { save: saveSnapshot, load: loadSnapshot } = useOfflineCache();
+  const { isOffline, isChecking, lastOnlineAt, recheck } = useBackendStatus();
+  const snapshotScope = getStoredWorkspaceOrgId();
+  const { save: saveSnapshot, load: loadSnapshot } = useOfflineCache(snapshotScope);
   const [snapshot] = useState(() => loadSnapshot());
   const [isMobileChatOpen, setIsMobileChatOpen] = useState(false);
   const [workspaceOrg, setWorkspaceOrg] = useState<OrgSummaryResponse | null>(null);
@@ -288,6 +289,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
             <OfflineBanner
               snapshotAt={lastOnlineAt ?? snapshot.snapshotAt}
               onRetry={recheck}
+              isChecking={isChecking}
             />
           )}
 

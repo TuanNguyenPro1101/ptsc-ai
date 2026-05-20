@@ -1,4 +1,4 @@
-import { Loader2, WifiOff } from 'lucide-react';
+import { Loader2, RefreshCw, WifiOff } from 'lucide-react';
 
 function formatAge(date: Date): string {
   const diffMs = Date.now() - date.getTime();
@@ -13,9 +13,10 @@ function formatAge(date: Date): string {
 interface OfflineBannerProps {
   snapshotAt: Date | null;
   onRetry: () => void;
+  isChecking?: boolean;
 }
 
-export function OfflineBanner({ snapshotAt, onRetry }: OfflineBannerProps) {
+export function OfflineBanner({ snapshotAt, onRetry, isChecking = false }: OfflineBannerProps) {
   return (
     <div className="flex items-center gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-800 print:hidden">
       <WifiOff className="h-4 w-4 flex-none text-amber-500" />
@@ -30,9 +31,10 @@ export function OfflineBanner({ snapshotAt, onRetry }: OfflineBannerProps) {
       <button
         type="button"
         onClick={onRetry}
-        className="flex-none flex items-center gap-1.5 rounded border border-amber-300 bg-white px-2.5 py-1 text-xs font-medium text-amber-700 hover:bg-amber-50 transition-colors"
+        disabled={isChecking}
+        className="flex-none flex items-center gap-1.5 rounded border border-amber-300 bg-white px-2.5 py-1 text-xs font-medium text-amber-700 hover:bg-amber-50 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
       >
-        <Loader2 className="h-3 w-3 animate-spin" />
+        {isChecking ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
         Thử lại
       </button>
     </div>
