@@ -19,6 +19,7 @@ Base URL (local dev): `http://127.0.0.1:8010`
 | GET | `/api/sessions/{session_id}` | — | `ChatSessionDetail` |
 | POST | `/api/sessions` | `ChatSessionUpsertRequest` | `ChatSessionDetail` |
 | DELETE | `/api/sessions/{session_id}` | — | 204 |
+| GET | `/api/templates/{template_slug}/personas` | — | `PersonaListResponse` |
 | GET | `/api/orgs/current` | — | `OrgSummaryResponse` |
 | POST | `/api/orgs/current/activate` | `OrgActivationRequest` | `OrgActivationResponse` |
 | POST | `/api/members/invite` | `InviteMemberRequest` | 201 (admin only) |
@@ -29,7 +30,8 @@ Base URL (local dev): `http://127.0.0.1:8010`
 // POST /api/query
 {
   "question": "Top 5 dự án có lợi nhuận cao nhất...",
-  "session_id": "demo-001"
+  "session_id": "demo-001",
+  "persona_id": "ceo" // optional; changes insight tone only, never SQL/rows
 }
 ```
 
@@ -59,8 +61,9 @@ The order is asserted in `scripts/production_smoke.py`.
 
 Defined in [backend/schemas.py](../backend/schemas.py):
 
-- `QueryRequest` — `question` (1–500 chars), `session_id` (1–100 chars, `^[A-Za-z0-9_-]+$`)
+- `QueryRequest` — `question` (1–500 chars), `session_id` (1–100 chars, `^[A-Za-z0-9_-]+$`), optional `persona_id` (`^[A-Za-z0-9_-]+$`)
 - `QueryResponse` — see above
+- `PersonaListResponse` — active template personas for narrative-only insight tailoring
 - `QueryPlan` — intent + query_mode + strategy + complexity + dimensions + kpis + time_grain
 - `InsightResponse` — summary + trends + anomalies + causes + actions + confidence + data_sources
 - `ChartConfig` — type + x_key + y_keys + title + description + colors

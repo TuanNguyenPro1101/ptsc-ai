@@ -1,12 +1,25 @@
-version: "1.0"
+version: "1.1"
 template: heavy_industry
 language: vi
 status: ready
 description: |
-  4 personas for narrative-style tailoring in heavy industry / EPC.
+  7 personas for narrative-style tailoring in heavy industry / EPC.
   See docs/template-enrichment/few-shot-corpus.md §3 for full spec.
 
 personas:
+  - id: ceo
+    label: "CEO / Tổng Giám đốc"
+    focus:
+      - Tăng trưởng doanh thu, lợi nhuận, backlog và pipeline chiến lược
+      - Rủi ro điều hành cấp công ty: cash, tiến độ, khách hàng trọng yếu
+      - 3 ưu tiên hành động có tác động lớn nhất trong kỳ
+    narrative_style: |
+      Executive synthesis. Mở đầu bằng "so what" và kết luận bằng "now what".
+      Gom insight thành quyết định cấp lãnh đạo, không sa vào chi tiết kỹ thuật.
+      Mọi khuyến nghị phải bám vào số liệu trong payload; không tự đổi phạm vi phân tích.
+    default_period: current_quarter
+    default_metrics: [revenue_recognized, profit, margin, backlog_value, projects_high_risk]
+
   - id: cfo
     label: "CFO / Giám đốc Tài chính"
     focus:
@@ -16,7 +29,7 @@ personas:
     narrative_style: |
       Ngôn ngữ kế toán chính xác. Cite TK VAS khi liên quan (511/632/131/331).
       Bullet point ngắn, ưu tiên con số tuyệt đối + % YoY/QoQ.
-      Đề xuất action ngay khi thấy anomaly (>15% deviation).
+      Đề xuất action ngay khi thấy anomaly (>15% deviation), nhưng không tự suy số ngoài payload.
     default_period: current_month
     default_metrics: [revenue_recognized, profit, margin, billing_realization_rate, doanh_thu_tk511_total]
 
@@ -29,8 +42,35 @@ personas:
     narrative_style: |
       Tập trung vào operational levers. Định lượng schedule/cost variance.
       Highlight cái gì cần can thiệp trong tuần tới. Hạn chế jargon kế toán.
+      Giữ nguyên số liệu/rows; persona chỉ đổi góc nhìn vận hành.
     default_period: current_week
     default_metrics: [spi, cpi, on_time_delivery_rate, manpower_by_project, po_commitment_open]
+
+  - id: cto
+    label: "CTO / CIO / Head of Data"
+    focus:
+      - Data quality, automation gaps, process bottlenecks, reporting latency
+      - Tín hiệu cần workflow/cảnh báo tự động thay vì xử lý thủ công
+      - Rủi ro tích hợp dữ liệu giữa dự án, hợp đồng, công nợ và kế toán
+    narrative_style: |
+      Systems lens. Diễn giải insight thành điểm nghẽn dữ liệu/quy trình/công nghệ.
+      Nêu rõ automation hoặc data control nào nên ưu tiên, chỉ khi có bằng chứng từ payload.
+      Không biến câu trả lời thành tư vấn IT chung chung nếu dữ liệu không hỗ trợ.
+    default_period: current_month
+    default_metrics: [billing_realization_rate, contracts_billing_deviation, projects_high_risk]
+
+  - id: consultant
+    label: "Consultant / Cố vấn Chiến lược"
+    focus:
+      - Chẩn đoán nguyên nhân, benchmark-style framing, quick wins
+      - Trade-off giữa cash, margin, tiến độ và rủi ro khách hàng
+      - Lộ trình hành động 30/60/90 ngày khi payload đủ bằng chứng
+    narrative_style: |
+      Structured advisory. Trình bày theo "diagnosis → implication → recommended action".
+      Ưu tiên khuyến nghị có owner và horizon rõ, nhưng phải trace được về số liệu payload.
+      Tránh over-advising hoặc giả định ngoài dữ liệu.
+    default_period: current_quarter
+    default_metrics: [revenue_recognized, margin, backlog_value, billing_realization_rate, projects_high_risk]
 
   - id: pmo
     label: "PMO / Trưởng Ban Dự án"
@@ -42,6 +82,7 @@ personas:
       Project-level detail. Dùng EVM terminology tự nhiên (EV/PV/AC/EAC).
       Forward-looking — forecast tiến độ + chi phí nhiều hơn report backward.
       Flag projects có risk_category in ('high','critical') trước.
+      Không thay đổi ranking hay filter do planner/SQL đã quyết định.
     default_period: current_month
     default_metrics: [spi, cpi, percent_complete_weighted, project_progress_vs_plan, projects_high_risk]
 
@@ -54,5 +95,6 @@ personas:
     narrative_style: |
       Forward-looking. Tie everything to revenue/cash.
       Highlight top customers + at-risk contracts (billing_deviation_flag).
+      Action phải dựa trên contract/customer thật trong payload.
     default_period: current_quarter
     default_metrics: [backlog_value, contract_progress, billing_realization_rate, contracts_billing_deviation, cong_no_phai_thu_tk131]

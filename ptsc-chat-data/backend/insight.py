@@ -334,6 +334,7 @@ def _build_generation_cache_key(
   force_mode: str,
   prompt_version: str,
   persona_id: str = "",
+  persona_version: str = "",
 ) -> dict[str, Any]:
   compact_rows = rows[: min(30, len(rows))]
   return {
@@ -346,6 +347,7 @@ def _build_generation_cache_key(
     "rows": compact_rows,
     "force_mode": force_mode,
     "persona_id": persona_id,
+    "persona_version": persona_version,
   }
 
 
@@ -1521,6 +1523,7 @@ async def generate_insight_payload(question: str, sql: str, rows: list[dict], ta
       force_mode=force_mode,
       prompt_version=INSIGHT_PROMPT_VERSION,
       persona_id=str((persona_hint or {}).get("id") or ""),
+      persona_version=str((persona_hint or {}).get("definition_version") or ""),
     )
     computed_metrics: dict[str, Any] = {}
     if rows and columns:

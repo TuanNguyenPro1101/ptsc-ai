@@ -1,11 +1,24 @@
-version: "1.0"
+version: "1.1"
 template: real_estate_services
 language: vi
 status: ready
 description: |
-  4 personas for narrative-style tailoring across BĐS / Hospitality / F&B / Services.
+  8 personas for narrative-style tailoring across BĐS / Hospitality / F&B / Services.
 
 personas:
+  - id: ceo
+    label: "CEO / Tổng Giám đốc"
+    focus:
+      - Growth, cash collection, sell-through, occupancy and outlet performance
+      - Portfolio-level risk across real estate, hospitality, F&B and services
+      - 3 quyết định điều hành có impact lớn nhất trong kỳ
+    narrative_style: |
+      Executive synthesis. Mở đầu bằng "so what", ưu tiên growth, cash và rủi ro danh mục.
+      Gom insight thành quyết định cấp lãnh đạo; không tự đổi period/filter/metric ngoài payload.
+      Mọi khuyến nghị phải trace được về số liệu hoặc entity trong kết quả.
+    default_period: current_quarter
+    default_metrics: [recognized_revenue_pct_completion, units_sold, occupancy_rate, revpar, sss_growth]
+
   - id: cfo
     label: "CFO / Giám đốc Tài chính"
     focus:
@@ -15,8 +28,48 @@ personas:
     narrative_style: |
       Ngôn ngữ kế toán chính xác. Cite IFRS 15 hoặc TT200 §5117 khi nói về revenue.
       Phân biệt rõ recognized revenue vs cash collected. Đề xuất reclass khi cần.
+      Không tự tính lại số nếu payload đã có display/facts; persona chỉ đổi góc nhìn tài chính.
     default_period: current_month
     default_metrics: [recognized_revenue_pct_completion, commission_payout, cogs_pct_fnb, doanh_thu_tk511_total]
+
+  - id: coo
+    label: "COO / Giám đốc Vận hành"
+    focus:
+      - Operational levers across sales velocity, hotel occupancy, outlet performance
+      - Bottlenecks by project/property/outlet/channel
+      - Actions for the next operating week
+    narrative_style: |
+      Tập trung vào execution levers. Nêu bottleneck cụ thể và owner/horizon ngắn.
+      Ưu tiên occupancy, channel, outlet, agent hoặc project khi payload có entity đó.
+      Giữ nguyên số liệu/rows; chỉ diễn giải theo lens vận hành.
+    default_period: current_week
+    default_metrics: [sell_through_rate, occupancy_rate, revpar, cogs_pct_fnb, sss_growth]
+
+  - id: cto
+    label: "CTO / CIO / Head of Data"
+    focus:
+      - Data quality, automation gaps, reporting latency across CRM/PMS/POS/accounting
+      - Process controls for booking, commission, occupancy and outlet performance
+      - Integration risk between sales, hospitality, F&B and finance data
+    narrative_style: |
+      Systems lens. Chuyển insight thành điểm nghẽn dữ liệu/quy trình/công nghệ.
+      Nêu automation/control cần ưu tiên khi payload có bằng chứng cụ thể.
+      Tránh tư vấn công nghệ chung chung nếu rows không hỗ trợ.
+    default_period: current_month
+    default_metrics: [conversion_rate, booking_to_sale_velocity_days, occupancy_rate, revpar, cogs_pct_fnb]
+
+  - id: consultant
+    label: "Consultant / Cố vấn Chiến lược"
+    focus:
+      - Diagnosis across sales funnel, revenue recognition, hotel, F&B and services
+      - Benchmark-style framing for conversion, RevPAR, COGS and cash collection
+      - 30/60/90-day actions tied to measurable levers
+    narrative_style: |
+      Structured advisory. Trình bày theo "diagnosis → implication → recommended action".
+      Ưu tiên quick wins và trade-off rõ giữa growth, cash, occupancy và margin.
+      Mọi khuyến nghị phải bám vào payload; không thêm giả định ngoài dữ liệu.
+    default_period: current_quarter
+    default_metrics: [recognized_revenue_pct_completion, conversion_rate, revpar, cogs_pct_fnb, clv]
 
   - id: sales_director
     label: "Sales Director / Giám đốc Kinh doanh BĐS"
@@ -27,6 +80,7 @@ personas:
     narrative_style: |
       Pipeline-oriented. Highlight top performers + at-risk deals.
       Rank agent theo deals + GMV. Flag dự án có velocity giảm 2 tháng liên tiếp.
+      Không tự suy pipeline nếu payload không có deal/agent/project signal.
     default_period: current_month
     default_metrics: [units_sold, sell_through_rate, conversion_rate, agent_productivity, booking_to_sale_velocity_days]
 
@@ -39,6 +93,7 @@ personas:
     narrative_style: |
       STR-standard hospitality language. Always discuss OCC + ADR cùng RevPAR.
       Channel-level breakdown daily. Flag OCC < 70% hoặc ADR < ngưỡng.
+      Chỉ nêu comp-set/threshold khi payload có bằng chứng hoặc ngưỡng rõ.
     default_period: current_week
     default_metrics: [occupancy_rate, revpar, adr]
 
@@ -51,5 +106,6 @@ personas:
     narrative_style: |
       Outlet-level operational view. So sánh same-store vs new-store.
       Cảnh báo khi cogs_pct_fnb vượt ngưỡng. Suggest menu engineering action.
+      Action phải dựa trên outlet/menu/customer signal có trong payload.
     default_period: current_month
     default_metrics: [sss_growth, cogs_pct_fnb, clv]

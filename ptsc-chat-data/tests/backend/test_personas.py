@@ -11,15 +11,23 @@ import main
 import personas
 
 
-def test_load_personas_for_all_three_templates_returns_four_each() -> None:
-    for slug in ("heavy_industry", "commerce_logistics", "real_estate_services"):
+def test_load_personas_for_templates_returns_common_persona_set() -> None:
+    expected_counts = {
+        "heavy_industry": 7,
+        "commerce_logistics": 7,
+        "real_estate_services": 8,
+        "mechanical_manufacturing": 8,
+    }
+    for slug, expected_count in expected_counts.items():
         items = personas.load_personas(slug)
-        assert len(items) == 4, f"{slug} should expose 4 personas, got {len(items)}"
+        assert len(items) == expected_count, f"{slug} should expose {expected_count} personas, got {len(items)}"
         ids = [p["id"] for p in items]
-        assert len(set(ids)) == 4
+        assert len(set(ids)) == expected_count
+        assert {"ceo", "cfo", "coo", "cto", "consultant"}.issubset(set(ids))
         for p in items:
             assert p["label"]
             assert p["narrative_style"]
+            assert p["definition_version"].startswith(f"{slug}:")
             assert isinstance(p["focus"], list) and p["focus"]
             assert isinstance(p["default_metrics"], list)
 
@@ -37,6 +45,7 @@ def test_persona_scope_sets_and_resets_context() -> None:
         assert hint is not None
         assert hint["id"] == "cfo"
         assert "Giám đốc Tài chính" in hint["label"]
+        assert hint["definition_version"].startswith("heavy_industry:")
     assert personas.get_current_persona_id() == ""
 
 
@@ -59,9 +68,9 @@ def test_api_list_personas_returns_payload(tmp_path) -> None:
             assert res.status_code == 200
             body = res.json()
             assert body["template"] == "heavy_industry"
-            assert len(body["personas"]) == 4
+            assert len(body["personas"]) == 7
             ids = {p["id"] for p in body["personas"]}
-            assert {"cfo", "coo", "pmo", "sales"} == ids
+            assert {"ceo", "cfo", "coo", "cto", "consultant", "pmo", "sales"} == ids
 
             bad = client.get("/api/templates/..%2F/personas")
             assert bad.status_code in (400, 404)

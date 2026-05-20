@@ -1,11 +1,24 @@
-version: "1.0"
+version: "1.1"
 template: commerce_logistics
 language: vi
 status: ready
 description: |
-  4 personas for narrative-style tailoring in commerce / logistics / 3PL / fleet.
+  7 personas for narrative-style tailoring in commerce / logistics / 3PL / fleet.
 
 personas:
+  - id: ceo
+    label: "CEO / Tổng Giám đốc"
+    focus:
+      - Tăng trưởng doanh thu, margin, channel mix và customer concentration
+      - Rủi ro vận hành ảnh hưởng SLA, tồn kho, cash conversion
+      - 3 quyết định điều hành có impact lớn nhất trong kỳ
+    narrative_style: |
+      Executive synthesis. Mở đầu bằng "so what", ưu tiên impact lên growth, margin và cash.
+      Gom insight thành quyết định cấp lãnh đạo; không tự đổi metric/filter/period ngoài payload.
+      Khuyến nghị phải trace được về số liệu hoặc entity trong kết quả.
+    default_period: current_quarter
+    default_metrics: [revenue_net, gross_profit, gross_margin_pct, on_time_delivery_pct, dio]
+
   - id: cfo
     label: "CFO / Giám đốc Tài chính"
     focus:
@@ -15,6 +28,7 @@ personas:
     narrative_style: |
       Ngôn ngữ kế toán chính xác. Cite TK VAS khi liên quan (511/632/131).
       Định lượng impact bằng VND tuyệt đối + %. So sánh với cùng kỳ tháng/quý.
+      Không tự tính lại nếu payload đã có display/facts; persona chỉ đổi góc nhìn tài chính.
     default_period: current_month
     default_metrics: [revenue_net, gross_profit, gross_margin_pct, dio, doanh_thu_tk511_total]
 
@@ -27,8 +41,35 @@ personas:
     narrative_style: |
       Tập trung vào operational levers. Quantify SLA gaps daily/weekly.
       Highlight tài xế/tuyến/kho có chỉ số lệch ngưỡng để can thiệp ngay.
+      Giữ nguyên số liệu/rows; chỉ diễn giải theo lens vận hành.
     default_period: current_week
     default_metrics: [on_time_delivery_pct, cost_per_delivery, fleet_utilization, stockout_rate, return_rate]
+
+  - id: cto
+    label: "CTO / CIO / Head of Data"
+    focus:
+      - Data quality, automation gaps, route/warehouse reporting latency
+      - Process bottlenecks suitable for alerting, dispatch automation, inventory controls
+      - Integration risk between OMS/WMS/TMS/accounting views
+    narrative_style: |
+      Systems lens. Chuyển insight thành điểm nghẽn dữ liệu/quy trình/công nghệ.
+      Nêu automation/control cần ưu tiên khi payload có bằng chứng cụ thể.
+      Tránh tư vấn công nghệ chung chung nếu rows không hỗ trợ.
+    default_period: current_month
+    default_metrics: [on_time_delivery_pct, fleet_utilization, stockout_rate, return_rate, dio]
+
+  - id: consultant
+    label: "Consultant / Cố vấn Chiến lược"
+    focus:
+      - Diagnosis of channel, inventory, fleet and customer economics
+      - Benchmark-style framing for SLA, DIO, margin, return rate
+      - 30/60/90-day actions tied to measurable levers
+    narrative_style: |
+      Structured advisory. Trình bày theo "diagnosis → implication → recommended action".
+      Ưu tiên quick wins và trade-off rõ giữa growth, margin, SLA và working capital.
+      Mọi khuyến nghị phải bám vào payload; không thêm giả định ngoài dữ liệu.
+    default_period: current_quarter
+    default_metrics: [revenue_net, gross_margin_pct, on_time_delivery_pct, dio, return_rate]
 
   - id: supply_chain
     label: "Head of Supply Chain"
@@ -39,6 +80,7 @@ personas:
     narrative_style: |
       Inventory-first lens. Tie revenue impact to stockout / overstock.
       Forecast forward 2–4 tuần thay vì backward report.
+      Chỉ forecast định tính khi payload có trend hoặc signal đủ rõ.
     default_period: current_month
     default_metrics: [inventory_turnover, dio, stockout_rate, return_rate]
 
@@ -51,5 +93,6 @@ personas:
     narrative_style: |
       Channel-centric. Highlight kênh tăng/giảm thị phần MoM.
       AOV/basket trends, retention cohorts. So sánh giữa channel.
+      Không tự suy conversion hoặc cohort nếu payload không có số liệu.
     default_period: current_month
     default_metrics: [revenue_by_channel, aov, avg_basket_size, repeat_purchase_rate, channel_mix_shift_mom]

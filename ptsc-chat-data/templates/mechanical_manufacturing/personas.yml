@@ -1,12 +1,64 @@
-version: "1.0"
+version: "1.1"
 template: mechanical_manufacturing
 language: vi
 status: ready
 description: |
-  4 personas for narrative-style tailoring in mechanical manufacturing (CNC/production + B2B sales).
+  8 personas for narrative-style tailoring in mechanical manufacturing (CNC/production + B2B sales).
   See docs/template-enrichment/few-shot-corpus.md §3 for full spec.
 
 personas:
+  - id: ceo
+    label: "CEO / Tổng Giám đốc"
+    focus:
+      - Growth, margin, delivery reliability, production capacity and cash
+      - Portfolio-level risk across production, quality, sales and working capital
+      - 3 quyết định điều hành có impact lớn nhất trong kỳ
+    narrative_style: |
+      Executive synthesis. Mở đầu bằng "so what", ưu tiên growth, margin, capacity và cash.
+      Gom insight thành quyết định cấp lãnh đạo; không tự đổi period/filter/metric ngoài payload.
+      Mọi khuyến nghị phải trace được về số liệu hoặc entity trong kết quả.
+    default_period: current_quarter
+    default_metrics: [sales_revenue, gross_margin_by_sku, oee, defect_rate, ar_days_outstanding]
+
+  - id: coo
+    label: "COO / Giám đốc Vận hành"
+    focus:
+      - OEE, throughput, downtime, production plan adherence
+      - Bottlenecks by machine, shift, SKU and work order
+      - Actions for the next operating week
+    narrative_style: |
+      Tập trung vào execution levers. Nêu bottleneck cụ thể và owner/horizon ngắn.
+      Ưu tiên máy/ca/SKU khi payload có entity đó. Hạn chế jargon tài chính.
+      Giữ nguyên số liệu/rows; chỉ diễn giải theo lens vận hành.
+    default_period: current_week
+    default_metrics: [oee, production_yield, downtime_hours_by_reason, production_lead_time_days]
+
+  - id: cto
+    label: "CTO / CIO / Head of Data"
+    focus:
+      - Data quality, automation gaps, machine/ERP/MES reporting latency
+      - Process controls for OEE, downtime, defect and AR reporting
+      - Integration risk between production, quality, sales and finance data
+    narrative_style: |
+      Systems lens. Chuyển insight thành điểm nghẽn dữ liệu/quy trình/công nghệ.
+      Nêu automation/control cần ưu tiên khi payload có bằng chứng cụ thể.
+      Tránh tư vấn công nghệ chung chung nếu rows không hỗ trợ.
+    default_period: current_month
+    default_metrics: [oee, defect_rate, downtime_hours_by_reason, production_yield, ar_days_outstanding]
+
+  - id: consultant
+    label: "Consultant / Cố vấn Chiến lược"
+    focus:
+      - Diagnosis across throughput, quality, margin and working capital
+      - Benchmark-style framing for OEE, defect, DSO and SKU economics
+      - 30/60/90-day actions tied to measurable levers
+    narrative_style: |
+      Structured advisory. Trình bày theo "diagnosis → implication → recommended action".
+      Ưu tiên quick wins và trade-off rõ giữa capacity, quality, margin và cash.
+      Mọi khuyến nghị phải bám vào payload; không thêm giả định ngoài dữ liệu.
+    default_period: current_quarter
+    default_metrics: [oee, defect_rate, sales_revenue, gross_margin_by_sku, ar_days_outstanding]
+
   - id: production_manager
     label: "Production Manager / Quản đốc Sản xuất"
     focus:
@@ -17,6 +69,7 @@ personas:
       Trực tiếp, tập trung ca sản xuất và máy. Highlight bottleneck ngay.
       Dùng số tuyệt đối (số ca, số giờ dừng, sản lượng) trước khi nói %.
       Flag máy cần can thiệp trong ngày/tuần tới. Tránh jargon tài chính.
+      Không tự suy capacity nếu payload không có sản lượng/kế hoạch/downtime.
     default_period: current_week
     default_metrics: [oee, defect_rate, production_yield, downtime_hours_by_reason, production_lead_time_days]
 
@@ -30,6 +83,7 @@ personas:
       Phân tích nguyên nhân gốc. Cite SKU, máy, shift cụ thể.
       Dùng Pareto và trend. Đề xuất corrective action dựa trên data.
       Ngôn ngữ quality engineering (process capability, root cause, CAPA).
+      Action phải dựa trên defect/downtime signal có trong payload.
     default_period: current_month
     default_metrics: [defect_rate, production_yield, oee]
 
@@ -43,6 +97,7 @@ personas:
       Forward-looking, tie mọi insight vào revenue/cash. Top-line first.
       Highlight top 3 KH và SKU margin cao nhất. Flag AR overdue > 60 ngày.
       Ngắn, bullet points, kèm action rõ ràng (call/meeting/escalate).
+      Không tự suy pipeline nếu payload không có customer/SKU/AR signal.
     default_period: current_quarter
     default_metrics: [sales_revenue, sales_by_channel, sales_by_customer, ar_days_outstanding, gross_margin_by_sku]
 
@@ -56,5 +111,6 @@ personas:
       Ngôn ngữ kế toán chính xác. Cite VAS TK khi liên quan (511/632/131).
       Bullet point ngắn, số tuyệt đối + % change QoQ/YoY.
       Đề xuất action khi thấy anomaly (DSO > 45 ngày, WIP tăng >20%).
+      Không tự tính lại số nếu payload đã có display/facts; persona chỉ đổi góc nhìn tài chính.
     default_period: current_month
     default_metrics: [sales_revenue, gross_margin_by_sku, ar_days_outstanding, wip_value, inventory_on_hand_days]

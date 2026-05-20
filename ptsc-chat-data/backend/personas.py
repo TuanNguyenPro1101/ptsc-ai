@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import functools
+import hashlib
+import json
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from pathlib import Path
@@ -16,6 +18,23 @@ _CURRENT_PERSONA_ID: ContextVar[str] = ContextVar("current_persona_id", default=
 
 def _safe_str(value: Any) -> str:
     return str(value or "").strip()
+
+
+def _persona_definition_version(slug: str, yml_version: str, persona: dict[str, Any]) -> str:
+    fingerprint = {
+        "template": slug,
+        "version": yml_version,
+        "id": persona.get("id"),
+        "label": persona.get("label"),
+        "focus": persona.get("focus"),
+        "narrative_style": persona.get("narrative_style"),
+        "default_period": persona.get("default_period"),
+        "default_metrics": persona.get("default_metrics"),
+    }
+    digest = hashlib.sha256(
+        json.dumps(fingerprint, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    ).hexdigest()[:12]
+    return f"{slug}:{yml_version}:{digest}"
 
 
 @functools.lru_cache(maxsize=8)
@@ -40,23 +59,24 @@ def load_personas(template_slug: str) -> list[dict[str, Any]]:
             data = yaml.safe_load(fh)
     except Exception:
         return []
+    yml_version = _safe_str((data or {}).get("version")) or "1.0"
     out: list[dict[str, Any]] = []
     for entry in (data or {}).get("personas", []) or []:
         pid = _safe_str(entry.get("id"))
         if not pid:
             continue
-        out.append(
-            {
-                "id": pid,
-                "label": _safe_str(entry.get("label")) or pid,
-                "focus": [_safe_str(f) for f in (entry.get("focus") or []) if _safe_str(f)],
-                "narrative_style": _safe_str(entry.get("narrative_style")),
-                "default_period": _safe_str(entry.get("default_period")) or None,
-                "default_metrics": [
-                    _safe_str(m) for m in (entry.get("default_metrics") or []) if _safe_str(m)
-                ],
-            }
-        )
+        persona = {
+            "id": pid,
+            "label": _safe_str(entry.get("label")) or pid,
+            "focus": [_safe_str(f) for f in (entry.get("focus") or []) if _safe_str(f)],
+            "narrative_style": _safe_str(entry.get("narrative_style")),
+            "default_period": _safe_str(entry.get("default_period")) or None,
+            "default_metrics": [
+                _safe_str(m) for m in (entry.get("default_metrics") or []) if _safe_str(m)
+            ],
+        }
+        persona["definition_version"] = _persona_definition_version(slug, yml_version, persona)
+        out.append(persona)
     return out
 
 
@@ -117,4 +137,5 @@ def get_current_persona_hint(template_slug: str) -> dict[str, Any] | None:
         "label": persona["label"],
         "narrative_style": persona["narrative_style"],
         "focus": persona["focus"],
+        "definition_version": persona["definition_version"],
     }

@@ -2,7 +2,7 @@
 
 Multi-tenant chat-to-data analytics platform. Vietnamese question → planned intent → guarded SQL on SQLite (or Postgres per tenant) → rows + chart configs + narrative insight. Runtime is in [ptsc-chat-data/](ptsc-chat-data/) (the directory name is legacy from the first demo customer — do not rename without explicit confirmation since deploy/env paths depend on it).
 
-Three industry templates ship today: `heavy_industry` (EPC / oil & gas), `commerce_logistics` (retail / 3PL / fleet), `real_estate_services` (residential dev / hospitality / F&B / services). Each carries its own `schema.sql`, `metrics.yml`, `personas.yml`, `starter_questions.json`, `few_shot_examples.jsonl`, `eval_golden_set.jsonl`, and `sample_corpus/`. A shared `templates/_shared/` layer adds VAS TT200 overlay metrics + accounting views applied per tenant.
+Four industry templates ship today: `heavy_industry` (EPC / oil & gas), `commerce_logistics` (retail / 3PL / fleet), `real_estate_services` (residential dev / hospitality / F&B / services), and `mechanical_manufacturing` (CNC / production + B2B sales). Each carries its own `schema.sql`, `metrics.yml`, `personas.yml`, `starter_questions.json`, `few_shot_examples.jsonl`, `eval_golden_set.jsonl`, and `sample_corpus/`. A shared `templates/_shared/` layer adds VAS TT200 overlay metrics + accounting views applied per tenant.
 
 ## Coding Principles
 
@@ -76,7 +76,7 @@ python scripts/seed_curated_few_shots.py --all --dry-run   # preview few-shot se
 | Frontend can't reach backend | Check `VITE_API_BASE_URL` in `frontend/.env` and `CORS_ORIGINS` in backend `.env` |
 | `Disallowed table access` from validator | Either add to `ALLOWED_TABLES` in `semantic.py`, or fix the CTE name extraction regex in `validate_sql_or_raise` |
 | Schema drift between template and runtime | Run `python scripts/check_schema_sync.py`; reconcile `semantic.py` SCHEMA_DDL with `templates/heavy_industry/schema.sql` |
-| Persona dropdown empty in chat header | `/api/templates/{industry}/personas` returns `[]` only when `templates/<industry>/personas.yml` has `personas: []`. After Phase 5 all 3 templates ship 4 personas each |
+| Persona dropdown empty in chat header | `/api/templates/{industry}/personas` returns `[]` only when `templates/<industry>/personas.yml` has `personas: []`. Persona selection is narrative-only; neutral mode is represented by an empty `persona_id`. |
 
 More: [ptsc-chat-data/docs/troubleshooting/common-errors.md](ptsc-chat-data/docs/troubleshooting/common-errors.md).
 
@@ -103,7 +103,7 @@ Detailed docs are split out — do not duplicate their content here.
 - Planner: 4 cohesive modules — [planner.py](ptsc-chat-data/backend/planner.py) (coordinator, 747 LOC) · [planner_text.py](ptsc-chat-data/backend/planner_text.py) (pure utils, 76 LOC) · [planner_intent.py](ptsc-chat-data/backend/planner_intent.py) (detection, 602 LOC) · [planner_sql.py](ptsc-chat-data/backend/planner_sql.py) (SQL gen, 1640 LOC). Was 2882 LOC monolith. See ADR-012.
 - HTTP surface: [main.py](ptsc-chat-data/backend/main.py) is now a 322-LOC composition root (was 3230 LOC). Routes live in [backend/routers/](ptsc-chat-data/backend/routers/): 9 domain routers (health, auth, billing, templates, orgs, privacy, ops, feedback, query, sessions) + 4 shared helper modules (`_deps`, `_audit`, `_public`, `_query_pipeline`). See ADR-013.
 - KPI catalog: **59 total** (heavy_industry 21 + commerce_logistics 18 + real_estate_services 15 + shared VAS 5). See [docs/template-enrichment/phase-a-kpi-lock.md](ptsc-chat-data/docs/template-enrichment/phase-a-kpi-lock.md).
-- Personas: 4 per template (12 total). Loader at [backend/personas.py](ptsc-chat-data/backend/personas.py); endpoint `GET /api/templates/{slug}/personas`.
+- Personas: common CEO/CFO/COO/CTO/Consultant lens plus domain-specific roles per template (30 total). Loader at [backend/personas.py](ptsc-chat-data/backend/personas.py); endpoint `GET /api/templates/{slug}/personas`.
 - Migrations applied: 001–011. Migration 008–011 added VAS overlay (orgs VAS fields, `vn_vat_rate` INTEGER→REAL fraction, `dim_account` + `dim_date`, per-tenant `v_journal_entry_*` view).
 
 For phased rollout context (Phase 0 demo → Phase 1 F&A pilot → Phase 2 domain expansion → Phase 3 enterprise), see [docs/rollout-roadmap.md](ptsc-chat-data/docs/rollout-roadmap.md).
