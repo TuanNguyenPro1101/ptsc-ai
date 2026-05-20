@@ -266,6 +266,11 @@ def ensure_org_tables_postgres(conn: Any) -> None:
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS fiscal_year_start TEXT NOT NULL DEFAULT '01-01'")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS base_currency TEXT NOT NULL DEFAULT 'VND'")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS loai_hinh_dn TEXT")
+    # Activation key model (ADR-017) — migration 019
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS activation_key TEXT")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS tier TEXT")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS seat_limit INTEGER")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS activated_at TIMESTAMPTZ")
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS public.org_members (
