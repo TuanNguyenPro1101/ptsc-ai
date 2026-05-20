@@ -50,6 +50,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
   const [workspaceError, setWorkspaceError] = useState('');
   const [showActivateModal, setShowActivateModal] = useState(false);
+  const [selectedSampleIdx, setSelectedSampleIdx] = useState<number | null>(null);
   const {
     messages,
     suggestions,
@@ -114,6 +115,11 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
 
   // Offline fallbacks: use in-memory data first, then cached snapshot
   const effectiveLatestData = latestData ?? (isOffline ? snapshot.result : null);
+
+  // Reset the picked sample query once we're back to a clean empty state (e.g. new chat).
+  useEffect(() => {
+    if (!effectiveLatestData && !isAwaitingFirstResponse) setSelectedSampleIdx(null);
+  }, [effectiveLatestData, isAwaitingFirstResponse]);
   const effectiveSessions = sessions.length > 0 ? sessions : (isOffline ? snapshot.sessions : []);
   const effectiveLockReason = isOffline
     ? 'Backend tạm thời không khả dụng — Đang thử kết nối lại...'
@@ -282,6 +288,10 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
             </button>
           </div>
 
+          {/* Scrollable content region: on mobile the banners + status card scroll
+              away with the results (one scroll); on desktop they stay fixed and
+              ResultPanel scrolls internally. */}
+          <div className="flex flex-1 min-h-0 flex-col overflow-y-auto lg:overflow-hidden print:overflow-visible">
           {isOffline && (
             <OfflineBanner
               snapshotAt={lastOnlineAt ?? snapshot.snapshotAt}
@@ -375,13 +385,13 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
           )}
 
           {effectiveLatestData ? (
-            <div className="flex-1 min-h-0 flex flex-col print:h-auto print:overflow-visible">
+            <div className="flex flex-col print:h-auto print:overflow-visible lg:flex-1 lg:min-h-0">
               <Suspense fallback={<div className="p-6 text-sm text-slate-500">Đang tải bảng kết quả...</div>}>
                 <ResultPanel data={effectiveLatestData} />
               </Suspense>
             </div>
           ) : (
-            <div className="flex-1 flex items-center justify-center p-8">
+            <div className="flex flex-1 items-start justify-center p-6 sm:items-center sm:p-8">
               {workspaceReadiness && !workspaceReadiness.is_ready && !isAdminRole ? (
                 <div className="text-center max-w-2xl w-full orca-card p-8">
                   <div className="mx-auto mb-5 flex items-center justify-center">
@@ -406,23 +416,39 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
                       { icon: <Database className="h-4 w-4" />, label: 'Hiệu quả dự án', text: 'Top 5 dự án có lợi nhuận cao nhất trong năm nay?' },
                       { icon: <Activity className="h-4 w-4" />, label: 'Biến động chi phí', text: 'Dự án nào có chi phí tăng đột biến trong 12 tháng gần nhất?' },
                       { icon: <Sparkles className="h-4 w-4" />, label: 'Rủi ro tiến độ', text: 'Dự án nào đang trễ tiến độ và có billing thấp nhất so với kế hoạch?' },
-                    ].map((item, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => { if (!isOffline) sendMessage(item.text); }}
-                        disabled={isOffline}
-                        className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        <span className="inline-flex items-center gap-2 font-semibold text-slate-800 mb-1">{item.icon} {item.label}</span>
-                        <span className="block text-xs leading-relaxed text-slate-600">{item.text}</span>
-                      </button>
-                    ))}
+                    ].map((item, idx) => {
+                      const picked = selectedSampleIdx !== null;
+                      const isSelected = selectedSampleIdx === idx;
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => {
+                            if (isOffline || picked) return; // one-shot: ignore repeat clicks
+                            setSelectedSampleIdx(idx);
+                            sendMessage(item.text);
+                          }}
+                          disabled={isOffline || picked}
+                          aria-pressed={isSelected}
+                          className={`rounded-lg border px-4 py-3 text-sm transition-colors disabled:cursor-not-allowed ${
+                            isSelected
+                              ? 'border-cyan-400 bg-cyan-50 text-slate-800 ring-2 ring-cyan-200'
+                              : picked
+                              ? 'border-slate-200 bg-white text-slate-700 opacity-40'
+                              : 'border-slate-200 bg-white text-slate-700 hover:border-cyan-300 hover:bg-cyan-50'
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-2 font-semibold text-slate-800 mb-1">{item.icon} {item.label}</span>
+                          <span className="block text-xs leading-relaxed text-slate-600">{item.text}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
             </div>
           )}
+          </div>
         </main>
       </div>
       <footer className="flex-none border-t border-slate-200 bg-white py-1 px-4 text-center text-[11px] font-medium text-slate-500 print:hidden flex items-center justify-between">

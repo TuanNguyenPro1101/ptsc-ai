@@ -252,8 +252,8 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
   // Only pure RAG responses skip the analytics layout entirely.
   if (data.response_type === 'rag') {
     return (
-      <div className="result-panel flex flex-col h-full bg-canvas w-full relative min-w-0 print:bg-white">
-        <div className="flex-1 p-4 sm:p-6 space-y-4 overflow-y-auto">
+      <div className="result-panel flex flex-col bg-canvas w-full relative min-w-0 lg:h-full print:bg-white">
+        <div className="p-4 sm:p-6 space-y-4 lg:flex-1 lg:overflow-y-auto">
           <RagAnswerCard
             question={data.question}
             hits={data.rag_hits || []}
@@ -265,7 +265,7 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
   }
 
   return (
-    <div className="result-panel flex flex-col h-full bg-canvas w-full relative min-w-0 print:h-auto print:bg-white print:overflow-visible">
+    <div className="result-panel flex flex-col bg-canvas w-full relative min-w-0 lg:h-full print:h-auto print:bg-white print:overflow-visible">
       {/* Tabs Navigation */}
       <nav className="flex overflow-x-auto bg-paper border-b border-line-soft px-3 sm:px-6 flex-none print:hidden gap-2">
         {tabs.map(tab => (
@@ -285,7 +285,7 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
         ))}
       </nav>
 
-      <div className="result-panel-scroll flex-1 p-4 sm:p-6 space-y-4 sm:space-y-6 overflow-y-auto print:overflow-visible print:h-auto print:p-4">
+      <div className="result-panel-scroll p-4 sm:p-6 space-y-4 sm:space-y-6 lg:flex-1 lg:overflow-y-auto print:overflow-visible print:h-auto print:p-4">
         {activeTab === 'overview' && (
           <div className="space-y-4 sm:space-y-6">
             {kpiSummary && (

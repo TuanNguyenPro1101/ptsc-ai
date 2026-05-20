@@ -30,6 +30,8 @@ export function TrialBanner({ org, onActivateClick }: Props) {
   // Activation key model: show banner for trial-role users (not yet activated)
   const isTrialRole = String(org.role || '').trim().toLowerCase() === 'trial';
   const isActivated = Boolean(org.activation_key || org.activated_at);
+  // Activated / paid orgs never see any trial banner (key prompt or countdown).
+  if (isActivated || String(org.plan || '').trim().toLowerCase() === 'active') return null;
   if (isTrialRole && !isActivated) {
     const elapsedDays = org.created_at ? daysSinceCreated(org.created_at) : 0;
     const daysLeft = Math.max(0, TRIAL_DAYS - elapsedDays);
