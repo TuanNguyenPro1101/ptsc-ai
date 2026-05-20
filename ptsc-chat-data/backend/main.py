@@ -19,7 +19,7 @@ import logging
 import sqlite3  # noqa: F401 (re-exported for tests that import sqlite3 via main)
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from config import settings
@@ -246,9 +246,15 @@ async def request_context_middleware(request: Request, call_next):
     try:
         principal = resolve_request_principal(request)
         principal = hydrate_principal_membership(principal)
+    except HTTPException:
+        # Expected auth outcome (e.g. expired or absent JWT). Continue as
+        # anonymous — the route's own auth dependency returns the proper 401.
+        # Deliberately NOT logged as an error: this fires routinely every time
+        # a user's 1h access token expires and would otherwise flood Sentry.
+        principal = None
     except Exception:
-        # If principal resolution fails (e.g. Postgres pool timeout on startup),
-        # continue as anonymous rather than letting the exception escape into
+        # Unexpected infra failure (e.g. Postgres pool timeout on startup).
+        # Continue as anonymous rather than letting the exception escape into
         # Starlette's anyio task group where it becomes "No response returned."
         logging.getLogger(__name__).exception(
             "Principal resolution failed for %s — continuing as anonymous", request.url.path
