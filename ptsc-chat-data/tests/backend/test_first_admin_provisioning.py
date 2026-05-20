@@ -214,6 +214,80 @@ def test_unverified_principal_does_not_auto_provision_org(tmp_path) -> None:
         main.settings.SUPABASE_URL = original_supabase_url
 
 
+def _oauth_principal_headers(*, secret: str, email: str) -> dict[str, str]:
+    # Mirrors a real Supabase Google-OAuth access token: email_verified lives
+    # ONLY inside user_metadata, never at the top level. Regression guard for
+    # the 403 "Email not verified" that blocked all OAuth signups in prod.
+    token = _hs256_token(
+        secret,
+        {
+            "sub": email,
+            "email": email,
+            "iss": "https://example.supabase.co/auth/v1",
+            "aud": "authenticated",
+            "exp": int(time.time()) + 3600,
+            "app_metadata": {"provider": "google", "providers": ["email", "google"]},
+            "user_metadata": {"email": email, "email_verified": True, "full_name": "Tuan Ngoc"},
+        },
+    )
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_oauth_principal_with_metadata_verification_auto_provisions(tmp_path, monkeypatch) -> None:
+    original_db_path = main.DB_PATH
+    original_settings_db_path = main.settings.DB_PATH
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_auth_mode = main.settings.AUTH_MODE
+    original_auth_enabled = main.settings.AUTH_ENABLED
+    original_connector = main.settings.DATA_CONNECTOR
+    original_ops_store = main.settings.OPERATIONS_STORE
+    original_secret = main.settings.AUTH_JWT_SECRET
+    original_issuer = main.settings.AUTH_JWT_ISSUER
+    original_audience = main.settings.AUTH_JWT_AUDIENCE
+    original_supabase_url = main.settings.SUPABASE_URL
+
+    monkeypatch.setattr("routers.auth.secrets.token_hex", lambda _n: "cafebabecafebabe")
+
+    main.DB_PATH = str(tmp_path / "first_admin_oauth.db")
+    main.settings.DB_PATH = main.DB_PATH
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.DATA_CONNECTOR = "sqlite"
+    main.settings.OPERATIONS_STORE = "sqlite"
+    main.settings.AUTH_MODE = "hybrid"
+    main.settings.AUTH_ENABLED = False
+    main.settings.AUTH_JWT_SECRET = "super-secret"
+    main.settings.AUTH_JWT_ISSUER = "https://example.supabase.co/auth/v1"
+    main.settings.AUTH_JWT_AUDIENCE = "authenticated"
+    main.settings.SUPABASE_URL = ""
+
+    try:
+        with TestClient(main.app) as client:
+            res = client.post(
+                "/api/auth/post-signup",
+                headers=_oauth_principal_headers(secret="super-secret", email="gmail-user@example.com"),
+            )
+
+        assert res.status_code == 200, res.text
+        payload = res.json()
+        assert payload["role"] == "trial"
+        assert payload["plan"] == "trial"
+        assert payload["industry"] == "heavy_industry"
+        assert _count_rows(main.DB_PATH, "orgs") == 1
+        assert _count_rows(main.DB_PATH, "org_members") == 1
+    finally:
+        main.DB_PATH = original_db_path
+        main.settings.DB_PATH = original_settings_db_path
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.AUTH_MODE = original_auth_mode
+        main.settings.AUTH_ENABLED = original_auth_enabled
+        main.settings.DATA_CONNECTOR = original_connector
+        main.settings.OPERATIONS_STORE = original_ops_store
+        main.settings.AUTH_JWT_SECRET = original_secret
+        main.settings.AUTH_JWT_ISSUER = original_issuer
+        main.settings.AUTH_JWT_AUDIENCE = original_audience
+        main.settings.SUPABASE_URL = original_supabase_url
+
+
 def test_legacy_api_key_post_signup_flow_still_works(tmp_path) -> None:
     original_db_path = main.DB_PATH
     original_settings_db_path = main.settings.DB_PATH

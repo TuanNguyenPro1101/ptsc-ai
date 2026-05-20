@@ -50,9 +50,19 @@ def _is_email_verified(principal: AuthPrincipal) -> bool:
     claims = principal.claims if isinstance(principal.claims, dict) else {}
     if not claims:
         return False
-    if bool(claims.get("email_verified")):
+    # Supabase access tokens carry email_verified / email_confirmed_at inside
+    # user_metadata (this is where Google OAuth and most email signups put it),
+    # while some tokens also expose it top-level. Check both so OAuth users are
+    # not falsely rejected with 403 "Email not verified" during provisioning.
+    user_meta = claims.get("user_metadata") if isinstance(claims.get("user_metadata"), dict) else {}
+    if bool(claims.get("email_verified") or user_meta.get("email_verified")):
         return True
-    return bool(claims.get("email_confirmed_at") or claims.get("confirmed_at"))
+    return bool(
+        claims.get("email_confirmed_at")
+        or claims.get("confirmed_at")
+        or user_meta.get("email_confirmed_at")
+        or user_meta.get("confirmed_at")
+    )
 
 
 def _maybe_send_verified_welcome(principal: AuthPrincipal) -> None:
