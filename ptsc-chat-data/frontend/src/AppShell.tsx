@@ -6,7 +6,6 @@ import { WorkspaceReadinessBanner } from './components/WorkspaceReadinessBanner'
 import { WorkspaceStatusCard } from './components/WorkspaceStatusCard';
 import { TrialBanner } from './components/TrialBanner';
 import { UpgradeBanner } from './components/UpgradeBanner';
-import { UsageDashboard } from './components/UsageDashboard';
 import { ActivateKeyModal } from './components/ActivateKeyModal';
 import { getCurrentOrg, getCurrentOrgReadiness, getCurrentOrgUsage, getStoredWorkspaceOrgId } from './api';
 import { supabase } from './lib/supabase';
@@ -50,7 +49,6 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const [workspaceReadiness, setWorkspaceReadiness] = useState<OrgReadinessResponse | null>(null);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
   const [workspaceError, setWorkspaceError] = useState('');
-  const [showUsageDashboard, setShowUsageDashboard] = useState(false);
   const [showActivateModal, setShowActivateModal] = useState(false);
   const {
     messages,
@@ -303,12 +301,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
           {(workspaceLoading || workspaceError || (workspaceOrg && workspaceUsage)) && (
             <div className="border-b border-slate-200 bg-white/80 px-4 py-3 backdrop-blur print:hidden">
               {workspaceOrg && workspaceUsage ? (
-                <WorkspaceStatusCard
-                  org={workspaceOrg}
-                  usage={workspaceUsage}
-                  onToggleDetails={() => setShowUsageDashboard(v => !v)}
-                  detailsOpen={showUsageDashboard}
-                />
+                <WorkspaceStatusCard org={workspaceOrg} usage={workspaceUsage} />
               ) : (
                 <WorkspaceStatusCard
                   org={{
@@ -337,12 +330,6 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
                   error={workspaceError}
                 />
               )}
-            </div>
-          )}
-
-          {showUsageDashboard && workspaceUsage && (
-            <div className="border-b border-slate-200 px-4 py-3 print:hidden">
-              <UsageDashboard usage={workspaceUsage} onClose={() => setShowUsageDashboard(false)} />
             </div>
           )}
 
