@@ -25,4 +25,22 @@ export function getAccessToken(): string | null {
   return _accessToken;
 }
 
+/**
+ * Force a session refresh and return a fresh access token. Used to recover
+ * from an expired cached token (e.g. tab idle past the 1h token lifetime)
+ * before gotrue's background auto-refresh has run. Returns null if the
+ * refresh token is also dead — gotrue then emits SIGNED_OUT and the app
+ * falls back to the login screen.
+ */
+export async function refreshAccessToken(): Promise<string | null> {
+  try {
+    const { data, error } = await supabase.auth.refreshSession();
+    if (error) return null;
+    _accessToken = data.session?.access_token ?? null;
+    return _accessToken;
+  } catch {
+    return null;
+  }
+}
+
 export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);

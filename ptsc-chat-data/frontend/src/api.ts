@@ -1,4 +1,4 @@
-import { getAccessToken, isSupabaseConfigured } from './lib/supabase';
+import { getAccessToken, isSupabaseConfigured, refreshAccessToken } from './lib/supabase';
 import { clearOfflineSnapshots } from './hooks/useOfflineCache';
 import {
   QueryResponse,
@@ -108,9 +108,14 @@ export function clearWorkspaceIdentity(): void {
   }
 }
 
+function withBearer(init: RequestInit, token: string): RequestInit {
+  const headers = new Headers(init.headers as HeadersInit | undefined);
+  headers.set('Authorization', `Bearer ${token}`);
+  return { ...init, headers };
+}
+
 async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  let lastError: unknown = null;
   // 20 s budget across all candidates — prevents indefinite hang on Railway cold
   // starts (which can hold an open TCP connection for 30-60 s with no HTTP response).
   const timeoutSignal = !init?.signal && AbortSignal.timeout
@@ -118,15 +123,32 @@ async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
     : undefined;
   const fetchInit: RequestInit = timeoutSignal ? { ...init, signal: timeoutSignal } : (init ?? {});
 
-  for (const base of apiBaseCandidates()) {
-    try {
-      return await fetch(`${base}${normalizedPath}`, fetchInit);
-    } catch (error) {
-      lastError = error;
+  const attempt = async (reqInit: RequestInit): Promise<Response> => {
+    let lastError: unknown = null;
+    for (const base of apiBaseCandidates()) {
+      try {
+        return await fetch(`${base}${normalizedPath}`, reqInit);
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw connectionError(lastError);
+  };
+
+  const response = await attempt(fetchInit);
+
+  // Transparent recovery from an expired Supabase access token: refresh the
+  // session once and retry with a fresh bearer token. Covers the window where
+  // the cached token expired (e.g. tab idle > 1h) before gotrue's background
+  // auto-refresh ran. A non-token 401 simply 401s again after the retry.
+  if (response.status === 401 && isSupabaseConfigured) {
+    const fresh = await refreshAccessToken();
+    if (fresh) {
+      return attempt(withBearer(fetchInit, fresh));
     }
   }
 
-  throw connectionError(lastError);
+  return response;
 }
 
 function pilotHeaders(): Record<string, string> {
