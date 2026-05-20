@@ -111,10 +111,16 @@ export function clearWorkspaceIdentity(): void {
 async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
   let lastError: unknown = null;
+  // 20 s budget across all candidates — prevents indefinite hang on Railway cold
+  // starts (which can hold an open TCP connection for 30-60 s with no HTTP response).
+  const timeoutSignal = !init?.signal && AbortSignal.timeout
+    ? AbortSignal.timeout(20_000)
+    : undefined;
+  const fetchInit: RequestInit = timeoutSignal ? { ...init, signal: timeoutSignal } : (init ?? {});
 
   for (const base of apiBaseCandidates()) {
     try {
-      return await fetch(`${base}${normalizedPath}`, init);
+      return await fetch(`${base}${normalizedPath}`, fetchInit);
     } catch (error) {
       lastError = error;
     }

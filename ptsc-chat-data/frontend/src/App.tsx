@@ -91,10 +91,12 @@ export default function App() {
 
   // Auth callback: magic link and OAuth both land here after Supabase redirect.
   // detectSessionInUrl processes the token automatically; we forward authenticated
-  // users into the app shell, or back to /signup on failure.
+  // users into the app shell.  If postSignupSync failed (network/timeout), we still
+  // forward to /workspace — AppShell will retry loadWorkspaceState and surface any
+  // error there rather than stranding an authenticated user at /signup.
   if (isAuthCallback) {
     if (authLoading || postSignupLoading) return <PageFallback />;
-    if (user && !postSignupError) {
+    if (user) {
       window.location.replace('/workspace');
       return <PageFallback />;
     }
