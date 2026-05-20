@@ -63,6 +63,19 @@ def _import_dict_row():
     return dict_row
 
 
+def _configure_conn(conn) -> None:
+    """Disable psycopg3 auto-prepare on every pooled connection.
+
+    Supabase's connection pooler (pgBouncer, port 6543) runs in transaction
+    mode and does NOT support prepared statements — server connections are
+    recycled between clients, so a statement prepared on connection A may
+    collide with a later prepare attempt on the same recycled connection.
+    Setting prepare_threshold=None tells psycopg3 to always send queries as
+    simple protocol messages instead of preparing them.
+    """
+    conn.prepare_threshold = None
+
+
 def get_pool(database_url: str):
     if not database_url:
         raise RuntimeError("Postgres pool requested without DATABASE_URL")
@@ -85,6 +98,7 @@ def get_pool(database_url: str):
             max_size=max_size,
             timeout=timeout,
             kwargs={"row_factory": dict_row},
+            configure=_configure_conn,
             open=True,
         )
         _pools[database_url] = pool
