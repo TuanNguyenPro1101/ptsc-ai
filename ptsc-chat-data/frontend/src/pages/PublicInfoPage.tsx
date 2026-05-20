@@ -140,7 +140,7 @@ const COPY: Record<PageKey, Record<Lang, {
   },
 };
 
-export default function PublicInfoPage({ page, lang, onCta, onSignIn }: Props) {
+export default function PublicInfoPage({ page, lang, onCta }: Props) {
   const content = COPY[page][lang];
   const handleLangChange = (nextLang: Lang) => {
     const prefix = nextLang === 'en' ? '/en' : '';
@@ -153,7 +153,7 @@ export default function PublicInfoPage({ page, lang, onCta, onSignIn }: Props) {
 
   return (
     <div className="min-h-screen bg-canvas text-ink">
-      <TopNav lang={lang} setLang={handleLangChange} onCta={onCta ?? (() => {})} onSignIn={onSignIn ?? (() => {})} />
+      <TopNav lang={lang} setLang={handleLangChange} onCta={onCta ?? (() => {})} />
       <main className="mx-auto max-w-5xl px-5 py-16">
         <div className="max-w-3xl">
           <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-400">{content.eyebrow}</p>

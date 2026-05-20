@@ -16,11 +16,11 @@ const META: Record<PublicPage, Record<Lang, { title: string; description: string
   home: {
     vi: {
       title: 'ORCA AI - Hỏi dữ liệu bằng tiếng Việt',
-      description: 'Nền tảng phân tích dữ liệu AI cho doanh nghiệp Việt Nam. Hỏi bằng tiếng Việt và nhận insight từ dữ liệu nội bộ.',
+      description: 'Analytics copilot cho doanh nghiệp muốn hỏi dữ liệu bằng ngôn ngữ tự nhiên và nhận insight có kiểm chứng từ dữ liệu nội bộ.',
     },
     en: {
       title: 'ORCA AI - Ask business data in plain language',
-      description: 'Vietnamese-first analytics copilot for Finance and Operations teams. Ask questions and get grounded insight from internal data.',
+      description: 'Analytics copilot for business teams. Ask questions in plain language and get grounded insight from internal data.',
     },
   },
   pricing: {

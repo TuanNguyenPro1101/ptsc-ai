@@ -23,7 +23,7 @@ const PLACEHOLDER_LOGOS = [
 const CAP_STEPS = [
   { num: '01 / Plan', icon: '⌘', titleVi: 'Hiểu ý định', titleEn: 'Read intent', bodyVi: 'Phân loại analytics / tra cứu tài liệu / hybrid; định danh entity (dự án, khách hàng, kỳ).', bodyEn: 'Classifies analytics / document lookup / hybrid; resolves entities (project, customer, period).' },
   { num: '02 / Query', icon: '∑', titleVi: 'Sinh SQL có kiểm soát', titleEn: 'Generate guarded SQL', bodyVi: 'SQL phải pass allowlist schema và validator semantic trước khi chạy — chặn ~80% lỗi LLM.', bodyEn: 'SQL must pass schema allowlist + semantic validator before execution — blocks ~80% of LLM errors.' },
-  { num: '03 / Cite', icon: '¶', titleVi: 'Trích dẫn tài liệu', titleEn: 'Cite documents', bodyVi: 'Hybrid BM25 + vector retrieval trên corpus nội bộ — mọi câu trả lời có nguồn rõ ràng.', bodyEn: 'Hybrid BM25 + vector retrieval across your internal corpus — every claim is sourced.', emph: true },
+  { num: '03 / Cite', icon: '¶', titleVi: 'Trích dẫn tài liệu', titleEn: 'Cite documents', bodyVi: 'Hybrid BM25 + vector retrieval trên corpus nội bộ — mọi câu trả lời có nguồn rõ ràng.', bodyEn: 'Hybrid BM25 + vector retrieval across your internal corpus — every claim is sourced.' },
   { num: '04 / Insight', icon: '⟂', titleVi: 'Diễn giải kết quả', titleEn: 'Narrate the result', bodyVi: 'Tóm tắt hành văn, KPI cards, biểu đồ phù hợp loại câu hỏi, và hành động gợi ý.', bodyEn: 'Executive summary, KPI cards, charts that fit the question, and suggested next actions.' },
 ];
 
@@ -58,7 +58,7 @@ const PLANS = [
   {
     badge: { vi: 'KHỞI ĐỘNG', en: 'STARTER' },
     name: 'Starter',
-    desc: { vi: 'Team F&A nhỏ, 1 nguồn dữ liệu.', en: 'Small F&A team, 1 data source.' },
+    desc: { vi: 'Team nhỏ, 1 nguồn dữ liệu.', en: 'Small team, 1 data source.' },
     price: '$149',
     altVi: '~3.95 triệu ₫ · 3 seat',
     altEn: '~3.95M VND · 3 seats',
@@ -90,12 +90,12 @@ const PLANS = [
   },
 ];
 
-export default function LandingPage({ onCta, onSignIn, initialLang = 'vi', initialSection }: Props) {
+export default function LandingPage({ onCta, initialLang = 'vi', initialSection }: Props) {
   const [lang, setLang] = useState<'vi' | 'en'>(initialLang);
   const [prefersStatic, setPrefersStatic] = useState(false);
+  const [activeCapStep, setActiveCapStep] = useState(0);
   const [showEnterpriseContact, setShowEnterpriseContact] = useState(false);
   const handleCta = onCta ?? (() => {});
-  const handleSignIn = onSignIn ?? (() => {});
   const handleEnterpriseContact = () => setShowEnterpriseContact(true);
   const publicPrefix = lang === 'en' ? '/en' : '';
 
@@ -127,9 +127,23 @@ export default function LandingPage({ onCta, onSignIn, initialLang = 'vi', initi
     syncPublicSeo(initialSection === 'pricing' ? 'pricing' : 'home', lang);
   }, [initialSection, lang]);
 
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    if (mq.matches) {
+      setActiveCapStep(0);
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      setActiveCapStep((current) => (current + 1) % CAP_STEPS.length);
+    }, 1800);
+
+    return () => window.clearInterval(timer);
+  }, []);
+
   return (
     <div className="min-h-screen bg-canvas font-sans text-ink">
-      <TopNav lang={lang} setLang={setLang} onCta={handleCta} onSignIn={handleSignIn} />
+      <TopNav lang={lang} setLang={setLang} onCta={handleCta} />
 
       {/* ── HERO ── */}
       <section className="mx-auto flex max-w-7xl flex-col items-center gap-10 px-5 py-12 sm:py-16 lg:flex-row lg:gap-16 lg:py-28">
@@ -180,7 +194,7 @@ export default function LandingPage({ onCta, onSignIn, initialLang = 'vi', initi
       <div className="border-y border-slate-100 bg-white py-6">
         <div className="mx-auto max-w-7xl px-5">
           <p className="mb-4 text-center text-[11px] font-semibold uppercase tracking-widest text-slate-400">
-            {lang === 'vi' ? 'Tin cậy bởi đội F&A và Vận hành tại' : 'Trusted by Finance & Ops teams at'}
+            {lang === 'vi' ? 'Được thiết kế cho các team ra quyết định bằng dữ liệu' : 'Built for teams that make decisions with data'}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-6">
             {PLACEHOLDER_LOGOS.map((label, i) => (
@@ -206,21 +220,29 @@ export default function LandingPage({ onCta, onSignIn, initialLang = 'vi', initi
             : 'Every question runs through a 4-stage pipeline. Not a black box — you can inspect every step.'}
         </p>
         <div className="mt-12 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-          {CAP_STEPS.map((step) => (
+          {CAP_STEPS.map((step, index) => {
+            const isActive = activeCapStep === index;
+            return (
             <div
               key={step.num}
-              className={`rounded-2xl border p-6 ${step.emph ? 'border-rail bg-rail text-paper' : 'border-slate-200 bg-white'}`}
+              aria-current={isActive ? 'step' : undefined}
+              className={`rounded-2xl border p-6 transition duration-500 ${
+                isActive
+                  ? 'border-rail bg-rail text-paper shadow-xl -translate-y-1'
+                  : 'border-slate-200 bg-white'
+              }`}
             >
-              <p className={`text-[10px] font-bold uppercase tracking-widest ${step.emph ? 'text-orca-amber/80' : 'text-slate-400'}`}>{step.num}</p>
+              <p className={`text-[10px] font-bold uppercase tracking-widest ${isActive ? 'text-orca-amber/80' : 'text-slate-400'}`}>{step.num}</p>
               <div className="mt-3 text-3xl">{step.icon}</div>
-              <h3 className={`mt-3 text-base font-bold ${step.emph ? 'text-paper' : 'text-ink'}`}>
+              <h3 className={`mt-3 text-base font-bold ${isActive ? 'text-paper' : 'text-ink'}`}>
                 {lang === 'vi' ? step.titleVi : step.titleEn}
               </h3>
-              <p className={`mt-2 text-sm leading-relaxed ${step.emph ? 'text-slate-300' : 'text-slate-600'}`}>
+              <p className={`mt-2 text-sm leading-relaxed ${isActive ? 'text-slate-300' : 'text-slate-600'}`}>
                 {lang === 'vi' ? step.bodyVi : step.bodyEn}
               </p>
             </div>
-          ))}
+            );
+          })}
         </div>
       </section>
 
@@ -344,7 +366,7 @@ export default function LandingPage({ onCta, onSignIn, initialLang = 'vi', initi
               {[
                 { key: '⌘ INTENT', val: 'analytics_query · ranking · 0.94 conf' },
                 { key: '∑ PLAN', val: 'kpi:revenue_recognized · dim:project · grain:month · limit:5' },
-                { key: '¶ SOURCES (RAG)', val: lang === 'vi' ? '3 trích dẫn · hợp đồng Lan Đỏ + báo cáo F&A T4' : '3 citations · Lan Do contract + April F&A report' },
+                { key: '¶ SOURCES (RAG)', val: lang === 'vi' ? '3 trích dẫn · hợp đồng Lan Đỏ + báo cáo vận hành T4' : '3 citations · Lan Do contract + April operations report' },
                 { key: '⟂ TRACE', val: 'latency 1,840ms · 2,240 tok · $0.0042\nmodels: nano + mini · cache miss\nrbac: bu ∈ {EPC, O&G Svc, O&M}' },
               ].map(({ key, val }) => (
                 <div key={key}>
@@ -483,14 +505,19 @@ export default function LandingPage({ onCta, onSignIn, initialLang = 'vi', initi
       <footer className="border-t border-slate-100 bg-paper px-5 py-12">
         <div className="mx-auto grid max-w-7xl gap-8 sm:grid-cols-2 lg:grid-cols-5">
           <div className="lg:col-span-2">
-            <div className="flex items-center gap-2">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-rail text-[11px] font-black text-orca-amber">ORCA</div>
-              <span className="font-bold text-ink">orca<sup className="text-[9px]">AI</sup></span>
+            <div className="flex items-center">
+              <img
+                src="/assets/logo-orca-wordmark.png"
+                alt="ORCA Intelligence"
+                className="h-12 w-auto"
+                width="208"
+                height="48"
+              />
             </div>
             <p className="mt-3 max-w-xs text-sm text-slate-500">
               {lang === 'vi'
-                ? 'Vietnamese-first analytics copilot cho team F&A và Vận hành ở Việt Nam và Đông Nam Á.'
-                : 'Vietnamese-first analytics copilot for F&A and Operations teams in Vietnam and SEA.'}
+                ? 'Analytics copilot cho mọi team cần hỏi dữ liệu, kiểm chứng nguồn, và ra quyết định nhanh hơn.'
+                : 'Analytics copilot for teams that need to ask data questions, verify sources, and make faster decisions.'}
             </p>
           </div>
           {[
@@ -514,7 +541,7 @@ export default function LandingPage({ onCta, onSignIn, initialLang = 'vi', initi
         </div>
         <div className="mx-auto mt-10 flex max-w-7xl items-center justify-between border-t border-slate-100 pt-6 text-xs text-slate-400">
           <span>© 2026 ORCA AI · {lang === 'vi' ? 'Thành phố Hồ Chí Minh' : 'Ho Chi Minh City'}</span>
-          <span>{lang === 'vi' ? 'Việt hóa với ❤︎' : 'Crafted with ❤︎ for Vietnam'}</span>
+          <span>{lang === 'vi' ? 'Xây dựng cho team tăng trưởng nhanh' : 'Built for fast-growing teams'}</span>
         </div>
       </footer>
       {showEnterpriseContact && (

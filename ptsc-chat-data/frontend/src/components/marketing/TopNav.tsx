@@ -4,11 +4,10 @@ interface TopNavProps {
   lang: 'vi' | 'en';
   setLang: (lang: 'vi' | 'en') => void;
   onCta: () => void;
-  onSignIn: () => void;
   transparent?: boolean;
 }
 
-export default function TopNav({ lang, setLang, onCta, onSignIn, transparent }: TopNavProps) {
+export default function TopNav({ lang, setLang, onCta, transparent }: TopNavProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const publicPrefix = lang === 'en' ? '/en' : '';
   const pathname = typeof window !== 'undefined' ? window.location.pathname.replace(/\/+$/, '') || '/' : '/';
@@ -35,13 +34,14 @@ export default function TopNav({ lang, setLang, onCta, onSignIn, transparent }: 
     <nav className={`sticky top-0 z-40 ${navBg}`}>
       <div className="mx-auto flex max-w-7xl items-center gap-6 px-5 py-3.5">
         {/* Brand */}
-        <a href="/" className="flex items-center gap-2 flex-shrink-0">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-rail text-[11px] font-black tracking-tight text-orca-amber">
-            ORCA
-          </div>
-          <span className="text-sm font-bold text-ink">
-            orca<sup className="text-[9px]">AI</sup>
-          </span>
+        <a href="/" className="flex flex-shrink-0 items-center">
+          <img
+            src="/assets/logo-orca-wordmark.png"
+            alt="ORCA Intelligence"
+            className="h-8 w-auto sm:h-9"
+            width="156"
+            height="36"
+          />
         </a>
 
         {/* Desktop links */}
@@ -82,13 +82,6 @@ export default function TopNav({ lang, setLang, onCta, onSignIn, transparent }: 
             EN
           </button>
         </div>
-
-        <button
-          onClick={onSignIn}
-          className="hidden text-sm font-semibold text-slate-600 transition hover:text-ink md:block"
-        >
-          {lang === 'vi' ? 'Đăng nhập' : 'Sign in'}
-        </button>
 
         <button
           onClick={onCta}
@@ -148,18 +141,12 @@ export default function TopNav({ lang, setLang, onCta, onSignIn, transparent }: 
                 </button>
               </div>
             </div>
-            <div className="flex gap-2 pt-2">
-              <button
-                onClick={onSignIn}
-                className="flex-1 rounded-xl border border-slate-200 py-2 text-sm font-semibold text-slate-700"
-              >
-                {lang === 'vi' ? 'Đăng nhập' : 'Sign in'}
-              </button>
+            <div className="flex pt-2">
               <button
                 onClick={onCta}
-                className="flex-1 rounded-xl bg-rail py-2 text-sm font-semibold text-orca-amber"
+                className="w-full rounded-xl bg-rail py-2 text-sm font-semibold text-orca-amber"
               >
-                {lang === 'vi' ? 'Dùng thử' : 'Try free'}
+                {lang === 'vi' ? 'Dùng thử 14 ngày' : 'Start 14-day trial'}
               </button>
             </div>
           </div>
