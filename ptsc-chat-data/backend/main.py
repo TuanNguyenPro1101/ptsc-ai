@@ -166,7 +166,20 @@ app.add_middleware(
 
 @app.middleware("http")
 async def _security_headers(request: Request, call_next):
-    response = await call_next(request)
+    # Catch unhandled exceptions that escape the route handler before Starlette's
+    # anyio TaskGroup converts them into the opaque `RuntimeError: No response
+    # returned.` This is a known Starlette/BaseHTTPMiddleware + anyio issue where
+    # exceptions raised inside call_next can't be cleanly wrapped as HTTP 500.
+    try:
+        response = await call_next(request)
+    except Exception as exc:  # pragma: no cover
+        _logger = logging.getLogger(__name__)
+        _logger.exception("Unhandled exception escaped route handler: %s", request.url.path)
+        if settings.SENTRY_DSN:
+            import sentry_sdk as _sentry
+            _sentry.capture_exception(exc)
+        from fastapi.responses import JSONResponse
+        response = JSONResponse({"detail": "Internal server error"}, status_code=500)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
