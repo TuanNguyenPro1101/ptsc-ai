@@ -77,6 +77,22 @@ describe('api.askQuestion', () => {
     expect(result.sql).toBe('SELECT 1');
   });
 
+  it('sends persona_id when a persona is selected', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => baseResponse,
+    } as Response);
+
+    await askQuestion('Doanh thu?', 'session_1', 'ceo');
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      question: 'Doanh thu?',
+      session_id: 'session_1',
+      persona_id: 'ceo',
+    });
+  });
+
   it('falls back to another local API base when the first host fails', async () => {
     fetchMock
       .mockRejectedValueOnce(new Error('connection refused'))

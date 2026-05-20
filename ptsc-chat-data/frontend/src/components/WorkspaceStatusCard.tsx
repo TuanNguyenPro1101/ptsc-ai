@@ -9,6 +9,7 @@ interface WorkspaceStatusCardProps {
   usage: OrgUsageResponse;
   loading?: boolean;
   error?: string;
+  personaStorageKey?: string;
 }
 
 function isMobileViewport(): boolean {
@@ -22,7 +23,7 @@ function formatDate(value?: string | null): string {
   return parsed.toLocaleDateString('vi-VN', { year: 'numeric', month: '2-digit', day: '2-digit' });
 }
 
-export function WorkspaceStatusCard({ org, usage, loading = false, error = '' }: WorkspaceStatusCardProps) {
+export function WorkspaceStatusCard({ org, usage, loading = false, error = '', personaStorageKey }: WorkspaceStatusCardProps) {
   // Collapsed by default on mobile so the card stays a single compact line and
   // doesn't eat the result panel's vertical space; expanded by default on desktop.
   const [collapsed, setCollapsed] = useState(() => isMobileViewport());
@@ -92,7 +93,7 @@ export function WorkspaceStatusCard({ org, usage, loading = false, error = '' }:
               <span className="mx-1 text-slate-300">·</span>
               {org.billing_status || 'trialing'}
             </span>
-            {org.industry && <PersonaSelector templateSlug={String(org.industry || '')} />}
+            {org.industry && <PersonaSelector templateSlug={String(org.industry || '')} storageKey={personaStorageKey} />}
           </div>
           <UsageDashboard usage={usage} org={org} embedded />
         </div>

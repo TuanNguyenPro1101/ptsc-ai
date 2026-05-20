@@ -1,17 +1,16 @@
 import { useEffect, useState } from 'react';
 import { Info, User } from 'lucide-react';
 import { listPersonas, type PersonaItem } from '../api';
+import { DEFAULT_PERSONA_STORAGE_KEY, readPersonaId, writePersonaId } from '../personaStorage';
 
 interface Props {
   templateSlug: string;
   storageKey?: string;
 }
 
-const DEFAULT_STORAGE_KEY = 'ptsc_persona_id';
-
-export function PersonaSelector({ templateSlug, storageKey = DEFAULT_STORAGE_KEY }: Props) {
+export function PersonaSelector({ templateSlug, storageKey = DEFAULT_PERSONA_STORAGE_KEY }: Props) {
   const [personas, setPersonas] = useState<PersonaItem[]>([]);
-  const [selected, setSelected] = useState<string>(() => localStorage.getItem(storageKey) || '');
+  const [selected, setSelected] = useState<string>(() => readPersonaId(storageKey));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>('');
 
@@ -25,14 +24,18 @@ export function PersonaSelector({ templateSlug, storageKey = DEFAULT_STORAGE_KEY
     }
     setLoading(true);
     setError('');
+    setSelected(readPersonaId(storageKey));
     listPersonas(templateSlug)
       .then((items) => {
         if (cancelled) return;
         setPersonas(items);
-        const stored = localStorage.getItem(storageKey) || '';
+        const stored = readPersonaId(storageKey);
         if (stored && !items.find((p) => p.id === stored)) {
-          localStorage.removeItem(storageKey);
+          writePersonaId(storageKey, '');
           setSelected('');
+        } else if (stored) {
+          writePersonaId(storageKey, stored);
+          setSelected(stored);
         }
       })
       .catch((err: unknown) => {
@@ -49,11 +52,7 @@ export function PersonaSelector({ templateSlug, storageKey = DEFAULT_STORAGE_KEY
 
   const onChange = (value: string) => {
     setSelected(value);
-    if (value) {
-      localStorage.setItem(storageKey, value);
-    } else {
-      localStorage.removeItem(storageKey);
-    }
+    writePersonaId(storageKey, value);
   };
 
   if (!templateSlug || (!personas.length && !loading && !error)) return null;
@@ -63,7 +62,7 @@ export function PersonaSelector({ templateSlug, storageKey = DEFAULT_STORAGE_KEY
     ? `${selectedPersona.narrative_style}${
         selectedPersona.focus?.length ? ` · Tập trung: ${selectedPersona.focus.join(', ')}` : ''
       }`
-    : 'Chọn một persona để cá nhân hoá tone & góc nhìn của phần insight (không thay đổi số liệu).';
+    : 'Neutral / Executive: insight điều hành trung lập, không thay đổi số liệu.';
 
   return (
     <div className="inline-flex items-center gap-1.5">
@@ -78,7 +77,7 @@ export function PersonaSelector({ templateSlug, storageKey = DEFAULT_STORAGE_KEY
         disabled={loading || personas.length === 0}
         className="h-7 max-w-[180px] truncate rounded border border-slate-200 bg-white px-1.5 text-[12px] text-slate-700 focus:outline-none focus:ring-2 focus:ring-cyan-200 disabled:bg-slate-50 disabled:text-slate-400"
       >
-        <option value="">— Persona —</option>
+        <option value="">Neutral / Executive</option>
         {personas.map((p) => (
           <option key={p.id} value={p.id}>
             {p.label}

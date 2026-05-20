@@ -31,6 +31,7 @@ describe('PersonaSelector', () => {
     });
     expect(screen.getByRole('option', { name: 'CFO / Giám đốc Tài chính' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'COO / Giám đốc Vận hành' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Neutral / Executive' })).toBeInTheDocument();
   });
 
   it('persists selection to localStorage', async () => {
@@ -41,6 +42,22 @@ describe('PersonaSelector', () => {
     await user.selectOptions(select, 'coo');
     expect(localStorage.getItem('ptsc_persona_id')).toBe('coo');
     await user.selectOptions(select, '');
+    expect(localStorage.getItem('ptsc_persona_id')).toBeNull();
+  });
+
+  it('persists selection to a scoped storage key and clears legacy fallback', async () => {
+    localStorage.setItem('ptsc_persona_id', 'cfo');
+    vi.spyOn(api, 'listPersonas').mockResolvedValue(PERSONAS);
+    const user = userEvent.setup();
+    render(<PersonaSelector templateSlug="heavy_industry" storageKey="orca_persona_id:org_1:heavy_industry" />);
+    const select = await screen.findByRole('combobox');
+    await waitFor(() => {
+      expect(select).toHaveValue('cfo');
+    });
+
+    await user.selectOptions(select, 'coo');
+
+    expect(localStorage.getItem('orca_persona_id:org_1:heavy_industry')).toBe('coo');
     expect(localStorage.getItem('ptsc_persona_id')).toBeNull();
   });
 

@@ -10,6 +10,7 @@ import {
   renameSessionApi,
   saveSession,
 } from '../api';
+import { DEFAULT_PERSONA_STORAGE_KEY, readPersonaId } from '../personaStorage';
 
 export function truncateTitle(question: string, maxLen = 50): string {
   const trimmed = (question || '').trim().replace(/\s+/g, ' ');
@@ -294,7 +295,12 @@ export function normalizeCompletedResponse(data: QueryResponse): QueryResponse {
   };
 }
 
-export function useChat() {
+interface UseChatOptions {
+  personaStorageKey?: string;
+}
+
+export function useChat(options: UseChatOptions = {}) {
+  const personaStorageKey = options.personaStorageKey || DEFAULT_PERSONA_STORAGE_KEY;
   const [messages, setMessages] = useState<Message[]>([]);
   const [isAwaitingFirstResponse, setIsAwaitingFirstResponse] = useState(false);
   const [baseSuggestions, setBaseSuggestions] = useState<string[]>(DEFAULT_SUGGESTIONS);
@@ -519,7 +525,7 @@ export function useChat() {
     try {
       let streamed = false;
 
-      const personaId = (localStorage.getItem('ptsc_persona_id') || '').trim();
+      const personaId = readPersonaId(personaStorageKey);
       const streamedFinal = await askQuestionStream(text, sessionId, (event) => {
         if (event.event === 'error') {
           if (Array.isArray(event.data.options) && event.data.options.length > 0) {
@@ -622,9 +628,9 @@ export function useChat() {
       hasShownFirstResponse = true;
       setIsAwaitingFirstResponse(false);
     };
+    const personaIdRetry = readPersonaId(personaStorageKey);
 
     try {
-      const personaIdRetry = (localStorage.getItem('ptsc_persona_id') || '').trim();
       const streamedFinal = await askQuestionStream(target.requestText, sessionId, (event) => {
         if (event.event === 'error') {
           return;
@@ -662,7 +668,7 @@ export function useChat() {
         return;
       }
       try {
-        const data = normalizeCompletedResponse(await askQuestion(target.requestText, sessionId));
+        const data = normalizeCompletedResponse(await askQuestion(target.requestText, sessionId, personaIdRetry));
         const messagesToPersist = updateMessageSnapshot(messageId, message => ({
           ...message,
           isLoading: false,

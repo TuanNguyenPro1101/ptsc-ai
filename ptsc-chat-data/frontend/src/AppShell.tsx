@@ -14,6 +14,7 @@ import { Activity, Database, Loader2, MessageSquare, Sparkles, X } from 'lucide-
 import { useBackendStatus } from './hooks/useBackendStatus';
 import { useOfflineCache } from './hooks/useOfflineCache';
 import { OfflineBanner } from './components/OfflineBanner';
+import { buildPersonaStorageKey } from './personaStorage';
 
 const ResultPanel = lazy(async () => {
   const mod = await import('./components/ResultPanel');
@@ -51,6 +52,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const [workspaceError, setWorkspaceError] = useState('');
   const [showActivateModal, setShowActivateModal] = useState(false);
   const [selectedSampleIdx, setSelectedSampleIdx] = useState<number | null>(null);
+  const personaStorageKey = buildPersonaStorageKey(workspaceOrg?.org_id, workspaceOrg?.industry);
   const {
     messages,
     suggestions,
@@ -66,7 +68,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
     renameSession,
     deleteSession,
     isAwaitingFirstResponse,
-  } = useChat();
+  } = useChat({ personaStorageKey });
 
   const latestData = [...messages].reverse().find(m => m.role === 'assistant' && m.data)?.data;
   const workspaceRole = String(workspaceOrg?.role || '').trim().toLowerCase();
@@ -311,7 +313,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
           {(workspaceLoading || workspaceError || (workspaceOrg && workspaceUsage)) && (
             <div className="border-b border-slate-200 bg-white/80 px-4 py-3 backdrop-blur print:hidden">
               {workspaceOrg && workspaceUsage ? (
-                <WorkspaceStatusCard org={workspaceOrg} usage={workspaceUsage} />
+                <WorkspaceStatusCard org={workspaceOrg} usage={workspaceUsage} personaStorageKey={personaStorageKey} />
               ) : (
                 <WorkspaceStatusCard
                   org={{
