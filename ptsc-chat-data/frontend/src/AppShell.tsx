@@ -12,6 +12,9 @@ import { getCurrentOrg, getCurrentOrgReadiness, getCurrentOrgUsage, getStoredWor
 import { supabase } from './lib/supabase';
 import type { OrgReadinessResponse, OrgSummaryResponse, OrgUsageResponse } from './types';
 import { Activity, BarChart2, Database, Loader2, MessageSquare, Sparkles, X } from 'lucide-react';
+import { useBackendStatus } from './hooks/useBackendStatus';
+import { useOfflineCache } from './hooks/useOfflineCache';
+import { OfflineBanner } from './components/OfflineBanner';
 
 const ResultPanel = lazy(async () => {
   const mod = await import('./components/ResultPanel');
@@ -37,6 +40,9 @@ function normalizePathname(value: string): string {
 export default function AppShell({ showSignOut = false, userEmail }: AppShellProps) {
   const [currentPath, setCurrentPath] = useState(() => normalizePathname(window.location.pathname));
   const isSetupRoute = currentPath === '/dashboard/setup';
+  const { isOffline, lastOnlineAt, recheck } = useBackendStatus();
+  const { save: saveSnapshot, load: loadSnapshot } = useOfflineCache();
+  const [snapshot] = useState(() => loadSnapshot());
   const [isMobileChatOpen, setIsMobileChatOpen] = useState(false);
   const [workspaceOrg, setWorkspaceOrg] = useState<OrgSummaryResponse | null>(null);
   const [workspaceUsage, setWorkspaceUsage] = useState<OrgUsageResponse | null>(null);
@@ -101,6 +107,18 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
     getStoredWorkspaceOrgId() ||
     userEmail
   );
+
+  // Persist snapshot whenever we have fresh data and are online
+  useEffect(() => {
+    if (!isOffline) saveSnapshot(latestData ?? null, sessions);
+  }, [latestData, sessions, isOffline, saveSnapshot]);
+
+  // Offline fallbacks: use in-memory data first, then cached snapshot
+  const effectiveLatestData = latestData ?? (isOffline ? snapshot.result : null);
+  const effectiveSessions = sessions.length > 0 ? sessions : (isOffline ? snapshot.sessions : []);
+  const effectiveLockReason = isOffline
+    ? 'Backend tạm thời không khả dụng — Đang thử kết nối lại...'
+    : lockedReason;
 
   function navigateWithinApp(path: string) {
     window.history.replaceState({}, '', path);
@@ -218,14 +236,14 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
             onRetryMessage={retryMessage}
             onClarifyMessage={clarifyMessage}
             sessionTitle={sessionTitle}
-            sessions={sessions}
+            sessions={effectiveSessions}
             currentSessionId={currentSessionId}
             onRenameCurrentSession={renameCurrentSession}
             onLoadSession={loadSession}
             onRenameSession={renameSession}
             onDeleteSession={deleteSession}
             onNewChat={newChat}
-            lockedReason={lockedReason}
+            lockedReason={effectiveLockReason}
             templateSlug={String(workspaceOrg?.industry || '')}
           />
         </aside>
@@ -265,6 +283,13 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
               )}
             </button>
           </div>
+
+          {isOffline && (
+            <OfflineBanner
+              snapshotAt={lastOnlineAt ?? snapshot.snapshotAt}
+              onRetry={recheck}
+            />
+          )}
 
           {workspaceOrg && (isAdminRole || isTrialRole) && (
             <TrialBanner
@@ -369,9 +394,9 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
             </div>
           )}
 
-          {latestData ? (
+          {effectiveLatestData ? (
             <Suspense fallback={<div className="p-6 text-sm text-slate-500">Đang tải bảng kết quả...</div>}>
-              <ResultPanel data={latestData} />
+              <ResultPanel data={effectiveLatestData} />
             </Suspense>
           ) : (
             <div className="flex-1 flex items-center justify-center p-8">
@@ -403,8 +428,9 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
                       <button
                         key={idx}
                         type="button"
-                        onClick={() => sendMessage(item.text)}
-                        className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 transition-colors"
+                        onClick={() => { if (!isOffline) sendMessage(item.text); }}
+                        disabled={isOffline}
+                        className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         <span className="inline-flex items-center gap-2 font-semibold text-slate-800 mb-1">{item.icon} {item.label}</span>
                         <span className="block text-xs leading-relaxed text-slate-600">{item.text}</span>
