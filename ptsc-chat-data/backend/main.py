@@ -200,8 +200,17 @@ _BACKGROUND_TASKS: list[asyncio.Task] = []
 
 @app.middleware("http")
 async def request_context_middleware(request: Request, call_next):
-    principal = resolve_request_principal(request)
-    principal = hydrate_principal_membership(principal)
+    try:
+        principal = resolve_request_principal(request)
+        principal = hydrate_principal_membership(principal)
+    except Exception:
+        # If principal resolution fails (e.g. Postgres pool timeout on startup),
+        # continue as anonymous rather than letting the exception escape into
+        # Starlette's anyio task group where it becomes "No response returned."
+        logging.getLogger(__name__).exception(
+            "Principal resolution failed for %s — continuing as anonymous", request.url.path
+        )
+        principal = None
     request.state.auth_principal = principal
     ctx = RequestContext(
         org_id=(principal.org_id if principal else (str(get_header_value(request, settings.AUTH_ORG_HEADER, "default") or "default").strip() or "default")),

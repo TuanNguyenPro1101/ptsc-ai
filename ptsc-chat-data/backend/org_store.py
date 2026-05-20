@@ -2,12 +2,18 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from config import settings
 from observability import utcnow, utcnow_iso
 from request_context import get_current_org_id
+
+# ensure_org_tables() runs 30+ ALTER TABLE statements on every call.  Cache the
+# result so it only executes once per process — subsequent calls are a no-op.
+_tables_ensured = False
+_tables_ensure_lock = threading.Lock()
 
 _ORG_SELECT_COLUMNS = """
     org_id, org_name, industry, company_size, country, phone, onboarding_completed_at,
@@ -305,9 +311,19 @@ def ensure_org_tables_postgres(conn: Any) -> None:
 
 def ensure_org_tables() -> None:
     if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
-        with _postgres_connect() as conn:
-            ensure_org_tables_postgres(conn)
+        # Cache the migration for Postgres — ensure_org_tables_postgres runs
+        # 30+ ALTER TABLE statements; running it on every request blocks the
+        # async event loop and exhausts the connection pool on startup.
+        global _tables_ensured
+        if not _tables_ensured:
+            with _tables_ensure_lock:
+                if not _tables_ensured:  # double-checked locking
+                    with _postgres_connect() as conn:
+                        ensure_org_tables_postgres(conn)
+                    _tables_ensured = True
         return
+    # SQLite: each test (and each dev restart) may use a different DB file,
+    # so we always run. CREATE TABLE IF NOT EXISTS is fast with no network I/O.
     conn = _sqlite_connect()
     try:
         ensure_org_tables_sqlite(conn)
