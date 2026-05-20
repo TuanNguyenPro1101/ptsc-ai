@@ -1078,9 +1078,18 @@ async def _execute_sql_query(db_path: str, sql: str) -> tuple[list[dict], list[s
     query_text = str(sql or "").strip().lower()
     is_read_query = bool(re.match(r"^(select|with)\b", query_text, flags=re.IGNORECASE))
 
+    # Trial orgs always read the shared SQLite demo dataset, even when the
+    # platform connector is Postgres — they have no per-tenant data. db_path is
+    # already the demo file (see _resolve_query_db_path), so we just force the
+    # SQLite connector for this request instead of the global Postgres one.
+    from request_context import get_current_user_role
+    force_sqlite = get_current_user_role().strip().lower() == "trial"
+    connector_type = "sqlite" if force_sqlite else None
+    effective_connector = connector_type or str(settings.DATA_CONNECTOR or "").strip().lower()
+
     connect_target = db_path
     connect_uri = db_path.startswith("file:")
-    if is_read_query and str(settings.DATA_CONNECTOR or "").strip().lower() == "sqlite":
+    if is_read_query and effective_connector == "sqlite":
         if connect_uri:
             if "mode=" not in connect_target.lower() and not connect_target.lower().startswith("file::memory:"):
                 delimiter = "&" if "?" in connect_target else "?"
@@ -1093,7 +1102,7 @@ async def _execute_sql_query(db_path: str, sql: str) -> tuple[list[dict], list[s
     timeout_seconds = max(float(settings.SQL_TIMEOUT_SECONDS or 0), 0.0)
 
     try:
-        connector = build_data_connector(connect_target)
+        connector = build_data_connector(connect_target, connector_type=connector_type)
         return await connector.execute(sql)
     except (sqlite3.OperationalError, RuntimeError) as exc:
         raw_message = str(exc).strip()

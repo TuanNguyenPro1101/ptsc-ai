@@ -26,6 +26,21 @@ def build_dataset_db_path(org_id: str, template_slug: str, batch_id: str) -> Pat
     return org_dataset_dir(org_id) / f"{slug}-{name}.db"
 
 
+def trial_demo_db_path() -> str:
+    """Shared, read-only heavy_industry demo dataset for trial orgs.
+
+    Trial orgs have no per-tenant data — especially on the Postgres platform,
+    where per-tenant seeding is deferred — so every trial reads the bundled
+    demo DB that ships inside the image. It is never mutated (queries are
+    SELECT-only) and exists on every instance, so it needs no persistence.
+    Overridable via TRIAL_DEMO_DB_PATH for tests / non-default deployments.
+    """
+    override = str(getattr(settings, "TRIAL_DEMO_DB_PATH", "") or "").strip()
+    if override:
+        return override
+    return str(Path(__file__).resolve().parents[1] / "ptsc_demo.db")
+
+
 def resolve_workspace_db_path(base_db_path: str, org_id: str | None) -> str:
     if str(settings.DATA_CONNECTOR or "").strip().lower() != "sqlite":
         return base_db_path

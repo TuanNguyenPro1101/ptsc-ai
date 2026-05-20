@@ -31,7 +31,7 @@ from routers._audit import _append_audit_log, _append_query_log
 from semantic import field_labels
 from sql_engine import run_pipeline
 from units import build_unit_metadata, metric_family_for_column
-from workspace_dataset import resolve_workspace_db_path
+from workspace_dataset import resolve_workspace_db_path, trial_demo_db_path
 
 from schemas import (
     ActionItem,
@@ -626,6 +626,12 @@ async def _run_pipeline_with_access(
 
 
 def _resolve_query_db_path(access_context: dict[str, Any]) -> str:
+    # Trial orgs query the shared read-only demo dataset (they have no
+    # per-tenant data, especially on the Postgres platform). _execute_sql_query
+    # forces the SQLite connector for trial so this path is honored even when
+    # DATA_CONNECTOR=postgres.
+    if str(access_context.get("role") or "").strip().lower() == "trial":
+        return trial_demo_db_path()
     return resolve_workspace_db_path(settings.DB_PATH, str(access_context.get("org_id") or "default"))
 
 
