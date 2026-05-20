@@ -351,7 +351,15 @@ def create_org_with_admin(
     if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
         from tenant_provisioner import provision_tenant
 
-        if resolved_industry:
+        # Trial orgs query the shared read-only demo dataset, not a per-tenant
+        # Postgres schema — so skip provisioning for them. This also avoids a
+        # hard dependency on templates/ being present in the deployed image for
+        # the trial signup path.
+        is_trial = (
+            str(role or "").strip().lower() == "trial"
+            or str(plan or "").strip().lower() == "trial"
+        )
+        if resolved_industry and not is_trial:
             provision_tenant(resolved_org_id, industry=resolved_industry)
         with _postgres_connect() as conn:
             ensure_org_tables_postgres(conn)

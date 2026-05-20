@@ -11,6 +11,7 @@ if str(BACKEND_DIR) not in sys.path:
 import main
 from cache import cache
 from org_store import update_org_dataset_state
+from readiness import build_org_readiness
 
 
 def _create_org(client: TestClient, *, org_id: str, industry: str = "heavy_industry") -> None:
@@ -34,6 +35,17 @@ def _set_org_industry(db_path: str, org_id: str, industry: str) -> None:
     conn = sqlite3.connect(db_path)
     try:
         conn.execute("UPDATE orgs SET industry = ?, updated_at = datetime('now') WHERE org_id = ?", (industry, org_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _set_org_plan(db_path: str, org_id: str, plan: str) -> None:
+    # The workspace-data readiness path only applies to non-trial (activated)
+    # orgs — trial orgs always read the shared demo and are always ready.
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("UPDATE orgs SET plan = ?, updated_at = datetime('now') WHERE org_id = ?", (plan, org_id))
         conn.commit()
     finally:
         conn.close()
@@ -106,6 +118,7 @@ def test_readiness_with_template_but_empty_fact_table_reports_data_missing(tmp_p
         cache.clear()
         with TestClient(main.app) as client:
             _create_org(client, org_id="beta", industry="heavy_industry")
+            _set_org_plan(main.DB_PATH, "beta", "growth")  # activated org → workspace-data path applies
             workspace_db = _make_workspace_db(
                 tmp_path / "beta-workspace.db",
                 "fact_project_finance",
@@ -155,6 +168,7 @@ def test_readiness_with_template_and_fact_row_reports_ready(tmp_path) -> None:
         cache.clear()
         with TestClient(main.app) as client:
             _create_org(client, org_id="gamma", industry="mechanical_manufacturing")
+            _set_org_plan(main.DB_PATH, "gamma", "growth")  # activated org → workspace-data path applies
             workspace_db = _make_workspace_db(
                 tmp_path / "gamma-workspace.db",
                 "fact_production_run",
@@ -185,6 +199,27 @@ def test_readiness_with_template_and_fact_row_reports_ready(tmp_path) -> None:
         main.settings.OPENAI_API_KEY = original_api_key
         main.settings.APP_API_KEY = original_ptsc_key
         main.settings.DATA_CONNECTOR = original_connector
+
+
+def test_readiness_trial_org_is_ready_via_shared_demo(monkeypatch) -> None:
+    # Trial orgs query the shared read-only demo dataset, so readiness must
+    # report ready even though they have no per-tenant workspace data — even
+    # under the Postgres platform where their per-tenant schema doesn't exist.
+    monkeypatch.setattr(main.settings, "PUBLIC_DEMO_MODE", False)
+    monkeypatch.setattr(main.settings, "DATA_CONNECTOR", "postgres")
+    payload = build_org_readiness(
+        {
+            "org_id": "org_trial_ready",
+            "industry": "heavy_industry",
+            "plan": "trial",
+            "active_sqlite_db_path": "",
+            "updated_at": "2026-05-20T16:00:00Z",
+        }
+    )
+    assert payload["is_ready"] is True
+    assert payload["template_applied"] is True
+    assert payload["has_data"] is True
+    assert payload["missing_steps"] == []
 
 
 def test_readiness_public_demo_short_circuits_to_ready(tmp_path) -> None:

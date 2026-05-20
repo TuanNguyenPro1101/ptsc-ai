@@ -40,11 +40,18 @@ def build_org_readiness(org: dict[str, Any] | None, *, public_demo_mode: bool | 
         return dict(cached[1])
 
     template_applied = bool(template_slug)
-    has_data = _has_workspace_data(
-        org_id=org_id,
-        template_slug=template_slug,
-        active_sqlite_db_path=str(org_payload.get("active_sqlite_db_path") or "").strip(),
-    ) if template_applied else False
+    # Trial orgs query the shared read-only demo dataset rather than their own
+    # workspace, so they are always "ready" — checking their (empty/absent)
+    # per-tenant store would falsely report has_data=False and gate the UI.
+    is_trial = str(org_payload.get("plan") or "").strip().lower() == "trial"
+    if is_trial and template_applied:
+        has_data = True
+    else:
+        has_data = _has_workspace_data(
+            org_id=org_id,
+            template_slug=template_slug,
+            active_sqlite_db_path=str(org_payload.get("active_sqlite_db_path") or "").strip(),
+        ) if template_applied else False
 
     missing_steps: list[str] = []
     if not template_applied:
