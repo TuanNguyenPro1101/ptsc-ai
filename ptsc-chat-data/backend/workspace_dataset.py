@@ -30,14 +30,18 @@ def trial_demo_db_path() -> str:
     """Shared, read-only heavy_industry demo dataset for trial orgs.
 
     Trial orgs have no per-tenant data — especially on the Postgres platform,
-    where per-tenant seeding is deferred — so every trial reads the bundled
-    demo DB that ships inside the image. It is never mutated (queries are
-    SELECT-only) and exists on every instance, so it needs no persistence.
-    Overridable via TRIAL_DEMO_DB_PATH for tests / non-default deployments.
+    where per-tenant seeding is deferred — so every trial reads the canonical
+    demo SQLite that the app seeds at startup (main lifespan -> mock_data.init_db
+    on settings.DB_PATH). Using settings.DB_PATH guarantees we point at the
+    actually-seeded file regardless of deployment layout. Queries are SELECT-only
+    so the shared file is never mutated. Overridable via TRIAL_DEMO_DB_PATH.
     """
     override = str(getattr(settings, "TRIAL_DEMO_DB_PATH", "") or "").strip()
     if override:
         return override
+    db_path = str(settings.DB_PATH or "").strip()
+    if db_path:
+        return db_path
     return str(Path(__file__).resolve().parents[1] / "ptsc_demo.db")
 
 

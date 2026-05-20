@@ -127,7 +127,14 @@ async def _build_access_context(request: Request) -> dict[str, Any]:
             "role": principal.role,
             "department": principal.department,
             "org_id": principal.org_id,
-            "rbac_enabled": bool(settings.RBAC_ENABLED and principal.role != "Admin"),
+            # Trial users query the shared read-only demo dataset (public sample
+            # data), so row-level RBAC must not apply — otherwise their empty
+            # policy injects `WHERE 1 = 0` and every query returns no rows.
+            "rbac_enabled": bool(
+                settings.RBAC_ENABLED
+                and principal.role != "Admin"
+                and str(principal.role or "").strip().lower() != "trial"
+            ),
             "policy": policy,
         }
     # Fallback: legacy header / API-key auth (pilot/demo mode without Supabase)

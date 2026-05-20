@@ -8,6 +8,11 @@ RUN groupadd -r appuser && useradd -r -g appuser appuser
 WORKDIR /app/backend
 COPY --from=builder /install /usr/local
 COPY backend/ .
+# Industry templates (schema.sql, metrics.yml, ...) are read at runtime by the
+# tenant provisioner and template catalog via parents[1]/templates -> /app/templates.
+# Without this the Postgres per-tenant provisioning for activated orgs fails with
+# "Unknown industry template ...: /app/templates/<industry>/schema.sql not found".
+COPY templates/ /app/templates/
 RUN mkdir -p /app/.cache \
         /app/tenant_overrides \
         /app/tenant_datasets \

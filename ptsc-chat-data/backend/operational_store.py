@@ -43,6 +43,20 @@ def _current_tenant_id() -> str:
     return tenant_id or "default"
 
 
+# Postgres schema DDL (CREATE/ALTER ... IF NOT EXISTS) takes AccessExclusiveLock
+# on the table. It is idempotent, but re-running it on EVERY operational write
+# under concurrency makes two connections deadlock against each other (observed
+# on audit_log ALTERs during signup). Run it at most once per process; tables
+# only need ensuring once after deploy/migration.
+_pg_ops_tables_ensured = False
+
+
+def reset_pg_ops_tables_ensured() -> None:
+    """Test hook: force the next call to re-run Postgres DDL."""
+    global _pg_ops_tables_ensured
+    _pg_ops_tables_ensured = False
+
+
 @dataclass
 class OperationalStore:
     db_path: str
@@ -152,6 +166,9 @@ class OperationalStore:
             conn.close()
 
     def _ensure_postgres_tables(self) -> None:
+        global _pg_ops_tables_ensured
+        if _pg_ops_tables_ensured:
+            return
         with _postgres_connect() as conn:
             conn.execute(
                 """
@@ -235,6 +252,7 @@ class OperationalStore:
                 """
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_demo_ip_usage_updated_at ON demo_ip_usage(updated_at)")
+        _pg_ops_tables_ensured = True
 
     def get_user_policy(self, user_id: str, role: str) -> dict[str, list[str]]:
         if role == "Admin" or not settings.RBAC_ENABLED:
