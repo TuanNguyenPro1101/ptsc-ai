@@ -242,6 +242,74 @@ class OperationalStore:
             )
             conn.execute(
                 """
+                CREATE TABLE IF NOT EXISTS briefing_schedule (
+                    id BIGSERIAL PRIMARY KEY,
+                    org_id TEXT NOT NULL,
+                    owner_user_id TEXT NOT NULL,
+                    name TEXT NOT NULL DEFAULT '',
+                    frequency TEXT NOT NULL DEFAULT 'daily',
+                    send_time TEXT NOT NULL DEFAULT '07:30',
+                    timezone TEXT NOT NULL DEFAULT 'Asia/Ho_Chi_Minh',
+                    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+                    kpi_set JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    sections JSONB NOT NULL DEFAULT '{}'::jsonb,
+                    recipients JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    created_by TEXT NOT NULL DEFAULT '',
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    CHECK (frequency IN ('daily'))
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS briefing_run (
+                    id BIGSERIAL PRIMARY KEY,
+                    briefing_id BIGINT NOT NULL,
+                    org_id TEXT NOT NULL,
+                    scheduled_at TIMESTAMPTZ NOT NULL,
+                    generated_at TIMESTAMPTZ,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    error TEXT,
+                    delivery_count INTEGER NOT NULL DEFAULT 0,
+                    CHECK (status IN ('pending', 'sent', 'partial', 'failed'))
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS briefing_delivery (
+                    id BIGSERIAL PRIMARY KEY,
+                    briefing_run_id BIGINT NOT NULL,
+                    recipient_email TEXT NOT NULL,
+                    recipient_user_id TEXT,
+                    status TEXT NOT NULL DEFAULT 'sent',
+                    provider_message_id TEXT,
+                    retry_count INTEGER NOT NULL DEFAULT 0,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    UNIQUE (briefing_run_id, recipient_email),
+                    CHECK (status IN ('sent', 'bounced', 'failed'))
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_briefing_schedule_org_owner "
+                "ON briefing_schedule(org_id, owner_user_id)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_briefing_schedule_org_enabled "
+                "ON briefing_schedule(org_id, enabled)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_briefing_run_briefing_scheduled "
+                "ON briefing_run(briefing_id, scheduled_at)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_briefing_delivery_run_status "
+                "ON briefing_delivery(briefing_run_id, status)"
+            )
+            conn.execute(
+                """
                 CREATE TABLE IF NOT EXISTS demo_ip_usage (
                     client_ip TEXT PRIMARY KEY,
                     request_count INTEGER NOT NULL DEFAULT 0,

@@ -23,12 +23,16 @@ TIER_SEAT_LIMITS: dict[str, int] = {
 }
 
 TIER_FEATURES: dict[str, list[str]] = {
-    "starter": ["chat", "1_template", "data_import"],
-    "growth": ["chat", "1_template", "data_import", "all_templates", "kpi_editor", "personas"],
+    "starter": ["chat", "1_template", "data_import", "briefing_daily"],
+    "growth": [
+        "chat", "1_template", "data_import", "all_templates", "kpi_editor", "personas",
+        "briefing_daily", "briefing_recipients",
+    ],
     "business": [
         "chat", "1_template", "data_import",
         "all_templates", "kpi_editor", "personas",
         "priority_support", "audit_export", "tenant_isolation_dedicated",
+        "briefing_daily", "briefing_recipients", "briefing_multi",
     ],
 }
 

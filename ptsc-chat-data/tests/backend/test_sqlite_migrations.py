@@ -2,6 +2,8 @@ import sqlite3
 import sys
 from pathlib import Path
 
+import pytest
+
 BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
@@ -42,6 +44,8 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         "017_member_invite_tracking",
         # Activation key model (VN Year 1)
         "018_activation_keys", "019_org_activation", "020_trial_role",
+        # Scheduled executive briefing
+        "021_email_briefing",
     ]
     assert run_migrations(db_path) == _ALL
     assert run_migrations(db_path) == []
@@ -115,6 +119,19 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         assert "tier" in _columns(conn, "orgs")
         assert "seat_limit" in _columns(conn, "orgs")
         assert "activated_at" in _columns(conn, "orgs")
+        # 021 — briefing control-plane tables
+        assert _columns(conn, "briefing_schedule") >= {
+            "org_id", "owner_user_id", "frequency", "send_time",
+            "timezone", "enabled", "kpi_set", "sections", "recipients",
+        }
+        assert _columns(conn, "briefing_run") >= {
+            "briefing_id", "org_id", "scheduled_at", "generated_at",
+            "status", "error", "delivery_count",
+        }
+        assert _columns(conn, "briefing_delivery") >= {
+            "briefing_run_id", "recipient_email", "recipient_user_id",
+            "status", "provider_message_id", "retry_count",
+        }
 
         applied = conn.execute(
             "SELECT name FROM _schema_migrations ORDER BY name"
@@ -201,5 +218,49 @@ def test_m019_org_activation_new_org_not_backfilled(tmp_path) -> None:
         assert row is not None
         assert row[0] is None   # tier not backfilled
         assert row[1] is None   # seat_limit not backfilled
+    finally:
+        conn.close()
+
+
+def test_m021_briefing_delivery_unique_constraint_blocks_duplicates(tmp_path) -> None:
+    db_path = tmp_path / "m021.db"
+    run_migrations(db_path)
+
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(
+            """
+            INSERT INTO briefing_schedule (
+                org_id, owner_user_id, name, created_by
+            ) VALUES ('org_test', 'user_1', 'Daily Exec', 'user_1')
+            """
+        )
+        briefing_id = conn.execute("SELECT id FROM briefing_schedule").fetchone()[0]
+        conn.execute(
+            """
+            INSERT INTO briefing_run (
+                briefing_id, org_id, scheduled_at, generated_at, status, delivery_count
+            ) VALUES (?, 'org_test', datetime('now'), datetime('now'), 'pending', 0)
+            """,
+            (briefing_id,),
+        )
+        run_id = conn.execute("SELECT id FROM briefing_run").fetchone()[0]
+        conn.execute(
+            """
+            INSERT INTO briefing_delivery (
+                briefing_run_id, recipient_email, recipient_user_id, status
+            ) VALUES (?, 'user@example.com', 'user_1', 'sent')
+            """,
+            (run_id,),
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                """
+                INSERT INTO briefing_delivery (
+                    briefing_run_id, recipient_email, recipient_user_id, status
+                ) VALUES (?, 'user@example.com', 'user_1', 'sent')
+                """,
+                (run_id,),
+            )
     finally:
         conn.close()

@@ -1,0 +1,619 @@
+from __future__ import annotations
+
+import asyncio
+import math
+import re
+from dataclasses import asdict, dataclass
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+
+from activation import TIER_FEATURES
+from briefing_defaults import (
+    DEFAULT_SECTIONS,
+    DEFAULT_SEND_TIME,
+    DEFAULT_TIMEZONE,
+    METRIC_SPECS,
+    default_metric_names_for_industry,
+    render_sql,
+    shift_window,
+    stale_threshold_days_for_industry,
+    window_for_data_as_of,
+)
+from briefing_store import BriefingStore
+from config import settings
+from llm import generate_text_sync
+from notifications import _make_unsubscribe_url, _markdown_to_html, _render, _send_email
+from observability import utcnow_iso
+from operational_store import OperationalStore
+from org_store import get_org, get_org_member, list_org_members
+from routers._deps import _get_user_policy_sync
+from sql_engine import _apply_row_level_filters, _execute_sql_query
+from workspace_dataset import resolve_workspace_db_path
+
+
+class BriefingError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class SnapshotMetric:
+    name: str
+    label: str
+    value: float | int | None
+    prior_value: float | int | None
+    delta_pct: float | None
+    data_as_of: str | None
+    source_tables: list[str]
+    target: float | None = None
+    target_mode: str | None = None
+    higher_is_better: bool | None = None
+    row_count: int = 0
+
+
+def _normalized_role(value: Any) -> str:
+    return str(value or "").strip().lower()
+
+
+def _is_admin_role(value: Any) -> bool:
+    return _normalized_role(value) in {"admin", "owner"}
+
+
+def _org_tier_features(org: dict[str, Any] | None) -> list[str]:
+    tier = str((org or {}).get("tier") or "").strip().lower()
+    return list(TIER_FEATURES.get(tier, []))
+
+
+def _is_paid_org(org: dict[str, Any] | None) -> bool:
+    tier = str((org or {}).get("tier") or "").strip().lower()
+    return tier in TIER_FEATURES
+
+
+def ensure_feature_available(*, org: dict[str, Any] | None) -> None:
+    if not _is_paid_org(org):
+        raise BriefingError("Briefings are available only for paid organizations.")
+
+
+def default_sections() -> dict[str, bool]:
+    return dict(DEFAULT_SECTIONS)
+
+
+def validate_metric_names(metric_names: list[str]) -> list[str]:
+    cleaned = [str(name).strip() for name in metric_names if str(name).strip()]
+    if not cleaned:
+        raise BriefingError("Select at least one KPI for the briefing.")
+    unsupported = [name for name in cleaned if name not in METRIC_SPECS]
+    if unsupported:
+        raise BriefingError(f"Unsupported KPI selection: {', '.join(sorted(unsupported))}")
+    return cleaned
+
+
+def default_schedule_payload(*, org: dict[str, Any], owner_user_id: str, created_by: str) -> dict[str, Any]:
+    industry = str(org.get("industry") or "heavy_industry")
+    return {
+        "org_id": str(org.get("org_id") or "default"),
+        "owner_user_id": owner_user_id,
+        "name": "ORCA Daily Brief",
+        "frequency": "daily",
+        "send_time": DEFAULT_SEND_TIME,
+        "timezone": DEFAULT_TIMEZONE,
+        "enabled": True,
+        "kpi_set": default_metric_names_for_industry(industry),
+        "sections": default_sections(),
+        "recipients": [owner_user_id],
+        "created_by": created_by,
+    }
+
+
+def resolve_allowed_recipient_ids(
+    *,
+    org: dict[str, Any],
+    actor_user_id: str,
+    actor_role: str,
+    owner_user_id: str,
+    requested_recipients: list[str] | None,
+) -> list[str]:
+    ensure_feature_available(org=org)
+    tier = str(org.get("tier") or "").strip().lower()
+    features = set(_org_tier_features(org))
+    requested = [str(item).strip() for item in (requested_recipients or [owner_user_id]) if str(item).strip()]
+    if not requested:
+        requested = [owner_user_id]
+
+    if actor_user_id != owner_user_id:
+        raise BriefingError("Users can only manage their own briefing schedules.")
+
+    if not _is_admin_role(actor_role):
+        if requested != [owner_user_id]:
+            raise BriefingError("Members can only send briefings to themselves.")
+        return [owner_user_id]
+
+    if "briefing_recipients" not in features:
+        if requested != [owner_user_id]:
+            raise BriefingError(f"Tier '{tier or 'starter'}' only supports self briefings.")
+        return [owner_user_id]
+
+    valid_members = {
+        str(member.get("user_id") or "").strip()
+        for member in list_org_members(str(org.get("org_id") or "default"))
+        if str(member.get("user_id") or "").strip()
+    }
+    invalid = [user_id for user_id in requested if user_id not in valid_members]
+    if invalid:
+        raise BriefingError("External recipients are not allowed in MVP.")
+    return sorted(dict.fromkeys(requested))
+
+
+def enforce_schedule_count_limit(*, store: BriefingStore, org: dict[str, Any], owner_user_id: str) -> None:
+    tier = str(org.get("tier") or "").strip().lower()
+    if tier == "business":
+        return
+    total = store.count_owner_schedules(org_id=str(org.get("org_id") or "default"), owner_user_id=owner_user_id)
+    if total >= 1:
+        raise BriefingError(f"Tier '{tier or 'starter'}' allows only one briefing per user.")
+
+
+def build_recipient_access_context(*, org_id: str, recipient_user_id: str) -> dict[str, Any]:
+    member = get_org_member(org_id=org_id, user_id=recipient_user_id)
+    if not member:
+        raise BriefingError("Recipient must belong to the same organization.")
+    role = str(member.get("role") or "")
+    return {
+        "user_id": recipient_user_id,
+        "role": role,
+        "department": "",
+        "org_id": org_id,
+        "rbac_enabled": bool(_normalized_role(role) not in {"admin", "trial"}),
+        "policy": _get_user_policy_sync(recipient_user_id, role),
+    }
+
+
+def _format_value(value: float | int | None) -> str:
+    if value is None:
+        return "N/A"
+    if isinstance(value, float):
+        if math.isfinite(value) and abs(value) < 1:
+            return f"{value:.4f}"
+        if math.isfinite(value) and float(value).is_integer():
+            return f"{int(value):,}"
+        return f"{value:,.2f}"
+    return f"{value:,}"
+
+
+async def _fetch_scalar(db_path: str, sql: str, access_context: dict[str, Any]) -> tuple[float | int | None, int]:
+    filtered_sql, _ = _apply_row_level_filters(sql, access_context)
+    rows, _columns = await _execute_sql_query(db_path, filtered_sql)
+    if not rows:
+        return None, 0
+    first_row = rows[0]
+    if not first_row:
+        return None, len(rows)
+    value = first_row.get("value")
+    return value, len(rows)
+
+
+async def _fetch_data_as_of(db_path: str, sql: str, access_context: dict[str, Any]) -> date | None:
+    filtered_sql, _ = _apply_row_level_filters(sql, access_context)
+    rows, _columns = await _execute_sql_query(db_path, filtered_sql)
+    if not rows or rows[0].get("data_as_of") in {None, ""}:
+        return None
+    raw = str(rows[0]["data_as_of"]).strip()
+    try:
+        return date.fromisoformat(raw[:10])
+    except Exception:
+        return None
+
+
+def _coerce_numeric(value: Any) -> float | int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return None
+        return value
+    try:
+        parsed = float(value)
+    except Exception:
+        return None
+    if parsed.is_integer():
+        return int(parsed)
+    return parsed
+
+
+def _delta_pct(current: float | int | None, prior: float | int | None) -> float | None:
+    if current is None or prior in {None, 0}:
+        return None
+    try:
+        return round((float(current) - float(prior)) / abs(float(prior)), 4)
+    except ZeroDivisionError:
+        return None
+
+
+async def build_metric_snapshot(
+    *,
+    metric_name: str,
+    org: dict[str, Any],
+    access_context: dict[str, Any],
+) -> SnapshotMetric:
+    spec = METRIC_SPECS.get(metric_name)
+    if not spec:
+        raise BriefingError(f"Unsupported briefing KPI: {metric_name}")
+    org_id = str(org.get("org_id") or "default")
+    db_path = resolve_workspace_db_path(str(settings.DB_PATH), org_id)  # type: ignore[name-defined]
+    data_as_of = await _fetch_data_as_of(db_path, spec.data_as_of_sql, access_context)
+    if data_as_of is None:
+        return SnapshotMetric(
+            name=spec.name,
+            label=spec.label,
+            value=None,
+            prior_value=None,
+            delta_pct=None,
+            data_as_of=None,
+            source_tables=list(spec.source_tables),
+            target=spec.target,
+            target_mode=spec.target_mode,
+            higher_is_better=spec.higher_is_better,
+            row_count=0,
+        )
+
+    start_date, end_date = window_for_data_as_of(data_as_of, spec.cadence)
+    prior_start, prior_end = shift_window(start_date, end_date, spec.cadence)
+    sql_payload = {
+        "start_date": start_date,
+        "end_date": end_date,
+        "anchor_date": data_as_of,
+        "comparison_start": prior_start,
+        "comparison_end": prior_end,
+    }
+    current_value, row_count = await _fetch_scalar(db_path, render_sql(spec.value_sql, sql_payload), access_context)
+    prior_payload = {
+        "start_date": prior_start,
+        "end_date": prior_end,
+        "anchor_date": prior_end - timedelta(days=1),
+        "comparison_start": prior_start - (prior_end - prior_start),
+        "comparison_end": prior_start,
+    }
+    prior_value, _prior_row_count = await _fetch_scalar(db_path, render_sql(spec.value_sql, prior_payload), access_context)
+    current_num = _coerce_numeric(current_value)
+    prior_num = _coerce_numeric(prior_value)
+    return SnapshotMetric(
+        name=spec.name,
+        label=spec.label,
+        value=current_num,
+        prior_value=prior_num,
+        delta_pct=_delta_pct(current_num, prior_num),
+        data_as_of=data_as_of.isoformat(),
+        source_tables=list(spec.source_tables),
+        target=spec.target,
+        target_mode=spec.target_mode,
+        higher_is_better=spec.higher_is_better,
+        row_count=row_count,
+    )
+
+
+async def build_snapshot_bundle(
+    *,
+    org: dict[str, Any],
+    access_context: dict[str, Any],
+    metric_names: list[str],
+) -> list[dict[str, Any]]:
+    snapshots: list[dict[str, Any]] = []
+    for name in metric_names:
+        item = await build_metric_snapshot(metric_name=name, org=org, access_context=access_context)
+        snapshots.append(asdict(item))
+    return snapshots
+
+
+def detect_anomalies(
+    *,
+    snapshots: list[dict[str, Any]],
+    stale_threshold_days: int,
+) -> list[dict[str, Any]]:
+    today = datetime.now(UTC).date()
+    anomalies: list[dict[str, Any]] = []
+    for item in snapshots:
+        name = str(item.get("name") or "")
+        label = str(item.get("label") or name)
+        value = item.get("value")
+        prior_value = item.get("prior_value")
+        delta_pct = item.get("delta_pct")
+        data_as_of_raw = str(item.get("data_as_of") or "").strip()
+        target = item.get("target")
+        target_mode = str(item.get("target_mode") or "").strip()
+        row_count = int(item.get("row_count") or 0)
+
+        if value is None or row_count == 0:
+            anomalies.append(
+                {
+                    "metric": name,
+                    "label": label,
+                    "type": "missing_rows",
+                    "severity": "warn",
+                    "message": "No rows matched the approved KPI query for this briefing window.",
+                }
+            )
+            continue
+
+        if delta_pct is not None:
+            threshold = float(METRIC_SPECS[name].delta_warn_pct)
+            if abs(float(delta_pct)) >= threshold:
+                anomalies.append(
+                    {
+                        "metric": name,
+                        "label": label,
+                        "type": "delta_threshold",
+                        "severity": "warn" if abs(float(delta_pct)) < threshold * 2 else "critical",
+                        "message": f"Changed {delta_pct:+.1%} versus the prior period.",
+                    }
+                )
+
+        if target is not None and isinstance(value, (int, float)):
+            if target_mode == "min" and float(value) < float(target):
+                anomalies.append(
+                    {
+                        "metric": name,
+                        "label": label,
+                        "type": "below_target",
+                        "severity": "warn",
+                        "message": f"Current value is below the default target ({target}).",
+                    }
+                )
+            if target_mode == "max" and float(value) > float(target):
+                anomalies.append(
+                    {
+                        "metric": name,
+                        "label": label,
+                        "type": "above_target",
+                        "severity": "warn",
+                        "message": f"Current value is above the default threshold ({target}).",
+                    }
+                )
+
+        if data_as_of_raw:
+            data_as_of = date.fromisoformat(data_as_of_raw[:10])
+            stale_days = (today - data_as_of).days
+            if stale_days > stale_threshold_days:
+                anomalies.append(
+                    {
+                        "metric": name,
+                        "label": label,
+                        "type": "data_stale",
+                        "severity": "critical" if stale_days > stale_threshold_days * 2 else "warn",
+                        "message": f"Data is {stale_days} days old (threshold: {stale_threshold_days} days).",
+                    }
+                )
+    return anomalies
+
+
+def _kpi_table_markdown(snapshots: list[dict[str, Any]]) -> str:
+    lines = [
+        "| KPI | Current | Prior | Delta | As of |",
+        "| --- | ---: | ---: | ---: | --- |",
+    ]
+    for item in snapshots:
+        delta = item.get("delta_pct")
+        delta_text = "N/A" if delta is None else f"{float(delta):+.1%}"
+        lines.append(
+            f"| {item['label']} | {_format_value(item.get('value'))} | {_format_value(item.get('prior_value'))} | {delta_text} | {item.get('data_as_of') or 'N/A'} |"
+        )
+    return "\n".join(lines)
+
+
+def _anomaly_markdown(anomalies: list[dict[str, Any]], *, include_all: bool) -> str:
+    if not anomalies:
+        return "- No material anomalies detected in this briefing window."
+    lines: list[str] = []
+    for item in anomalies:
+        if not include_all and item.get("type") != "data_stale":
+            continue
+        lines.append(f"- [{str(item.get('severity') or '').upper()}] {item.get('label')}: {item.get('message')}")
+    return "\n".join(lines) if lines else "- No anomaly highlights enabled for this tier."
+
+
+def _data_quality_markdown(anomalies: list[dict[str, Any]]) -> str:
+    stale = [item for item in anomalies if item.get("type") == "data_stale"]
+    if not stale:
+        return "Data freshness checks passed for the metrics included in this email."
+    return "\n".join(f"- {item.get('label')}: {item.get('message')}" for item in stale)
+
+
+def _headline_fallback(org_name: str, anomalies: list[dict[str, Any]]) -> str:
+    if any(item.get("severity") == "critical" for item in anomalies):
+        return f"{org_name}: urgent exceptions need review this morning."
+    if anomalies:
+        return f"{org_name}: a few KPI shifts need attention today."
+    return f"{org_name}: KPI performance is stable in the latest briefing window."
+
+
+def _contains_numeric_token(text: str) -> bool:
+    return bool(re.search(r"\d", str(text or "")))
+
+
+def generate_narrative_summary(*, org: dict[str, Any], snapshots: list[dict[str, Any]], anomalies: list[dict[str, Any]]) -> str:
+    prompt = (
+        "Write a short executive summary in Vietnamese with zero digits and zero percentages. "
+        "Describe only direction, urgency, and management focus. "
+        "Do not invent any numbers. Do not repeat KPI labels mechanically.\n\n"
+        f"Org: {org.get('org_name') or org.get('org_id')}\n"
+        f"KPIs: {snapshots}\n"
+        f"Anomalies: {anomalies}\n"
+    )
+    try:
+        summary = generate_text_sync(
+            kind="briefing",
+            system_prompt="",
+            user_prompt=prompt,
+            temperature=0.2,
+            force_model=settings.SAVING_MODEL,  # type: ignore[name-defined]
+            max_output_tokens=140,
+        ).strip()
+        if summary and not _contains_numeric_token(summary):
+            return summary
+    except Exception:
+        pass
+    return _headline_fallback(str(org.get("org_name") or org.get("org_id") or "ORCA"), anomalies)
+
+
+def render_briefing_email(
+    *,
+    org: dict[str, Any],
+    schedule: dict[str, Any],
+    snapshots: list[dict[str, Any]],
+    anomalies: list[dict[str, Any]],
+    recipient_user_id: str,
+    run_id: int,
+) -> dict[str, str]:
+    from notifications import _load_template
+
+    summary = generate_narrative_summary(org=org, snapshots=snapshots, anomalies=anomalies)
+    features = set(_org_tier_features(org))
+    include_anomalies = "briefing_recipients" in features or "briefing_multi" in features
+    app_base = str(settings.APP_BASE_URL or "").rstrip("/")  # type: ignore[name-defined]
+    body_context = {
+        "date": datetime.now(UTC).strftime("%Y-%m-%d"),
+        "org_name": str(org.get("org_name") or org.get("org_id") or "ORCA"),
+        "headline": summary,
+        "kpi_table": _kpi_table_markdown(snapshots),
+        "anomaly_list": _anomaly_markdown(anomalies, include_all=include_anomalies),
+        "data_quality": _data_quality_markdown(anomalies),
+        "open_url": f"{app_base}/workspace?tab=briefings&briefing_id={schedule['id']}&run_id={run_id}",
+        "settings_url": f"{app_base}/workspace?tab=briefings&briefing_id={schedule['id']}",
+        "recipient_user_id": recipient_user_id,
+        "unsubscribe_url": _make_unsubscribe_url(recipient_user_id, str(org.get("org_id") or "default")),
+        "support_email": str(settings.SUPPORT_EMAIL or "brian.nguyen@thegeng.com"),  # type: ignore[name-defined]
+        "support_phone": str(settings.SUPPORT_PHONE or "+84 347 670 303"),  # type: ignore[name-defined]
+        "sender_address": str(settings.SUPPORT_ADDRESS or "ORCA AI · Hồ Chí Minh, Việt Nam"),  # type: ignore[name-defined]
+    }
+    tmpl = _load_template("briefing_daily")
+    subject = _render(tmpl.get("subject", "ORCA Daily Brief — {{date}}"), body_context)
+    body_md = _render(tmpl.get("body", ""), body_context)
+    body_html = _markdown_to_html(body_md)
+    return {"subject": subject, "body_md": body_md, "body_html": body_html}
+
+
+def _recipient_email_for_user(org_id: str, user_id: str) -> str:
+    member = get_org_member(org_id=org_id, user_id=user_id)
+    email = str((member or {}).get("user_email") or "").strip()
+    if not email:
+        raise BriefingError("Recipient does not have an email address.")
+    return email
+
+
+def append_briefing_audit(*, org_id: str, user_id: str, action: str, source: str, template_id: str | None = None, query_id: str = "") -> None:
+    try:
+        OperationalStore(str(settings.DB_PATH)).append_audit_log(  # type: ignore[name-defined]
+            {
+                "tenant_id": org_id,
+                "user_id": user_id,
+                "user_role": "",
+                "action": action,
+                "source": source,
+                "template_id": template_id,
+                "query_id": query_id,
+                "created_at": utcnow_iso(),
+            }
+        )
+    except Exception:
+        pass
+
+
+async def send_schedule_run(
+    *,
+    store: BriefingStore,
+    org: dict[str, Any],
+    schedule: dict[str, Any],
+    recipient_user_ids: list[str],
+    scheduled_at: str,
+    dry_run: bool,
+) -> dict[str, Any]:
+    existing = store.find_run_for_slot(briefing_id=int(schedule["id"]), scheduled_at=scheduled_at)
+    if existing:
+        return {"status": "skipped", "reason": "already_ran", "delivery_count": int(existing.get("delivery_count") or 0)}
+
+    run = store.create_run(briefing_id=int(schedule["id"]), org_id=str(org.get("org_id") or "default"), scheduled_at=scheduled_at)
+    sent = 0
+    failed = 0
+    for user_id in recipient_user_ids:
+        try:
+            access_context = build_recipient_access_context(org_id=str(org.get("org_id") or "default"), recipient_user_id=user_id)
+            snapshots = await build_snapshot_bundle(org=org, access_context=access_context, metric_names=list(schedule.get("kpi_set") or default_metric_names_for_industry(str(org.get("industry") or ""))))
+            anomalies = detect_anomalies(snapshots=snapshots, stale_threshold_days=stale_threshold_days_for_industry(str(org.get("industry") or "")))
+            rendered = render_briefing_email(org=org, schedule=schedule, snapshots=snapshots, anomalies=anomalies, recipient_user_id=user_id, run_id=int(run["id"]))
+            email = _recipient_email_for_user(str(org.get("org_id") or "default"), user_id)
+            if dry_run or not str(settings.RESEND_API_KEY or "").strip():  # type: ignore[name-defined]
+                provider_id = f"dry-run-briefing-{run['id']}-{user_id}"
+            else:
+                result = await asyncio.to_thread(_send_email, to=email, subject=rendered["subject"], html=rendered["body_html"])
+                provider_id = str(result.get("id") or "")
+            store.create_delivery(
+                briefing_run_id=int(run["id"]),
+                recipient_email=email,
+                recipient_user_id=user_id,
+                status="sent",
+                provider_message_id=provider_id,
+            )
+            append_briefing_audit(
+                org_id=str(org.get("org_id") or "default"),
+                user_id=user_id,
+                action="briefing.sent",
+                source="briefing_scheduler",
+                template_id="briefing_daily",
+                query_id=provider_id,
+            )
+            sent += 1
+        except Exception as exc:
+            failed += 1
+            try:
+                email = _recipient_email_for_user(str(org.get("org_id") or "default"), user_id)
+            except Exception:
+                email = f"{user_id}@invalid"
+            store.create_delivery(
+                briefing_run_id=int(run["id"]),
+                recipient_email=email,
+                recipient_user_id=user_id,
+                status="failed",
+                provider_message_id=None,
+            )
+            append_briefing_audit(
+                org_id=str(org.get("org_id") or "default"),
+                user_id=user_id,
+                action="briefing.failed",
+                source="briefing_scheduler",
+                template_id="briefing_daily",
+                query_id=str(run["id"]),
+            )
+            last_error = str(exc)
+    status = "failed" if sent == 0 and failed > 0 else ("partial" if failed > 0 else "sent")
+    store.finalize_run(run_id=int(run["id"]), status=status, delivery_count=sent + failed, error=locals().get("last_error"))
+    return {"status": status, "delivery_count": sent + failed, "sent": sent, "failed": failed}
+
+
+async def run_daily_briefings_impl(*, dry_run: bool = False) -> list[dict[str, Any]]:
+    store = BriefingStore()
+    now = datetime.now(UTC).replace(second=0, microsecond=0)
+    scheduled_at = now.isoformat().replace("+00:00", "Z")
+    results: list[dict[str, Any]] = []
+    for org_id in store.list_enabled_org_ids():
+        org = get_org(org_id)
+        if not _is_paid_org(org):
+            continue
+        schedules = store.list_schedules(org_id=org_id)
+        for schedule in schedules:
+            if not bool(schedule.get("enabled")):
+                continue
+            recipients = [str(item).strip() for item in (schedule.get("recipients") or []) if str(item).strip()]
+            if not recipients:
+                recipients = [str(schedule.get("owner_user_id") or "")]
+            result = await send_schedule_run(
+                store=store,
+                org=org or {"org_id": org_id},
+                schedule=schedule,
+                recipient_user_ids=recipients,
+                scheduled_at=scheduled_at,
+                dry_run=dry_run,
+            )
+            results.append({"org_id": org_id, "briefing_id": schedule["id"], **result})
+    return results

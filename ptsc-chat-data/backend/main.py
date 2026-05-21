@@ -140,8 +140,10 @@ from routers.ops import (  # noqa: F401 (re-export for tests calling main.get_lo
 from routers import (
     auth as _auth_router,
     billing as _billing_router,
+    briefings as _briefings_router,
     feedback as _feedback_router,
     health as _health_router,
+    internal as _internal_router,
     ops as _ops_router,
     orgs as _orgs_router,
     privacy as _privacy_router,
@@ -382,6 +384,8 @@ async def shutdown_event():
 app.include_router(_health_router.router)
 app.include_router(_auth_router.router)
 app.include_router(_billing_router.router)
+app.include_router(_briefings_router.router)
+app.include_router(_internal_router.router)
 app.include_router(_templates_router.router)
 app.include_router(_orgs_router.router)
 app.include_router(_privacy_router.router)

@@ -117,6 +117,8 @@ class Settings(BaseSettings):
     SUPPORT_EMAIL: str = "brian.nguyen@thegeng.com"
     SUPPORT_PHONE: str = "+84 347 670 303"
     SUPPORT_ADDRESS: str = "ORCA AI · Hồ Chí Minh, Việt Nam"
+    EMAIL_BRIEFINGS_ENABLED: bool = False
+    INTERNAL_CRON_SECRET: str = ""
     UNSUBSCRIBE_TOKEN_SECRET: str = ""
     INNGEST_SIGNING_KEY: str = ""
     # MCP gateway (F-MCP.1)

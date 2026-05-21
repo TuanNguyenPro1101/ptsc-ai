@@ -514,6 +514,77 @@ def _m020_trial_role(conn: sqlite3.Connection) -> None:
     pass
 
 
+def _m021_email_briefing(conn: sqlite3.Connection) -> None:
+    """Email scheduled executive briefing control-plane tables."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS briefing_schedule (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id TEXT NOT NULL,
+            owner_user_id TEXT NOT NULL,
+            name TEXT NOT NULL DEFAULT '',
+            frequency TEXT NOT NULL DEFAULT 'daily' CHECK (frequency IN ('daily')),
+            send_time TEXT NOT NULL DEFAULT '07:30',
+            timezone TEXT NOT NULL DEFAULT 'Asia/Ho_Chi_Minh',
+            enabled INTEGER NOT NULL DEFAULT 1,
+            kpi_set TEXT NOT NULL DEFAULT '[]',
+            sections TEXT NOT NULL DEFAULT '{}',
+            recipients TEXT NOT NULL DEFAULT '[]',
+            created_by TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS briefing_run (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            briefing_id INTEGER NOT NULL,
+            org_id TEXT NOT NULL,
+            scheduled_at TEXT NOT NULL,
+            generated_at TEXT,
+            status TEXT NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending', 'sent', 'partial', 'failed')),
+            error TEXT,
+            delivery_count INTEGER NOT NULL DEFAULT 0
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS briefing_delivery (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            briefing_run_id INTEGER NOT NULL,
+            recipient_email TEXT NOT NULL,
+            recipient_user_id TEXT,
+            status TEXT NOT NULL DEFAULT 'sent'
+                CHECK (status IN ('sent', 'bounced', 'failed')),
+            provider_message_id TEXT,
+            retry_count INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE (briefing_run_id, recipient_email)
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_briefing_schedule_org_owner "
+        "ON briefing_schedule (org_id, owner_user_id)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_briefing_schedule_org_enabled "
+        "ON briefing_schedule (org_id, enabled)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_briefing_run_briefing_scheduled "
+        "ON briefing_run (briefing_id, scheduled_at)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_briefing_delivery_run_status "
+        "ON briefing_delivery (briefing_run_id, status)"
+    )
+
+
 _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_tenant_id", _m001_tenant_id),
     ("002_org_identity", _m002_org_identity),
@@ -535,6 +606,7 @@ _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("018_activation_keys", _m018_activation_keys),
     ("019_org_activation", _m019_org_activation),
     ("020_trial_role", _m020_trial_role),
+    ("021_email_briefing", _m021_email_briefing),
 ]
 
 

@@ -156,6 +156,12 @@ def test_tier_features_starter_subset_of_growth() -> None:
         assert feat in TIER_FEATURES["business"]
 
 
+def test_tier_features_include_briefing_ladder() -> None:
+    assert "briefing_daily" in TIER_FEATURES["starter"]
+    assert "briefing_recipients" in TIER_FEATURES["growth"]
+    assert "briefing_multi" in TIER_FEATURES["business"]
+
+
 # ─── Endpoint tests: POST /api/orgs/current/activate ─────────────────────────
 
 def test_activate_happy_path_trial_to_admin(tmp_path: Path) -> None:
