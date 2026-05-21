@@ -15,6 +15,7 @@ import shutil
 import sqlite3
 from dataclasses import dataclass
 import re
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -267,6 +268,116 @@ _MECHANICAL_MFG_RUNTIME_IMPORT_TABLES = (
     "dim_product",
     "dim_machine",
 )
+
+
+def _runtime_import_tables(template: str) -> tuple[str, ...]:
+    if template == "commerce_logistics":
+        return _COMMERCE_RUNTIME_IMPORT_TABLES
+    if template == "real_estate_services":
+        return _REAL_ESTATE_RUNTIME_IMPORT_TABLES
+    if template == "mechanical_manufacturing":
+        return _MECHANICAL_MFG_RUNTIME_IMPORT_TABLES
+    return _RUNTIME_IMPORT_TABLES
+
+
+def _quote_ident(identifier: str) -> str:
+    return '"' + str(identifier).replace('"', '""') + '"'
+
+
+def _copy_table_sqlite_to_postgres(sqlite_conn: sqlite3.Connection, pg_conn: Any, table_name: str) -> int:
+    cursor = sqlite_conn.execute(f"SELECT * FROM {_quote_ident(table_name)}")
+    rows = cursor.fetchall()
+    columns = [str(item[0]) for item in (cursor.description or [])]
+    if not rows or not columns:
+        return 0
+
+    column_sql = ", ".join(_quote_ident(column) for column in columns)
+    placeholders = ", ".join(["%s"] * len(columns))
+    values = [tuple(row[column] for column in columns) for row in rows]
+    pg_conn.executemany(
+        f"INSERT INTO {_quote_ident(table_name)} ({column_sql}) VALUES ({placeholders})",
+        values,
+    )
+    return len(rows)
+
+
+def _reset_postgres_sequences(pg_conn: Any, table_name: str) -> None:
+    serial_columns = pg_conn.execute(
+        """
+        SELECT column_name
+        FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = %s
+          AND column_default LIKE 'nextval(%%'
+        ORDER BY ordinal_position
+        """,
+        (table_name,),
+    ).fetchall()
+    for row in serial_columns:
+        column_name = str(row["column_name"])
+        pg_conn.execute(
+            f"""
+            SELECT setval(
+                pg_get_serial_sequence(format('%I.%I', current_schema(), %s), %s),
+                COALESCE((SELECT MAX({_quote_ident(column_name)}) FROM {_quote_ident(table_name)}), 1),
+                EXISTS (SELECT 1 FROM {_quote_ident(table_name)})
+            )
+            """,
+            (table_name, column_name),
+        )
+
+
+def import_excel_to_postgres(
+    source_path: str | Path,
+    *,
+    database_url: str,
+    org_id: str,
+    template: str = "heavy_industry",
+    replace: bool = True,
+) -> ImportResult:
+    from postgres_pool import acquire
+    from tenant_provisioner import provision_tenant
+
+    runtime_tables = _runtime_import_tables(template)
+    provision_tenant(org_id, industry=template, database_url=database_url)
+
+    with tempfile.TemporaryDirectory(prefix="orca-import-stage-") as temp_dir:
+        staging_db = Path(temp_dir) / "staging-import.db"
+        staged = import_excel(
+            source_path,
+            staging_db,
+            template=template,
+            replace=True,
+            backup=False,
+        )
+        sqlite_conn = sqlite3.connect(staging_db)
+        sqlite_conn.row_factory = sqlite3.Row
+        loaded: dict[str, int] = {}
+        try:
+            with acquire(database_url, org_id=org_id, include_public=False) as pg_conn:
+                if replace and runtime_tables:
+                    truncate_targets = ", ".join(_quote_ident(table_name) for table_name in runtime_tables)
+                    pg_conn.execute(f"TRUNCATE TABLE {truncate_targets} RESTART IDENTITY CASCADE")
+
+                for table_name in runtime_tables:
+                    count = _copy_table_sqlite_to_postgres(sqlite_conn, pg_conn, table_name)
+                    if count:
+                        loaded[table_name] = count
+                    _reset_postgres_sequences(pg_conn, table_name)
+                pg_conn.commit()
+        except Exception:
+            raise
+        finally:
+            sqlite_conn.close()
+
+    return ImportResult(
+        db_path=f'postgresql://tenant-schema/org_{org_id}',
+        source_path=staged.source_path,
+        batch_id=staged.batch_id,
+        tables=loaded,
+        warnings=staged.warnings,
+        template=staged.template,
+    )
 
 
 def _ensure_import_tables(conn: sqlite3.Connection, template: str) -> None:

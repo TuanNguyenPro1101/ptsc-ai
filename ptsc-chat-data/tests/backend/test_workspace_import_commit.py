@@ -1,8 +1,11 @@
 import sqlite3
 import sys
+import os
+import asyncio
 from io import BytesIO
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 from openpyxl import Workbook
 
@@ -11,6 +14,11 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import main
+from data_connector import build_data_connector
+from org_store import create_org_with_admin, get_org
+from postgres_pool import close_all_pools
+from request_context import RequestContext, request_context_scope
+from tenant_provisioner import drop_tenant
 from workspace_dataset import resolve_workspace_db_path
 
 
@@ -43,6 +51,48 @@ def _commerce_workbook_bytes() -> bytes:
         "fact_shipment": [
             ["shipment_id", "order_id", "ship_date", "promised_date", "actual_date", "status", "delivery_cost", "route_code", "driver_code"],
             ["SHP-001", "ORD-001", "2026-05-01", "2026-05-02", "2026-05-02", "delivered", 2.5, "R-01", "DRV-01"],
+        ],
+    }
+
+    for sheet_name, rows in sheets.items():
+        sheet = workbook.create_sheet(title=sheet_name)
+        for row in rows:
+            sheet.append(row)
+
+    buffer = BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+def _heavy_industry_workbook_bytes(*, project_id: str, contract_id: str) -> bytes:
+    workbook = Workbook()
+    default = workbook.active
+    workbook.remove(default)
+
+    sheets = {
+        "dim_business_unit": [
+            ["business_unit_id", "unit_code", "unit_name", "operation_zone", "manager_name", "established_date"],
+            ["BU-001", "BU1", "Unit One", "South", "Manager One", "2026-01-01"],
+        ],
+        "dim_customer": [
+            ["customer_id", "customer_name", "customer_type", "industry_segment", "country", "risk_tier"],
+            ["CUS-001", "Customer One", "Enterprise", "Energy", "VN", "Medium"],
+        ],
+        "dim_project": [
+            ["project_id", "project_name", "business_unit_id", "project_type", "start_date", "end_date", "planned_progress"],
+            [project_id, f"Project {project_id}", "BU-001", "EPC", "2026-01-01", "2026-12-31", 0.5],
+        ],
+        "dim_contract": [
+            ["contract_id", "contract_name", "project_id", "customer_id", "contract_type", "contract_value", "signed_date", "status", "contract_currency"],
+            [contract_id, f"Contract {contract_id}", project_id, "CUS-001", "EPC", 1000000, "2026-01-10", "Active", "VND"],
+        ],
+        "fact_project_finance": [
+            ["project_id", "date", "revenue", "cost", "actual_progress"],
+            [project_id, "2026-05-01", 1000, 600, 0.4],
+        ],
+        "fact_contract_billing": [
+            ["contract_id", "billing_date", "billed_value", "invoice_number", "billing_currency", "exchange_rate_on_date"],
+            [contract_id, "2026-05-15", 500, f"INV-{contract_id}", "VND", 1],
         ],
     }
 
@@ -121,3 +171,92 @@ def test_workspace_import_commit_creates_isolated_sqlite_mart(tmp_path) -> None:
         main.settings.APP_API_KEY = original_ptsc_key
         main.settings.DATA_CONNECTOR = original_connector
         main.settings.TENANT_DATASET_DIR = original_dataset_dir
+
+
+@pytest.mark.skipif(
+    not os.getenv("PTSC_TEST_POSTGRES_URL"),
+    reason="Postgres integration test requires PTSC_TEST_POSTGRES_URL env var.",
+)
+def test_workspace_import_commit_loads_postgres_tenant_schema_and_replaces(tmp_path) -> None:
+    pg_url = os.environ["PTSC_TEST_POSTGRES_URL"]
+    org_id = "pg-import-org"
+
+    original_db_path = main.DB_PATH
+    original_settings_db_path = main.settings.DB_PATH
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_ptsc_key = main.settings.APP_API_KEY
+    original_connector = main.settings.DATA_CONNECTOR
+    original_database_url = main.settings.DATABASE_URL
+
+    main.DB_PATH = str(tmp_path / "workspace_import_commit_pg.db")
+    main.settings.DB_PATH = main.DB_PATH
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.APP_API_KEY = "local-secret"
+    main.settings.DATA_CONNECTOR = "postgres"
+    main.settings.DATABASE_URL = pg_url
+    close_all_pools()
+
+    try:
+        with TestClient(main.app) as client:
+            create_org_with_admin(
+                user_id="owner@paid.com",
+                user_email="owner@paid.com",
+                org_id=org_id,
+                org_name="Paid Org",
+                industry="heavy_industry",
+                role="admin",
+                plan="active",
+            )
+
+            first_import = client.post(
+                "/api/orgs/current/data/import",
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": org_id, "X-PTSC-Role": "Admin"},
+                files={"file": ("heavy-1.xlsx", _heavy_industry_workbook_bytes(project_id="PRJ-001", contract_id="CTR-001"), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            )
+            assert first_import.status_code == 200
+            first_payload = first_import.json()
+            assert first_payload["activated"] is True
+            assert first_payload["template_slug"] == "heavy_industry"
+            assert first_payload["imported_tables"]["fact_project_finance"] == 1
+
+            org_after_first = get_org(org_id)
+            assert org_after_first is not None
+            assert not (org_after_first or {}).get("active_sqlite_db_path")
+
+            connector = build_data_connector(pg_url, connector_type="postgres")
+            with request_context_scope(RequestContext(org_id=org_id, role="admin")):
+                rows_first, cols_first = asyncio.run(
+                    connector.execute(
+                        "SELECT project_id, revenue FROM fact_project_finance ORDER BY project_id"
+                    )
+                )
+            assert cols_first == ["project_id", "revenue"]
+            assert rows_first == [{"project_id": "PRJ-001", "revenue": 1000.0}]
+
+            second_import = client.post(
+                "/api/orgs/current/data/import",
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": org_id, "X-PTSC-Role": "Admin"},
+                files={"file": ("heavy-2.xlsx", _heavy_industry_workbook_bytes(project_id="PRJ-002", contract_id="CTR-002"), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            )
+            assert second_import.status_code == 200
+
+            with request_context_scope(RequestContext(org_id=org_id, role="admin")):
+                rows_second, cols_second = asyncio.run(
+                    connector.execute(
+                        "SELECT project_id, revenue FROM fact_project_finance ORDER BY project_id"
+                    )
+                )
+            assert cols_second == ["project_id", "revenue"]
+            assert rows_second == [{"project_id": "PRJ-002", "revenue": 1000.0}]
+    finally:
+        try:
+            drop_tenant(org_id, database_url=pg_url)
+        except Exception:
+            pass
+        close_all_pools()
+        main.DB_PATH = original_db_path
+        main.settings.DB_PATH = original_settings_db_path
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.APP_API_KEY = original_ptsc_key
+        main.settings.DATA_CONNECTOR = original_connector
+        main.settings.DATABASE_URL = original_database_url

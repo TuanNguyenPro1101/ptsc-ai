@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 
 from cache import cache
 from config import settings
-from data_uploader import import_excel
+from data_uploader import import_excel, import_excel_to_postgres
 from definitions_store import get_org_definitions, update_org_definitions
 from import_preview import preview_import_source
 from llm import generate_text_sync
@@ -29,6 +29,7 @@ from org_store import (
     invite_expires_at,
     invite_org_member,
     list_org_members,
+    reset_org_dataset_state,
     update_org_dataset_state,
     update_org_profile,
     update_org_vn_tax,
@@ -417,12 +418,13 @@ async def current_org_data_import(
     org = await asyncio.to_thread(get_org, org_id)
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
-    if str(settings.DATA_CONNECTOR or "").strip().lower() != "sqlite":
-        raise HTTPException(status_code=501, detail="Full import commit is currently implemented for SQLite workspaces only.")
 
     raw = await file.read()
     filename = str(file.filename or "upload.xlsx").strip() or "upload.xlsx"
     template_slug = str(org.get("industry") or "heavy_industry")
+    connector = str(settings.DATA_CONNECTOR or "").strip().lower()
+    if connector not in {"sqlite", "postgres"}:
+        raise HTTPException(status_code=501, detail="Full import commit is currently implemented for SQLite and Postgres workspaces only.")
 
     with tempfile.TemporaryDirectory(prefix="orca-import-commit-") as temp_dir:
         temp_path = Path(temp_dir) / filename
@@ -436,27 +438,40 @@ async def current_org_data_import(
                 file_size_bytes=len(raw),
                 plan=str(org.get("plan") or "trial"),
             )
-            dataset_db_path = build_dataset_db_path(org_id, template_slug, utcnow().strftime("%Y%m%d%H%M%S"))
-            result = await asyncio.to_thread(
-                import_excel,
-                temp_path,
-                dataset_db_path,
-                template=template_slug,
-                replace=True,
-                backup=False,
-            )
+            if connector == "postgres":
+                result = await asyncio.to_thread(
+                    import_excel_to_postgres,
+                    temp_path,
+                    database_url=str(settings.DATABASE_URL or ""),
+                    org_id=org_id,
+                    template=template_slug,
+                    replace=True,
+                )
+            else:
+                dataset_db_path = build_dataset_db_path(org_id, template_slug, utcnow().strftime("%Y%m%d%H%M%S"))
+                result = await asyncio.to_thread(
+                    import_excel,
+                    temp_path,
+                    dataset_db_path,
+                    template=template_slug,
+                    replace=True,
+                    backup=False,
+                )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    if connector == "postgres":
+        await asyncio.to_thread(reset_org_dataset_state, org_id=org_id)
     updated_org = await asyncio.to_thread(
         update_org_dataset_state,
         org_id=org_id,
         active_import_batch_id=result.batch_id,
-        active_sqlite_db_path=result.db_path,
+        active_sqlite_db_path=result.db_path if connector == "sqlite" else None,
         active_import_source_path=result.source_path,
         active_imported_at=utcnow_iso(),
     )
-    await mdm_resolver.load_from_db(result.db_path)
+    if connector == "sqlite":
+        await mdm_resolver.load_from_db(result.db_path)
     return DataImportCommitResponse(
         org=OrgSummaryResponse(**(updated_org or org)),
         batch_id=result.batch_id,
@@ -467,8 +482,12 @@ async def current_org_data_import(
         warnings=result.warnings,
         activated=True,
         notes=[
-            "Imported data was written into an org-isolated SQLite mart.",
-            "Subsequent SQLite queries for this workspace now resolve against the imported mart automatically.",
+            "Imported data was written into an org-isolated SQLite mart."
+            if connector == "sqlite"
+            else "Imported data was loaded into the tenant Postgres schema for this workspace.",
+            "Subsequent SQLite queries for this workspace now resolve against the imported mart automatically."
+            if connector == "sqlite"
+            else "Subsequent Postgres queries for this workspace now resolve against the tenant schema only.",
             *preview.get("notes", []),
         ],
     )
