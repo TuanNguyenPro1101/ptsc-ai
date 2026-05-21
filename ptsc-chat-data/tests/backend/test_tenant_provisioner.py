@@ -43,6 +43,22 @@ class TestOrgIdValidation:
             with pytest.raises(ValueError):
                 tp._safe_org_id(bad)
 
+    def test_split_sql_ignores_semicolons_inside_comments(self):
+        tp = self._provisioner()
+        ddl = """
+        -- mock_data.py + data importers seed data INTO these tables; they no longer declare structure.
+        /* block comment; should also be ignored */
+        CREATE TABLE demo_one (id INTEGER PRIMARY KEY);
+        CREATE TABLE demo_two (id INTEGER PRIMARY KEY);
+        """
+
+        statements = tp._split_sql(ddl)
+
+        assert statements == [
+            "CREATE TABLE demo_one (id INTEGER PRIMARY KEY)",
+            "CREATE TABLE demo_two (id INTEGER PRIMARY KEY)",
+        ]
+
 
 # ---------------------------------------------------------------------------
 # SQLite no-op path
@@ -180,3 +196,35 @@ class TestPostgresProvisioning:
         assert not tenant_provisioner.tenant_exists(
             "nonexistent_tenant_xyz", database_url=_postgres_url()
         )
+
+    @pytest.mark.parametrize(
+        ("industry", "expected_table"),
+        [
+            ("heavy_industry", "dim_project"),
+            ("commerce_logistics", "dim_product"),
+            ("real_estate_services", "dim_property"),
+            ("mechanical_manufacturing", "dim_machine"),
+        ],
+    )
+    def test_provision_supports_all_templates(self, industry: str, expected_table: str):
+        import tenant_provisioner
+        from postgres_pool import get_pool
+
+        org_id = f"test_{industry}_tenant"
+        try:
+            tenant_provisioner.provision_tenant(org_id, industry=industry, database_url=_postgres_url())
+            assert tenant_provisioner.tenant_exists(org_id, database_url=_postgres_url())
+
+            pool = get_pool(_postgres_url())
+            with pool.connection() as conn:
+                row = conn.execute(
+                    """
+                    SELECT 1
+                    FROM information_schema.tables
+                    WHERE table_schema = %s AND table_name = %s
+                    """,
+                    (f"org_{org_id}", expected_table),
+                ).fetchone()
+            assert row is not None
+        finally:
+            tenant_provisioner.drop_tenant(org_id, database_url=_postgres_url())

@@ -205,4 +205,6 @@ def tenant_exists(org_id: str, database_url: str | None = None) -> bool:
 
 def _split_sql(ddl: str) -> list[str]:
     """Split a DDL string into individual statements on semicolons."""
-    return [s.strip() for s in ddl.split(";") if s.strip()]
+    no_block_comments = re.sub(r"/\*.*?\*/", "", ddl, flags=re.DOTALL)
+    no_line_comments = re.sub(r"--[^\n]*", "", no_block_comments)
+    return [s.strip() for s in no_line_comments.split(";") if s.strip()]
