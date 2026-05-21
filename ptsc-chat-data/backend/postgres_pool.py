@@ -106,14 +106,14 @@ def get_pool(database_url: str):
 
 
 @contextmanager
-def acquire(database_url: str, org_id: str | None = None):
+def acquire(database_url: str, org_id: str | None = None, *, include_public: bool = True):
     """Acquire a pooled connection. Yields a `psycopg.Connection` with `dict_row`.
 
-    If org_id is provided, sets search_path = "org_{org_id}", public so all
-    unqualified table references resolve to the tenant schema first. The
-    schema identifier is double-quoted because org_id is allowed to contain
-    dashes (per C1.1 regex `[a-zA-Z0-9_-]{1,63}`) which are not valid in
-    unquoted Postgres identifiers.
+    If org_id is provided, sets search_path to the tenant schema. Callers can
+    opt out of `public` fallback for tenant data-plane reads by passing
+    include_public=False. The schema identifier is double-quoted because org_id
+    is allowed to contain dashes (per C1.1 regex `[a-zA-Z0-9_-]{1,63}`) which
+    are not valid in unquoted Postgres identifiers.
     """
     pool = get_pool(database_url)
     with pool.connection() as conn:
@@ -122,7 +122,10 @@ def acquire(database_url: str, org_id: str | None = None):
             schema_suffix = _safe_schema_suffix(resolved_org_id)
             # Double-quote to permit dashes (e.g. "org_members-invite-org") —
             # `_safe_schema_suffix` already rejects characters outside [A-Za-z0-9_-].
-            conn.execute(f'SET search_path TO "org_{schema_suffix}", public')
+            if include_public:
+                conn.execute(f'SET search_path TO "org_{schema_suffix}", public')
+            else:
+                conn.execute(f'SET search_path TO "org_{schema_suffix}"')
         conn.execute("SELECT set_config('app.tenant_id', %s, true)", (resolved_org_id or "default",))
         yield conn
 

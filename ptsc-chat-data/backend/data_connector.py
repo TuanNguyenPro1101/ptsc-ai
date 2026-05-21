@@ -136,7 +136,7 @@ class PostgreSQLConnector:
 
     def _connection(self):
         from postgres_pool import acquire
-        return acquire(self.database_url, org_id=get_current_org_id())
+        return acquire(self.database_url, org_id=get_current_org_id(), include_public=False)
 
     @staticmethod
     def _adapt_sql(sql: str) -> str:

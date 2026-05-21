@@ -126,7 +126,7 @@ def _postgres_has_data(*, org_id: str, candidate_tables: tuple[str, ...]) -> boo
     if not str(settings.DATABASE_URL or "").strip():
         return False
 
-    with acquire(settings.DATABASE_URL, org_id=org_id) as conn:
+    with acquire(settings.DATABASE_URL, org_id=org_id, include_public=False) as conn:
         for table_name in candidate_tables:
             try:
                 row = conn.execute(f"SELECT 1 FROM {table_name} LIMIT 1").fetchone()
