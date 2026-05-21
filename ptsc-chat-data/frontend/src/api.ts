@@ -14,6 +14,8 @@ import {
   OrgUsageResponse,
   OrgTemplateApplyResponse,
   OrgMemberRecord,
+  BriefingListResponse,
+  BriefingSchedule,
   DataImportPreviewResponse,
   DataImportCommitResponse,
   OrgDefinitionsResponse,
@@ -623,6 +625,75 @@ export async function applyCurrentOrgTemplate(
 
 export async function listCurrentOrgMembers(): Promise<OrgMemberRecord[]> {
   const res = await apiFetch('/orgs/current/members', { headers: pilotHeaders() });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function listBriefings(): Promise<BriefingListResponse | null> {
+  const res = await apiFetch('/briefings', { headers: pilotHeaders() });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function createBriefing(payload: {
+  name?: string;
+  enabled?: boolean;
+  kpiSet?: string[];
+  sections?: Record<string, boolean>;
+  recipients?: string[];
+} = {}): Promise<BriefingSchedule> {
+  const res = await apiFetch('/briefings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify({
+      name: payload.name,
+      enabled: payload.enabled,
+      kpi_set: payload.kpiSet,
+      sections: payload.sections,
+      recipients: payload.recipients,
+    }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function updateBriefing(
+  scheduleId: number,
+  payload: {
+    name?: string;
+    enabled?: boolean;
+    kpiSet?: string[];
+    sections?: Record<string, boolean>;
+    recipients?: string[];
+  },
+): Promise<BriefingSchedule> {
+  const res = await apiFetch(`/briefings/${scheduleId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify({
+      name: payload.name,
+      enabled: payload.enabled,
+      kpi_set: payload.kpiSet,
+      sections: payload.sections,
+      recipients: payload.recipients,
+    }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function sendTestBriefing(scheduleId: number): Promise<{
+  ok: boolean;
+  status: string;
+  delivery_count?: number;
+  sent?: number;
+  failed?: number;
+}> {
+  const res = await apiFetch(`/briefings/${scheduleId}/send-test`, {
+    method: 'POST',
+    headers: pilotHeaders(),
+  });
   if (!res.ok) throw new Error(await parseErrorMessage(res));
   return normalizeApiPayload(await res.json());
 }

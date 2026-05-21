@@ -6,14 +6,18 @@ import {
   createCurrentOrgCheckoutSession,
   createCurrentOrgMember,
   createCurrentOrgPortalSession,
+  createBriefing,
   getCurrentOrgReadiness,
   getCurrentOrgUsage,
   getCurrentOrgDefinitions,
   inviteCurrentOrgMember,
+  listBriefings,
   listCurrentOrgMembers,
   listTemplates,
   previewCurrentOrgImport,
   selectCurrentOrgPlan,
+  sendTestBriefing,
+  updateBriefing,
   updateCurrentOrgDefinitions,
   updateCurrentOrgProfile,
 } from './api';
@@ -403,6 +407,125 @@ describe('api.askQuestion', () => {
     expect(org.company_size).toBe('50-200');
     expect(members[0].role).toBe('admin');
     expect(member.user_id).toBe('analyst@alpha.com');
+  });
+
+  it('reads briefing schedules and treats 404 as feature hidden', async () => {
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          items: [
+            {
+              id: 7,
+              org_id: 'alpha-logistics',
+              owner_user_id: 'owner@example.com',
+              name: 'ORCA Daily Brief',
+              frequency: 'daily',
+              send_time: '07:30',
+              timezone: 'Asia/Ho_Chi_Minh',
+              enabled: true,
+              kpi_set: ['revenue_net'],
+              sections: { headline: true },
+              recipients: ['owner@example.com'],
+              created_at: '2026-05-21T00:00:00Z',
+              updated_at: '2026-05-21T00:00:00Z',
+            },
+          ],
+          history: [],
+          org_tier: 'growth',
+          flag_enabled: true,
+        }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        json: async () => ({ detail: 'Briefings are disabled.' }),
+      } as Response);
+
+    const visible = await listBriefings();
+    const hidden = await listBriefings();
+
+    expect(visible?.items[0].name).toBe('ORCA Daily Brief');
+    expect(hidden).toBeNull();
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      expect.stringMatching(/\/api\/briefings$/),
+      expect.any(Object),
+    );
+  });
+
+  it('creates, updates, and sends a test briefing', async () => {
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          id: 7,
+          org_id: 'alpha-logistics',
+          owner_user_id: 'owner@example.com',
+          name: 'ORCA Daily Brief',
+          frequency: 'daily',
+          send_time: '07:30',
+          timezone: 'Asia/Ho_Chi_Minh',
+          enabled: true,
+          kpi_set: ['revenue_net'],
+          sections: { headline: true },
+          recipients: ['owner@example.com'],
+          created_at: '2026-05-21T00:00:00Z',
+          updated_at: '2026-05-21T00:00:00Z',
+        }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          id: 7,
+          org_id: 'alpha-logistics',
+          owner_user_id: 'owner@example.com',
+          name: 'Ops Brief',
+          frequency: 'daily',
+          send_time: '07:30',
+          timezone: 'Asia/Ho_Chi_Minh',
+          enabled: false,
+          kpi_set: ['revenue_net', 'aov'],
+          sections: { headline: true, anomalies: true },
+          recipients: ['owner@example.com'],
+          created_at: '2026-05-21T00:00:00Z',
+          updated_at: '2026-05-21T00:01:00Z',
+        }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ ok: true, status: 'sent', delivery_count: 1 }),
+      } as Response);
+
+    const created = await createBriefing({ name: 'ORCA Daily Brief' });
+    const updated = await updateBriefing(7, {
+      name: 'Ops Brief',
+      enabled: false,
+      kpiSet: ['revenue_net', 'aov'],
+      sections: { headline: true, anomalies: true },
+    });
+    const sent = await sendTestBriefing(7);
+
+    expect(created.id).toBe(7);
+    expect(updated.name).toBe('Ops Brief');
+    expect(sent.status).toBe('sent');
+
+    const [, createInit] = fetchMock.mock.calls[0];
+    expect(JSON.parse(String(createInit.body))).toMatchObject({ name: 'ORCA Daily Brief' });
+
+    const [, updateInit] = fetchMock.mock.calls[1];
+    expect(JSON.parse(String(updateInit.body))).toMatchObject({
+      name: 'Ops Brief',
+      enabled: false,
+      kpi_set: ['revenue_net', 'aov'],
+    });
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      expect.stringMatching(/\/api\/briefings\/7\/send-test$/),
+      expect.objectContaining({ method: 'POST' }),
+    );
   });
 
   it('reads workspace readiness for setup gating', async () => {

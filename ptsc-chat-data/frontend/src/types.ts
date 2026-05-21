@@ -471,6 +471,47 @@ export interface OrgMemberInviteResponse {
   expires_at: string;
 }
 
+export interface BriefingSchedule {
+  id: number;
+  org_id: string;
+  owner_user_id: string;
+  name: string;
+  frequency: string;
+  send_time: string;
+  timezone: string;
+  enabled: boolean;
+  kpi_set: string[];
+  sections: Record<string, boolean>;
+  recipients: string[];
+  created_by?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BriefingHistoryItem {
+  run_id: number;
+  briefing_id: number;
+  scheduled_at: string;
+  generated_at?: string | null;
+  status: string;
+  error?: string | null;
+  delivery_count: number;
+  owner_user_id: string;
+  name: string;
+  recipient_email?: string | null;
+  recipient_user_id?: string | null;
+  delivery_status?: string | null;
+  provider_message_id?: string | null;
+  delivered_at?: string | null;
+}
+
+export interface BriefingListResponse {
+  items: BriefingSchedule[];
+  history: BriefingHistoryItem[];
+  org_tier: string;
+  flag_enabled: boolean;
+}
+
 export interface OrgReadinessResponse {
   is_ready: boolean;
   template_applied: boolean;

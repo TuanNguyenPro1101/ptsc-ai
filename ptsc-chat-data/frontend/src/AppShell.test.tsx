@@ -31,6 +31,10 @@ vi.mock('./components/WorkspaceStatusCard', () => ({
   WorkspaceStatusCard: () => <div data-testid="workspace-status-card">workspace status</div>,
 }));
 
+vi.mock('./components/BriefingsPanel', () => ({
+  BriefingsPanel: () => <div data-testid="briefings-panel">briefings panel</div>,
+}));
+
 vi.mock('./components/SetupWizard', () => ({
   SetupWizard: () => <div data-testid="setup-wizard">setup wizard</div>,
 }));

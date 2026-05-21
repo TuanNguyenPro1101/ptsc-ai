@@ -4,6 +4,7 @@ import { ChatPanel } from './components/ChatPanel';
 import { SetupWizard } from './components/SetupWizard';
 import { WorkspaceReadinessBanner } from './components/WorkspaceReadinessBanner';
 import { WorkspaceStatusCard } from './components/WorkspaceStatusCard';
+import { BriefingsPanel } from './components/BriefingsPanel';
 import { TrialBanner } from './components/TrialBanner';
 import { UpgradeBanner } from './components/UpgradeBanner';
 import { ActivateKeyModal } from './components/ActivateKeyModal';
@@ -312,36 +313,41 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
 
           {(workspaceLoading || workspaceError || (workspaceOrg && workspaceUsage)) && (
             <div className="border-b border-slate-200 bg-white/80 px-4 py-3 backdrop-blur print:hidden">
-              {workspaceOrg && workspaceUsage ? (
-                <WorkspaceStatusCard org={workspaceOrg} usage={workspaceUsage} personaStorageKey={personaStorageKey} />
-              ) : (
-                <WorkspaceStatusCard
-                  org={{
-                    org_id: '',
-                    org_name: 'Workspace',
-                    industry: 'loading',
-                    plan: 'loading',
-                  }}
-                  usage={{
-                    org_id: '',
-                    plan: 'loading',
-                    limits: { monthly_query_limit: 0, seat_limit: 0, rag_doc_limit: 0 },
-                    usage: {
-                      queries_this_month: 0,
-                      seats_used: 0,
-                      rag_docs_uploaded: 0,
-                      cache_hits_this_month: 0,
-                      estimated_cost_saved_usd: 0,
-                    },
-                    utilization: { queries_ratio: 0, seats_ratio: 0, rag_docs_ratio: 0 },
-                    near_limit_dimensions: [],
-                    upgrade_recommended: false,
-                    notes: [],
-                  }}
-                  loading={workspaceLoading}
-                  error={workspaceError}
-                />
-              )}
+              <div className="space-y-3">
+                {workspaceOrg && workspaceUsage ? (
+                  <>
+                    <WorkspaceStatusCard org={workspaceOrg} usage={workspaceUsage} personaStorageKey={personaStorageKey} />
+                    <BriefingsPanel org={workspaceOrg} userEmail={userEmail} />
+                  </>
+                ) : (
+                  <WorkspaceStatusCard
+                    org={{
+                      org_id: '',
+                      org_name: 'Workspace',
+                      industry: 'loading',
+                      plan: 'loading',
+                    }}
+                    usage={{
+                      org_id: '',
+                      plan: 'loading',
+                      limits: { monthly_query_limit: 0, seat_limit: 0, rag_doc_limit: 0 },
+                      usage: {
+                        queries_this_month: 0,
+                        seats_used: 0,
+                        rag_docs_uploaded: 0,
+                        cache_hits_this_month: 0,
+                        estimated_cost_saved_usd: 0,
+                      },
+                      utilization: { queries_ratio: 0, seats_ratio: 0, rag_docs_ratio: 0 },
+                      near_limit_dimensions: [],
+                      upgrade_recommended: false,
+                      notes: [],
+                    }}
+                    loading={workspaceLoading}
+                    error={workspaceError}
+                  />
+                )}
+              </div>
             </div>
           )}
 
