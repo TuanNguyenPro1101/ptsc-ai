@@ -62,8 +62,8 @@ const PLANS = [
     price: '$149',
     altVi: '~3.95 triệu ₫ · 3 seat',
     altEn: '~3.95M VND · 3 seats',
-    featuresVi: ['3 seat · 500 câu hỏi/tháng', '1 nguồn (Excel/CSV)', '10 tài liệu RAG', 'Log 7 ngày · email support'],
-    featuresEn: ['3 seats · 500 queries/month', '1 data source (Excel/CSV)', '10 RAG documents', '7-day log · email support'],
+    featuresVi: ['3 seat · 500 câu hỏi/tháng', '1 nguồn (Excel/CSV)', '15 tài liệu RAG', 'Log 7 ngày · email support'],
+    featuresEn: ['3 seats · 500 queries/month', '1 data source (Excel/CSV)', '15 RAG documents', '7-day log · email support'],
     featured: false,
   },
   {
@@ -73,8 +73,8 @@ const PLANS = [
     price: '$499',
     altVi: '~13.22 triệu ₫ · 10 seat',
     altEn: '~13.22M VND · 10 seats',
-    featuresVi: ['10 seat · 2,000 câu hỏi/tháng', '5 nguồn + Postgres/DWH', '100 tài liệu RAG', 'Log 90 ngày · chat support', 'Feedback loop · semantic cache'],
-    featuresEn: ['10 seats · 2,000 queries/month', '5 sources + Postgres/DWH', '100 RAG documents', '90-day log · chat support', 'Feedback loop · semantic cache'],
+    featuresVi: ['10 seat · 2,000 câu hỏi/tháng', '5 nguồn + Postgres/DWH', '50 tài liệu RAG', 'Log 90 ngày · chat support', 'Feedback loop · semantic cache'],
+    featuresEn: ['10 seats · 2,000 queries/month', '5 sources + Postgres/DWH', '50 RAG documents', '90-day log · chat support', 'Feedback loop · semantic cache'],
     featured: true,
   },
   {
@@ -84,8 +84,8 @@ const PLANS = [
     price: '$1,499',
     altVi: '~39.72 triệu ₫ · 30 seat',
     altEn: '~39.72M VND · 30 seats',
-    featuresVi: ['30 seat · 10,000 câu hỏi/tháng', 'Unlimited nguồn + API push', 'Unlimited tài liệu RAG', 'Log 1 năm · CSM riêng', 'KPI custom · white-label'],
-    featuresEn: ['30 seats · 10,000 queries/month', 'Unlimited sources + API push', 'Unlimited RAG docs', '1-year log · dedicated CSM', 'Custom KPIs · white-label'],
+    featuresVi: ['30 seat · 10,000 câu hỏi/tháng', 'Unlimited nguồn + API push', '200 tài liệu RAG', 'Log 1 năm · CSM riêng', 'KPI custom · white-label'],
+    featuresEn: ['30 seats · 10,000 queries/month', 'Unlimited sources + API push', '200 RAG documents', '1-year log · dedicated CSM', 'Custom KPIs · white-label'],
     featured: false,
   },
 ];

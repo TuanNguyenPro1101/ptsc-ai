@@ -265,3 +265,57 @@ def test_limit_payload_notes_defaults_to_empty_list() -> None:
         org_id="x", code="c", title="t", detail="d", limit=1, current=1, dimension="d"
     )
     assert payload["notes"] == []
+
+
+# ── tier-accurate limit resolution (activation model) ─────────────────────────
+
+def test_usage_summary_resolves_limits_by_tier_for_paid_org() -> None:
+    """Paid org has plan='active' + tier='growth' → limits must come from the
+    Growth catalog row, not the Starter fallback."""
+    import usage_metrics
+
+    growth_org = {"org_id": "g1", "plan": "active", "tier": "growth", "billing_status": "active"}
+    with patch.object(usage_metrics, "get_org", return_value=growth_org), patch.object(
+        usage_metrics, "list_org_members", return_value=[{"user_id": "u1"}]
+    ), patch.object(usage_metrics, "_count_documents", return_value=(0, [])), patch.object(
+        usage_metrics, "OperationalStore"
+    ) as MockOps:
+        MockOps.return_value.query_usage_summary.return_value = {
+            "queries_this_month": 0,
+            "cache_hits_this_month": 0,
+        }
+        summary = usage_metrics.org_usage_summary("g1")
+
+    assert summary["limits"]["monthly_query_limit"] == 2000
+    assert summary["limits"]["seat_limit"] == 10
+    assert summary["limits"]["rag_doc_limit"] == 50  # Growth catalog (15/50/200)
+
+
+# ── rag_doc_limit_status ──────────────────────────────────────────────────────
+
+def test_rag_doc_limit_status_not_provisioned() -> None:
+    with patch.object(plan_enforcement, "get_org", return_value=None):
+        result = plan_enforcement.rag_doc_limit_status("org-unknown")
+    assert result["allowed"] is True
+    assert result.get("enforced") is False
+
+
+def test_rag_doc_limit_status_blocks_at_limit() -> None:
+    usage = {"limits": {"rag_doc_limit": 50}, "usage": {"rag_docs_uploaded": 50}, "notes": []}
+    with patch.object(plan_enforcement, "get_org", return_value={"org_id": "o", "tier": "growth"}), patch.object(
+        plan_enforcement, "org_usage_summary", return_value=usage
+    ):
+        result = plan_enforcement.rag_doc_limit_status("o")
+    assert result["allowed"] is False
+    assert result["code"] == "rag_doc_limit_reached"
+    assert result["dimension"] == "rag_docs"
+
+
+def test_rag_doc_limit_status_allows_under_limit() -> None:
+    usage = {"limits": {"rag_doc_limit": 50}, "usage": {"rag_docs_uploaded": 10}, "notes": []}
+    with patch.object(plan_enforcement, "get_org", return_value={"org_id": "o", "tier": "growth"}), patch.object(
+        plan_enforcement, "org_usage_summary", return_value=usage
+    ):
+        result = plan_enforcement.rag_doc_limit_status("o")
+    assert result["allowed"] is True
+    assert result["limit"] == 50

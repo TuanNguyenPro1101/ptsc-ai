@@ -99,7 +99,7 @@ _BASE_PLANS: list[dict[str, Any]] = [
         "name": "ORCA Starter",
         "monthly_query_limit": 500,
         "seat_limit": 3,
-        "rag_doc_limit": 250,
+        "rag_doc_limit": 15,
         "prices": [
             {"currency": "USD", "cycle": "monthly", "amount": 149, "price_id_env": "STRIPE_PRICE_STARTER_USD_MONTHLY"},
             {"currency": "USD", "cycle": "yearly",  "amount": 1432, "price_id_env": "STRIPE_PRICE_STARTER_USD_YEARLY"},
@@ -110,7 +110,7 @@ _BASE_PLANS: list[dict[str, Any]] = [
         "name": "ORCA Growth",
         "monthly_query_limit": 2000,
         "seat_limit": 10,
-        "rag_doc_limit": 1500,
+        "rag_doc_limit": 50,
         "prices": [
             {"currency": "USD", "cycle": "monthly", "amount": 499,  "price_id_env": "STRIPE_PRICE_GROWTH_USD_MONTHLY"},
             {"currency": "USD", "cycle": "yearly",  "amount": 4790, "price_id_env": "STRIPE_PRICE_GROWTH_USD_YEARLY"},
@@ -121,7 +121,7 @@ _BASE_PLANS: list[dict[str, Any]] = [
         "name": "ORCA Business",
         "monthly_query_limit": 10000,
         "seat_limit": 30,
-        "rag_doc_limit": 10000,
+        "rag_doc_limit": 200,
         "prices": [
             {"currency": "USD", "cycle": "monthly", "amount": 1499,  "price_id_env": "STRIPE_PRICE_BUSINESS_USD_MONTHLY"},
             {"currency": "USD", "cycle": "yearly",  "amount": 14390, "price_id_env": "STRIPE_PRICE_BUSINESS_USD_YEARLY"},

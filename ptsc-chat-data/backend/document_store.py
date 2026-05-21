@@ -190,6 +190,37 @@ def split_chunks(raw_chunks: list[DocumentChunk], *, max_chars: int = 1200, over
     return output
 
 
+class RagDocLimitError(RuntimeError):
+    """Raised when indexing a new RAG document would exceed the org's tier limit."""
+
+
+def _enforce_rag_doc_limit(tenant_id: str, doc_id: str) -> None:
+    """Block NEW RAG docs past the tier limit. Re-indexing an existing doc (replace)
+    and unprovisioned/demo orgs are always allowed."""
+    try:
+        from plan_enforcement import rag_doc_limit_status
+    except Exception:
+        return
+    status = rag_doc_limit_status(tenant_id)
+    if status.get("allowed", True):
+        return
+    # Replacing an already-indexed doc does not add to the count.
+    try:
+        with _connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM documents WHERE tenant_id = %s AND doc_id = %s LIMIT 1",
+                (tenant_id, doc_id),
+            ).fetchone()
+        if row:
+            return
+    except Exception:
+        pass
+    raise RagDocLimitError(
+        status.get("message")
+        or f"RAG document limit reached ({status.get('current')}/{status.get('limit')}) for this plan."
+    )
+
+
 def ingest_document(
     path: str | Path,
     *,
@@ -212,6 +243,7 @@ def ingest_document(
     projects = project_ids or []
     meta = metadata or {}
     resolved_tenant_id = _current_tenant_id(tenant_id)
+    _enforce_rag_doc_limit(resolved_tenant_id, resolved_doc_id)
 
     # Batch-embed chunks once (cheaper than per-chunk for OpenAI/E5).
     chunk_texts = [c.content for c in chunks]

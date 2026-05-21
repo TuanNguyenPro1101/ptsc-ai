@@ -76,6 +76,37 @@ def query_limit_status(org_id: str) -> dict[str, Any]:
     }
 
 
+def rag_doc_limit_status(org_id: str) -> dict[str, Any]:
+    """Whether the org can index another RAG document under its tier limit."""
+    org = _configured_org(org_id)
+    if not org:
+        return {"allowed": True, "enforced": False, "reason": "org_not_provisioned"}
+
+    usage = org_usage_summary(org_id)
+    limit = int(((usage.get("limits") or {}).get("rag_doc_limit")) or 0)
+    current = int(((usage.get("usage") or {}).get("rag_docs_uploaded")) or 0)
+    if limit > 0 and current >= limit:
+        tier = str(org.get("tier") or org.get("plan") or "").strip()
+        return _limit_payload(
+            org_id=org_id,
+            code="rag_doc_limit_reached",
+            title="RAG document limit reached",
+            detail=f"Workspace {org_id} has indexed {current}/{limit} RAG documents on tier '{tier}'.",
+            limit=limit,
+            current=current,
+            dimension="rag_docs",
+            notes=list(usage.get("notes") or []),
+        )
+    return {
+        "allowed": True,
+        "enforced": True,
+        "dimension": "rag_docs",
+        "limit": limit,
+        "current": current,
+        "org_id": org_id,
+    }
+
+
 def seat_limit_status(org_id: str, *, prospective_user_id: str = "") -> dict[str, Any]:
     org = _configured_org(org_id)
     if not org:

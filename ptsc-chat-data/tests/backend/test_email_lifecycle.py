@@ -323,7 +323,7 @@ def test_subscription_welcome_email_renders_growth_package():
     assert sent["to"] == "u1@acme.com"
     assert "ORCA Growth" in sent["subject"]
     assert "ORCA Growth" in sent["html"]
-    # Growth catalog limits: 2000 queries / 1500 RAG docs (dot-grouped).
+    # Growth catalog limits: 2000 queries (dot-grouped) / 50 RAG docs.
     assert "2.000" in sent["html"]
-    assert "1.500" in sent["html"]
+    assert "50" in sent["html"]
     assert "Tùy chỉnh KPI" in sent["html"]  # growth feature label

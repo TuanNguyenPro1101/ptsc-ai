@@ -88,7 +88,12 @@ def org_usage_summary(org_id: str | None = None) -> dict[str, Any]:
         "trial_ends_at": None,
     }
     plan_slug = str(org.get("plan") or "trial").strip().lower()
-    limits, notes = _resolve_plan_limits(plan_slug)
+    # Activation model: paid orgs carry plan='active' + tier (starter/growth/business),
+    # while the pricing catalog is keyed by tier slug. Resolve limits by tier first so
+    # paid tiers get their real query/RAG/seat limits instead of Starter fallbacks.
+    tier_slug = str(org.get("tier") or "").strip().lower()
+    limit_key = tier_slug if tier_slug in {"starter", "growth", "business"} else plan_slug
+    limits, notes = _resolve_plan_limits(limit_key)
     is_trial = plan_slug == "trial"
     # Note: trial entitlement display (50 queries, no RAG, no invite) is rendered
     # on the frontend WorkspaceStatusCard so we don't alter seat/RAG *enforcement*
