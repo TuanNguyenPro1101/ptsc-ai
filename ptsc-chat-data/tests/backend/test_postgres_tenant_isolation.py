@@ -43,27 +43,29 @@ def test_tenant_data_queries_do_not_fall_through_to_public(pg_url: str) -> None:
 
     org_id = "scope_gap_org"
     shadow_table_created = False
-    marker = "PUBLIC-FALLTHROUGH-MARKER"
+    marker = "PUBLIC-FALLTHROUGH-BU"
 
     with _raw_connect(pg_url) as conn:
-        existing = conn.execute("SELECT to_regclass('public.fact_project_finance') AS reg").fetchone()
+        existing = conn.execute("SELECT to_regclass('public.dim_business_unit') AS reg").fetchone()
         if not existing or existing["reg"] is None:
             conn.execute(
                 """
-                CREATE TABLE public.fact_project_finance (
-                    project_id TEXT,
-                    date DATE,
-                    revenue DOUBLE PRECISION,
-                    cost DOUBLE PRECISION,
-                    actual_progress DOUBLE PRECISION
+                CREATE TABLE public.dim_business_unit (
+                    business_unit_id TEXT PRIMARY KEY,
+                    unit_code TEXT NOT NULL UNIQUE,
+                    unit_name TEXT NOT NULL,
+                    operation_zone TEXT NOT NULL,
+                    manager_name TEXT,
+                    established_date DATE
                 )
                 """
             )
             shadow_table_created = True
         conn.execute(
             """
-            INSERT INTO public.fact_project_finance (project_id, date, revenue, cost, actual_progress)
-            VALUES (%s, DATE '2024-01-01', 1, 1, 0.1)
+            INSERT INTO public.dim_business_unit (
+                business_unit_id, unit_code, unit_name, operation_zone, manager_name, established_date
+            ) VALUES (%s, 'PFB', 'Public Fallback Unit', 'South', 'Verifier', DATE '2024-01-01')
             """,
             (marker,),
         )
@@ -76,14 +78,14 @@ def test_tenant_data_queries_do_not_fall_through_to_public(pg_url: str) -> None:
             with pytest.raises(RuntimeError, match="does not exist"):
                 asyncio.run(
                     connector.execute(
-                        "SELECT COUNT(*) AS n FROM fact_project_finance WHERE project_id = 'PUBLIC-FALLTHROUGH-MARKER'"
+                        "SELECT COUNT(*) AS n FROM dim_business_unit WHERE business_unit_id = 'PUBLIC-FALLTHROUGH-BU'"
                     )
                 )
     finally:
         with _raw_connect(pg_url) as conn:
-            conn.execute("DELETE FROM public.fact_project_finance WHERE project_id = %s", (marker,))
+            conn.execute("DELETE FROM public.dim_business_unit WHERE business_unit_id = %s", (marker,))
             if shadow_table_created:
-                conn.execute("DROP TABLE public.fact_project_finance")
+                conn.execute("DROP TABLE public.dim_business_unit")
             conn.execute(f'DROP SCHEMA IF EXISTS "org_{org_id}" CASCADE')
             conn.commit()
         close_all_pools()

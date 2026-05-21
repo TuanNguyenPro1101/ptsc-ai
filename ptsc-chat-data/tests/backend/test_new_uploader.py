@@ -108,6 +108,10 @@ def test_date_returns_string_as_is() -> None:
     assert _date({"d": "2025-06-15"}, "d") == "2025-06-15"
 
 
+def test_date_returns_default_for_placeholder_text() -> None:
+    assert _date({"d": "(optional)"}, "d", default="") == ""
+
+
 def test_date_formats_datetime_to_iso() -> None:
     from datetime import date as date_cls
     row = {"d": date_cls(2025, 3, 7)}

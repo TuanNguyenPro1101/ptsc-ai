@@ -42,6 +42,10 @@ def _schema_name(org_id: str) -> str:
     return f"org_{_safe_org_id(org_id)}"
 
 
+def _quote_ident(identifier: str) -> str:
+    return '"' + str(identifier).replace('"', '""') + '"'
+
+
 def provision_tenant(org_id: str, industry: str = "heavy_industry", database_url: str | None = None) -> None:
     """Create the Postgres schema and all tables for a new tenant.
 
@@ -75,6 +79,7 @@ def provision_tenant(org_id: str, industry: str = "heavy_industry", database_url
         raise RuntimeError("provision_tenant requires a Postgres DATABASE_URL")
 
     schema = _schema_name(org_id)
+    quoted_schema = _quote_ident(schema)
     pool = get_pool(url)
 
     # Load schema DDL — strip SQLite-specific constructs
@@ -84,8 +89,8 @@ def provision_tenant(org_id: str, industry: str = "heavy_industry", database_url
     schema_ddl = schema_ddl.replace("REAL", "DOUBLE PRECISION")
 
     with pool.connection() as conn:
-        conn.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
-        conn.execute(f"SET search_path TO {schema}, public")
+        conn.execute(f"CREATE SCHEMA IF NOT EXISTS {quoted_schema}")
+        conn.execute(f"SET search_path TO {quoted_schema}, public")
         # Run each statement individually (executescript is SQLite-only)
         for statement in _split_sql(schema_ddl):
             if statement.strip():
@@ -132,10 +137,11 @@ def drop_tenant(org_id: str, database_url: str | None = None) -> None:
         raise RuntimeError("drop_tenant requires a Postgres DATABASE_URL")
 
     schema = _schema_name(org_id)
+    quoted_schema = _quote_ident(schema)
     pool = get_pool(url)
 
     with pool.connection() as conn:
-        conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+        conn.execute(f"DROP SCHEMA IF EXISTS {quoted_schema} CASCADE")
         conn.execute("DELETE FROM public.orgs WHERE org_id = %s", (org_id,))
         conn.commit()
 
@@ -166,9 +172,10 @@ def reset_tenant_schema(org_id: str, industry: str = "heavy_industry", database_
         raise RuntimeError("reset_tenant_schema requires a Postgres DATABASE_URL")
 
     schema = _schema_name(org_id)
+    quoted_schema = _quote_ident(schema)
     pool = get_pool(url)
     with pool.connection() as conn:
-        conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+        conn.execute(f"DROP SCHEMA IF EXISTS {quoted_schema} CASCADE")
         conn.commit()
 
     provision_tenant(org_id, industry=industry, database_url=url)

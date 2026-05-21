@@ -207,7 +207,10 @@ def _date(row: dict[str, Any], column: str, default: str = "2024-01-01") -> str:
         return default
     if hasattr(value, "date") and not isinstance(value, str):
         return value.date().isoformat()
-    return str(value).strip()
+    text = str(value).strip()
+    if text.lower() in _NUMERIC_PLACEHOLDERS:
+        return default
+    return text
 
 
 _DELETE_ORDER = (
@@ -285,6 +288,20 @@ def _quote_ident(identifier: str) -> str:
 
 
 def _copy_table_sqlite_to_postgres(sqlite_conn: sqlite3.Connection, pg_conn: Any, table_name: str) -> int:
+    postgres_columns = pg_conn.execute(
+        """
+        SELECT column_name, data_type
+        FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = %s
+        ORDER BY ordinal_position
+        """,
+        (table_name,),
+    ).fetchall()
+    postgres_types = {
+        str(row["column_name"]): str(row["data_type"] or "").strip().lower()
+        for row in postgres_columns
+    }
     cursor = sqlite_conn.execute(f"SELECT * FROM {_quote_ident(table_name)}")
     rows = cursor.fetchall()
     columns = [str(item[0]) for item in (cursor.description or [])]
@@ -293,15 +310,40 @@ def _copy_table_sqlite_to_postgres(sqlite_conn: sqlite3.Connection, pg_conn: Any
 
     column_sql = ", ".join(_quote_ident(column) for column in columns)
     placeholders = ", ".join(["%s"] * len(columns))
-    values = [tuple(row[column] for column in columns) for row in rows]
-    pg_conn.executemany(
-        f"INSERT INTO {_quote_ident(table_name)} ({column_sql}) VALUES ({placeholders})",
-        values,
-    )
+    nullable_type_names = {
+        "date",
+        "timestamp without time zone",
+        "timestamp with time zone",
+        "integer",
+        "bigint",
+        "smallint",
+        "double precision",
+        "real",
+        "numeric",
+        "boolean",
+    }
+    values = []
+    for row in rows:
+        values.append(
+            tuple(
+                None
+                if row[column] == "" and postgres_types.get(column) in nullable_type_names
+                else row[column]
+                for column in columns
+            )
+        )
+    with pg_conn.cursor() as cursor:
+        cursor.executemany(
+            f"INSERT INTO {_quote_ident(table_name)} ({column_sql}) VALUES ({placeholders})",
+            values,
+        )
     return len(rows)
 
 
 def _reset_postgres_sequences(pg_conn: Any, table_name: str) -> None:
+    schema_row = pg_conn.execute("SELECT current_schema() AS schema_name").fetchone()
+    schema_name = str((schema_row or {}).get("schema_name") or "").strip()
+    qualified_table = f"{schema_name}.{table_name}" if schema_name else table_name
     serial_columns = pg_conn.execute(
         """
         SELECT column_name
@@ -318,12 +360,12 @@ def _reset_postgres_sequences(pg_conn: Any, table_name: str) -> None:
         pg_conn.execute(
             f"""
             SELECT setval(
-                pg_get_serial_sequence(format('%I.%I', current_schema(), %s), %s),
+                pg_get_serial_sequence(%s, %s),
                 COALESCE((SELECT MAX({_quote_ident(column_name)}) FROM {_quote_ident(table_name)}), 1),
                 EXISTS (SELECT 1 FROM {_quote_ident(table_name)})
             )
             """,
-            (table_name, column_name),
+            (qualified_table, column_name),
         )
 
 
