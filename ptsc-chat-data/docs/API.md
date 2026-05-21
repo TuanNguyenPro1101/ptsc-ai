@@ -23,6 +23,11 @@ Base URL (local dev): `http://127.0.0.1:8010`
 | GET | `/api/orgs/current` | — | `OrgSummaryResponse` |
 | POST | `/api/orgs/current/activate` | `OrgActivationRequest` | `OrgActivationResponse` |
 | POST | `/api/members/invite` | `InviteMemberRequest` | 201 (admin only) |
+| GET | `/api/briefings` | — | `BriefingListResponse` (`items` + `history` + tier metadata) |
+| POST | `/api/briefings` | briefing config fields | `BriefingSchedule` |
+| PATCH | `/api/briefings/{schedule_id}` | partial briefing config fields | `BriefingSchedule` |
+| POST | `/api/briefings/{schedule_id}/send-test` | — | `{ ok, status, delivery_count, sent, failed }` |
+| POST | `/api/internal/cron/run-briefings` | query: `dry_run` | internal cron summary (guarded by `X-Cron-Secret`) |
 
 ## Query Request / Response
 
@@ -77,6 +82,38 @@ Defined in [backend/schemas.py](../backend/schemas.py):
 - `409` — ambiguity requires clarification (see `AmbiguityDebug`); or key already redeemed
 - `429` — rate limit hit (only when `RATE_LIMIT_ENABLED=true`)
 - `500` — internal pipeline failure (surfaced via `StreamEnvelope.error` for streaming)
+
+## Briefings
+
+`GET /api/briefings`
+
+- Paid orgs only. Trial orgs receive `403`.
+- Flag off returns `404` on user-facing routes.
+- Members only see their own schedules and history.
+- Admins can see org-wide delivery history; editing remains limited to schedules they own.
+
+`POST /api/briefings`
+
+- Creates a per-user daily briefing using industry defaults when fields are omitted.
+- `kpi_set` must contain at least one approved KPI name.
+- Members can only create self-recipient briefings.
+- Starter users are limited to one schedule; business tier can create multiple.
+
+`PATCH /api/briefings/{schedule_id}`
+
+- Owner-only update route for enable/disable, KPI set, sections, and recipients.
+- Recipient expansion is limited to admin users on growth/business tiers, and only to internal `org_members`.
+
+`POST /api/briefings/{schedule_id}/send-test`
+
+- Always sends to the current user only, even if the schedule has extra recipients.
+- Records run + delivery history like a normal job execution.
+
+`POST /api/internal/cron/run-briefings`
+
+- Machine-to-machine cron endpoint, not JWT user auth.
+- Requires `X-Cron-Secret`; supports `?dry_run=true`.
+- With a valid secret and `EMAIL_BRIEFINGS_ENABLED=false`, returns `{"status":"disabled"}` without running the job.
 
 ## Activation Key Endpoint
 

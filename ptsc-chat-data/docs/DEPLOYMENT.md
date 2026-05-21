@@ -39,6 +39,16 @@ Per-session/IP throttling for `/api/query` and `/api/query/stream`:
 - `RATE_LIMIT_WINDOW_SECONDS` (default 60)
 - `RATE_LIMIT_MAX_REQUESTS` (default 30)
 
+## Scheduled Jobs
+
+Email executive briefings use Railway Cron calling the internal backend endpoint.
+
+- Keep `EMAIL_BRIEFINGS_ENABLED=false` until the feature is fully validated
+- Set a strong shared secret in `INTERNAL_CRON_SECRET`
+- Configure Railway Cron to `POST /api/internal/cron/run-briefings` at `30 0 * * *` UTC
+- Send header `X-Cron-Secret: <INTERNAL_CRON_SECRET>`
+- Use `?dry_run=true` while validating deployment wiring to avoid live sends
+
 ## Smoke Suite
 
 ```bash
