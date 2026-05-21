@@ -52,6 +52,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
   const [workspaceError, setWorkspaceError] = useState('');
   const [showActivateModal, setShowActivateModal] = useState(false);
+  const [activatedTier, setActivatedTier] = useState<string | null>(null);
   const [selectedSampleIdx, setSelectedSampleIdx] = useState<number | null>(null);
   const personaStorageKey = buildPersonaStorageKey(workspaceOrg?.org_id, workspaceOrg?.industry);
   const {
@@ -204,11 +205,12 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
         <ActivateKeyModal
           required={false}
           onDismiss={() => setShowActivateModal(false)}
-          onSuccess={async () => {
+          onSuccess={async (result) => {
             setShowActivateModal(false);
             // Reload workspace state so role/tier update is reflected
             const org = await getCurrentOrg().catch(() => null);
             if (org) setWorkspaceOrg(org);
+            setActivatedTier(String(result?.tier || org?.tier || 'paid'));
           }}
         />
       )}
@@ -303,6 +305,22 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
             />
           )}
 
+          {activatedTier && (
+            <div className="mx-4 my-2 flex items-center gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-emerald-800 print:hidden">
+              <Sparkles className="h-4 w-4 flex-none opacity-80" />
+              <div className="min-w-0 flex-1 text-sm font-medium">
+                Kích hoạt gói {activatedTier.charAt(0).toUpperCase() + activatedTier.slice(1)} thành công! Chi tiết gói đã được gửi tới email của bạn.
+              </div>
+              <button
+                type="button"
+                onClick={() => setActivatedTier(null)}
+                aria-label="Đóng thông báo kích hoạt"
+                className="flex-none opacity-60 transition-opacity hover:opacity-90"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
           {workspaceOrg && (isAdminRole || isTrialRole) && (
             <TrialBanner
               org={workspaceOrg}

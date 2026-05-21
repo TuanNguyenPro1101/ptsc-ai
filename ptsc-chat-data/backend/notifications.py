@@ -265,6 +265,82 @@ def _build_context(
     }
 
 
+_TIER_LABELS = {
+    "starter": "ORCA Starter",
+    "growth": "ORCA Growth",
+    "business": "ORCA Business",
+}
+
+_TIER_FEATURE_LABELS = {
+    "chat": "Chat hỏi đáp dữ liệu",
+    "1_template": "1 template ngành",
+    "data_import": "Nhập dữ liệu Excel",
+    "all_templates": "Tất cả template ngành",
+    "kpi_editor": "Tùy chỉnh KPI",
+    "personas": "Personas điều hành",
+    "priority_support": "Hỗ trợ ưu tiên",
+    "audit_export": "Xuất audit log",
+    "tenant_isolation_dedicated": "Cô lập dữ liệu riêng",
+}
+
+
+def _fmt_int(value: Any) -> str:
+    try:
+        return f"{int(value):,}".replace(",", ".")
+    except Exception:
+        return str(value or "—")
+
+
+def send_subscription_welcome(
+    *,
+    org: dict[str, Any],
+    user_id: str,
+    user_email: str,
+    tier: str,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Send the post-activation subscription detail email (transactional)."""
+    from activation import TIER_FEATURES, TIER_SEAT_LIMITS
+    from billing import pricing_catalog
+
+    tier_norm = str(tier or "").strip().lower()
+    plan = next((p for p in pricing_catalog() if str(p.get("slug")) == tier_norm), {}) or {}
+    features = TIER_FEATURES.get(tier_norm, [])
+    features_list = ", ".join(_TIER_FEATURE_LABELS.get(f, f) for f in features) or "—"
+
+    context = {
+        "org_name": str(org.get("org_name") or org.get("org_id") or "Workspace"),
+        "tier_label": _TIER_LABELS.get(tier_norm, f"ORCA {tier_norm.capitalize()}"),
+        "monthly_query_limit": _fmt_int(plan.get("monthly_query_limit")),
+        "seat_limit": _fmt_int(plan.get("seat_limit") or TIER_SEAT_LIMITS.get(tier_norm)),
+        "rag_doc_limit": _fmt_int(plan.get("rag_doc_limit")),
+        "features_list": features_list,
+        "app_url": str(settings.APP_BASE_URL or "https://app.orca.ai"),
+        "support_email": str(settings.SUPPORT_EMAIL or "brian.nguyen@thegeng.com"),
+        "support_phone": str(settings.SUPPORT_PHONE or "+84 347 670 303"),
+        "sender_address": str(settings.SUPPORT_ADDRESS or "ORCA AI · Hồ Chí Minh, Việt Nam"),
+    }
+
+    tmpl = _load_template("subscription_welcome")
+    subject = _render(tmpl.get("subject", "Kích hoạt thành công — ORCA"), context)
+    body_html = _markdown_to_html(_render(tmpl.get("body", ""), context))
+
+    if dry_run or not str(settings.RESEND_API_KEY or "").strip():
+        result: dict[str, Any] = {"id": "dry-run-subscription_welcome", "dry_run": True}
+    else:
+        result = _send_email(to=user_email, subject=subject, html=body_html)
+
+    if not dry_run:
+        _audit_send(
+            org_id=str(org.get("org_id") or "default"),
+            user_id=user_id,
+            template_id="subscription_welcome",
+            to_email=user_email,
+            resend_id=str(result.get("id") or ""),
+        )
+    return result
+
+
 def send_lifecycle_email(
     *,
     template_id: str,

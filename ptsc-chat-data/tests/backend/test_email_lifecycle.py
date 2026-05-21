@@ -301,3 +301,29 @@ def test_markdown_to_html_headers():
 def test_markdown_to_html_bold():
     html = notifications._markdown_to_html("**Important** text")
     assert "<strong>Important</strong>" in html
+
+
+def test_subscription_welcome_email_renders_growth_package():
+    """Activation email shows the correct tier label + package limits."""
+    org = {"org_id": "org-x", "org_name": "Acme Co"}
+    sent: dict[str, str] = {}
+
+    def fake_send(*, to, subject, html, from_email=None):
+        sent.update(to=to, subject=subject, html=html)
+        return {"id": "resend-sub-1"}
+
+    with patch.object(notifications, "_send_email", fake_send), patch.object(
+        notifications.settings, "RESEND_API_KEY", "re_test"
+    ):
+        result = notifications.send_subscription_welcome(
+            org=org, user_id="u1", user_email="u1@acme.com", tier="growth"
+        )
+
+    assert result["id"] == "resend-sub-1"
+    assert sent["to"] == "u1@acme.com"
+    assert "ORCA Growth" in sent["subject"]
+    assert "ORCA Growth" in sent["html"]
+    # Growth catalog limits: 2000 queries / 1500 RAG docs (dot-grouped).
+    assert "2.000" in sent["html"]
+    assert "1.500" in sent["html"]
+    assert "Tùy chỉnh KPI" in sent["html"]  # growth feature label

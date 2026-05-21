@@ -202,6 +202,22 @@ async def activate_current_org(req: OrgActivationRequest, request: Request):
     seat_limit = TIER_SEAT_LIMITS.get(tier, 3)
     features = TIER_FEATURES.get(tier, [])
 
+    # Subscription detail email (transactional, best-effort — never block activation).
+    if user_email:
+        try:
+            org = await asyncio.to_thread(get_org, org_id)
+            from notifications import send_subscription_welcome
+
+            await asyncio.to_thread(
+                send_subscription_welcome,
+                org=org or {"org_id": org_id},
+                user_id=user_id,
+                user_email=user_email,
+                tier=tier,
+            )
+        except Exception:
+            pass
+
     return OrgActivationResponse(
         org_id=org_id,
         tier=tier,
