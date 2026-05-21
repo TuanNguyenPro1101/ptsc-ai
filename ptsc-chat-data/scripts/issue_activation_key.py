@@ -9,7 +9,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import sqlite3
 import sys
 from pathlib import Path
 
@@ -18,7 +17,15 @@ BACKEND_DIR = PROJECT_ROOT / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from activation import TIER_SEAT_LIMITS, generate_key
+from activation import (
+    TIER_SEAT_LIMITS,
+    generate_key,
+    list_all_keys,
+    lookup_key as _lookup_key,
+    persist_key,
+    unredeemed_key_for_email,
+)
+from activation import _use_postgres  # noqa: PLC2701 (internal dual-store switch)
 from observability import utcnow_iso
 
 
@@ -31,14 +38,14 @@ def _db_path() -> str:
         return str(PROJECT_ROOT / "ptsc_demo.db")
 
 
-def _connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(_db_path())
-    conn.row_factory = sqlite3.Row
-    return conn
-
-
 def _ensure_table() -> None:
-    """Ensure activation_keys table exists (runs migration if needed)."""
+    """Ensure activation_keys table exists.
+
+    SQLite (demo/local): run migrations. Postgres (prod): persist_key /
+    lookup ensure the table lazily, so nothing to do here.
+    """
+    if _use_postgres():
+        return
     from sqlite_migrations import run_migrations
     run_migrations(_db_path())
 
@@ -58,83 +65,37 @@ def issue_key(
 
     # Idempotency: warn if email already has an active unredeemed key
     if email:
-        conn = _connect()
-        try:
-            existing = conn.execute(
-                """
-                SELECT key FROM activation_keys
-                WHERE issued_to_email = ? AND redeemed_at IS NULL
-                """,
-                (email.strip().lower(),),
-            ).fetchone()
-        finally:
-            conn.close()
+        existing = unredeemed_key_for_email(email)
         if existing:
             print(
-                f"WARNING: {email} already has an unredeemed key: {existing[0]}",
+                f"WARNING: {email} already has an unredeemed key: {existing}",
                 file=sys.stderr,
             )
-            print(f"Issuing a new key anyway (old key still valid until redeemed).", file=sys.stderr)
+            print("Issuing a new key anyway (old key still valid until redeemed).", file=sys.stderr)
 
     key = generate_key(tier)  # type: ignore[arg-type]
-    seat_limit = TIER_SEAT_LIMITS[tier]
-    now = utcnow_iso()
-
-    conn = _connect()
-    try:
-        conn.execute(
-            """
-            INSERT INTO activation_keys
-                (key, tier, seat_limit, issued_to_email, issued_by, issued_at, notes)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                key,
-                tier,
-                seat_limit,
-                email.strip().lower() if email else None,
-                issued_by,
-                now,
-                notes,
-            ),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
+    persist_key(
+        key=key,
+        tier=tier,
+        seat_limit=TIER_SEAT_LIMITS[tier],
+        issued_to_email=email.strip().lower() if email else None,
+        issued_by=issued_by,
+        issued_at=utcnow_iso(),
+        notes=notes,
+    )
     return key
 
 
 def list_keys() -> list[dict]:
     """Return all issued keys with their redemption status."""
     _ensure_table()
-    conn = _connect()
-    try:
-        rows = conn.execute(
-            """
-            SELECT key, tier, seat_limit, issued_to_email, issued_by, issued_at,
-                   redeemed_by_org_id, redeemed_at, notes
-            FROM activation_keys
-            ORDER BY issued_at DESC
-            """
-        ).fetchall()
-        return [dict(r) for r in rows]
-    finally:
-        conn.close()
+    return list_all_keys()
 
 
 def lookup_key_status(key: str) -> dict | None:
     """Return key metadata by key string."""
     _ensure_table()
-    conn = _connect()
-    try:
-        row = conn.execute(
-            "SELECT * FROM activation_keys WHERE key = ?",
-            (key.strip().upper(),),
-        ).fetchone()
-        return dict(row) if row else None
-    finally:
-        conn.close()
+    return _lookup_key(key)
 
 
 def _format_status(row: dict) -> str:
