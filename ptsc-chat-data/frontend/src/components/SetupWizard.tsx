@@ -15,11 +15,13 @@ import type {
   DataImportIssue,
   DataImportPreviewResponse,
   OrgSummaryResponse,
+  OrgUsageResponse,
   TemplateCatalogEntry,
 } from '../types';
 
 interface SetupWizardProps {
   org: OrgSummaryResponse;
+  usage?: OrgUsageResponse | null;
   onWorkspaceRefresh: () => Promise<void> | void;
   onExit: () => void;
   initialStep?: number;
@@ -107,7 +109,7 @@ function renderIssueLocation(issue: DataImportIssue): string {
   return parts.join(' · ');
 }
 
-export function SetupWizard({ org, onWorkspaceRefresh, onExit, initialStep = 0 }: SetupWizardProps) {
+export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, initialStep = 0 }: SetupWizardProps) {
   const [currentStep, setCurrentStep] = useState(deriveInitialStep(org, initialStep));
   const [templates, setTemplates] = useState<TemplateCatalogEntry[]>([]);
   const [templatesLoading, setTemplatesLoading] = useState(false);
@@ -121,6 +123,7 @@ export function SetupWizard({ org, onWorkspaceRefresh, onExit, initialStep = 0 }
   const [actionMessage, setActionMessage] = useState('');
   const [lastCommitResult, setLastCommitResult] = useState<DataImportCommitResponse | null>(null);
   const [coverage, setCoverage] = useState<DataCoverageResponse | null>(null);
+  const [corpusLoading, setCorpusLoading] = useState(false);
 
   useEffect(() => {
     setSelectedTemplate(String(org.setup_template || org.industry || '').trim());
@@ -199,6 +202,10 @@ export function SetupWizard({ org, onWorkspaceRefresh, onExit, initialStep = 0 }
   const templateDownloadHref = selectedTemplate
     ? buildAbsoluteApiUrl(`/templates/${selectedTemplate}/excel`)
     : undefined;
+  const ragDocLimit = Number(usage?.limits.rag_doc_limit || 0);
+  const ragDocsUploaded = Number(usage?.usage.rag_docs_uploaded || 0);
+  const ragUnavailable = ragDocLimit <= 0;
+  const ragAtLimit = !ragUnavailable && ragDocsUploaded >= ragDocLimit;
 
   async function persistSetupStep(setupStep: string, onboardingCompleted = false) {
     await updateCurrentOrgSetupState({
@@ -270,6 +277,30 @@ export function SetupWizard({ org, onWorkspaceRefresh, onExit, initialStep = 0 }
       setActionError(error instanceof Error ? error.message : 'Không thể lưu trạng thái wizard.');
     } finally {
       setStepLoading('');
+    }
+  }
+
+  async function handleBootstrapCorpus() {
+    if (!selectedTemplate) {
+      setActionError('Chọn template trước khi nạp sample corpus.');
+      return;
+    }
+    setCorpusLoading(true);
+    setActionError('');
+    setActionMessage('');
+    try {
+      const result = await applyCurrentOrgTemplate(selectedTemplate, true, 'keep');
+      await Promise.resolve(onWorkspaceRefresh());
+      const ingested = Number(result.ingested_documents || 0);
+      setActionMessage(
+        ingested > 0
+          ? `Đã nạp ${ingested} tài liệu mẫu cho RAG của template này.`
+          : 'Template đã được đồng bộ lại. Nếu plan cho phép, sample corpus sẽ sẵn sàng để tra cứu RAG.',
+      );
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Không thể nạp sample corpus.');
+    } finally {
+      setCorpusLoading(false);
     }
   }
 
@@ -437,12 +468,38 @@ export function SetupWizard({ org, onWorkspaceRefresh, onExit, initialStep = 0 }
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-                <p className="font-semibold">Lưu ý import</p>
-                <p className="mt-2 leading-relaxed">
-                  Tải lên sẽ <span className="font-bold">XÓA &amp; THAY TOÀN BỘ</span> dữ liệu hiện có của workspace.
-                  Hãy chuẩn bị file đầy đủ trước khi commit.
-                </p>
+              <div className="space-y-4">
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                  <p className="font-semibold">Lưu ý import</p>
+                  <p className="mt-2 leading-relaxed">
+                    Tải lên sẽ <span className="font-bold">XÓA &amp; THAY TOÀN BỘ</span> dữ liệu hiện có của workspace.
+                    Hãy chuẩn bị file đầy đủ trước khi commit.
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-cyan-200 bg-cyan-50 p-4 text-sm text-cyan-900">
+                  <p className="font-semibold">Sample corpus cho RAG</p>
+                  <p className="mt-2 leading-relaxed">
+                    Nếu anh cần thử luồng tài liệu, có thể nạp ngay bộ tài liệu mẫu đi kèm template này.
+                    {usage && !ragUnavailable && ` Hiện đang dùng ${ragDocsUploaded}/${ragDocLimit} tài liệu của gói.`}
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleBootstrapCorpus}
+                      disabled={corpusLoading || ragUnavailable || ragAtLimit || !selectedTemplate}
+                      className="rounded-xl border border-cyan-200 bg-white px-3 py-2 text-sm font-semibold text-cyan-900 transition hover:bg-cyan-100 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {corpusLoading ? 'Đang nạp...' : 'Nạp sample corpus'}
+                    </button>
+                    {ragUnavailable && (
+                      <span className="text-xs text-cyan-800">Plan hiện tại chưa mở RAG docs.</span>
+                    )}
+                    {ragAtLimit && (
+                      <span className="text-xs text-cyan-800">Đã chạm giới hạn tài liệu RAG của gói.</span>
+                    )}
+                  </div>
+                </div>
               </div>
             </div>
 

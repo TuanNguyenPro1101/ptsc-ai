@@ -34,6 +34,7 @@ def test_generate_excel_template_matches_import_specs(tmp_path) -> None:
             headers = [str(sheet.cell(row=1, column=index).value or "") for index in range(1, len(spec.columns) + 1)]
             assert headers == [column.column_name for column in spec.columns]
             assert sheet["A1"].comment is not None
+            assert "Ý nghĩa:" in str(sheet["A1"].comment.text or "")
             if spec.example_key_column:
                 assert str(sheet["A2"].value).startswith(EXAMPLE_ROW_SENTINEL)
     finally:

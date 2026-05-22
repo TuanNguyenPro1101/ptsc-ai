@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState, type JSX } from 'react';
 import { useChat } from './hooks/useChat';
 import { ChatPanel } from './components/ChatPanel';
 import { SetupWizard } from './components/SetupWizard';
@@ -8,7 +8,7 @@ import { BriefingsPanel } from './components/BriefingsPanel';
 import { TrialBanner } from './components/TrialBanner';
 import { UpgradeBanner } from './components/UpgradeBanner';
 import { ActivateKeyModal } from './components/ActivateKeyModal';
-import { getCurrentOrg, getCurrentOrgReadiness, getCurrentOrgUsage, getStoredWorkspaceOrgId } from './api';
+import { getCurrentOrg, getCurrentOrgReadiness, getCurrentOrgUsage, getStoredWorkspaceOrgId, listTemplates } from './api';
 import { supabase } from './lib/supabase';
 import type { OrgReadinessResponse, OrgSummaryResponse, OrgUsageResponse } from './types';
 import { Activity, Database, Loader2, MessageSquare, Sparkles, X } from 'lucide-react';
@@ -25,6 +25,29 @@ const ResultPanel = lazy(async () => {
 interface AppShellProps {
   showSignOut?: boolean;
   userEmail?: string | null;
+}
+
+interface StarterCard {
+  icon: JSX.Element;
+  label: string;
+  text: string;
+}
+
+const DEFAULT_STARTER_CARDS: StarterCard[] = [
+  { icon: <Database className="h-4 w-4" />, label: 'Hiệu quả dự án', text: 'Top 5 dự án có lợi nhuận cao nhất trong năm nay?' },
+  { icon: <Activity className="h-4 w-4" />, label: 'Biến động chi phí', text: 'Dự án nào có chi phí tăng đột biến trong 12 tháng gần nhất?' },
+  { icon: <Sparkles className="h-4 w-4" />, label: 'Rủi ro tiến độ', text: 'Dự án nào đang trễ tiến độ và có billing thấp nhất so với kế hoạch?' },
+];
+
+function starterLabel(question: string, index: number): string {
+  const normalized = String(question || '').toLowerCase();
+  if (normalized.includes('doanh thu')) return 'Doanh thu';
+  if (normalized.includes('lợi nhuận')) return 'Lợi nhuận';
+  if (normalized.includes('chi phí')) return 'Chi phí';
+  if (normalized.includes('rủi ro') || normalized.includes('chậm') || normalized.includes('công nợ')) return 'Rủi ro';
+  if (normalized.includes('tồn kho') || normalized.includes('sku')) return 'Tồn kho';
+  if (normalized.includes('khách hàng')) return 'Khách hàng';
+  return `Câu hỏi ${index + 1}`;
 }
 
 function daysSinceCreated(createdAt?: string | null): number {
@@ -54,6 +77,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const [showActivateModal, setShowActivateModal] = useState(false);
   const [activatedTier, setActivatedTier] = useState<string | null>(null);
   const [selectedSampleIdx, setSelectedSampleIdx] = useState<number | null>(null);
+  const [starterCards, setStarterCards] = useState<StarterCard[]>(DEFAULT_STARTER_CARDS);
   const personaStorageKey = buildPersonaStorageKey(workspaceOrg?.org_id, workspaceOrg?.industry);
   const {
     messages,
@@ -70,7 +94,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
     renameSession,
     deleteSession,
     isAwaitingFirstResponse,
-  } = useChat({ personaStorageKey });
+  } = useChat({ personaStorageKey, seedSuggestions: starterCards.map((item) => item.text) });
 
   const latestData = [...messages].reverse().find(m => m.role === 'assistant' && m.data)?.data;
   const workspaceRole = String(workspaceOrg?.role || '').trim().toLowerCase();
@@ -195,6 +219,38 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
     if (!hasWorkspaceContext || !latestData?.query_id) return;
     loadWorkspaceState().catch(() => undefined);
   }, [hasWorkspaceContext, latestData?.query_id]);
+
+  useEffect(() => {
+    if (!workspaceOrg?.industry) {
+      setStarterCards(DEFAULT_STARTER_CARDS);
+      return;
+    }
+    let active = true;
+    listTemplates()
+      .then((templates) => {
+        if (!active) return;
+        const matched = templates.find((template) => template.slug === workspaceOrg.industry);
+        const starterQuestions = (matched?.starter_questions || []).slice(0, 3);
+        if (starterQuestions.length !== 3) {
+          setStarterCards(DEFAULT_STARTER_CARDS);
+          return;
+        }
+        const icons = [<Database className="h-4 w-4" />, <Activity className="h-4 w-4" />, <Sparkles className="h-4 w-4" />];
+        setStarterCards(
+          starterQuestions.map((question, index) => ({
+            icon: icons[index] || icons[0],
+            label: starterLabel(question, index),
+            text: question,
+          })),
+        );
+      })
+      .catch(() => {
+        if (active) setStarterCards(DEFAULT_STARTER_CARDS);
+      });
+    return () => {
+      active = false;
+    };
+  }, [workspaceOrg?.industry]);
 
   useEffect(() => {
     if (!workspaceOrg || !isSetupRoute || isAdminRole) return;
@@ -406,6 +462,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
 
                 <SetupWizard
                   org={workspaceOrg}
+                  usage={workspaceUsage}
                   onWorkspaceRefresh={loadWorkspaceState}
                   onExit={() => navigateWithinApp('/dashboard')}
                 />
@@ -441,11 +498,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
                       Chọn một truy vấn mẫu hoặc mô tả nhu cầu phân tích để ORCA xử lý cho bạn.
                   </p>
                   <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-3 text-left">
-                    {[
-                      { icon: <Database className="h-4 w-4" />, label: 'Hiệu quả dự án', text: 'Top 5 dự án có lợi nhuận cao nhất trong năm nay?' },
-                      { icon: <Activity className="h-4 w-4" />, label: 'Biến động chi phí', text: 'Dự án nào có chi phí tăng đột biến trong 12 tháng gần nhất?' },
-                      { icon: <Sparkles className="h-4 w-4" />, label: 'Rủi ro tiến độ', text: 'Dự án nào đang trễ tiến độ và có billing thấp nhất so với kế hoạch?' },
-                    ].map((item, idx) => {
+                    {starterCards.map((item, idx) => {
                       const picked = selectedSampleIdx !== null;
                       const isSelected = selectedSampleIdx === idx;
                       return (

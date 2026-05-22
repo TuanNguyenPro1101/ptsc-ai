@@ -53,6 +53,51 @@ def _header_comment(column) -> str:
     return " · ".join(part for part in parts if part)
 
 
+def _field_meaning(table: ImportTableSpec, column) -> str:
+    label = str(column.label_vi or column.column_name).strip().lower() or "trường dữ liệu"
+    normalized = str(column.column_name or "").strip().lower()
+    fk = next((item for item in table.foreign_keys if item.column_name == column.column_name), None)
+
+    if column.column_name in table.key_columns:
+        return "Mã định danh duy nhất của dòng dữ liệu trong sheet này."
+    if fk:
+        return f"Mã tham chiếu sang sheet {fk.target_table}; phải khớp với cột {fk.target_column}."
+    if normalized.endswith("_name"):
+        return f"Tên hiển thị để người dùng nhận biết {label}."
+    if normalized.endswith("_date"):
+        return f"Ngày ghi nhận cho {label} của dòng dữ liệu này."
+    if normalized.endswith("_time"):
+        return f"Thời điểm ghi nhận cho {label} của dòng dữ liệu này."
+    if normalized.endswith("_minutes") or normalized.endswith("_hours") or normalized.endswith("_days"):
+        return f"Thời lượng hoặc số ngày liên quan tới {label}."
+    if normalized.endswith("_qty") or normalized.startswith("qty_") or normalized == "qty":
+        return f"Số lượng thực tế hoặc kế hoạch của {label}."
+    if normalized.endswith("_amount") or normalized.endswith("_value") or normalized.endswith("_price") or normalized.endswith("_cost"):
+        return f"Giá trị tiền hoặc chi phí của {label}; nhập bằng số thuần."
+    if normalized.endswith("_pct") or "progress" in normalized or "rate" in normalized:
+        return f"Tỷ lệ hoặc mức độ của {label}; nhập bằng số theo quy ước của mẫu."
+    if any(token in normalized for token in ("status", "type", "category", "segment", "channel", "region", "shift", "bucket")):
+        return f"Trường phân loại cho {label}; dùng để nhóm và lọc báo cáo."
+    if column.data_type == "date":
+        return f"Ngày áp dụng cho {label} của dòng dữ liệu này."
+    if column.data_type in {"number", "integer"}:
+        return f"Giá trị số dùng để tính toán cho {label}."
+    return f"Thông tin nghiệp vụ mô tả {label} của dòng dữ liệu này."
+
+
+def _header_comment_text(table: ImportTableSpec, column) -> str:
+    lines = [
+        f"Trường: {column.label_vi or column.column_name}",
+        f"Ý nghĩa: {_field_meaning(table, column)}",
+        f"Yêu cầu: {'Bắt buộc' if column.required else 'Tuỳ chọn'}",
+    ]
+    if column.format_hint:
+        lines.append(f"Định dạng: {column.format_hint}")
+    elif column.enum_values:
+        lines.append(f"Giá trị hợp lệ: {' / '.join(str(value) for value in column.enum_values)}")
+    return "\n".join(lines)
+
+
 def _apply_data_validation(ws, table: ImportTableSpec) -> None:
     from openpyxl.worksheet.datavalidation import DataValidation
 
@@ -90,7 +135,7 @@ def _write_data_sheet(ws, table: ImportTableSpec) -> None:
         cell.fill = required_fill if column.required else header_fill
         cell.font = header_font
         cell.alignment = Alignment(horizontal="center", vertical="center")
-        cell.comment = Comment(_header_comment(column), "ORCA")
+        cell.comment = Comment(_header_comment_text(table, column), "ORCA")
         ws.column_dimensions[cell.column_letter].width = max(len(column.column_name) + 2, 18)
 
         first_example = ws.cell(row=2, column=index, value=column.example_1)

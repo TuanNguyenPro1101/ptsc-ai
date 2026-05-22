@@ -5,11 +5,12 @@ const { mockUseChat } = vi.hoisted(() => ({
   mockUseChat: vi.fn(),
 }));
 
-const { mockGetCurrentOrg, mockGetCurrentOrgUsage, mockGetCurrentOrgReadiness, mockGetStoredWorkspaceOrgId } = vi.hoisted(() => ({
+const { mockGetCurrentOrg, mockGetCurrentOrgUsage, mockGetCurrentOrgReadiness, mockGetStoredWorkspaceOrgId, mockListTemplates } = vi.hoisted(() => ({
   mockGetCurrentOrg: vi.fn(),
   mockGetCurrentOrgUsage: vi.fn(),
   mockGetCurrentOrgReadiness: vi.fn(),
   mockGetStoredWorkspaceOrgId: vi.fn(),
+  mockListTemplates: vi.fn(),
 }));
 
 vi.mock('./hooks/useChat', () => ({
@@ -21,6 +22,7 @@ vi.mock('./api', () => ({
   getCurrentOrgUsage: mockGetCurrentOrgUsage,
   getCurrentOrgReadiness: mockGetCurrentOrgReadiness,
   getStoredWorkspaceOrgId: mockGetStoredWorkspaceOrgId,
+  listTemplates: mockListTemplates,
 }));
 
 vi.mock('./components/ChatPanel', () => ({
@@ -125,6 +127,7 @@ describe('AppShell setup and readiness gating', () => {
     mockGetStoredWorkspaceOrgId.mockReturnValue('org_alpha');
     mockGetCurrentOrgUsage.mockResolvedValue(USAGE_FIXTURE);
     mockGetCurrentOrgReadiness.mockResolvedValue(READINESS_FIXTURE);
+    mockListTemplates.mockResolvedValue([]);
   });
 
   afterEach(() => {

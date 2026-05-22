@@ -297,10 +297,13 @@ export function normalizeCompletedResponse(data: QueryResponse): QueryResponse {
 
 interface UseChatOptions {
   personaStorageKey?: string;
+  seedSuggestions?: string[];
 }
 
 export function useChat(options: UseChatOptions = {}) {
   const personaStorageKey = options.personaStorageKey || DEFAULT_PERSONA_STORAGE_KEY;
+  const seedSuggestions = options.seedSuggestions || [];
+  const seedSuggestionsKey = seedSuggestions.join('\n');
   const [messages, setMessages] = useState<Message[]>([]);
   const [isAwaitingFirstResponse, setIsAwaitingFirstResponse] = useState(false);
   const [baseSuggestions, setBaseSuggestions] = useState<string[]>(DEFAULT_SUGGESTIONS);
@@ -371,6 +374,13 @@ export function useChat(options: UseChatOptions = {}) {
       })
       .catch(console.error);
   }, []);
+
+  useEffect(() => {
+    const scoped = sanitizeSuggestionList(seedSuggestions, DEFAULT_SUGGESTIONS);
+    if (scoped.length === 3) {
+      setBaseSuggestions(scoped);
+    }
+  }, [seedSuggestionsKey]);
 
   useEffect(() => {
     setSuggestions(sanitizeSuggestionList(buildContextualSuggestions(lastUserQuestion, baseSuggestions), DEFAULT_SUGGESTIONS));

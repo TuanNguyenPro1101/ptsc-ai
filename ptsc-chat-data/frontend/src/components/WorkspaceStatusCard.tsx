@@ -12,10 +12,6 @@ interface WorkspaceStatusCardProps {
   personaStorageKey?: string;
 }
 
-function isMobileViewport(): boolean {
-  return typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(max-width: 639px)').matches;
-}
-
 function formatDate(value?: string | null): string {
   if (!value) return 'Chưa xác định';
   const parsed = new Date(value);
@@ -24,9 +20,7 @@ function formatDate(value?: string | null): string {
 }
 
 export function WorkspaceStatusCard({ org, usage, loading = false, error = '', personaStorageKey }: WorkspaceStatusCardProps) {
-  // Collapsed by default on mobile so the card stays a single compact line and
-  // doesn't eat the result panel's vertical space; expanded by default on desktop.
-  const [collapsed, setCollapsed] = useState(() => isMobileViewport());
+  const [collapsed, setCollapsed] = useState(true);
 
   if (loading) {
     return (
