@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from openpyxl import Workbook
 
 BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
 if str(BACKEND_DIR) not in sys.path:
@@ -28,6 +29,7 @@ from data_uploader import (
     import_fna_excel,
     read_import_source,
 )
+from import_reader import read_import_source_details
 
 
 # ── CSV helpers ───────────────────────────────────────────────────────────────
@@ -188,6 +190,23 @@ def test_read_import_source_rejects_unknown_file_extension(tmp_path: Path) -> No
     bad.write_text("{}")
     with pytest.raises(ValueError, match="xlsx"):
         read_import_source(bad)
+
+
+def test_read_import_source_skips_example_rows_from_xlsx(tmp_path: Path) -> None:
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "dim_business_unit"
+    sheet.append(["business_unit_id", "unit_code", "unit_name", "operation_zone", "manager_name", "established_date"])
+    sheet.append(["__VD__001", "OPS", "Example Unit", "South", "Example", "2026-01-01"])
+    sheet.append(["BU-REAL", "OPS", "Real Unit", "South", "Manager A", "2026-02-01"])
+    source = tmp_path / "example_rows.xlsx"
+    workbook.save(source)
+
+    parsed = read_import_source_details(source, template="heavy_industry")
+
+    assert parsed.parsed_tables["dim_business_unit"].rows[0].is_example is True
+    assert len(parsed.tables["dim_business_unit"]) == 1
+    assert parsed.tables["dim_business_unit"][0]["business_unit_id"] == "BU-REAL"
 
 
 # ── import_excel — heavy_industry ─────────────────────────────────────────────
@@ -385,8 +404,8 @@ def test_number_handles_integer_zero() -> None:
 
 # ── mechanical_manufacturing template import ──────────────────────────────────
 
-def test_import_excel_mechanical_manufacturing_full_roundtrip(tmp_path: Path) -> None:
-    """End-to-end Excel import populates all 10 mech_mfg tables via FK lookup."""
+def test_import_excel_mechanical_manufacturing_template_skips_example_rows(tmp_path: Path) -> None:
+    """Generated onboarding template should import zero data because example rows are skipped."""
     source_xlsx = Path(__file__).resolve().parents[2] / "templates" / "mechanical_manufacturing" / "excel_template.xlsx"
     if not source_xlsx.exists():
         pytest.skip("mechanical_manufacturing excel_template.xlsx not present")
@@ -395,33 +414,7 @@ def test_import_excel_mechanical_manufacturing_full_roundtrip(tmp_path: Path) ->
     result = import_excel(source_xlsx, db_path, template="mechanical_manufacturing", backup=False)
 
     assert result.template == "mechanical_manufacturing"
-    expected_tables = {
-        "dim_machine", "dim_product", "dim_customer", "dim_bom",
-        "fact_production_run", "fact_downtime", "fact_inventory_on_hand",
-        "fact_sales_order", "fact_invoice", "fact_ar_aging",
-    }
-    assert expected_tables.issubset(set(result.tables.keys())), (
-        f"Missing tables in import result: {expected_tables - set(result.tables.keys())}"
-    )
-
-    conn = sqlite3.connect(db_path)
-    try:
-        # Spot-check FK integrity: facts should resolve to valid dim ids.
-        bad_runs = conn.execute(
-            "SELECT COUNT(*) FROM fact_production_run f "
-            "LEFT JOIN dim_machine m ON f.machine_id = m.machine_id "
-            "WHERE m.machine_id IS NULL"
-        ).fetchone()[0]
-        assert bad_runs == 0, "fact_production_run has orphaned machine_id"
-
-        bad_orders = conn.execute(
-            "SELECT COUNT(*) FROM fact_sales_order f "
-            "LEFT JOIN dim_customer c ON f.customer_id = c.customer_id "
-            "WHERE c.customer_id IS NULL"
-        ).fetchone()[0]
-        assert bad_orders == 0, "fact_sales_order has orphaned customer_id"
-    finally:
-        conn.close()
+    assert result.tables == {}
 
 
 def test_mechanical_manufacturing_data_contract_has_required_attrs() -> None:

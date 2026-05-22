@@ -19,6 +19,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from import_reader import read_import_source_details
+from import_specs import EXAMPLE_ROW_SENTINEL
 from observability import utcnow, utcnow_iso
 from semantic import SCHEMA_DDL, load_template_schema_ddl
 
@@ -131,27 +133,7 @@ def read_import_source(
     source_path: str | Path,
     template: str = "heavy_industry",
 ) -> dict[str, list[dict[str, Any]]]:
-    contract = _get_contract(template)
-    supported = tuple(t.name for t in contract)
-    path = Path(source_path)
-
-    if path.is_dir():
-        tables: dict[str, list[dict[str, Any]]] = {}
-        for table_name in supported:
-            csv_path = path / f"{table_name}.csv"
-            if csv_path.exists():
-                tables[table_name] = _read_csv(csv_path)
-        return tables
-
-    suffix = path.suffix.lower()
-    if suffix == ".csv":
-        table_name = _normalize_column(path.stem)
-        if table_name not in supported:
-            raise ValueError(f"CSV filename must be one of: {', '.join(supported)}")
-        return {table_name: _read_csv(path)}
-    if suffix in {".xlsx", ".xlsm"}:
-        return _read_xlsx(path, supported)
-    raise ValueError("Import source must be a .xlsx/.xlsm file, a .csv file, or a directory of CSV files.")
+    return read_import_source_details(source_path, template=template).tables
 
 
 def _source_schema(tables: dict[str, list[dict[str, Any]]]) -> dict[str, list[str]]:
@@ -183,6 +165,7 @@ _NUMERIC_PLACEHOLDERS = {
     "(required)", "(bắt buộc)", "(bat buoc)",
     "(example)", "(ví dụ)", "(vi du)",
     "n/a", "na", "tbd", "tba", "--", "-", "?",
+    "__vd__001", "__vd__002",
 }
 
 
@@ -198,6 +181,8 @@ def _number(row: dict[str, Any], column: str, default: float = 0.0) -> float:
     # crashing the whole import with "could not convert string to float".
     if text.lower() in _NUMERIC_PLACEHOLDERS:
         return default
+    if text.upper().startswith(EXAMPLE_ROW_SENTINEL):
+        return default
     return float(text.replace(",", ""))
 
 
@@ -209,6 +194,8 @@ def _date(row: dict[str, Any], column: str, default: str = "2024-01-01") -> str:
         return value.date().isoformat()
     text = str(value).strip()
     if text.lower() in _NUMERIC_PLACEHOLDERS:
+        return default
+    if text.upper().startswith(EXAMPLE_ROW_SENTINEL):
         return default
     return text
 
@@ -1275,8 +1262,12 @@ def import_excel(
     """Import Excel/CSV data into SQLite using the named template's data contract."""
     source = Path(source_path)
     destination = Path(db_path)
-    tables = read_import_source(source, template=template)
-    schema = _source_schema(tables)
+    read_result = read_import_source_details(source, template=template)
+    tables = read_result.tables
+    schema = {
+        table_name: list(parsed.headers)
+        for table_name, parsed in read_result.parsed_tables.items()
+    }
 
     # Validate using template contract
     try:

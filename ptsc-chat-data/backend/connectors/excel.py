@@ -36,16 +36,20 @@ class ExcelConnector(ConnectorBase):
         return {"ok": True, "message": f"File exists ({p.suffix})", "size_bytes": p.stat().st_size}
 
     def introspect(self) -> dict[str, Any]:
-        from data_uploader import read_import_source
+        from import_reader import read_import_source_details
         try:
-            tables = read_import_source(self._file_path, template=self._template)
+            parsed = read_import_source_details(self._file_path, template=self._template)
+            row_counts_by_sheet = {}
+            for name, parsed_table in parsed.parsed_tables.items():
+                real_rows = parsed.tables.get(name, [])
+                row_counts_by_sheet[name] = len(real_rows) if real_rows else len(parsed_table.rows)
             return {
                 "source_type": self.source_type,
                 "file_path": self._file_path,
                 "template": self._template,
-                "sheets": sorted(tables.keys()),
-                "row_count_estimate": sum(len(rows) for rows in tables.values()),
-                "row_counts_by_sheet": {name: len(rows) for name, rows in tables.items()},
+                "sheets": sorted(parsed.parsed_tables.keys()),
+                "row_count_estimate": sum(row_counts_by_sheet.values()),
+                "row_counts_by_sheet": row_counts_by_sheet,
             }
         except Exception as exc:
             raise ConnectorError(f"Excel introspect failed: {exc}") from exc
@@ -69,15 +73,16 @@ class ExcelConnector(ConnectorBase):
 
         If `scope.doc_id` is set, treat it as a single sheet/table name and return only that one.
         """
-        from data_uploader import read_import_source
+        from import_reader import read_import_source_details
         try:
-            tables = read_import_source(self._file_path, template=self._template)
+            parsed = read_import_source_details(self._file_path, template=self._template)
             target_sheet = (scope.doc_id if scope and scope.doc_id else None)
             rows: list[dict[str, Any]] = []
-            for name, table_rows in tables.items():
+            for name, parsed_table in parsed.parsed_tables.items():
                 if target_sheet and name != target_sheet:
                     continue
-                for r in table_rows:
+                effective_rows = parsed.tables.get(name, []) or [dict(row.values) for row in parsed_table.rows]
+                for r in effective_rows:
                     row = dict(r)
                     row.setdefault("_sheet", name)
                     rows.append(row)
