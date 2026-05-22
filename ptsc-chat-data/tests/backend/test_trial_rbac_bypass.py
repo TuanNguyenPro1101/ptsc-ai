@@ -43,6 +43,14 @@ def test_non_trial_keeps_rbac_when_enabled(monkeypatch) -> None:
     assert ctx["rbac_enabled"] is True
 
 
+def test_lowercase_admin_disables_rbac(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "RBAC_ENABLED", True)
+    monkeypatch.setattr(_deps, "_get_user_policy_sync", lambda user_id, role: {})
+
+    ctx = asyncio.run(_deps._build_access_context(_request_with(_principal("admin"))))
+    assert ctx["rbac_enabled"] is False
+
+
 def test_rbac_off_globally_means_disabled_for_all(monkeypatch) -> None:
     monkeypatch.setattr(settings, "RBAC_ENABLED", False)
     monkeypatch.setattr(_deps, "_get_user_policy_sync", lambda user_id, role: {})

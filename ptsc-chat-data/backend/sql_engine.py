@@ -439,11 +439,9 @@ def _inject_where_condition(sql: str, condition: str) -> str:
         return sql
 
     markers = [
-        lowered.find(" group by "),
-        lowered.find(" order by "),
-        lowered.find(" limit "),
+        match.start()
+        for match in re.finditer(r"\b(group\s+by|order\s+by|limit)\b", lowered, flags=re.IGNORECASE)
     ]
-    markers = [idx for idx in markers if idx >= 0]
     insert_at = min(markers) if markers else len(sql)
 
     head = sql[:insert_at].rstrip()
@@ -452,7 +450,8 @@ def _inject_where_condition(sql: str, condition: str) -> str:
         head = f"{head} AND {condition}"
     else:
         head = f"{head} WHERE {condition}"
-    return f"{head}{tail}"
+    separator = "\n" if tail and re.match(r"(?i)(group\s+by|order\s+by|limit)\b", tail) else ""
+    return f"{head}{separator}{tail}"
 
 
 def _apply_compiler_temporal_filter(question: str, planner: QueryPlan, sql: str) -> str:

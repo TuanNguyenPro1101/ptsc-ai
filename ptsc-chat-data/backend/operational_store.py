@@ -323,7 +323,7 @@ class OperationalStore:
         _pg_ops_tables_ensured = True
 
     def get_user_policy(self, user_id: str, role: str) -> dict[str, list[str]]:
-        if role == "Admin" or not settings.RBAC_ENABLED:
+        if str(role or "").strip().lower() in {"admin", "owner"} or not settings.RBAC_ENABLED:
             return {}
         if self.is_postgres:
             with _postgres_connect() as conn:

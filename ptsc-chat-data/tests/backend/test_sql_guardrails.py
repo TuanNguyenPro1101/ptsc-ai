@@ -19,6 +19,7 @@ from sql_engine import (
     SCHEMA_PARSER,
     _prepare_entities_for_prompt,
     _apply_row_level_filters,
+    _inject_where_condition,
     _sql_matches_followup_context,
     _sql_matches_intent,
     _validate_sql_result_against_plan,
@@ -66,6 +67,17 @@ def test_row_level_filters_deny_all_without_policy() -> None:
 
     assert "1 = 0" in filtered
     assert applied[0]["deny_all"] is True
+    validate_sql_or_raise(filtered)
+
+
+def test_inject_where_condition_handles_newline_before_limit() -> None:
+    sql = "SELECT project_id\nFROM dim_project\nLIMIT 20"
+
+    filtered = _inject_where_condition(sql, "1 = 0")
+
+    assert "WHERE 1 = 0" in filtered
+    assert "LIMIT 20 WHERE 1 = 0" not in filtered
+    assert filtered.endswith("\nLIMIT 20")
     validate_sql_or_raise(filtered)
 
 

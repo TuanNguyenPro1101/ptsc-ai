@@ -121,6 +121,7 @@ async def _build_access_context(request: Request) -> dict[str, Any]:
     # legacy header/API-key auth so Supabase-authenticated users can query.
     principal: AuthPrincipal | None = getattr(request.state, "auth_principal", None)
     if principal is not None:
+        normalized_role = _normalized_role(principal.role)
         policy = await asyncio.to_thread(_get_user_policy_sync, principal.user_id, principal.role)
         return {
             "user_id": principal.user_id,
@@ -132,21 +133,21 @@ async def _build_access_context(request: Request) -> dict[str, Any]:
             # policy injects `WHERE 1 = 0` and every query returns no rows.
             "rbac_enabled": bool(
                 settings.RBAC_ENABLED
-                and principal.role != "Admin"
-                and str(principal.role or "").strip().lower() != "trial"
+                and normalized_role not in {"admin", "owner", "trial"}
             ),
             "policy": policy,
         }
     # Fallback: legacy header / API-key auth (pilot/demo mode without Supabase)
     _verify_api_key(request)
     user = _get_pilot_user(request)
+    normalized_role = _normalized_role(user["role"])
     policy = await asyncio.to_thread(_get_user_policy_sync, user["user_id"], user["role"])
     return {
         "user_id": user["user_id"],
         "role": user["role"],
         "department": user.get("department", ""),
         "org_id": user.get("org_id", "default"),
-        "rbac_enabled": bool(settings.RBAC_ENABLED and user["role"] != "Admin"),
+        "rbac_enabled": bool(settings.RBAC_ENABLED and normalized_role not in {"admin", "owner", "trial"}),
         "policy": policy,
     }
 
