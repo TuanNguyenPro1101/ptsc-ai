@@ -1,0 +1,42 @@
+{
+  "tables": {
+    "dim_business_unit": { "pk": "business_unit_id" },
+    "dim_customer": { "pk": "customer_id" },
+    "dim_project": { "pk": "project_id" },
+    "dim_contract": { "pk": "contract_id" },
+    "fact_project_finance": { "pk": ["project_id", "date"] },
+    "fact_contract_billing": { "pk": ["contract_id", "billing_date"] },
+    "fact_ar_aging": { "pk": ["customer_id", "project_id", "as_of_date", "bucket"] }
+  },
+  "columns": {
+    "dim_business_unit.business_unit_id": { "label_vi": "Mã đơn vị", "example_1": "__VD__001", "example_2": "__VD__002" },
+    "dim_business_unit.unit_code": { "label_vi": "Mã viết tắt đơn vị", "example_1": "BU-OPS", "example_2": "BU-MAR" },
+    "dim_business_unit.unit_name": { "label_vi": "Tên đơn vị", "example_1": "Khối Vận hành", "example_2": "Khối Dự án Biển" },
+    "dim_business_unit.operation_zone": { "label_vi": "Vùng vận hành", "example_1": "Miền Nam", "example_2": "Miền Trung" },
+    "dim_customer.customer_id": { "label_vi": "Mã khách hàng", "example_1": "__VD__001", "example_2": "__VD__002" },
+    "dim_customer.customer_name": { "label_vi": "Tên khách hàng", "example_1": "PVN", "example_2": "PTSC M&C" },
+    "dim_customer.customer_type": { "label_vi": "Loại khách hàng", "enum_values": ["enterprise", "government", "partner"], "enum_strict": false },
+    "dim_customer.industry_segment": { "label_vi": "Phân khúc ngành", "enum_values": ["energy", "logistics", "marine"], "enum_strict": false },
+    "dim_customer.risk_tier": { "label_vi": "Mức rủi ro KH", "enum_values": ["low", "medium", "high", "critical"], "enum_strict": false },
+    "dim_project.project_id": { "label_vi": "Mã dự án", "example_1": "__VD__001", "example_2": "__VD__002" },
+    "dim_project.project_name": { "label_vi": "Tên dự án", "example_1": "Bảo dưỡng giàn A", "example_2": "EPC kho nổi B" },
+    "dim_project.project_type": { "label_vi": "Loại dự án", "enum_values": ["epc", "maintenance", "offshore"], "enum_strict": false },
+    "dim_project.risk_category": { "label_vi": "Nhóm rủi ro dự án", "enum_values": ["low", "medium", "high", "critical"], "enum_strict": true },
+    "dim_contract.contract_id": { "label_vi": "Mã hợp đồng", "example_1": "__VD__001", "example_2": "__VD__002" },
+    "dim_contract.contract_name": { "label_vi": "Tên hợp đồng", "example_1": "HĐ EPC cụm A", "example_2": "HĐ O&M cụm B" },
+    "dim_contract.contract_type": { "label_vi": "Loại hợp đồng", "enum_values": ["epc", "o&m", "service"], "enum_strict": false },
+    "dim_contract.status": { "label_vi": "Trạng thái hợp đồng", "enum_values": ["draft", "active", "on_hold", "completed", "cancelled"], "enum_strict": true },
+    "dim_contract.contract_currency": { "label_vi": "Tiền tệ hợp đồng", "enum_values": ["VND", "USD", "EUR"], "enum_strict": false },
+    "dim_contract.risk_category": { "label_vi": "Nhóm rủi ro hợp đồng", "enum_values": ["low", "medium", "high", "critical"], "enum_strict": true },
+    "fact_project_finance.date": { "label_vi": "Ngày ghi nhận", "format": "YYYY-MM-DD", "example_1": "2026-01-31", "example_2": "2026-02-28" },
+    "fact_project_finance.revenue": { "label_vi": "Doanh thu", "format": "Số thuần, dùng dấu chấm cho thập phân", "example_1": 1500000, "example_2": 1750000 },
+    "fact_project_finance.cost": { "label_vi": "Chi phí", "format": "Số thuần, dùng dấu chấm cho thập phân", "example_1": 900000, "example_2": 1025000 },
+    "fact_project_finance.actual_progress": { "label_vi": "Tiến độ thực tế", "format": "Số thập phân 0-1", "example_1": 0.35, "example_2": 0.58 },
+    "fact_contract_billing.billing_date": { "label_vi": "Ngày billing", "format": "YYYY-MM-DD" },
+    "fact_contract_billing.billed_value": { "label_vi": "Giá trị đã billing", "format": "Số thuần, dùng dấu chấm cho thập phân", "example_1": 500000, "example_2": 850000 },
+    "fact_contract_billing.billing_currency": { "label_vi": "Tiền tệ billing", "enum_values": ["VND", "USD", "EUR"], "enum_strict": false },
+    "fact_ar_aging.as_of_date": { "label_vi": "Ngày chụp công nợ", "format": "YYYY-MM-DD" },
+    "fact_ar_aging.bucket": { "label_vi": "Nhóm tuổi nợ", "enum_values": ["0-30", "31-60", "61-90", "91-180", "180+"], "enum_strict": true },
+    "fact_ar_aging.amount": { "label_vi": "Số tiền công nợ", "format": "Số thuần, dùng dấu chấm cho thập phân", "example_1": 250000, "example_2": 450000 }
+  }
+}

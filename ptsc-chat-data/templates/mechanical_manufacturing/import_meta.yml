@@ -1,0 +1,52 @@
+{
+  "tables": {
+    "dim_machine": { "pk": "machine_code" },
+    "dim_product": { "pk": "sku" },
+    "dim_bom": {
+      "pk": ["sku", "component_sku"],
+      "foreign_keys": { "sku": "dim_product.sku", "component_sku": "dim_product.sku" }
+    },
+    "dim_customer": { "pk": "customer_code" },
+    "fact_production_run": {
+      "pk": "run_id",
+      "foreign_keys": { "machine_code": "dim_machine.machine_code", "sku": "dim_product.sku" }
+    },
+    "fact_downtime": { "pk": "downtime_id", "foreign_keys": { "machine_code": "dim_machine.machine_code" } },
+    "fact_inventory_on_hand": { "pk": ["sku", "snapshot_date"], "foreign_keys": { "sku": "dim_product.sku" } },
+    "fact_sales_order": {
+      "pk": ["order_id", "sku", "customer_code"],
+      "foreign_keys": { "sku": "dim_product.sku", "customer_code": "dim_customer.customer_code" }
+    },
+    "fact_invoice": { "pk": "invoice_id", "foreign_keys": { "customer_code": "dim_customer.customer_code" } },
+    "fact_ar_aging": {
+      "pk": ["invoice_id", "snapshot_date"],
+      "foreign_keys": { "customer_code": "dim_customer.customer_code", "invoice_id": "fact_invoice.invoice_id" }
+    }
+  },
+  "columns": {
+    "dim_machine.machine_code": { "label_vi": "Mã máy", "example_1": "__VD__001", "example_2": "__VD__002" },
+    "dim_machine.machine_type": { "label_vi": "Loại máy", "enum_values": ["CNC_lathe", "CNC_mill", "press", "assembly", "other"], "enum_strict": false },
+    "dim_product.sku": { "label_vi": "SKU", "example_1": "__VD__001", "example_2": "__VD__002" },
+    "dim_product.category": { "label_vi": "Nhóm sản phẩm", "enum_values": ["finished_good", "sub_assembly", "raw_material"], "enum_strict": false },
+    "dim_customer.customer_code": { "label_vi": "Mã khách hàng", "example_1": "__VD__001", "example_2": "__VD__002" },
+    "dim_customer.channel": { "label_vi": "Kênh bán", "enum_values": ["direct", "distributor", "oem", "export"], "enum_strict": false },
+    "fact_production_run.run_id": { "label_vi": "Mã ca sản xuất", "example_1": "__VD__001", "example_2": "__VD__002" },
+    "fact_production_run.run_date": { "label_vi": "Ngày sản xuất", "format": "YYYY-MM-DD" },
+    "fact_production_run.shift": { "label_vi": "Ca làm", "enum_values": ["day", "night", "overtime"], "enum_strict": false },
+    "fact_downtime.downtime_id": { "label_vi": "Mã sự cố", "example_1": "__VD__001", "example_2": "__VD__002" },
+    "fact_downtime.incident_date": { "label_vi": "Ngày sự cố", "format": "YYYY-MM-DD" },
+    "fact_downtime.reason_code": { "label_vi": "Mã nguyên nhân", "enum_values": ["mechanical", "electrical", "tooling", "material", "changeover", "planned_pm"], "enum_strict": false },
+    "fact_inventory_on_hand.snapshot_date": { "label_vi": "Ngày snapshot", "format": "YYYY-MM-DD" },
+    "fact_sales_order.order_id": { "label_vi": "Mã đơn hàng", "example_1": "__VD__001", "example_2": "__VD__002" },
+    "fact_sales_order.order_date": { "label_vi": "Ngày đặt hàng", "format": "YYYY-MM-DD" },
+    "fact_sales_order.promised_date": { "label_vi": "Ngày giao hứa", "format": "YYYY-MM-DD" },
+    "fact_sales_order.channel": { "label_vi": "Kênh bán hàng", "enum_values": ["direct", "distributor", "oem", "export"], "enum_strict": false },
+    "fact_sales_order.status": { "label_vi": "Trạng thái đơn hàng", "enum_values": ["draft", "confirmed", "shipped", "cancelled"], "enum_strict": true },
+    "fact_invoice.invoice_id": { "label_vi": "Mã hóa đơn", "example_1": "__VD__001", "example_2": "__VD__002" },
+    "fact_invoice.invoice_date": { "label_vi": "Ngày hóa đơn", "format": "YYYY-MM-DD" },
+    "fact_invoice.due_date": { "label_vi": "Ngày đến hạn", "format": "YYYY-MM-DD" },
+    "fact_invoice.status": { "label_vi": "Trạng thái hóa đơn", "enum_values": ["open", "partial", "paid", "overdue", "cancelled"], "enum_strict": true },
+    "fact_ar_aging.snapshot_date": { "label_vi": "Ngày chụp công nợ", "format": "YYYY-MM-DD" },
+    "fact_ar_aging.bucket": { "label_vi": "Nhóm tuổi nợ", "enum_values": ["current", "1-30", "31-60", "61-90", "90+"], "enum_strict": true }
+  }
+}

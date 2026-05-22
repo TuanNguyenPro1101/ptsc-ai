@@ -1,0 +1,44 @@
+{
+  "tables": {
+    "dim_property": { "pk": "property_code" },
+    "dim_unit": { "pk": "unit_code", "foreign_keys": { "property_code": "dim_property.property_code" } },
+    "dim_customer": { "pk": "customer_code" },
+    "dim_agent": { "pk": "agent_code" },
+    "fact_sales": {
+      "pk": "sale_id",
+      "foreign_keys": {
+        "unit_code": "dim_unit.unit_code",
+        "customer_code": "dim_customer.customer_code",
+        "agent_code": "dim_agent.agent_code"
+      }
+    },
+    "fact_occupancy": { "pk": ["property_code", "date", "channel"], "foreign_keys": { "property_code": "dim_property.property_code" } },
+    "fact_revenue": {
+      "pk": ["property_code", "period_date", "revenue_type"],
+      "foreign_keys": { "property_code": "dim_property.property_code", "customer_code": "dim_customer.customer_code" }
+    }
+  },
+  "columns": {
+    "dim_property.property_code": { "label_vi": "Mã dự án/cơ sở", "example_1": "__VD__001", "example_2": "__VD__002" },
+    "dim_property.property_type": { "label_vi": "Loại tài sản", "enum_values": ["residential", "commercial", "hotel", "fnb", "service"], "enum_strict": false },
+    "dim_property.launch_date": { "label_vi": "Ngày mở bán/khai trương", "format": "YYYY-MM-DD" },
+    "dim_unit.unit_code": { "label_vi": "Mã căn/phòng", "example_1": "__VD__001", "example_2": "__VD__002" },
+    "dim_unit.unit_type": { "label_vi": "Loại căn/phòng", "enum_values": ["studio", "1br", "2br", "3br", "penthouse", "shophouse"], "enum_strict": false },
+    "dim_unit.status": { "label_vi": "Trạng thái căn/phòng", "enum_values": ["available", "booked", "sold", "reserved"], "enum_strict": true },
+    "dim_customer.customer_code": { "label_vi": "Mã khách hàng", "example_1": "__VD__001", "example_2": "__VD__002" },
+    "dim_customer.segment": { "label_vi": "Phân khúc KH", "enum_values": ["vip", "retail", "corporate", "institutional"], "enum_strict": false },
+    "dim_customer.source": { "label_vi": "Nguồn KH", "enum_values": ["referral", "digital", "agent", "walk-in", "developer"], "enum_strict": false },
+    "dim_agent.agent_code": { "label_vi": "Mã môi giới", "example_1": "__VD__001", "example_2": "__VD__002" },
+    "dim_agent.commission_tier": { "label_vi": "Bậc hoa hồng", "enum_values": ["bronze", "silver", "gold", "platinum"], "enum_strict": false },
+    "fact_sales.sale_id": { "label_vi": "Mã giao dịch", "example_1": "__VD__001", "example_2": "__VD__002" },
+    "fact_sales.contract_date": { "label_vi": "Ngày ký hợp đồng", "format": "YYYY-MM-DD" },
+    "fact_sales.sale_price": { "label_vi": "Giá bán", "format": "Số thuần, dùng dấu chấm cho thập phân", "example_1": 2500000000, "example_2": 3250000000 },
+    "fact_sales.list_price": { "label_vi": "Giá niêm yết", "format": "Số thuần, dùng dấu chấm cho thập phân" },
+    "fact_sales.completion_pct": { "label_vi": "Tỷ lệ hoàn thành", "format": "Số thập phân 0-1", "example_1": 0.45, "example_2": 0.7 },
+    "fact_occupancy.date": { "label_vi": "Ngày vận hành", "format": "YYYY-MM-DD" },
+    "fact_occupancy.channel": { "label_vi": "Kênh đặt phòng", "enum_values": ["direct", "ota", "corporate", "group"], "enum_strict": false },
+    "fact_revenue.period_date": { "label_vi": "Ngày doanh thu", "format": "YYYY-MM-DD" },
+    "fact_revenue.revenue_type": { "label_vi": "Loại doanh thu", "enum_values": ["service", "rental", "management_fee"], "enum_strict": false },
+    "fact_revenue.is_same_store": { "label_vi": "Same-store", "enum_values": ["0", "1"], "enum_strict": false }
+  }
+}
