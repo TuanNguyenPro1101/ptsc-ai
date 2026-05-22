@@ -131,6 +131,7 @@ class Settings(BaseSettings):
     INTENT_MODEL: str = "gpt-5.4-nano-2026-03-17"
     SQL_MODEL: str = "gpt-5.4-mini-2026-03-17"
     REASONING_MODEL: str = "gpt-5.4-mini-2026-03-17"
+    IMPORT_AI_SUMMARY_ENABLED: bool = False
     AMBIGUITY_CLARIFY_CONFIDENCE_THRESHOLD: float = 0.92
     AMBIGUITY_CONFIDENCE_GAP_THRESHOLD: float = 0.18
 

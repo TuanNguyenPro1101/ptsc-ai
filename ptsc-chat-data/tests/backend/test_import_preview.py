@@ -1,13 +1,17 @@
 import sys
+from io import BytesIO
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from openpyxl import Workbook
 
 BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import main
+import import_inspector
+from import_preview import preview_import_source
 
 
 def test_import_preview_accepts_template_csv_and_reports_shape(tmp_path) -> None:
@@ -57,9 +61,62 @@ def test_import_preview_accepts_template_csv_and_reports_shape(tmp_path) -> None
             assert payload["table_summaries"][0]["table_name"] == "dim_business_unit"
             assert payload["table_summaries"][0]["row_count"] == 1
             assert "unit_name" in payload["table_summaries"][0]["columns"]
+            assert payload["summary"] == {"block_count": 0, "warn_count": 6, "can_commit": True}
+            assert payload["errors"]
+            assert payload["errors"][0]["severity"] == "warn"
     finally:
         main.DB_PATH = original_db_path
         main.settings.DB_PATH = original_settings_db_path
         main.settings.OPENAI_API_KEY = original_api_key
         main.settings.APP_API_KEY = original_ptsc_key
         main.settings.DATA_CONNECTOR = original_connector
+
+
+def _invalid_heavy_workbook_bytes() -> bytes:
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "dim_business_unit"
+    sheet.append(["business_unit_id", "unit_code", "unit_name", "operation_zone", "manager_name", "established_date"])
+    sheet.append(["", "OPS", "Missing Key Unit", "South", "Manager", "2026-01-01"])
+    buffer = BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+def test_import_preview_returns_block_errors_for_invalid_rows(tmp_path) -> None:
+    source = tmp_path / "invalid.xlsx"
+    source.write_bytes(_invalid_heavy_workbook_bytes())
+
+    payload = preview_import_source(
+        source_path=source,
+        template="heavy_industry",
+        file_name="invalid.xlsx",
+        file_size_bytes=source.stat().st_size,
+        plan="active",
+    )
+
+    assert payload["summary"]["block_count"] == 1
+    assert payload["summary"]["can_commit"] is False
+    assert any(item["code"] == "required_missing" for item in payload["errors"])
+
+
+def test_import_preview_ai_summary_is_best_effort(monkeypatch, tmp_path) -> None:
+    source = tmp_path / "invalid.xlsx"
+    source.write_bytes(_invalid_heavy_workbook_bytes())
+    original_flag = main.settings.IMPORT_AI_SUMMARY_ENABLED
+    main.settings.IMPORT_AI_SUMMARY_ENABLED = True
+    monkeypatch.setattr(import_inspector, "generate_text_sync", lambda **_: (_ for _ in ()).throw(RuntimeError("llm down")))
+
+    try:
+        payload = preview_import_source(
+            source_path=source,
+            template="heavy_industry",
+            file_name="invalid.xlsx",
+            file_size_bytes=source.stat().st_size,
+            plan="active",
+        )
+    finally:
+        main.settings.IMPORT_AI_SUMMARY_ENABLED = original_flag
+
+    assert payload["summary"]["block_count"] == 1
+    assert payload["ai_summary"] is None
