@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import html
 import json
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -119,45 +121,202 @@ def _audit_send(
         pass  # audit failure never blocks email delivery
 
 
-def _markdown_to_html(md: str) -> str:
-    """Minimal markdown → HTML (no external dep required)."""
-    import re
-    html = md
-    # Headers
-    html = re.sub(r"^## (.+)$", r"<h2>\1</h2>", html, flags=re.MULTILINE)
-    html = re.sub(r"^# (.+)$", r"<h1>\1</h1>", html, flags=re.MULTILINE)
-    # Bold
-    html = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", html)
-    # Links
-    html = re.sub(r"\[(.+?)\]\((.+?)\)", r'<a href="\2">\1</a>', html)
-    # Checkboxes / list items
-    html = re.sub(r"^✅ (.+)$", r"<p>✅ \1</p>", html, flags=re.MULTILINE)
-    # Table rows (simple)
-    lines = html.split("\n")
-    out = []
-    in_table = False
-    for line in lines:
+def _format_inline_markdown(text: str) -> str:
+    escaped = html.escape(str(text or "").strip())
+    escaped = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", escaped)
+    escaped = re.sub(
+        r"\[(.+?)\]\((.+?)\)",
+        lambda match: (
+            f'<a href="{html.escape(match.group(2), quote=True)}" '
+            'style="color:#0f766e;text-decoration:none;font-weight:700;">'
+            f'{match.group(1)}</a>'
+        ),
+        escaped,
+    )
+    return escaped
+
+
+def _is_button_line(line: str) -> bool:
+    stripped = str(line or "").strip()
+    return bool(re.fullmatch(r"\[.+?\]\(.+?\)", stripped))
+
+
+def _button_html(line: str) -> str:
+    match = re.fullmatch(r"\[(.+?)\]\((.+?)\)", str(line or "").strip())
+    if not match:
+        return _format_inline_markdown(line)
+    label, url = match.groups()
+    safe_url = html.escape(url, quote=True)
+    safe_label = html.escape(label)
+    return (
+        '<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:20px 0 8px 0;">'
+        "<tr><td>"
+        f'<a href="{safe_url}" '
+        'style="display:inline-block;padding:12px 18px;border-radius:14px;'
+        'background:#0f172a;color:#fbbf24;font-weight:800;text-decoration:none;'
+        'font-size:14px;letter-spacing:0.01em;">'
+        f"{safe_label}</a></td></tr></table>"
+    )
+
+
+def _table_html(rows: list[str]) -> str:
+    parsed_rows = [
+        [cell.strip() for cell in row.strip().strip("|").split("|")]
+        for row in rows
+        if row.strip()
+    ]
+    if not parsed_rows:
+        return ""
+
+    header = parsed_rows[0]
+    body_rows = parsed_rows[1:]
+    if body_rows and all(set(cell) <= set("-: ") for cell in body_rows[0]):
+        body_rows = body_rows[1:]
+
+    thead = "".join(
+        f'<th align="left" style="padding:12px 14px;background:#f8fafc;color:#334155;'
+        'font-size:12px;font-weight:800;border-bottom:1px solid #e2e8f0;">'
+        f"{_format_inline_markdown(cell)}</th>"
+        for cell in header
+    )
+    tbody = ""
+    for row in body_rows:
+        tbody += "<tr>" + "".join(
+            f'<td style="padding:12px 14px;color:#0f172a;font-size:13px;'
+            'border-bottom:1px solid #eef2f7;vertical-align:top;">'
+            f"{_format_inline_markdown(cell)}</td>"
+            for cell in row
+        ) + "</tr>"
+    return (
+        '<div style="margin:18px 0;border:1px solid #e2e8f0;border-radius:18px;overflow:hidden;">'
+        '<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" '
+        'style="border-collapse:collapse;background:#ffffff;">'
+        f"<thead><tr>{thead}</tr></thead><tbody>{tbody}</tbody></table></div>"
+    )
+
+
+def _body_markup(md: str) -> tuple[str, str | None]:
+    lines = [line.rstrip() for line in str(md or "").splitlines()]
+    blocks: list[str] = []
+    hero_title: str | None = None
+    hero_intro_parts: list[str] = []
+    body_started = False
+    i = 0
+
+    while i < len(lines):
+        line = lines[i].strip()
+        i += 1
+        if not line:
+            continue
+        if line == "---":
+            blocks.append('<div style="height:1px;background:#e2e8f0;margin:24px 0;"></div>')
+            continue
+        if line.startswith("# "):
+            hero_title = _format_inline_markdown(line[2:].strip())
+            continue
+        if line.startswith("## "):
+            body_started = True
+            blocks.append(
+                '<div style="margin:26px 0 10px 0;">'
+                f'<h2 style="margin:0;font-size:18px;line-height:1.3;color:#0f172a;font-weight:800;">{_format_inline_markdown(line[3:].strip())}</h2>'
+                "</div>"
+            )
+            continue
+        if line.startswith("- "):
+            body_started = True
+            items = [line[2:].strip()]
+            while i < len(lines) and lines[i].strip().startswith("- "):
+                items.append(lines[i].strip()[2:].strip())
+                i += 1
+            blocks.append(
+                '<ul style="margin:12px 0 18px 0;padding-left:20px;color:#334155;font-size:14px;line-height:1.7;">'
+                + "".join(f"<li style=\"margin:0 0 8px 0;\">{_format_inline_markdown(item)}</li>" for item in items)
+                + "</ul>"
+            )
+            continue
+        if line.startswith("**") and re.match(r"^\*\*\d+\.\*\*", line):
+            if not body_started:
+                hero_intro_parts.append(_format_inline_markdown(line))
+            else:
+                blocks.append(
+                    f'<p style="margin:0 0 12px 0;color:#334155;font-size:14px;line-height:1.7;">{_format_inline_markdown(line)}</p>'
+                )
+            continue
         if line.startswith("|") and "|" in line[1:]:
-            if not in_table:
-                out.append("<table>")
-                in_table = True
-            cells = [c.strip() for c in line.strip("|").split("|")]
-            if all(set(c) <= set("-: ") for c in cells):
-                continue  # separator row
-            out.append("<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>")
+            body_started = True
+            table_lines = [line]
+            while i < len(lines) and lines[i].strip().startswith("|"):
+                table_lines.append(lines[i].strip())
+                i += 1
+            blocks.append(_table_html(table_lines))
+            continue
+        if _is_button_line(line):
+            body_started = True
+            blocks.append(_button_html(line))
+            continue
+
+        formatted = _format_inline_markdown(line)
+        if not body_started and hero_title:
+            hero_intro_parts.append(formatted)
         else:
-            if in_table:
-                out.append("</table>")
-                in_table = False
-            out.append(line)
-    if in_table:
-        out.append("</table>")
-    html = "\n".join(out)
-    # Paragraphs
-    html = re.sub(r"\n\n+", "</p><p>", html)
-    html = f"<p>{html}</p>"
-    html = re.sub(r"<p>\s*<(h[12]|table|tr)", r"<\1", html)
-    return f"<html><body style='font-family:sans-serif;max-width:600px;margin:40px auto'>{html}</body></html>"
+            body_started = True
+            blocks.append(
+                f'<p style="margin:0 0 14px 0;color:#334155;font-size:14px;line-height:1.75;">{formatted}</p>'
+            )
+
+    hero_intro = " ".join(part for part in hero_intro_parts if part).strip() or None
+    body_html = "".join(block for block in blocks if block)
+    return body_html, (
+        '<div style="padding:30px 30px 24px 30px;border-radius:28px;'
+        'background:radial-gradient(circle at top left, rgba(251,191,36,0.28), transparent 36%),'
+        'linear-gradient(135deg,#0f172a 0%,#12354a 52%,#0f766e 100%);">'
+        '<div style="display:inline-block;padding:6px 10px;border-radius:999px;'
+        'background:rgba(255,255,255,0.12);color:#f8fafc;font-size:11px;font-weight:800;'
+        'letter-spacing:0.16em;text-transform:uppercase;">ORCA Intelligence</div>'
+        f'<h1 style="margin:18px 0 10px 0;color:#ffffff;font-size:28px;line-height:1.18;font-weight:850;">{hero_title}</h1>'
+        f'<p style="margin:0;color:#dbeafe;font-size:15px;line-height:1.75;">{hero_intro or "Email cập nhật dành cho workspace của bạn."}</p>'
+        "</div>"
+        if hero_title
+        else None
+    )
+
+
+def _email_shell(*, body_html: str, hero_html: str | None) -> str:
+    logo_url = "https://orca.thegeng.com/assets/logo-orca-512.png"
+    hero_block = hero_html or (
+        '<div style="padding:26px 30px 20px 30px;border-radius:28px;'
+        'background:radial-gradient(circle at top left, rgba(251,191,36,0.22), transparent 36%),'
+        'linear-gradient(135deg,#0f172a 0%,#12354a 52%,#0f766e 100%);">'
+        '<div style="display:flex;align-items:center;gap:12px;">'
+        f'<img src="{logo_url}" alt="ORCA" width="42" height="42" style="display:block;border-radius:14px;" />'
+        '<div><div style="color:#f8fafc;font-size:12px;font-weight:800;letter-spacing:0.16em;text-transform:uppercase;">ORCA</div>'
+        '<div style="color:#dbeafe;font-size:14px;line-height:1.6;">Operational intelligence for modern teams.</div></div>'
+        "</div></div>"
+    )
+    return (
+        "<html><body style=\"margin:0;padding:0;background:#f4efe6;\">"
+        '<div style="display:none;max-height:0;overflow:hidden;opacity:0;">ORCA workspace update</div>'
+        '<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" '
+        'style="background:#f4efe6;padding:28px 12px 40px 12px;">'
+        '<tr><td align="center">'
+        '<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" '
+        'style="max-width:680px;border-collapse:separate;">'
+        f"<tr><td>{hero_block}</td></tr>"
+        '<tr><td style="padding-top:14px;">'
+        '<div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:28px;'
+        'box-shadow:0 18px 48px -28px rgba(15,23,42,0.32);padding:30px;">'
+        f"{body_html}"
+        '<div style="margin-top:28px;padding-top:18px;border-top:1px solid #e2e8f0;'
+        'color:#64748b;font-size:12px;line-height:1.7;">'
+        "You are receiving this message because your workspace has an ORCA account or email setting enabled."
+        "</div></div></td></tr></table></td></tr></table></body></html>"
+    )
+
+
+def _markdown_to_html(md: str) -> str:
+    """Render template markdown into a branded ORCA email shell."""
+    body_html, hero_html = _body_markup(md)
+    return _email_shell(body_html=body_html, hero_html=hero_html)
 
 
 def _make_unsubscribe_url(user_id: str, org_id: str) -> str:

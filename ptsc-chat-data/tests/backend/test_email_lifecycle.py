@@ -294,13 +294,30 @@ def test_run_daily_skips_day0():
 
 def test_markdown_to_html_headers():
     html = notifications._markdown_to_html("# Title\n\n## Section")
-    assert "<h1>Title</h1>" in html
-    assert "<h2>Section</h2>" in html
+    assert ">Title</h1>" in html
+    assert ">Section</h2>" in html
+    assert "ORCA Intelligence" in html
 
 
 def test_markdown_to_html_bold():
     html = notifications._markdown_to_html("**Important** text")
     assert "<strong>Important</strong>" in html
+
+
+def test_markdown_to_html_promotes_single_link_to_button():
+    html = notifications._markdown_to_html("[Mở ORCA workspace](https://orca.thegeng.com/workspace)")
+    assert "display:inline-block" in html
+    assert "Mở ORCA workspace" in html
+    assert "https://orca.thegeng.com/workspace" in html
+
+
+def test_markdown_to_html_styles_tables():
+    html = notifications._markdown_to_html(
+        "| Gói | Giá |\n| --- | --- |\n| Starter | Liên hệ |"
+    )
+    assert "<table" in html
+    assert "Starter" in html
+    assert "border-radius:18px" in html
 
 
 def test_subscription_welcome_email_renders_growth_package():
@@ -327,3 +344,4 @@ def test_subscription_welcome_email_renders_growth_package():
     assert "2.000" in sent["html"]
     assert "50" in sent["html"]
     assert "Tùy chỉnh KPI" in sent["html"]  # growth feature label
+    assert "ORCA Intelligence" in sent["html"]
