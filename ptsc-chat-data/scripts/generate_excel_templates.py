@@ -30,21 +30,21 @@ def _readme_lines(template: str, specs: tuple[ImportTableSpec, ...]) -> list[lis
 
     table_rows = [
         ["", ""],
-        ["Muc", "Noi dung"],
-        ["Muc dich", f"Template import du lieu cho workspace {template}."],
-        ["Thu tu dien", "Nhap dimension truoc, sau do den fact. Nen di tu tren xuong duoi theo thu tu workbook."],
-        ["Dinh dang ngay", "YYYY-MM-DD. Co the dung o Excel kieu date, he thong se chuan hoa ve YYYY-MM-DD."],
-        ["Dinh dang so", "Nhap so thuan. Dung dau cham cho thap phan. Khong dung dau phay, ky hieu tien te hay tach nghin."],
-        ["Canh bao", "Upload se XOA va THAY TOAN BO du lieu hien co cua workspace. Hay tai len file day du."],
-        ["Dong vi du", f"Cac dong co ma bat dau bang {EXAMPLE_ROW_SENTINEL} chi la vi du va se bi bo qua khi import."],
-        ["So do FK", ""],
+        ["Mục", "Nội dung"],
+        ["Mục đích", f"Mẫu nhập dữ liệu cho workspace {template}."],
+        ["Thứ tự điền", "Nhập bảng dimension trước, sau đó đến fact. Điền lần lượt từ trên xuống theo thứ tự các sheet."],
+        ["Định dạng ngày", "YYYY-MM-DD. Có thể dùng ô Excel kiểu ngày, hệ thống sẽ chuẩn hoá về YYYY-MM-DD."],
+        ["Định dạng số", "Nhập số thuần. Dùng dấu chấm cho thập phân. Không dùng dấu phẩy, ký hiệu tiền tệ hay dấu tách nghìn."],
+        ["Cảnh báo", "Tải lên sẽ XOÁ và THAY TOÀN BỘ dữ liệu hiện có của workspace. Hãy tải lên file đầy đủ."],
+        ["Dòng ví dụ", f"Các dòng có mã bắt đầu bằng {EXAMPLE_ROW_SENTINEL} chỉ là ví dụ và sẽ bị bỏ qua khi import."],
+        ["Sơ đồ FK", ""],
     ]
     table_rows.extend([["", line] for line in fk_lines])
     return table_rows
 
 
 def _header_comment(column) -> str:
-    required_text = "Bat buoc" if column.required else "Tuy chon"
+    required_text = "Bắt buộc" if column.required else "Tuỳ chọn"
     parts = [column.label_vi or column.column_name, required_text]
     if column.format_hint:
         parts.append(column.format_hint)
@@ -63,13 +63,13 @@ def _apply_data_validation(ws, table: ImportTableSpec) -> None:
             options = ",".join(str(value) for value in column.enum_values)
             if len(options) <= 255:
                 validation = DataValidation(type="list", formula1=f'"{options}"', allow_blank=not column.required)
-                validation.error = "Gia tri khong nam trong danh sach hop le."
+                validation.error = "Giá trị không nằm trong danh sách hợp lệ."
                 validation.prompt = _header_comment(column)
                 ws.add_data_validation(validation)
                 validation.add(target_range)
         elif column.data_type == "date":
             validation = DataValidation(type="date", operator="between", formula1="DATE(2000,1,1)", formula2="DATE(2100,12,31)", allow_blank=not column.required)
-            validation.error = "Nhap ngay theo dinh dang YYYY-MM-DD."
+            validation.error = "Nhập ngày theo định dạng YYYY-MM-DD."
             validation.prompt = _header_comment(column)
             ws.add_data_validation(validation)
             validation.add(target_range)

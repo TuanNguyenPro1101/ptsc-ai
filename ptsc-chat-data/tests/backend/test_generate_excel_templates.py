@@ -26,7 +26,7 @@ def test_generate_excel_template_matches_import_specs(tmp_path) -> None:
         assert workbook.sheetnames[0] == "📖 Hướng dẫn"
         readme = workbook["📖 Hướng dẫn"]
         readme_values = [str(readme["B7"].value or ""), str(readme["B8"].value or "")]
-        assert "XOA va THAY TOAN BO" in readme_values[0]
+        assert "XOÁ và THAY TOÀN BỘ" in readme_values[0]
         assert EXAMPLE_ROW_SENTINEL in readme_values[1]
 
         for spec in specs:
