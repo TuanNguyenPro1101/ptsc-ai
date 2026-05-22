@@ -83,3 +83,19 @@ def test_connector_type_is_role_gated(tmp_path, monkeypatch) -> None:
         asyncio.run(_execute_sql_query(str(demo), "SELECT unit_name FROM dim_business_unit"))
 
     assert captured == ["sqlite", None]
+
+
+def test_paid_empty_workspace_relation_error_asks_for_upload(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "DATA_CONNECTOR", "postgres")
+
+    class _FakeConnector:
+        async def execute(self, sql: str):
+            raise RuntimeError('relation "fact_project_finance" does not exist')
+
+    monkeypatch.setattr("sql_engine.build_data_connector", lambda target, connector_type=None: _FakeConnector())
+    monkeypatch.setattr("org_store.get_org", lambda org_id: {"org_id": org_id, "industry": "heavy_industry", "plan": "active"})
+    monkeypatch.setattr("readiness.build_org_readiness", lambda org: {"has_data": False})
+
+    with request_context_scope(RequestContext(org_id="org_paid_empty", role="admin")):
+        with pytest.raises(ValueError, match="chưa có dữ liệu riêng.*upload file Excel"):
+            asyncio.run(_execute_sql_query("/tmp/unused.db", "SELECT * FROM fact_project_finance"))

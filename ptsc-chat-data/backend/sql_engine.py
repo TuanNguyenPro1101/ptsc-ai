@@ -1112,10 +1112,7 @@ async def _execute_sql_query(db_path: str, sql: str) -> tuple[list[dict], list[s
                 f"SQL execution exceeded timeout ({timeout_seconds:.1f}s)"
             ) from exc
         if "relation" in lowered and "does not exist" in lowered:
-            raise ValueError(
-                "Dữ liệu này chưa có trong schema Postgres pilot hiện tại. "
-                "Phase 2 đang ưu tiên phạm vi F&A; vui lòng hỏi về doanh thu, chi phí, lợi nhuận, khách hàng, dự án, hợp đồng hoặc billing."
-            ) from exc
+            raise ValueError(_relation_missing_message()) from exc
         if "no such column" in lowered or "no such table" in lowered:
             raise ValueError(f"SQL không tương thích schema hiện tại: {raw_message}") from exc
         if "misuse of aliased window function" in lowered:
@@ -1127,6 +1124,36 @@ async def _execute_sql_query(db_path: str, sql: str) -> tuple[list[dict], list[s
         # Any other OperationalError (ambiguous column, syntax errors, window function misuse variants, etc.)
         # must be wrapped as ValueError so the correction loop in run_pipeline can handle it.
         raise ValueError(f"SQL không hợp lệ hoặc lỗi SQLite runtime: {raw_message}") from exc
+
+
+def _relation_missing_message() -> str:
+    fallback = (
+        "Dữ liệu này chưa có trong schema Postgres pilot hiện tại. "
+        "Phase 2 đang ưu tiên phạm vi F&A; vui lòng hỏi về doanh thu, chi phí, lợi nhuận, khách hàng, dự án, hợp đồng hoặc billing."
+    )
+
+    from request_context import get_current_org_id, get_current_user_role
+
+    if get_current_user_role().strip().lower() == "trial":
+        return fallback
+
+    org_id = str(get_current_org_id("") or "").strip()
+    if not org_id:
+        return fallback
+
+    try:
+        from org_store import get_org
+        from readiness import build_org_readiness
+
+        org = get_org(org_id)
+        if org and not bool(build_org_readiness(org).get("has_data")):
+            return (
+                "Workspace này chưa có dữ liệu riêng. "
+                "Vui lòng vào Setup để chọn template và upload file Excel trước khi hỏi."
+            )
+    except Exception:
+        return fallback
+    return fallback
 
 
 async def _enrich_rows_with_memory_ids(

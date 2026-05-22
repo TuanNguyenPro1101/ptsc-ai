@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import sqlite3
 from typing import Any
 
@@ -38,6 +39,32 @@ def _resolve_plan_limits(plan_slug: str) -> tuple[dict[str, int], list[str]]:
         "seat_limit": int(selected.get("seat_limit") or 0),
         "rag_doc_limit": int(selected.get("rag_doc_limit") or 0),
     }, notes
+
+
+def _parse_iso_datetime(value: Any) -> datetime | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _usage_window_start(org: dict[str, Any], *, is_trial: bool) -> str:
+    month_start = utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    if month_start.tzinfo is None:
+        month_start = month_start.replace(tzinfo=timezone.utc)
+    if is_trial:
+        return month_start.isoformat().replace("+00:00", "Z")
+
+    activated_at = _parse_iso_datetime(org.get("activated_at"))
+    if activated_at is not None and activated_at > month_start:
+        month_start = activated_at
+    return month_start.isoformat().replace("+00:00", "Z")
 
 
 def _sqlite_count_documents(org_id: str) -> int:
@@ -99,7 +126,7 @@ def org_usage_summary(org_id: str | None = None) -> dict[str, Any]:
     # on the frontend WorkspaceStatusCard so we don't alter seat/RAG *enforcement*
     # limits here. Only the cost-saved estimate is reframed for trial below.
     audit_usage = OperationalStore(settings.DB_PATH).query_usage_summary(
-        since=utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat() + "Z"
+        since=_usage_window_start(org, is_trial=is_trial)
     )
     seat_count = len(list_org_members(resolved_org_id))
     rag_docs_uploaded, rag_notes = _count_documents(resolved_org_id)

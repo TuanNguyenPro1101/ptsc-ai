@@ -1,5 +1,6 @@
 import sys
 from pathlib import Path
+import sqlite3
 
 from fastapi.testclient import TestClient
 
@@ -231,6 +232,97 @@ def test_template_switch_fresh_resets_dataset_pointers_in_sqlite(tmp_path) -> No
             assert updated["active_sqlite_db_path"] is None
             assert updated["active_import_source_path"] is None
             assert updated["active_imported_at"] is None
+    finally:
+        main.DB_PATH = original_db_path
+        main.settings.DB_PATH = original_settings_db_path
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.APP_API_KEY = original_ptsc_key
+        main.settings.DATA_CONNECTOR = original_connector
+        main.settings.OPERATIONS_STORE = original_ops_store
+
+
+def test_paid_usage_resets_at_activation_time(tmp_path) -> None:
+    original_db_path = main.DB_PATH
+    original_settings_db_path = main.settings.DB_PATH
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_ptsc_key = main.settings.APP_API_KEY
+    original_connector = main.settings.DATA_CONNECTOR
+    original_ops_store = main.settings.OPERATIONS_STORE
+
+    main.DB_PATH = str(tmp_path / "usage_resets_on_activation.db")
+    main.settings.DB_PATH = main.DB_PATH
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.APP_API_KEY = "local-secret"
+    main.settings.DATA_CONNECTOR = "sqlite"
+    main.settings.OPERATIONS_STORE = "sqlite"
+
+    try:
+        with TestClient(main.app) as client:
+            create_res = client.post(
+                "/api/auth/post-signup",
+                headers={"X-App-Key": "local-secret"},
+                json={
+                    "user_id": "owner@paid.com",
+                    "email": "owner@paid.com",
+                    "org_name": "Paid Org",
+                    "org_id": "paid-org",
+                    "industry": "heavy_industry",
+                    "role": "admin",
+                    "plan": "trial",
+                },
+            )
+            assert create_res.status_code == 200
+
+            ops = OperationalStore(main.DB_PATH)
+            ops.ensure_tables()
+            ops.append_audit_log(
+                {
+                    "tenant_id": "paid-org",
+                    "query_id": "q_trial_1",
+                    "user_id": "owner@paid.com",
+                    "user_role": "trial",
+                    "session_id": "sess_trial",
+                    "question": "trial question",
+                    "sql": "SELECT 1",
+                    "tables_used": ["fact_project_finance"],
+                    "row_count": 1,
+                    "duration_ms": 50,
+                    "connector": "sqlite",
+                    "status": "success",
+                    "estimated_cost_usd": 12.5,
+                    "created_at": "2026-05-10T08:00:00Z",
+                }
+            )
+
+            conn = sqlite3.connect(main.DB_PATH)
+            try:
+                conn.execute(
+                    """
+                    UPDATE orgs
+                    SET plan = ?, tier = ?, activated_at = ?, updated_at = ?
+                    WHERE org_id = ?
+                    """,
+                    (
+                        "active",
+                        "growth",
+                        "2026-05-20T09:00:00Z",
+                        "2026-05-20T09:00:00Z",
+                        "paid-org",
+                    ),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            usage_res = client.get(
+                "/api/orgs/current/usage",
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "paid-org", "X-PTSC-Role": "Admin"},
+            )
+            assert usage_res.status_code == 200
+            usage = usage_res.json()
+            assert usage["usage"]["queries_this_month"] == 0
+            assert usage["usage"]["cache_hits_this_month"] == 0
+            assert usage["usage"]["estimated_cost_saved_usd"] == 0.0
     finally:
         main.DB_PATH = original_db_path
         main.settings.DB_PATH = original_settings_db_path
