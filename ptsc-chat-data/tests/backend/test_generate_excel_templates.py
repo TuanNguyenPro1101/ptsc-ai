@@ -38,3 +38,20 @@ def test_generate_excel_template_matches_import_specs(tmp_path) -> None:
                 assert str(sheet["A2"].value).startswith(EXAMPLE_ROW_SENTINEL)
     finally:
         workbook.close()
+
+
+def test_template_examples_use_industry_specific_sentinel_values() -> None:
+    for template in (
+        "heavy_industry",
+        "commerce_logistics",
+        "real_estate_services",
+        "mechanical_manufacturing",
+    ):
+        specs = build_import_table_specs(template)
+        sentinel_examples = [
+            str(spec.columns[0].example_1)
+            for spec in specs
+            if spec.columns and str(spec.columns[0].example_1).startswith(EXAMPLE_ROW_SENTINEL)
+        ]
+        assert sentinel_examples
+        assert all(example not in {"__VD__001", "__VD__002"} for example in sentinel_examples)
