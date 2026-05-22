@@ -279,17 +279,6 @@ def inspect_import_source(
         _data_row_count = 0
         for row in parsed_table.rows:
             if row.is_example:
-                issues.append(
-                    _issue(
-                        sheet=parsed_table.sheet_name,
-                        row=row.row_number,
-                        column=spec.example_key_column,
-                        code="example_row_present",
-                        severity="warn",
-                        message_vi="File vẫn còn dòng ví dụ của mẫu.",
-                        fix_vi="Xóa toàn bộ dòng ví dụ có mã bắt đầu bằng __VD__ trước khi import.",
-                    )
-                )
                 continue
 
             row_has_data = any(_cell_has_value(value) for value in row.values.values())

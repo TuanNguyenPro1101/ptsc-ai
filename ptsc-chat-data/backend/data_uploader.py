@@ -228,6 +228,18 @@ _RUNTIME_IMPORT_TABLES = (
 )
 
 _COMMERCE_RUNTIME_IMPORT_TABLES = (
+    "dim_product",
+    "dim_warehouse",
+    "dim_customer",
+    "dim_route",
+    "dim_driver",
+    "fact_inventory",
+    "fact_sales",
+    "fact_shipment",
+    "fact_delivery",
+)
+
+_COMMERCE_RUNTIME_DELETE_TABLES = (
     "fact_delivery",
     "fact_shipment",
     "fact_sales",
@@ -240,6 +252,19 @@ _COMMERCE_RUNTIME_IMPORT_TABLES = (
 )
 
 _REAL_ESTATE_RUNTIME_IMPORT_TABLES = (
+    "dim_property",
+    "dim_unit",
+    "dim_customer",
+    "dim_agent",
+    "dim_service_line",
+    "fact_booking",
+    "fact_sales",
+    "fact_commission",
+    "fact_occupancy",
+    "fact_revenue",
+)
+
+_REAL_ESTATE_RUNTIME_DELETE_TABLES = (
     "fact_revenue",
     "fact_occupancy",
     "fact_commission",
@@ -252,8 +277,20 @@ _REAL_ESTATE_RUNTIME_IMPORT_TABLES = (
     "dim_property",
 )
 
-# Reverse-order delete: facts first (children), then dims (parents).
 _MECHANICAL_MFG_RUNTIME_IMPORT_TABLES = (
+    "dim_machine",
+    "dim_product",
+    "dim_customer",
+    "dim_bom",
+    "fact_production_run",
+    "fact_downtime",
+    "fact_inventory_on_hand",
+    "fact_sales_order",
+    "fact_invoice",
+    "fact_ar_aging",
+)
+
+_MECHANICAL_MFG_RUNTIME_DELETE_TABLES = (
     "fact_ar_aging",
     "fact_invoice",
     "fact_sales_order",
@@ -448,11 +485,11 @@ def _ensure_import_tables(conn: sqlite3.Connection, template: str) -> None:
 
 def _clear_runtime_tables(conn: sqlite3.Connection, template: str) -> None:
     if template == "commerce_logistics":
-        order = _COMMERCE_RUNTIME_IMPORT_TABLES
+        order = _COMMERCE_RUNTIME_DELETE_TABLES
     elif template == "real_estate_services":
-        order = _REAL_ESTATE_RUNTIME_IMPORT_TABLES
+        order = _REAL_ESTATE_RUNTIME_DELETE_TABLES
     elif template == "mechanical_manufacturing":
-        order = _MECHANICAL_MFG_RUNTIME_IMPORT_TABLES
+        order = _MECHANICAL_MFG_RUNTIME_DELETE_TABLES
     else:
         order = _DELETE_ORDER
     for table_name in order:

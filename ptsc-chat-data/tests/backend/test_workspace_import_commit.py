@@ -106,6 +106,65 @@ def _heavy_industry_workbook_bytes(*, project_id: str, contract_id: str) -> byte
     return buffer.getvalue()
 
 
+def _mechanical_workbook_bytes() -> bytes:
+    workbook = Workbook()
+    default = workbook.active
+    workbook.remove(default)
+
+    sheets = {
+        "dim_machine": [
+            ["machine_code", "machine_name", "machine_type", "production_line", "capacity_per_hour", "maintenance_cycle_days", "commissioned_date"],
+            ["MC-001", "Mazak QT-200", "cnc_lathe", "LINE-A", 120, 30, "2026-01-01"],
+        ],
+        "dim_product": [
+            ["sku", "product_name", "category", "unit_cost", "unit_price", "unit_of_measure", "standard_cycle_min"],
+            ["SKU-001", "Truc inox 12mm", "finished_good", 82000, 135000, "piece", 4.5],
+            ["SKU-002", "Phoi inox", "raw_material", 28000, 0, "piece", 0],
+        ],
+        "dim_bom": [
+            ["sku", "component_sku", "qty_per_unit", "unit_cost"],
+            ["SKU-001", "SKU-002", 1.2, 28000],
+        ],
+        "dim_customer": [
+            ["customer_code", "customer_name", "industry", "channel", "region", "credit_limit"],
+            ["CUS-001", "Honda Viet Nam", "automotive", "oem", "mien_nam", 5000000000],
+        ],
+        "fact_production_run": [
+            ["run_id", "machine_code", "sku", "run_date", "shift", "planned_qty", "actual_qty", "defect_qty", "downtime_minutes", "setup_minutes", "run_time_minutes"],
+            ["RUN-001", "MC-001", "SKU-001", "2026-05-01", "day", 1200, 1140, 18, 35, 20, 480],
+        ],
+        "fact_downtime": [
+            ["downtime_id", "machine_code", "incident_date", "duration_minutes", "reason_code", "reason_desc", "shift"],
+            ["DT-001", "MC-001", "2026-05-01", 42, "mechanical", "Gay dao cat", "day"],
+        ],
+        "fact_inventory_on_hand": [
+            ["sku", "snapshot_date", "qty_on_hand", "qty_wip", "qty_reserved", "unit_cost"],
+            ["SKU-001", "2026-05-01", 680, 95, 210, 82000],
+        ],
+        "fact_sales_order": [
+            ["order_id", "sku", "customer_code", "order_date", "qty", "unit_price", "discount_pct", "revenue", "cogs", "channel", "status"],
+            ["SO-001", "SKU-001", "CUS-001", "2026-05-01", 400, 135000, 0.03, 52380000, 32800000, "oem", "confirmed"],
+        ],
+        "fact_invoice": [
+            ["invoice_id", "order_id", "customer_code", "invoice_date", "due_date", "gross_amount", "vat_amount", "net_amount", "paid_amount", "status"],
+            ["INV-001", "SO-001", "CUS-001", "2026-05-02", "2026-05-30", 52380000, 5238000, 57618000, 30000000, "partial"],
+        ],
+        "fact_ar_aging": [
+            ["customer_code", "invoice_id", "snapshot_date", "days_outstanding", "outstanding_amount", "bucket"],
+            ["CUS-001", "INV-001", "2026-05-31", 29, 27618000, "1-30"],
+        ],
+    }
+
+    for sheet_name, rows in sheets.items():
+        sheet = workbook.create_sheet(title=sheet_name)
+        for row in rows:
+            sheet.append(row)
+
+    buffer = BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
 def _invalid_heavy_workbook_bytes() -> bytes:
     workbook = Workbook()
     sheet = workbook.active
@@ -317,6 +376,75 @@ def test_workspace_import_commit_loads_postgres_tenant_schema_and_replaces(tmp_p
             assert org_after_second is not None
             assert org_after_second["setup_step"] == "review"
             assert org_after_second["setup_template"] == "heavy_industry"
+    finally:
+        try:
+            drop_tenant(org_id, database_url=pg_url)
+        except Exception:
+            pass
+        close_all_pools()
+        main.DB_PATH = original_db_path
+        main.settings.DB_PATH = original_settings_db_path
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.APP_API_KEY = original_ptsc_key
+        main.settings.DATA_CONNECTOR = original_connector
+        main.settings.DATABASE_URL = original_database_url
+
+
+@pytest.mark.skipif(
+    not os.getenv("PTSC_TEST_POSTGRES_URL"),
+    reason="Postgres integration test requires PTSC_TEST_POSTGRES_URL env var.",
+)
+def test_workspace_import_commit_loads_mechanical_postgres_facts_after_dimensions(tmp_path) -> None:
+    pg_url = os.environ["PTSC_TEST_POSTGRES_URL"]
+    org_id = "pg-mechanical-import-org"
+
+    original_db_path = main.DB_PATH
+    original_settings_db_path = main.settings.DB_PATH
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_ptsc_key = main.settings.APP_API_KEY
+    original_connector = main.settings.DATA_CONNECTOR
+    original_database_url = main.settings.DATABASE_URL
+
+    main.DB_PATH = str(tmp_path / "workspace_import_commit_mechanical_pg.db")
+    main.settings.DB_PATH = main.DB_PATH
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.APP_API_KEY = "local-secret"
+    main.settings.DATA_CONNECTOR = "postgres"
+    main.settings.DATABASE_URL = pg_url
+    close_all_pools()
+
+    try:
+        with TestClient(main.app) as client:
+            create_org_with_admin(
+                user_id="owner@mechanical.com",
+                user_email="owner@mechanical.com",
+                org_id=org_id,
+                org_name="Mechanical Org",
+                industry="mechanical_manufacturing",
+                role="admin",
+                plan="active",
+            )
+
+            import_res = client.post(
+                "/api/orgs/current/data/import",
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": org_id, "X-PTSC-Role": "Admin"},
+                files={"file": ("mechanical.xlsx", _mechanical_workbook_bytes(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            )
+            assert import_res.status_code == 200, import_res.text
+            payload = import_res.json()
+            assert payload["activated"] is True
+            assert payload["template_slug"] == "mechanical_manufacturing"
+            assert payload["imported_tables"]["fact_ar_aging"] == 1
+
+            connector = build_data_connector(pg_url, connector_type="postgres")
+            with request_context_scope(RequestContext(org_id=org_id, role="admin")):
+                rows, cols = asyncio.run(
+                    connector.execute(
+                        "SELECT invoice_id, outstanding_amount FROM fact_ar_aging ORDER BY invoice_id"
+                    )
+                )
+            assert cols == ["invoice_id", "outstanding_amount"]
+            assert rows == [{"invoice_id": "INV-001", "outstanding_amount": 27618000.0}]
     finally:
         try:
             drop_tenant(org_id, database_url=pg_url)

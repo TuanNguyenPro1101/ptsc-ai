@@ -12,6 +12,7 @@ if str(BACKEND_DIR) not in sys.path:
 import main
 import import_inspector
 from import_preview import preview_import_source
+from import_specs import EXAMPLE_ROW_SENTINEL
 
 
 def test_import_preview_accepts_template_csv_and_reports_shape(tmp_path) -> None:
@@ -125,3 +126,25 @@ def test_import_preview_ai_summary_is_best_effort(monkeypatch, tmp_path) -> None
     # 1 required_missing block + 2 core_table_empty blocks (dim_project, fact_project_finance).
     assert payload["summary"]["block_count"] == 3
     assert payload["ai_summary"] is None
+
+
+def test_import_preview_ignores_example_rows_without_warning(tmp_path) -> None:
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    sheet = workbook.create_sheet("dim_business_unit")
+    sheet.append(["business_unit_id", "unit_code", "unit_name", "operation_zone", "manager_name", "established_date"])
+    sheet.append([f"{EXAMPLE_ROW_SENTINEL}BU_001", "OPS", "Đơn vị ví dụ", "South", "Manager", "2026-01-01"])
+    sheet.append(["BU-001", "OPS", "Đơn vị thật", "South", "Manager", "2026-01-01"])
+    source = tmp_path / "with-example.xlsx"
+    workbook.save(source)
+
+    payload = preview_import_source(
+        source_path=source,
+        template="heavy_industry",
+        file_name="with-example.xlsx",
+        file_size_bytes=source.stat().st_size,
+        plan="active",
+    )
+
+    assert payload["table_summaries"][0]["row_count"] == 1
+    assert all(item["code"] != "example_row_present" for item in payload["errors"])
