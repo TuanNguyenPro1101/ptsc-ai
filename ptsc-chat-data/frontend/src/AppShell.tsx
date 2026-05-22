@@ -425,7 +425,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
                   </div>
                   <h3 className="text-lg font-bold text-slate-900">Workspace chưa có dữ liệu</h3>
                   <p className="mt-2 text-sm text-slate-600 leading-relaxed">
-                    Liên hệ admin để hoàn tất setup. Bạn vẫn có thể dùng khung chat bên trái, nhưng kết quả sẽ chỉ ổn định sau khi template và dữ liệu đã sẵn sàng.
+                    Workspace chưa sẵn sàng — liên hệ admin để hoàn tất setup. Bạn vẫn có thể dùng khung chat bên trái, nhưng kết quả sẽ chỉ ổn định sau khi template và dữ liệu đã sẵn sàng.
                   </p>
                 </div>
               ) : (

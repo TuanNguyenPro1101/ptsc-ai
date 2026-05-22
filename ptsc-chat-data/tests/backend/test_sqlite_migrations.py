@@ -46,6 +46,8 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         "018_activation_keys", "019_org_activation", "020_trial_role",
         # Scheduled executive briefing
         "021_email_briefing",
+        # Excel onboarding wizard state
+        "022_onboarding_setup_state",
     ]
     assert run_migrations(db_path) == _ALL
     assert run_migrations(db_path) == []
@@ -70,6 +72,9 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         assert "active_sqlite_db_path" in _columns(conn, "orgs")
         assert "active_import_source_path" in _columns(conn, "orgs")
         assert "active_imported_at" in _columns(conn, "orgs")
+        assert "setup_step" in _columns(conn, "orgs")
+        assert "setup_template" in _columns(conn, "orgs")
+        assert "setup_updated_at" in _columns(conn, "orgs")
         # C4.3 + C7.6
         assert "semantic_version" in _columns(conn, "orgs")
         assert "audit_retention_days" in _columns(conn, "orgs")

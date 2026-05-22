@@ -5,26 +5,26 @@ import userEvent from '@testing-library/user-event';
 const {
   mockApplyCurrentOrgTemplate,
   mockCommitCurrentOrgImport,
-  mockCreateCurrentOrgCheckoutSession,
-  mockInviteCurrentOrgMember,
+  mockGetCurrentOrgSetupState,
   mockListTemplates,
   mockPreviewCurrentOrgImport,
+  mockUpdateCurrentOrgSetupState,
 } = vi.hoisted(() => ({
   mockApplyCurrentOrgTemplate: vi.fn(),
   mockCommitCurrentOrgImport: vi.fn(),
-  mockCreateCurrentOrgCheckoutSession: vi.fn(),
-  mockInviteCurrentOrgMember: vi.fn(),
+  mockGetCurrentOrgSetupState: vi.fn(),
   mockListTemplates: vi.fn(),
   mockPreviewCurrentOrgImport: vi.fn(),
+  mockUpdateCurrentOrgSetupState: vi.fn(),
 }));
 
 vi.mock('../api', () => ({
   applyCurrentOrgTemplate: mockApplyCurrentOrgTemplate,
   commitCurrentOrgImport: mockCommitCurrentOrgImport,
-  createCurrentOrgCheckoutSession: mockCreateCurrentOrgCheckoutSession,
-  inviteCurrentOrgMember: mockInviteCurrentOrgMember,
+  getCurrentOrgSetupState: mockGetCurrentOrgSetupState,
   listTemplates: mockListTemplates,
   previewCurrentOrgImport: mockPreviewCurrentOrgImport,
+  updateCurrentOrgSetupState: mockUpdateCurrentOrgSetupState,
 }));
 
 import { SetupWizard } from './SetupWizard';
@@ -33,7 +33,9 @@ const ORG_FIXTURE = {
   org_id: 'org_alpha',
   org_name: 'Alpha Org',
   industry: '',
-  plan: 'trial',
+  plan: 'active',
+  setup_step: '',
+  setup_template: '',
 };
 
 const TEMPLATE_FIXTURES = [
@@ -49,84 +51,56 @@ const TEMPLATE_FIXTURES = [
     starter_questions: [],
     sample_corpus_files: [],
     landing: {},
-    assets: { schema_sql: true, data_contract: true, excel_template: 'heavy.xlsx' },
-  },
-  {
-    slug: 'commerce_logistics',
-    name: 'Commerce & Logistics',
-    description: 'Commerce template',
-    status: 'ready',
-    metric_count: 18,
-    starter_question_count: 8,
-    sample_doc_count: 6,
-    metrics: [],
-    starter_questions: [],
-    sample_corpus_files: [],
-    landing: {},
-    assets: { schema_sql: true, data_contract: true, excel_template: 'commerce.xlsx' },
-  },
-  {
-    slug: 'real_estate_services',
-    name: 'Real Estate Services',
-    description: 'Real estate template',
-    status: 'ready',
-    metric_count: 15,
-    starter_question_count: 8,
-    sample_doc_count: 6,
-    metrics: [],
-    starter_questions: [],
-    sample_corpus_files: [],
-    landing: {},
-    assets: { schema_sql: true, data_contract: true, excel_template: 'res.xlsx' },
-  },
-  {
-    slug: 'mechanical_manufacturing',
-    name: 'Mechanical Manufacturing',
-    description: 'Manufacturing template',
-    status: 'ready',
-    metric_count: 16,
-    starter_question_count: 8,
-    sample_doc_count: 6,
-    metrics: [],
-    starter_questions: [],
-    sample_corpus_files: [],
-    landing: {},
-    assets: { schema_sql: true, data_contract: true, excel_template: 'mech.xlsx' },
+    assets: { schema_sql: true, data_contract: true, excel_template: 'excel_template.xlsx' },
   },
 ];
+
+const CLEAN_PREVIEW = {
+  file_name: 'heavy.xlsx',
+  file_size_bytes: 100,
+  template_slug: 'heavy_industry',
+  plan: 'active',
+  supported: true,
+  table_summaries: [{ table_name: 'fact_project_finance', row_count: 1, columns: ['project_id', 'revenue'] }],
+  missing_tables: [],
+  errors: [],
+  notes: [],
+  ai_summary: null,
+  summary: { block_count: 0, warn_count: 1, can_commit: true },
+};
 
 describe('SetupWizard', () => {
   beforeEach(() => {
     mockListTemplates.mockResolvedValue(TEMPLATE_FIXTURES);
+    mockGetCurrentOrgSetupState.mockResolvedValue({
+      org_id: 'org_alpha',
+      setup_step: 'template',
+      setup_template: null,
+      setup_updated_at: null,
+      onboarding_completed_at: null,
+    });
     mockApplyCurrentOrgTemplate.mockResolvedValue({});
-    mockCommitCurrentOrgImport.mockResolvedValue({});
-    mockPreviewCurrentOrgImport.mockResolvedValue({
-      file_name: 'sales.xlsx',
+    mockUpdateCurrentOrgSetupState.mockResolvedValue({
+      org_id: 'org_alpha',
+      setup_step: 'upload',
+      setup_template: 'heavy_industry',
+      setup_updated_at: '2026-05-22T10:00:00Z',
+      onboarding_completed_at: null,
+    });
+    mockPreviewCurrentOrgImport.mockResolvedValue(CLEAN_PREVIEW);
+    mockCommitCurrentOrgImport.mockResolvedValue({
+      org: {
+        ...ORG_FIXTURE,
+        industry: 'heavy_industry',
+        active_import_batch_id: 'batch_001',
+      },
+      batch_id: 'batch_001',
+      file_name: 'heavy.xlsx',
       file_size_bytes: 100,
       template_slug: 'heavy_industry',
-      plan: 'trial',
-      supported: true,
-      table_summaries: [{ table_name: 'fact_project_finance', row_count: 1, columns: ['project_name'] }],
-      missing_tables: [],
-      errors: [],
-      notes: [],
-    });
-    mockInviteCurrentOrgMember.mockResolvedValue({
-      invite_id: 'invite_demo',
-      invited_at: '2026-05-19T08:35:00Z',
-      expires_at: '2026-05-26T08:35:00Z',
-    });
-    mockCreateCurrentOrgCheckoutSession.mockResolvedValue({
-      org: { ...ORG_FIXTURE, industry: 'heavy_industry' },
-      selected_price: { currency: 'USD', cycle: 'monthly', amount: 99 },
-      mode: 'preview',
-      session_id: 'sess_123',
-      checkout_url: null,
-      success_url: '/dashboard',
-      cancel_url: '/dashboard/setup',
-      missing_config: [],
-      next_action: 'open_checkout',
-      preview_payload: {},
+      imported_tables: { fact_project_finance: 1 },
+      warnings: [],
+      activated: true,
       notes: [],
     });
   });
@@ -134,28 +108,48 @@ describe('SetupWizard', () => {
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
+    window.localStorage.clear();
   });
 
-  it.each([
-    [0, 'Heavy Industry'],
-    [1, 'Use sample data'],
-    [2, 'Email thành viên'],
-    [3, 'Trial 14 ngày'],
-  ])('matches snapshot for step %s', async (initialStep, expectedText) => {
-    const { asFragment } = render(
+  it('blocks moving to review while preview still has block errors', async () => {
+    const user = userEvent.setup();
+    mockPreviewCurrentOrgImport.mockResolvedValueOnce({
+      ...CLEAN_PREVIEW,
+      errors: [
+        {
+          sheet: 'fact_project_finance',
+          row: 2,
+          column: 'project_id',
+          code: 'required_missing',
+          severity: 'block',
+          message_vi: 'Thiếu dữ liệu bắt buộc.',
+          fix_vi: 'Điền lại project_id.',
+        },
+      ],
+      summary: { block_count: 1, warn_count: 0, can_commit: false },
+    });
+
+    render(
       <SetupWizard
         org={ORG_FIXTURE}
         onWorkspaceRefresh={vi.fn()}
         onExit={vi.fn()}
-        initialStep={initialStep as number}
       />,
     );
 
-    await screen.findByText(expectedText as string);
-    expect(asFragment()).toMatchSnapshot();
+    await screen.findByText('Heavy Industry');
+    await user.click(screen.getByRole('button', { name: /Heavy Industry/i }));
+    await user.click(screen.getByRole('button', { name: /Khóa template và tiếp tục/i }));
+
+    const file = new File(['demo'], 'heavy.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    await user.upload(screen.getByLabelText(/2. Chọn file Excel để kiểm tra/i), file);
+    await user.click(screen.getByRole('button', { name: /Kiểm tra file/i }));
+
+    expect(await screen.findByText('Thiếu dữ liệu bắt buộc.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Sang bước review/i })).toBeDisabled();
   });
 
-  it('runs the linear wizard flow with sample data and skip members', async () => {
+  it('runs the gated template -> preview -> review -> commit flow', async () => {
     const user = userEvent.setup();
     const onWorkspaceRefresh = vi.fn();
     const onExit = vi.fn();
@@ -170,25 +164,73 @@ describe('SetupWizard', () => {
 
     await screen.findByText('Heavy Industry');
     await user.click(screen.getByRole('button', { name: /Heavy Industry/i }));
-    await user.click(screen.getByRole('button', { name: /Tiếp tục với template này/i }));
-
-    await screen.findByText('Use sample data');
-    await user.click(screen.getByRole('button', { name: /^Tiếp tục$/i }));
-
-    await screen.findByText('Email thành viên');
-    await user.click(screen.getByRole('button', { name: /Skip for now/i }));
-
-    await screen.findByText('Trial 14 ngày');
-    await user.click(screen.getByRole('button', { name: /Hoàn tất setup/i }));
+    await user.click(screen.getByRole('button', { name: /Khóa template và tiếp tục/i }));
 
     await waitFor(() => {
-      expect(mockApplyCurrentOrgTemplate).toHaveBeenCalledTimes(2);
-      expect(mockApplyCurrentOrgTemplate).toHaveBeenNthCalledWith(1, 'heavy_industry', false, 'keep');
-      expect(mockApplyCurrentOrgTemplate).toHaveBeenNthCalledWith(2, 'heavy_industry', true, 'keep');
-      expect(onExit).toHaveBeenCalledTimes(1);
+      expect(mockApplyCurrentOrgTemplate).toHaveBeenCalledWith('heavy_industry', false, 'keep');
+      expect(mockUpdateCurrentOrgSetupState).toHaveBeenCalledWith({
+        setupStep: 'upload',
+        setupTemplate: 'heavy_industry',
+        onboardingCompleted: false,
+      });
     });
 
-    expect(mockInviteCurrentOrgMember).not.toHaveBeenCalled();
-    expect(mockCreateCurrentOrgCheckoutSession).not.toHaveBeenCalled();
+    const file = new File(['demo'], 'heavy.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    await user.upload(screen.getByLabelText(/2. Chọn file Excel để kiểm tra/i), file);
+    await user.click(screen.getByRole('button', { name: /Kiểm tra file/i }));
+
+    expect(await screen.findByText(/0 block/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Sang bước review/i }));
+
+    await waitFor(() => {
+      expect(mockUpdateCurrentOrgSetupState).toHaveBeenCalledWith({
+        setupStep: 'review',
+        setupTemplate: 'heavy_industry',
+        onboardingCompleted: false,
+      });
+    });
+
+    expect(screen.getByRole('button', { name: /Commit import vào workspace/i })).toBeDisabled();
+    await user.click(screen.getByRole('checkbox'));
+    await user.click(screen.getByRole('button', { name: /Commit import vào workspace/i }));
+
+    await waitFor(() => {
+      expect(mockCommitCurrentOrgImport).toHaveBeenCalledWith(file);
+      expect(mockUpdateCurrentOrgSetupState).toHaveBeenCalledWith({
+        setupStep: 'done',
+        setupTemplate: 'heavy_industry',
+        onboardingCompleted: true,
+      });
+    });
+
+    expect(await screen.findByText('Dữ liệu riêng đã sẵn sàng')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Vào dashboard/i }));
+    expect(onExit).toHaveBeenCalledTimes(1);
+    expect(onWorkspaceRefresh).toHaveBeenCalled();
+  });
+
+  it('resumes the saved review step from backend setup state', async () => {
+    mockGetCurrentOrgSetupState.mockResolvedValueOnce({
+      org_id: 'org_alpha',
+      setup_step: 'review',
+      setup_template: 'heavy_industry',
+      setup_updated_at: '2026-05-22T10:00:00Z',
+      onboarding_completed_at: null,
+    });
+    window.localStorage.setItem(
+      'orca_setup_preview:org_alpha',
+      JSON.stringify(CLEAN_PREVIEW),
+    );
+
+    render(
+      <SetupWizard
+        org={ORG_FIXTURE}
+        onWorkspaceRefresh={vi.fn()}
+        onExit={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText('Xác nhận replace toàn bộ dữ liệu')).toBeInTheDocument();
+    expect(screen.getByText(/File upload không còn trong phiên hiện tại/i)).toBeInTheDocument();
   });
 });

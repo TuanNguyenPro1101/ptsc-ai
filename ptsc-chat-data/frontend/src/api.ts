@@ -13,6 +13,7 @@ import {
   OrgMemberInviteResponse,
   OrgUsageResponse,
   OrgTemplateApplyResponse,
+  OrgSetupStateResponse,
   OrgMemberRecord,
   BriefingListResponse,
   BriefingSchedule,
@@ -267,6 +268,16 @@ function getStreamTimeoutMs(): number {
 async function parseErrorMessage(res: Response): Promise<string> {
   const body = await res.json().catch(() => null);
   if (body?.detail) {
+    if (typeof body.detail === 'object' && body.detail?.summary && Array.isArray(body.detail.errors)) {
+      const firstIssue = body.detail.errors[0];
+      if (firstIssue?.message_vi) {
+        return String(firstIssue.message_vi);
+      }
+      const blockCount = Number(body.detail.summary?.block_count || 0);
+      return blockCount > 0
+        ? `File import còn ${blockCount} lỗi chặn cần sửa trước khi tiếp tục.`
+        : 'File import chưa hợp lệ.';
+    }
     if (typeof body.detail === 'object' && body.detail?.detail) {
       const labels = Array.isArray(body.detail.options)
         ? body.detail.options.map((item: any) => item?.label).filter(Boolean).join(', ')
@@ -601,6 +612,30 @@ export async function getCurrentOrgUsage(): Promise<OrgUsageResponse> {
 
 export async function getCurrentOrgReadiness(): Promise<OrgReadinessResponse> {
   const res = await apiFetch('/orgs/current/readiness', { headers: pilotHeaders() });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function getCurrentOrgSetupState(): Promise<OrgSetupStateResponse> {
+  const res = await apiFetch('/orgs/current/setup', { headers: pilotHeaders() });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function updateCurrentOrgSetupState(payload: {
+  setupStep?: string;
+  setupTemplate?: string;
+  onboardingCompleted?: boolean;
+}): Promise<OrgSetupStateResponse> {
+  const res = await apiFetch('/orgs/current/setup', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify({
+      setup_step: payload.setupStep,
+      setup_template: payload.setupTemplate,
+      onboarding_completed: payload.onboardingCompleted,
+    }),
+  });
   if (!res.ok) throw new Error(await parseErrorMessage(res));
   return normalizeApiPayload(await res.json());
 }

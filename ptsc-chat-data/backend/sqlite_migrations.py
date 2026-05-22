@@ -585,6 +585,13 @@ def _m021_email_briefing(conn: sqlite3.Connection) -> None:
     )
 
 
+def _m022_onboarding_setup_state(conn: sqlite3.Connection) -> None:
+    """Persist Excel onboarding wizard state on orgs."""
+    _add_column_if_missing(conn, "orgs", "setup_step", "TEXT")
+    _add_column_if_missing(conn, "orgs", "setup_template", "TEXT")
+    _add_column_if_missing(conn, "orgs", "setup_updated_at", "TEXT")
+
+
 _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_tenant_id", _m001_tenant_id),
     ("002_org_identity", _m002_org_identity),
@@ -607,6 +614,7 @@ _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("019_org_activation", _m019_org_activation),
     ("020_trial_role", _m020_trial_role),
     ("021_email_briefing", _m021_email_briefing),
+    ("022_onboarding_setup_state", _m022_onboarding_setup_state),
 ]
 
 

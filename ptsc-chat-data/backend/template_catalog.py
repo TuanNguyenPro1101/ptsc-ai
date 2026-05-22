@@ -150,11 +150,11 @@ def apply_template_to_org(
     bootstrap_sample_corpus: bool = False,
     mode: str = "keep",
 ) -> dict[str, Any]:
+    from org_store import get_org as _get_org, update_org_setup_state
+
     if not template_exists(template_slug):
         raise ValueError(f"Unknown template slug: {template_slug}")
     mode = "fresh" if str(mode or "keep").strip() == "fresh" else "keep"
-
-    from org_store import get_org as _get_org
     existing_org = _get_org(org_id)
     old_template = str((existing_org or {}).get("industry") or "unknown")
 
@@ -169,6 +169,7 @@ def apply_template_to_org(
     org = update_org_profile(org_id=org_id, industry=template_slug)
     if not org:
         raise ValueError(f"Organization not found: {org_id}")
+    update_org_setup_state(org_id=org_id, setup_step="upload", setup_template=template_slug)
 
     try:
         from cache import bump_org_cache_version

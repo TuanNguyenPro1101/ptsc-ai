@@ -1,0 +1,3 @@
+ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS setup_step TEXT;
+ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS setup_template TEXT;
+ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS setup_updated_at TIMESTAMPTZ;

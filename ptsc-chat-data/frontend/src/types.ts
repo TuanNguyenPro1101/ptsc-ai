@@ -370,6 +370,9 @@ export interface OrgSummaryResponse {
   country?: string | null;
   phone?: string | null;
   onboarding_completed_at?: string | null;
+  setup_step?: string | null;
+  setup_template?: string | null;
+  setup_updated_at?: string | null;
   active_import_batch_id?: string | null;
   active_sqlite_db_path?: string | null;
   active_import_source_path?: string | null;
@@ -520,10 +523,34 @@ export interface OrgReadinessResponse {
   checked_at: string;
 }
 
+export interface OrgSetupStateResponse {
+  org_id: string;
+  setup_step: string;
+  setup_template?: string | null;
+  setup_updated_at?: string | null;
+  onboarding_completed_at?: string | null;
+}
+
 export interface DataImportPreviewTable {
   table_name: string;
   row_count: number;
   columns: string[];
+}
+
+export interface DataImportIssue {
+  sheet: string;
+  row?: number | null;
+  column?: string | null;
+  code: string;
+  severity: 'block' | 'warn';
+  message_vi: string;
+  fix_vi: string;
+}
+
+export interface DataImportInspectionSummary {
+  block_count: number;
+  warn_count: number;
+  can_commit: boolean;
 }
 
 export interface DataImportPreviewResponse {
@@ -534,8 +561,10 @@ export interface DataImportPreviewResponse {
   supported: boolean;
   table_summaries: DataImportPreviewTable[];
   missing_tables: string[];
-  errors: string[];
+  errors: DataImportIssue[];
   notes: string[];
+  ai_summary?: string | null;
+  summary: DataImportInspectionSummary;
 }
 
 export interface DataImportCommitResponse {

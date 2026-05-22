@@ -26,10 +26,12 @@ from observability import utcnow, utcnow_iso
 from org_store import (
     add_org_member,
     get_org,
+    get_org_setup_state,
     invite_expires_at,
     invite_org_member,
     list_org_members,
     reset_org_dataset_state,
+    update_org_setup_state,
     update_org_dataset_state,
     update_org_profile,
     update_org_vn_tax,
@@ -56,6 +58,8 @@ from schemas import (
     OrgMemberInviteRequest,
     OrgMemberRecord,
     OrgProfileUpdateRequest,
+    OrgSetupStateResponse,
+    OrgSetupStateUpdateRequest,
     OrgSummaryResponse,
     OrgTemplateApplyRequest,
     OrgTemplateApplyResponse,
@@ -240,6 +244,29 @@ async def current_org_readiness(request: Request):
         raise HTTPException(status_code=404, detail="Organization not found")
     payload = await asyncio.to_thread(build_org_readiness, org)
     return OrgReadinessResponse(**payload)
+
+
+@router.get("/api/orgs/current/setup", response_model=OrgSetupStateResponse)
+async def current_org_setup_state(
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
+    payload = await asyncio.to_thread(get_org_setup_state, str(access_context.get("org_id") or "default"))
+    return OrgSetupStateResponse(**payload)
+
+
+@router.patch("/api/orgs/current/setup", response_model=OrgSetupStateResponse)
+async def update_current_org_setup_state(
+    req: OrgSetupStateUpdateRequest,
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
+    payload = await asyncio.to_thread(
+        update_org_setup_state,
+        org_id=str(access_context.get("org_id") or "default"),
+        setup_step=str(req.setup_step or "").strip() or None,
+        setup_template=str(req.setup_template or "").strip() or None,
+        onboarding_completed=req.onboarding_completed,
+    )
+    return OrgSetupStateResponse(**payload)
 
 
 @router.patch("/api/orgs/current", response_model=OrgSummaryResponse)
@@ -438,6 +465,9 @@ async def current_org_data_import(
                 file_size_bytes=len(raw),
                 plan=str(org.get("plan") or "trial"),
             )
+            preview_summary = preview.get("summary") if isinstance(preview, dict) else {}
+            if int((preview_summary or {}).get("block_count") or 0) > 0:
+                raise HTTPException(status_code=422, detail=preview)
             if connector == "postgres":
                 result = await asyncio.to_thread(
                     import_excel_to_postgres,
@@ -469,6 +499,12 @@ async def current_org_data_import(
         active_sqlite_db_path=result.db_path if connector == "sqlite" else None,
         active_import_source_path=result.source_path,
         active_imported_at=utcnow_iso(),
+    )
+    await asyncio.to_thread(
+        update_org_setup_state,
+        org_id=org_id,
+        setup_step="review",
+        setup_template=template_slug,
     )
     if connector == "sqlite":
         await mdm_resolver.load_from_db(result.db_path)

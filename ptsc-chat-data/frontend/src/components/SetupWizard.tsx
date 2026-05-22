@@ -2,12 +2,13 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   applyCurrentOrgTemplate,
   commitCurrentOrgImport,
-  createCurrentOrgCheckoutSession,
-  inviteCurrentOrgMember,
+  getCurrentOrgSetupState,
   listTemplates,
   previewCurrentOrgImport,
+  updateCurrentOrgSetupState,
 } from '../api';
 import type {
+  DataImportIssue,
   DataImportPreviewResponse,
   OrgSummaryResponse,
   TemplateCatalogEntry,
@@ -21,11 +22,18 @@ interface SetupWizardProps {
 }
 
 const STEP_LABELS = [
-  { id: 'template', title: 'Template', description: 'Chọn ngành cho workspace' },
-  { id: 'data', title: 'Data', description: 'Upload Excel hoặc dùng sample data' },
-  { id: 'members', title: 'Members', description: 'Mời team vào workspace' },
-  { id: 'plan', title: 'Plan', description: 'Chọn trial, free hoặc paid' },
-];
+  { id: 'template', title: 'Template', description: 'Chọn ngành và khóa mẫu dữ liệu cho workspace.' },
+  { id: 'upload', title: 'Upload', description: 'Tải mẫu Excel, điền dữ liệu và kiểm tra lỗi trước khi import.' },
+  { id: 'review', title: 'Review', description: 'Xác nhận thay thế toàn bộ dữ liệu hiện có trước khi commit.' },
+  { id: 'done', title: 'Done', description: 'Workspace đã sẵn sàng để truy vấn trên dữ liệu riêng.' },
+] as const;
+
+const STEP_INDEX_BY_ID: Record<string, number> = {
+  template: 0,
+  upload: 1,
+  review: 2,
+  done: 3,
+};
 
 const TEMPLATE_ORDER = [
   'heavy_industry',
@@ -34,32 +42,85 @@ const TEMPLATE_ORDER = [
   'mechanical_manufacturing',
 ];
 
-function normalizeEmailList(value: string): string[] {
-  return Array.from(
-    new Set(
-      value
-        .split(/[\n,;]+/)
-        .map((item) => item.trim().toLowerCase())
-        .filter(Boolean),
-    ),
-  );
+function previewCacheKey(orgId: string): string {
+  return `orca_setup_preview:${orgId}`;
+}
+
+function safeReadPreview(orgId: string): DataImportPreviewResponse | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(previewCacheKey(orgId));
+    if (!raw) return null;
+    return JSON.parse(raw) as DataImportPreviewResponse;
+  } catch {
+    return null;
+  }
+}
+
+function safeWritePreview(orgId: string, preview: DataImportPreviewResponse | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!preview) {
+      window.localStorage.removeItem(previewCacheKey(orgId));
+      return;
+    }
+    window.localStorage.setItem(previewCacheKey(orgId), JSON.stringify(preview));
+  } catch {
+    // ignore storage failures
+  }
+}
+
+function deriveInitialStep(org: OrgSummaryResponse, fallbackStep: number): number {
+  if (org.onboarding_completed_at) {
+    return STEP_INDEX_BY_ID.done;
+  }
+  const savedStep = String(org.setup_step || '').trim().toLowerCase();
+  if (savedStep && savedStep in STEP_INDEX_BY_ID) {
+    return STEP_INDEX_BY_ID[savedStep];
+  }
+  if (org.active_import_batch_id) {
+    return STEP_INDEX_BY_ID.review;
+  }
+  if (org.industry) {
+    return STEP_INDEX_BY_ID.upload;
+  }
+  return fallbackStep;
+}
+
+function groupIssuesBySheet(issues: DataImportIssue[]): Array<{ sheet: string; issues: DataImportIssue[] }> {
+  const grouped = new Map<string, DataImportIssue[]>();
+  issues.forEach((issue) => {
+    const sheet = issue.sheet || 'Khác';
+    grouped.set(sheet, [...(grouped.get(sheet) || []), issue]);
+  });
+  return Array.from(grouped.entries()).map(([sheet, groupedIssues]) => ({ sheet, issues: groupedIssues }));
+}
+
+function renderIssueLocation(issue: DataImportIssue): string {
+  const parts = [issue.sheet];
+  if (issue.row) parts.push(`dòng ${issue.row}`);
+  if (issue.column) parts.push(`cột ${issue.column}`);
+  return parts.join(' · ');
 }
 
 export function SetupWizard({ org, onWorkspaceRefresh, onExit, initialStep = 0 }: SetupWizardProps) {
-  const [currentStep, setCurrentStep] = useState(initialStep);
+  const [currentStep, setCurrentStep] = useState(deriveInitialStep(org, initialStep));
   const [templates, setTemplates] = useState<TemplateCatalogEntry[]>([]);
   const [templatesLoading, setTemplatesLoading] = useState(false);
-  const [selectedTemplate, setSelectedTemplate] = useState(String(org.industry || '').trim());
-  const [dataMode, setDataMode] = useState<'upload' | 'sample'>('sample');
+  const [selectedTemplate, setSelectedTemplate] = useState(String(org.setup_template || org.industry || '').trim());
   const [importFile, setImportFile] = useState<File | null>(null);
-  const [importPreview, setImportPreview] = useState<DataImportPreviewResponse | null>(null);
-  const [inviteEmails, setInviteEmails] = useState('');
-  const [inviteRole, setInviteRole] = useState<'admin' | 'analyst' | 'viewer'>('viewer');
-  const [planChoice, setPlanChoice] = useState<'trial' | 'free' | 'paid'>('trial');
-  const [paidPlan, setPaidPlan] = useState<'starter' | 'growth' | 'business'>('growth');
+  const [importPreview, setImportPreview] = useState<DataImportPreviewResponse | null>(safeReadPreview(org.org_id));
+  const [importCommitBatchId, setImportCommitBatchId] = useState(String(org.active_import_batch_id || '').trim());
+  const [replaceConfirmed, setReplaceConfirmed] = useState(false);
   const [stepLoading, setStepLoading] = useState('');
   const [actionError, setActionError] = useState('');
   const [actionMessage, setActionMessage] = useState('');
+
+  useEffect(() => {
+    setSelectedTemplate(String(org.setup_template || org.industry || '').trim());
+    setImportCommitBatchId(String(org.active_import_batch_id || '').trim());
+    setCurrentStep(deriveInitialStep(org, initialStep));
+  }, [initialStep, org.active_import_batch_id, org.industry, org.onboarding_completed_at, org.setup_step, org.setup_template]);
 
   useEffect(() => {
     let active = true;
@@ -71,7 +132,7 @@ export function SetupWizard({ org, onWorkspaceRefresh, onExit, initialStep = 0 }
       })
       .catch((error) => {
         if (!active) return;
-        setActionError(error instanceof Error ? error.message : 'Không thể tải template catalog.');
+        setActionError(error instanceof Error ? error.message : 'Không thể tải danh sách template.');
       })
       .finally(() => {
         if (!active) return;
@@ -82,10 +143,58 @@ export function SetupWizard({ org, onWorkspaceRefresh, onExit, initialStep = 0 }
     };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    getCurrentOrgSetupState()
+      .then((state) => {
+        if (!active) return;
+        if (state.setup_template) {
+          setSelectedTemplate(String(state.setup_template).trim());
+        }
+        if (state.onboarding_completed_at) {
+          setCurrentStep(STEP_INDEX_BY_ID.done);
+          return;
+        }
+        const savedStep = STEP_INDEX_BY_ID[String(state.setup_step || '').trim().toLowerCase()];
+        if (Number.isFinite(savedStep)) {
+          setCurrentStep(savedStep);
+        }
+      })
+      .catch(() => {
+        // keep org-derived fallback
+      });
+    return () => {
+      active = false;
+    };
+  }, [org.org_id]);
+
+  useEffect(() => {
+    safeWritePreview(org.org_id, importPreview);
+  }, [org.org_id, importPreview]);
+
   const orderedTemplates = useMemo(() => {
     const bySlug = new Map(templates.map((item) => [item.slug, item]));
     return TEMPLATE_ORDER.map((slug) => bySlug.get(slug)).filter(Boolean) as TemplateCatalogEntry[];
   }, [templates]);
+
+  const groupedIssues = useMemo(
+    () => groupIssuesBySheet(importPreview?.errors || []),
+    [importPreview],
+  );
+
+  const blockCount = importPreview?.summary.block_count || 0;
+  const warnCount = importPreview?.summary.warn_count || 0;
+  const canContinueToReview = Boolean(importPreview && blockCount === 0);
+  const selectedTemplateEntry = orderedTemplates.find((template) => template.slug === selectedTemplate) || null;
+  const templateDownloadHref = selectedTemplate ? `/api/templates/${selectedTemplate}/excel` : undefined;
+
+  async function persistSetupStep(setupStep: string, onboardingCompleted = false) {
+    await updateCurrentOrgSetupState({
+      setupStep,
+      setupTemplate: selectedTemplate || undefined,
+      onboardingCompleted,
+    });
+  }
 
   async function handleTemplateContinue() {
     if (!selectedTemplate) {
@@ -97,9 +206,13 @@ export function SetupWizard({ org, onWorkspaceRefresh, onExit, initialStep = 0 }
     setActionMessage('');
     try {
       await applyCurrentOrgTemplate(selectedTemplate, false, 'keep');
+      await persistSetupStep('upload');
       await Promise.resolve(onWorkspaceRefresh());
-      setActionMessage('Đã áp dụng template cho workspace.');
-      setCurrentStep(1);
+      setImportPreview(null);
+      setImportFile(null);
+      setReplaceConfirmed(false);
+      setActionMessage('Đã áp dụng template và lưu trạng thái onboarding.');
+      setCurrentStep(STEP_INDEX_BY_ID.upload);
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Không thể áp dụng template.');
     } finally {
@@ -108,143 +221,133 @@ export function SetupWizard({ org, onWorkspaceRefresh, onExit, initialStep = 0 }
   }
 
   async function handlePreviewImport() {
-    if (!importFile) return;
+    if (!importFile) {
+      setActionError('Chọn file Excel trước khi kiểm tra.');
+      return;
+    }
     setStepLoading('preview');
     setActionError('');
+    setActionMessage('');
     try {
       const preview = await previewCurrentOrgImport(importFile);
       setImportPreview(preview);
+      setReplaceConfirmed(false);
+      setActionMessage(
+        preview.summary.block_count > 0
+          ? `Đã kiểm tra file. Còn ${preview.summary.block_count} lỗi chặn cần sửa trước khi import.`
+          : 'File hợp lệ để sang bước review.',
+      );
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Không thể preview file upload.');
+      setActionError(error instanceof Error ? error.message : 'Không thể kiểm tra file upload.');
     } finally {
       setStepLoading('');
     }
   }
 
-  async function handleDataContinue() {
-    setStepLoading('data');
+  async function handleUploadContinue() {
+    if (!canContinueToReview) {
+      setActionError('Cần preview sạch lỗi chặn trước khi sang bước review.');
+      return;
+    }
+    setStepLoading('upload');
     setActionError('');
-    setActionMessage('');
     try {
-      if (dataMode === 'sample') {
-        const templateToApply = selectedTemplate || String(org.industry || '').trim();
-        if (!templateToApply) {
-          throw new Error('Cần chọn template trước khi nạp sample data.');
-        }
-        await applyCurrentOrgTemplate(templateToApply, true, 'keep');
-      } else {
-        if (!importFile) {
-          throw new Error('Chọn file Excel trước khi import dữ liệu.');
-        }
-        await commitCurrentOrgImport(importFile);
-      }
-      await Promise.resolve(onWorkspaceRefresh());
-      setActionMessage(dataMode === 'sample' ? 'Đã nạp sample data.' : 'Đã import dữ liệu vào workspace.');
-      setCurrentStep(2);
+      await persistSetupStep('review');
+      setCurrentStep(STEP_INDEX_BY_ID.review);
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Không thể hoàn tất bước dữ liệu.');
+      setActionError(error instanceof Error ? error.message : 'Không thể lưu trạng thái wizard.');
     } finally {
       setStepLoading('');
     }
   }
 
-  async function handleMembersContinue(skip = false) {
-    setStepLoading('members');
+  async function handleConfirmImport() {
+    if (!replaceConfirmed) {
+      setActionError('Cần xác nhận replace toàn bộ dữ liệu trước khi import.');
+      return;
+    }
+    if (!importFile) {
+      setActionError('Phiên review này chưa giữ file upload. Hãy quay lại bước upload và chọn lại file.');
+      return;
+    }
+    setStepLoading('commit');
     setActionError('');
     setActionMessage('');
     try {
-      const emails = normalizeEmailList(inviteEmails);
-      if (!skip && emails.length > 0) {
-        for (const email of emails) {
-          await inviteCurrentOrgMember({ email, role: inviteRole });
-        }
-        setActionMessage(`Đã gửi ${emails.length} lời mời thành viên.`);
-      } else {
-        setActionMessage('Bỏ qua bước mời thành viên lúc này.');
-      }
+      const result = await commitCurrentOrgImport(importFile);
+      setImportCommitBatchId(result.batch_id);
+      setImportPreview(null);
+      setImportFile(null);
+      setReplaceConfirmed(false);
+      safeWritePreview(org.org_id, null);
+      await persistSetupStep('done', true);
       await Promise.resolve(onWorkspaceRefresh());
-      setCurrentStep(3);
+      setActionMessage('Import thành công. Workspace đã sẵn sàng để dùng dữ liệu riêng.');
+      setCurrentStep(STEP_INDEX_BY_ID.done);
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Không thể hoàn tất bước thành viên.');
+      setActionError(error instanceof Error ? error.message : 'Không thể commit import.');
     } finally {
       setStepLoading('');
     }
   }
 
-  async function handlePlanComplete() {
-    setStepLoading('plan');
+  function handleResetToUpload() {
+    setCurrentStep(STEP_INDEX_BY_ID.upload);
+    setReplaceConfirmed(false);
     setActionError('');
-    setActionMessage('');
-    try {
-      if (planChoice === 'paid') {
-        const origin = typeof window !== 'undefined' ? window.location.origin : '';
-        const checkout = await createCurrentOrgCheckoutSession({
-          plan: paidPlan,
-          startTrial: false,
-          successUrl: origin ? `${origin}/dashboard` : '/dashboard',
-          cancelUrl: origin ? `${origin}/dashboard/setup` : '/dashboard/setup',
-        });
-        if (checkout.checkout_url) {
-          window.location.assign(checkout.checkout_url);
-          return;
-        }
-        setActionMessage('Checkout đã được tạo nhưng chưa có URL live. Quay lại chat để tiếp tục.');
-      } else if (planChoice === 'free') {
-        setActionMessage('Đã giữ workspace ở chế độ hiện tại. Có thể nâng cấp sau.');
-      } else {
-        setActionMessage('Đã giữ trial mặc định 14 ngày cho workspace.');
-      }
-      await Promise.resolve(onWorkspaceRefresh());
-      onExit();
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Không thể hoàn tất bước plan.');
-    } finally {
-      setStepLoading('');
-    }
   }
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <div className="flex flex-col gap-3 border-b border-slate-200 pb-4 lg:flex-row lg:items-center lg:justify-between">
-        <div>
-          <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-cyan-700">
-            Setup Wizard · Bước {currentStep + 1}/4
-          </p>
-          <h2 className="mt-1 text-xl font-bold text-slate-900">{STEP_LABELS[currentStep].title}</h2>
-          <p className="mt-1 text-sm text-slate-600">{STEP_LABELS[currentStep].description}</p>
+    <section className="rounded-3xl border border-slate-200 bg-white shadow-sm">
+      <div className="border-b border-slate-200 px-4 py-5 sm:px-5">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-cyan-700">
+              Setup Wizard · Bước {currentStep + 1}/4
+            </p>
+            <h2 className="mt-1 text-xl font-bold text-slate-900">{STEP_LABELS[currentStep].title}</h2>
+            <p className="mt-1 max-w-3xl text-sm leading-relaxed text-slate-600">
+              {STEP_LABELS[currentStep].description}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onExit}
+            className="inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+          >
+            Quay lại dashboard
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onExit}
-          className="inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
-        >
-          Back to chat
-        </button>
       </div>
 
-      <div className="mt-4 grid gap-2 sm:grid-cols-4">
+      <div className="grid gap-2 border-b border-slate-200 px-4 py-4 sm:grid-cols-2 lg:grid-cols-4 sm:px-5">
         {STEP_LABELS.map((step, index) => (
           <div
             key={step.id}
             className={`rounded-2xl border px-3 py-3 ${
-              index === currentStep ? 'border-cyan-300 bg-cyan-50' : index < currentStep ? 'border-emerald-200 bg-emerald-50' : 'border-slate-200 bg-slate-50'
+              index === currentStep
+                ? 'border-cyan-300 bg-cyan-50'
+                : index < currentStep
+                  ? 'border-emerald-200 bg-emerald-50'
+                  : 'border-slate-200 bg-slate-50'
             }`}
           >
             <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-500">Step {index + 1}</p>
             <p className="mt-1 text-sm font-semibold text-slate-900">{step.title}</p>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600">{step.description}</p>
           </div>
         ))}
       </div>
 
       {(actionError || actionMessage) && (
-        <div className={`mt-4 rounded-2xl px-4 py-3 text-sm ${actionError ? 'border border-rose-200 bg-rose-50 text-rose-700' : 'border border-emerald-200 bg-emerald-50 text-emerald-800'}`}>
+        <div className={`mx-4 mt-4 rounded-2xl px-4 py-3 text-sm sm:mx-5 ${actionError ? 'border border-rose-200 bg-rose-50 text-rose-700' : 'border border-emerald-200 bg-emerald-50 text-emerald-800'}`}>
           {actionError || actionMessage}
         </div>
       )}
 
-      <div className="mt-5">
-        {currentStep === 0 && (
-          <div className="space-y-4">
+      <div className="px-4 py-5 sm:px-5">
+        {currentStep === STEP_INDEX_BY_ID.template && (
+          <div className="space-y-5">
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
               {templatesLoading ? (
                 <p className="text-sm text-slate-500">Đang tải template catalog...</p>
@@ -255,10 +358,12 @@ export function SetupWizard({ org, onWorkspaceRefresh, onExit, initialStep = 0 }
                     key={template.slug}
                     type="button"
                     onClick={() => setSelectedTemplate(template.slug)}
-                    className={`rounded-2xl border p-4 text-left transition ${active ? 'border-cyan-300 bg-cyan-50' : 'border-slate-200 bg-slate-50 hover:border-cyan-200 hover:bg-white'}`}
+                    className={`rounded-2xl border p-4 text-left transition ${
+                      active ? 'border-cyan-300 bg-cyan-50' : 'border-slate-200 bg-slate-50 hover:border-cyan-200 hover:bg-white'
+                    }`}
                   >
                     <p className="text-base font-bold text-slate-900">{template.name}</p>
-                    <p className="mt-1 text-sm text-slate-600">{template.description}</p>
+                    <p className="mt-1 text-sm leading-relaxed text-slate-600">{template.description}</p>
                     <p className="mt-3 text-xs font-medium text-slate-500">
                       {template.metric_count} KPIs · {template.sample_doc_count} sample docs
                     </p>
@@ -266,6 +371,7 @@ export function SetupWizard({ org, onWorkspaceRefresh, onExit, initialStep = 0 }
                 );
               })}
             </div>
+
             <div className="flex justify-end">
               <button
                 type="button"
@@ -273,189 +379,290 @@ export function SetupWizard({ org, onWorkspaceRefresh, onExit, initialStep = 0 }
                 disabled={stepLoading === 'template' || !selectedTemplate}
                 className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {stepLoading === 'template' ? 'Đang áp dụng...' : 'Tiếp tục với template này'}
+                {stepLoading === 'template' ? 'Đang áp dụng...' : 'Khóa template và tiếp tục'}
               </button>
             </div>
           </div>
         )}
 
-        {currentStep === 1 && (
-          <div className="space-y-4">
-            <div className="grid gap-4 md:grid-cols-2">
-              <button
-                type="button"
-                onClick={() => setDataMode('upload')}
-                className={`rounded-2xl border p-4 text-left transition ${dataMode === 'upload' ? 'border-cyan-300 bg-cyan-50' : 'border-slate-200 bg-slate-50 hover:border-cyan-200 hover:bg-white'}`}
-              >
-                <p className="text-base font-bold text-slate-900">Upload Excel</p>
-                <p className="mt-1 text-sm text-slate-600">Import file dữ liệu vào workspace riêng của tenant.</p>
-              </button>
-              <button
-                type="button"
-                onClick={() => setDataMode('sample')}
-                className={`rounded-2xl border p-4 text-left transition ${dataMode === 'sample' ? 'border-cyan-300 bg-cyan-50' : 'border-slate-200 bg-slate-50 hover:border-cyan-200 hover:bg-white'}`}
-              >
-                <p className="text-base font-bold text-slate-900">Use sample data</p>
-                <p className="mt-1 text-sm text-slate-600">Nạp sample corpus mặc định để chat thử ngay.</p>
-              </button>
+        {currentStep === STEP_INDEX_BY_ID.upload && (
+          <div className="space-y-5">
+            <div className="grid gap-4 lg:grid-cols-[minmax(0,1.1fr),minmax(0,0.9fr)]">
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                <p className="text-sm font-semibold text-slate-900">1. Tải mẫu Excel theo template đã chọn</p>
+                <p className="mt-1 text-sm leading-relaxed text-slate-600">
+                  Template mới có sheet hướng dẫn, comment trên header, dropdown enum và dòng ví dụ có sentinel.
+                </p>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <a
+                    href={templateDownloadHref}
+                    className={`inline-flex items-center justify-center rounded-xl px-3 py-2 text-sm font-semibold transition ${
+                      templateDownloadHref
+                        ? 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                        : 'cursor-not-allowed border border-slate-100 bg-slate-100 text-slate-400'
+                    }`}
+                  >
+                    Tải mẫu Excel
+                  </a>
+                  {selectedTemplateEntry && (
+                    <span className="inline-flex items-center rounded-full border border-cyan-200 bg-cyan-50 px-3 py-1 text-xs font-semibold text-cyan-800">
+                      {selectedTemplateEntry.name}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                <p className="font-semibold">Lưu ý import</p>
+                <p className="mt-2 leading-relaxed">
+                  Tải lên sẽ <span className="font-bold">XÓA &amp; THAY TOÀN BỘ</span> dữ liệu hiện có của workspace.
+                  Hãy chuẩn bị file đầy đủ trước khi commit.
+                </p>
+              </div>
             </div>
 
-            {dataMode === 'upload' && (
-              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                <label className="block text-sm font-medium text-slate-700">
-                  Chọn file Excel
-                  <input
-                    type="file"
-                    accept=".csv,.xlsx,.xlsm"
-                    onChange={(event) => setImportFile(event.target.files?.[0] || null)}
-                    className="mt-2 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
-                  />
-                </label>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={handlePreviewImport}
-                    disabled={!importFile || stepLoading === 'preview' || stepLoading === 'data'}
-                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {stepLoading === 'preview' ? 'Đang preview...' : 'Preview file'}
-                  </button>
-                  {importPreview && (
-                    <p className="text-sm text-slate-600">
-                      {importPreview.table_summaries.length} bảng · {importPreview.file_name}
-                    </p>
-                  )}
+            <div className="rounded-2xl border border-slate-200 bg-white p-4">
+              <label className="block text-sm font-medium text-slate-700">
+                2. Chọn file Excel để kiểm tra
+                <input
+                  type="file"
+                  accept=".csv,.xlsx,.xlsm"
+                  onChange={(event) => {
+                    setImportFile(event.target.files?.[0] || null);
+                    setImportPreview(null);
+                    setReplaceConfirmed(false);
+                    setActionMessage('');
+                  }}
+                  className="mt-2 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                />
+              </label>
+              {importFile && (
+                <p className="mt-2 text-sm text-slate-600">
+                  Đã chọn: <span className="font-semibold text-slate-900">{importFile.name}</span>
+                </p>
+              )}
+              <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <button
+                  type="button"
+                  onClick={handlePreviewImport}
+                  disabled={!importFile || stepLoading === 'preview'}
+                  className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {stepLoading === 'preview' ? 'Đang kiểm tra...' : 'Kiểm tra file'}
+                </button>
+                {importPreview && (
+                  <p className="text-sm text-slate-600">
+                    {importPreview.table_summaries.length} sheet hợp lệ · {blockCount} block · {warnCount} warn
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {importPreview && (
+              <div className="space-y-4">
+                {importPreview.ai_summary && (
+                  <div className="rounded-2xl border border-cyan-200 bg-cyan-50 px-4 py-3 text-sm leading-relaxed text-cyan-900">
+                    {importPreview.ai_summary}
+                  </div>
+                )}
+
+                <div className="grid gap-3 md:grid-cols-3">
+                  <div className={`rounded-2xl border px-4 py-3 ${blockCount > 0 ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>
+                    <p className="text-xs font-bold uppercase tracking-[0.16em]">Block</p>
+                    <p className="mt-1 text-2xl font-bold">{blockCount}</p>
+                  </div>
+                  <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900">
+                    <p className="text-xs font-bold uppercase tracking-[0.16em]">Warn</p>
+                    <p className="mt-1 text-2xl font-bold">{warnCount}</p>
+                  </div>
+                  <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-slate-800">
+                    <p className="text-xs font-bold uppercase tracking-[0.16em]">Commit</p>
+                    <p className="mt-1 text-sm font-semibold">{importPreview.summary.can_commit ? 'Được phép khi xác nhận replace' : 'Bị chặn cho đến khi hết block'}</p>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                  <p className="text-sm font-semibold text-slate-900">Bảng nhận diện được</p>
+                  <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                    {importPreview.table_summaries.map((table) => (
+                      <div key={table.table_name} className="rounded-2xl border border-slate-200 bg-white px-3 py-3">
+                        <p className="text-sm font-semibold text-slate-900">{table.table_name}</p>
+                        <p className="mt-1 text-xs text-slate-600">{table.row_count} dòng dữ liệu thực</p>
+                        <p className="mt-2 text-xs leading-relaxed text-slate-500">{table.columns.join(', ')}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  {groupedIssues.map((group) => (
+                    <div key={group.sheet} className="rounded-2xl border border-slate-200 bg-white p-4">
+                      <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+                        <p className="text-sm font-semibold text-slate-900">{group.sheet}</p>
+                        <p className="text-xs font-medium text-slate-500">{group.issues.length} issue</p>
+                      </div>
+                      <div className="mt-3 space-y-3">
+                        {group.issues.map((issue, index) => (
+                          <div
+                            key={`${group.sheet}-${issue.code}-${issue.row || 'na'}-${issue.column || 'na'}-${index}`}
+                            className={`rounded-2xl border px-3 py-3 text-sm ${
+                              issue.severity === 'block'
+                                ? 'border-rose-200 bg-rose-50 text-rose-900'
+                                : 'border-amber-200 bg-amber-50 text-amber-900'
+                            }`}
+                          >
+                            <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                              <div>
+                                <p className="font-semibold">{issue.message_vi}</p>
+                                <p className="mt-1 text-xs opacity-80">{renderIssueLocation(issue)}</p>
+                              </div>
+                              <span className="inline-flex items-center rounded-full border border-current px-2 py-0.5 text-[11px] font-bold uppercase tracking-[0.12em]">
+                                {issue.severity}
+                              </span>
+                            </div>
+                            <p className="mt-2 text-sm opacity-90">Cách sửa: {issue.fix_vi}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
 
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <button
                 type="button"
-                onClick={() => setCurrentStep(0)}
+                onClick={() => setCurrentStep(STEP_INDEX_BY_ID.template)}
                 className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
               >
-                Quay lại
+                Quay lại template
               </button>
               <button
                 type="button"
-                onClick={handleDataContinue}
-                disabled={stepLoading === 'data' || (dataMode === 'upload' && !importFile)}
+                onClick={handleUploadContinue}
+                disabled={stepLoading === 'upload' || !canContinueToReview}
                 className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {stepLoading === 'data' ? 'Đang xử lý...' : 'Tiếp tục'}
+                Sang bước review
               </button>
             </div>
           </div>
         )}
 
-        {currentStep === 2 && (
-          <div className="space-y-4">
-            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-              <label className="block text-sm font-medium text-slate-700">
-                Email thành viên
-                <textarea
-                  value={inviteEmails}
-                  onChange={(event) => setInviteEmails(event.target.value)}
-                  placeholder="teammate@company.com\nfinance@company.com"
-                  rows={4}
-                  className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none transition focus:border-cyan-400"
-                />
-              </label>
-              <label className="mt-3 block text-sm font-medium text-slate-700">
-                Role mặc định
-                <select
-                  value={inviteRole}
-                  onChange={(event) => setInviteRole(event.target.value as 'admin' | 'analyst' | 'viewer')}
-                  className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none transition focus:border-cyan-400"
-                >
-                  <option value="viewer">Viewer</option>
-                  <option value="analyst">Analyst</option>
-                  <option value="admin">Admin</option>
-                </select>
-              </label>
+        {currentStep === STEP_INDEX_BY_ID.review && (
+          <div className="space-y-5">
+            <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-4 text-sm text-rose-900">
+              <p className="font-semibold">Xác nhận replace toàn bộ dữ liệu</p>
+              <p className="mt-2 leading-relaxed">
+                Lần import này sẽ xóa sạch dữ liệu hiện có của workspace và thay bằng nội dung trong file upload.
+                Chỉ tiếp tục khi bạn chắc chắn đây là file đầy đủ.
+              </p>
             </div>
 
-            <div className="flex items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => setCurrentStep(1)}
-                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
-              >
-                Quay lại
-              </button>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleMembersContinue(true)}
-                  disabled={stepLoading === 'members'}
-                  className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  Skip for now
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleMembersContinue(false)}
-                  disabled={stepLoading === 'members'}
-                  className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {stepLoading === 'members' ? 'Đang gửi...' : 'Gửi lời mời và tiếp tục'}
-                </button>
+            <div className="grid gap-4 lg:grid-cols-[minmax(0,1.05fr),minmax(0,0.95fr)]">
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                <p className="text-sm font-semibold text-slate-900">Tóm tắt import</p>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <div className="rounded-2xl border border-slate-200 bg-white px-3 py-3">
+                    <p className="text-xs uppercase tracking-[0.16em] text-slate-500">Template</p>
+                    <p className="mt-1 text-sm font-semibold text-slate-900">{selectedTemplateEntry?.name || selectedTemplate || 'Chưa chọn'}</p>
+                  </div>
+                  <div className="rounded-2xl border border-slate-200 bg-white px-3 py-3">
+                    <p className="text-xs uppercase tracking-[0.16em] text-slate-500">Batch hiện tại</p>
+                    <p className="mt-1 text-sm font-semibold text-slate-900">{importCommitBatchId || 'Chưa import'}</p>
+                  </div>
+                </div>
+                <div className="mt-4 rounded-2xl border border-slate-200 bg-white px-4 py-3">
+                  <p className="text-sm font-semibold text-slate-900">Kết quả validation</p>
+                  <p className="mt-2 text-sm text-slate-700">
+                    {blockCount === 0
+                      ? `Không còn lỗi chặn. Có ${warnCount} cảnh báo không chặn.`
+                      : `Còn ${blockCount} lỗi chặn. Quay lại bước upload để sửa trước khi commit.`}
+                  </p>
+                  {importFile ? (
+                    <p className="mt-2 text-xs text-slate-500">File sẵn sàng để commit: {importFile.name}</p>
+                  ) : (
+                    <p className="mt-2 text-xs text-amber-700">
+                      File upload không còn trong phiên hiện tại. Nếu vừa resume wizard, hãy quay lại bước upload và chọn lại file trước khi commit.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                <label className="flex items-start gap-3 text-sm text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={replaceConfirmed}
+                    onChange={(event) => setReplaceConfirmed(event.target.checked)}
+                    className="mt-1 h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-400"
+                  />
+                  <span>
+                    Tôi hiểu rằng thao tác này sẽ <span className="font-bold text-slate-900">XÓA &amp; THAY TOÀN BỘ</span> dữ liệu hiện có của workspace bằng file import này.
+                  </span>
+                </label>
+
+                <div className="mt-4 flex flex-col gap-3">
+                  <button
+                    type="button"
+                    onClick={handleConfirmImport}
+                    disabled={stepLoading === 'commit' || blockCount > 0 || !replaceConfirmed || !importFile}
+                    className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {stepLoading === 'commit' ? 'Đang import...' : 'Commit import vào workspace'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResetToUpload}
+                    className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+                  >
+                    Quay lại bước upload
+                  </button>
+                </div>
               </div>
             </div>
           </div>
         )}
 
-        {currentStep === 3 && (
-          <div className="space-y-4">
-            <div className="grid gap-4 md:grid-cols-3">
-              {[
-                { value: 'trial', title: 'Trial 14 ngày', detail: 'Giữ trial mặc định để tiếp tục chat ngay.' },
-                { value: 'free', title: 'Free / giữ hiện trạng', detail: 'Không mở checkout ở bước này.' },
-                { value: 'paid', title: 'Paid', detail: 'Mở Stripe checkout để hoàn tất thanh toán.' },
-              ].map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  onClick={() => setPlanChoice(option.value as 'trial' | 'free' | 'paid')}
-                  className={`rounded-2xl border p-4 text-left transition ${planChoice === option.value ? 'border-cyan-300 bg-cyan-50' : 'border-slate-200 bg-slate-50 hover:border-cyan-200 hover:bg-white'}`}
-                >
-                  <p className="text-base font-bold text-slate-900">{option.title}</p>
-                  <p className="mt-1 text-sm text-slate-600">{option.detail}</p>
-                </button>
-              ))}
+        {currentStep === STEP_INDEX_BY_ID.done && (
+          <div className="space-y-5">
+            <div className="rounded-3xl border border-emerald-200 bg-[radial-gradient(circle_at_top_left,_rgba(16,185,129,0.14),_transparent_38%),linear-gradient(180deg,#f5fffb_0%,#ecfdf5_100%)] p-5">
+              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-700">Workspace Ready</p>
+              <h3 className="mt-2 text-2xl font-bold text-slate-900">Dữ liệu riêng đã sẵn sàng</h3>
+              <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-700">
+                Template đã được khóa, file import đã load vào workspace riêng và luồng onboarding đã được lưu lại để có thể audit hoặc resume về sau.
+              </p>
+              <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="rounded-2xl border border-emerald-200 bg-white px-4 py-3">
+                  <p className="text-xs uppercase tracking-[0.16em] text-slate-500">Template</p>
+                  <p className="mt-1 text-sm font-semibold text-slate-900">{selectedTemplateEntry?.name || selectedTemplate || 'N/A'}</p>
+                </div>
+                <div className="rounded-2xl border border-emerald-200 bg-white px-4 py-3">
+                  <p className="text-xs uppercase tracking-[0.16em] text-slate-500">Batch ID</p>
+                  <p className="mt-1 break-all text-sm font-semibold text-slate-900">{importCommitBatchId || 'Đã lưu trong workspace'}</p>
+                </div>
+                <div className="rounded-2xl border border-emerald-200 bg-white px-4 py-3">
+                  <p className="text-xs uppercase tracking-[0.16em] text-slate-500">Trạng thái</p>
+                  <p className="mt-1 text-sm font-semibold text-slate-900">Sẵn sàng để hỏi ORCA</p>
+                </div>
+              </div>
             </div>
 
-            {planChoice === 'paid' && (
-              <label className="block text-sm font-medium text-slate-700">
-                Gói thanh toán
-                <select
-                  value={paidPlan}
-                  onChange={(event) => setPaidPlan(event.target.value as 'starter' | 'growth' | 'business')}
-                  className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none transition focus:border-cyan-400"
-                >
-                  <option value="starter">Starter</option>
-                  <option value="growth">Growth</option>
-                  <option value="business">Business</option>
-                </select>
-              </label>
-            )}
-
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <button
                 type="button"
-                onClick={() => setCurrentStep(2)}
-                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+                onClick={onExit}
+                className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800"
               >
-                Quay lại
+                Vào dashboard
               </button>
               <button
                 type="button"
-                onClick={handlePlanComplete}
-                disabled={stepLoading === 'plan'}
-                className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
+                onClick={() => setCurrentStep(STEP_INDEX_BY_ID.upload)}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
               >
-                {stepLoading === 'plan' ? 'Đang xử lý...' : 'Hoàn tất setup'}
+                Re-upload dữ liệu khác
               </button>
             </div>
           </div>

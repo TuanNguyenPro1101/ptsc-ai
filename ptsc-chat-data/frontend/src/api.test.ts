@@ -8,6 +8,7 @@ import {
   createCurrentOrgPortalSession,
   createBriefing,
   getCurrentOrgReadiness,
+  getCurrentOrgSetupState,
   getCurrentOrgUsage,
   getCurrentOrgDefinitions,
   inviteCurrentOrgMember,
@@ -20,6 +21,7 @@ import {
   updateBriefing,
   updateCurrentOrgDefinitions,
   updateCurrentOrgProfile,
+  updateCurrentOrgSetupState,
 } from './api';
 import type { QueryResponse } from './types';
 
@@ -550,6 +552,57 @@ describe('api.askQuestion', () => {
     );
   });
 
+  it('reads and updates onboarding setup state', async () => {
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          org_id: 'org_alpha',
+          setup_step: 'upload',
+          setup_template: 'heavy_industry',
+          setup_updated_at: '2026-05-22T10:00:00Z',
+          onboarding_completed_at: null,
+        }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          org_id: 'org_alpha',
+          setup_step: 'done',
+          setup_template: 'heavy_industry',
+          setup_updated_at: '2026-05-22T10:05:00Z',
+          onboarding_completed_at: '2026-05-22T10:05:00Z',
+        }),
+      } as Response);
+
+    const current = await getCurrentOrgSetupState();
+    const updated = await updateCurrentOrgSetupState({
+      setupStep: 'done',
+      setupTemplate: 'heavy_industry',
+      onboardingCompleted: true,
+    });
+
+    expect(current.setup_step).toBe('upload');
+    expect(updated.onboarding_completed_at).toBe('2026-05-22T10:05:00Z');
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      expect.stringMatching(/\/api\/orgs\/current\/setup$/),
+      expect.objectContaining({ headers: expect.any(Object) }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      expect.stringMatching(/\/api\/orgs\/current\/setup$/),
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({
+          setup_step: 'done',
+          setup_template: 'heavy_industry',
+          onboarding_completed: true,
+        }),
+      }),
+    );
+  });
+
   it('uses the invite endpoint for pending member setup', async () => {
     fetchMock.mockResolvedValue({
       ok: true,
@@ -589,6 +642,8 @@ describe('api.askQuestion', () => {
         missing_tables: [],
         errors: [],
         notes: [],
+        ai_summary: null,
+        summary: { block_count: 0, warn_count: 0, can_commit: true },
       }),
     } as Response);
 
@@ -596,6 +651,7 @@ describe('api.askQuestion', () => {
     const preview = await previewCurrentOrgImport(file);
 
     expect(preview.supported).toBe(true);
+    expect(preview.summary.can_commit).toBe(true);
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringMatching(/\/api\/orgs\/current\/data\/import-preview$/),
       expect.objectContaining({ method: 'POST', body: expect.any(FormData) }),

@@ -512,6 +512,9 @@ class OrgSummaryResponse(BaseModel):
     country: Optional[str] = None
     phone: Optional[str] = None
     onboarding_completed_at: Optional[str] = None
+    setup_step: Optional[str] = None
+    setup_template: Optional[str] = None
+    setup_updated_at: Optional[str] = None
     active_import_batch_id: Optional[str] = None
     active_sqlite_db_path: Optional[str] = None
     active_import_source_path: Optional[str] = None
@@ -565,6 +568,20 @@ class OrgReadinessResponse(BaseModel):
     has_data: bool
     missing_steps: list[str] = Field(default_factory=list)
     checked_at: str
+
+
+class OrgSetupStateResponse(BaseModel):
+    org_id: str
+    setup_step: str = "template"
+    setup_template: Optional[str] = None
+    setup_updated_at: Optional[str] = None
+    onboarding_completed_at: Optional[str] = None
+
+
+class OrgSetupStateUpdateRequest(BaseModel):
+    setup_step: Optional[str] = Field(default=None, max_length=50)
+    setup_template: Optional[str] = Field(default=None, max_length=100)
+    onboarding_completed: Optional[bool] = None
 
 
 class VnTaxUpdateRequest(BaseModel):
@@ -806,6 +823,22 @@ class DataImportPreviewTable(BaseModel):
     columns: list[str] = Field(default_factory=list)
 
 
+class DataImportIssue(BaseModel):
+    sheet: str
+    row: Optional[int] = None
+    column: Optional[str] = None
+    code: str
+    severity: Literal["block", "warn"]
+    message_vi: str
+    fix_vi: str
+
+
+class DataImportInspectionSummary(BaseModel):
+    block_count: int = 0
+    warn_count: int = 0
+    can_commit: bool = True
+
+
 class DataImportPreviewResponse(BaseModel):
     file_name: str
     file_size_bytes: int
@@ -814,8 +847,10 @@ class DataImportPreviewResponse(BaseModel):
     supported: bool
     table_summaries: list[DataImportPreviewTable] = Field(default_factory=list)
     missing_tables: list[str] = Field(default_factory=list)
-    errors: list[str] = Field(default_factory=list)
+    errors: list[DataImportIssue] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
+    ai_summary: Optional[str] = None
+    summary: DataImportInspectionSummary = Field(default_factory=DataImportInspectionSummary)
 
 
 class DataImportCommitResponse(BaseModel):

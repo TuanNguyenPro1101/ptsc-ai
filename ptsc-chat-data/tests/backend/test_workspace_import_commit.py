@@ -84,7 +84,7 @@ def _heavy_industry_workbook_bytes(*, project_id: str, contract_id: str) -> byte
         ],
         "dim_contract": [
             ["contract_id", "contract_name", "project_id", "customer_id", "contract_type", "contract_value", "signed_date", "status", "contract_currency"],
-            [contract_id, f"Contract {contract_id}", project_id, "CUS-001", "EPC", 1000000, "2026-01-10", "Active", "VND"],
+            [contract_id, f"Contract {contract_id}", project_id, "CUS-001", "EPC", 1000000, "2026-01-10", "active", "VND"],
         ],
         "fact_project_finance": [
             ["project_id", "date", "revenue", "cost", "actual_progress"],
@@ -101,6 +101,17 @@ def _heavy_industry_workbook_bytes(*, project_id: str, contract_id: str) -> byte
         for row in rows:
             sheet.append(row)
 
+    buffer = BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+def _invalid_heavy_workbook_bytes() -> bytes:
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "dim_business_unit"
+    sheet.append(["business_unit_id", "unit_code", "unit_name", "operation_zone", "manager_name", "established_date"])
+    sheet.append(["", "BU1", "Invalid Unit", "South", "Manager One", "2026-01-01"])
     buffer = BytesIO()
     workbook.save(buffer)
     return buffer.getvalue()
@@ -164,6 +175,11 @@ def test_workspace_import_commit_creates_isolated_sqlite_mart(tmp_path) -> None:
                 assert delivery_count == 1
             finally:
                 conn.close()
+
+            org_after_import = get_org("commerce-org")
+            assert org_after_import is not None
+            assert org_after_import["setup_step"] == "review"
+            assert org_after_import["setup_template"] == "commerce_logistics"
     finally:
         main.DB_PATH = original_db_path
         main.settings.DB_PATH = original_settings_db_path
@@ -171,6 +187,53 @@ def test_workspace_import_commit_creates_isolated_sqlite_mart(tmp_path) -> None:
         main.settings.APP_API_KEY = original_ptsc_key
         main.settings.DATA_CONNECTOR = original_connector
         main.settings.TENANT_DATASET_DIR = original_dataset_dir
+
+
+def test_workspace_import_commit_returns_422_when_preview_has_block_errors(tmp_path) -> None:
+    original_db_path = main.DB_PATH
+    original_settings_db_path = main.settings.DB_PATH
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_ptsc_key = main.settings.APP_API_KEY
+    original_connector = main.settings.DATA_CONNECTOR
+
+    main.DB_PATH = str(tmp_path / "workspace_import_commit_invalid.db")
+    main.settings.DB_PATH = main.DB_PATH
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.APP_API_KEY = "local-secret"
+    main.settings.DATA_CONNECTOR = "sqlite"
+
+    try:
+        with TestClient(main.app) as client:
+            create_res = client.post(
+                "/api/auth/post-signup",
+                headers={"X-App-Key": "local-secret"},
+                json={
+                    "user_id": "owner@example.com",
+                    "email": "owner@example.com",
+                    "org_name": "Invalid Import Org",
+                    "org_id": "invalid-import-org",
+                    "industry": "heavy_industry",
+                    "role": "admin",
+                    "plan": "active",
+                },
+            )
+            assert create_res.status_code == 200
+
+            import_res = client.post(
+                "/api/orgs/current/data/import",
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "invalid-import-org", "X-PTSC-Role": "Admin"},
+                files={"file": ("invalid.xlsx", _invalid_heavy_workbook_bytes(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            )
+            assert import_res.status_code == 422
+            payload = import_res.json()["detail"]
+            assert payload["summary"]["block_count"] == 1
+            assert payload["summary"]["can_commit"] is False
+    finally:
+        main.DB_PATH = original_db_path
+        main.settings.DB_PATH = original_settings_db_path
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.APP_API_KEY = original_ptsc_key
+        main.settings.DATA_CONNECTOR = original_connector
 
 
 @pytest.mark.skipif(
@@ -248,6 +311,11 @@ def test_workspace_import_commit_loads_postgres_tenant_schema_and_replaces(tmp_p
                 )
             assert cols_second == ["project_id", "revenue"]
             assert rows_second == [{"project_id": "PRJ-002", "revenue": 1000.0}]
+
+            org_after_second = get_org(org_id)
+            assert org_after_second is not None
+            assert org_after_second["setup_step"] == "review"
+            assert org_after_second["setup_template"] == "heavy_industry"
     finally:
         try:
             drop_tenant(org_id, database_url=pg_url)

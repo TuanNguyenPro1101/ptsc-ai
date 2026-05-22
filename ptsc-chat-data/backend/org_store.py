@@ -17,6 +17,7 @@ _tables_ensure_lock = threading.Lock()
 
 _ORG_SELECT_COLUMNS = """
     org_id, org_name, industry, company_size, country, phone, onboarding_completed_at,
+    setup_step, setup_template, setup_updated_at,
     active_import_batch_id, active_sqlite_db_path, active_import_source_path, active_imported_at,
     plan, billing_status, billing_currency,
     stripe_customer_id, stripe_subscription_id, billing_email, plan_updated_at,
@@ -114,6 +115,9 @@ def ensure_org_tables_sqlite(conn: sqlite3.Connection) -> None:
             country TEXT,
             phone TEXT,
             onboarding_completed_at TEXT,
+            setup_step TEXT,
+            setup_template TEXT,
+            setup_updated_at TEXT,
             active_import_batch_id TEXT,
             active_sqlite_db_path TEXT,
             active_import_source_path TEXT,
@@ -155,6 +159,9 @@ def ensure_org_tables_sqlite(conn: sqlite3.Connection) -> None:
         "country": "TEXT",
         "phone": "TEXT",
         "onboarding_completed_at": "TEXT",
+        "setup_step": "TEXT",
+        "setup_template": "TEXT",
+        "setup_updated_at": "TEXT",
         "active_import_batch_id": "TEXT",
         "active_sqlite_db_path": "TEXT",
         "active_import_source_path": "TEXT",
@@ -222,6 +229,9 @@ def ensure_org_tables_postgres(conn: Any) -> None:
             country TEXT,
             phone TEXT,
             onboarding_completed_at TIMESTAMPTZ,
+            setup_step TEXT,
+            setup_template TEXT,
+            setup_updated_at TIMESTAMPTZ,
             active_import_batch_id TEXT,
             active_sqlite_db_path TEXT,
             active_import_source_path TEXT,
@@ -244,6 +254,9 @@ def ensure_org_tables_postgres(conn: Any) -> None:
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS country TEXT")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS phone TEXT")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS onboarding_completed_at TIMESTAMPTZ")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS setup_step TEXT")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS setup_template TEXT")
+    conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS setup_updated_at TIMESTAMPTZ")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS active_import_batch_id TEXT")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS active_sqlite_db_path TEXT")
     conn.execute("ALTER TABLE public.orgs ADD COLUMN IF NOT EXISTS active_import_source_path TEXT")
@@ -795,6 +808,78 @@ def update_org_profile(
     finally:
         conn.close()
     return get_org(org_id)
+
+
+def get_org_setup_state(org_id: str) -> dict[str, Any]:
+    org = get_org(org_id) or {"org_id": org_id}
+    return {
+        "org_id": org_id,
+        "setup_step": str(org.get("setup_step") or "").strip() or "template",
+        "setup_template": str(org.get("setup_template") or "").strip() or None,
+        "setup_updated_at": org.get("setup_updated_at"),
+        "onboarding_completed_at": org.get("onboarding_completed_at"),
+    }
+
+
+def update_org_setup_state(
+    *,
+    org_id: str,
+    setup_step: str | None = None,
+    setup_template: str | None = None,
+    onboarding_completed: bool | None = None,
+) -> dict[str, Any]:
+    ensure_org_tables()
+    values = {
+        "setup_step": setup_step,
+        "setup_template": setup_template,
+    }
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        assignments = []
+        params: list[Any] = []
+        for key, value in values.items():
+            if value is None or value == "":
+                continue
+            assignments.append(f"{key} = %s")
+            params.append(value)
+        if assignments or onboarding_completed is not None:
+            assignments.append("setup_updated_at = now()")
+            if onboarding_completed is True:
+                assignments.append("onboarding_completed_at = now()")
+            params.append(org_id)
+            with _postgres_connect() as conn:
+                conn.execute(
+                    f"UPDATE public.orgs SET {', '.join(assignments)}, updated_at = now() WHERE org_id = %s",
+                    tuple(params),
+                )
+        return get_org_setup_state(org_id)
+
+    conn = _sqlite_connect()
+    try:
+        ensure_org_tables_sqlite(conn)
+        assignments = []
+        params: list[Any] = []
+        for key, value in values.items():
+            if value is None or value == "":
+                continue
+            assignments.append(f"{key} = ?")
+            params.append(value)
+        if assignments or onboarding_completed is not None:
+            now = utcnow_iso()
+            assignments.append("setup_updated_at = ?")
+            params.append(now)
+            if onboarding_completed is True:
+                assignments.append("onboarding_completed_at = ?")
+                params.append(now)
+            assignments.append("updated_at = ?")
+            params.extend([now, org_id])
+            conn.execute(
+                f"UPDATE orgs SET {', '.join(assignments)} WHERE org_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+    finally:
+        conn.close()
+    return get_org_setup_state(org_id)
 
 
 def get_trial_query_count(org_id: str) -> int:
