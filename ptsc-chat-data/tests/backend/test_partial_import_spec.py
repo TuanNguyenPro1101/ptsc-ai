@@ -225,3 +225,65 @@ def test_high_drop_ratio_not_emitted_when_under_threshold(tmp_path: Path) -> Non
 
     high_drop_issues = [i for i in payload["errors"] if i["code"] == "high_drop_ratio"]
     assert not high_drop_issues, "high_drop_ratio must not fire at exactly 20%"
+
+
+# ---------------------------------------------------------------------------
+# Workstream B — FK inference scope (CTO review fix)
+# ---------------------------------------------------------------------------
+
+def test_fk_inference_excludes_non_imported_targets() -> None:
+    """FK validation must only cover references whose target is itself an import sheet.
+
+    heavy_industry has dim_project.project_manager_id -> dim_employee and
+    dim_contract.service_type_id -> dim_service_type; neither target is imported,
+    so they must NOT appear as foreign_keys (else preview false-flags fk_missing
+    and predicted_dropped_rows mismatches the commit, which never drops dim rows).
+    """
+    from import_specs import build_import_table_specs
+
+    for template in (
+        "heavy_industry",
+        "commerce_logistics",
+        "real_estate_services",
+        "mechanical_manufacturing",
+    ):
+        specs = build_import_table_specs(template)
+        import_tables = {s.table_name for s in specs}
+        for spec in specs:
+            for fk in spec.foreign_keys:
+                assert fk.target_table in import_tables, (
+                    f"{template}: {spec.table_name}.{fk.column_name} references "
+                    f"non-imported table '{fk.target_table}'"
+                )
+
+    heavy = {s.table_name: s for s in build_import_table_specs("heavy_industry")}
+    dim_project_fk_cols = {fk.column_name for fk in heavy["dim_project"].foreign_keys}
+    dim_contract_fk_cols = {fk.column_name for fk in heavy["dim_contract"].foreign_keys}
+    assert "project_manager_id" not in dim_project_fk_cols
+    assert "service_type_id" not in dim_contract_fk_cols
+
+
+def test_non_imported_fk_column_not_flagged_in_preview(tmp_path: Path) -> None:
+    """A dim row carrying a reference to a non-imported table must not raise fk_missing."""
+    payload = _preview(
+        {
+            "dim_business_unit": [
+                ["business_unit_id", "unit_code", "unit_name", "operation_zone"],
+                ["BU-001", "OPS", "Ops South", "South"],
+            ],
+            "dim_project": [
+                # project_manager_id -> dim_employee (NOT imported): must be ignored
+                ["project_id", "project_name", "business_unit_id", "project_manager_id", "start_date", "planned_progress"],
+                ["P-001", "Project A", "BU-001", "PM_GHOST", "2026-01-01", 0.0],
+            ],
+            "fact_project_finance": [
+                ["project_id", "date", "revenue", "cost", "actual_progress"],
+                ["P-001", "2026-01-31", 1000000, 800000, 0.40],
+            ],
+        },
+        tmp_path,
+    )
+
+    fk_issues = [i for i in payload["errors"] if i["code"] == "fk_missing"]
+    assert not fk_issues, f"Non-imported FK target must not flag fk_missing, got: {fk_issues}"
+    assert "dim_project" not in payload.get("predicted_dropped_rows", {})

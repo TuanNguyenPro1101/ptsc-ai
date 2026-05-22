@@ -512,6 +512,16 @@ def build_import_table_specs(template: str) -> tuple[ImportTableSpec, ...]:
     specs: list[ImportTableSpec] = []
     resolved_examples: dict[str, tuple[Any, Any]] = {}
     resolved_examples_by_column: dict[str, tuple[Any, Any]] = {}
+    # FK validation/soft-drop only applies to references whose target is itself an
+    # import sheet. References to non-imported dimensions (e.g. dim_employee,
+    # dim_service_type in heavy_industry) must NOT be flagged as fk_missing — those
+    # columns aren't even persisted at commit, so flagging them produces false
+    # preview warnings and a preview/commit row-count mismatch.
+    import_table_names = {
+        str(getattr(item, "name", "") or getattr(item, "table_name", "")).strip().lower()
+        for item in contract
+    }
+    import_table_names.discard("")
 
     for item in contract:
         table_name = str(getattr(item, "name", "") or getattr(item, "table_name", "")).strip().lower()
@@ -556,7 +566,11 @@ def build_import_table_specs(template: str) -> tuple[ImportTableSpec, ...]:
         pk_column = key_columns[0] if key_columns else None
         foreign_keys = ()
         if isinstance(meta_for_table, dict) and meta_for_table.get("foreign_keys"):
-            foreign_keys = _normalize_fk_map(meta_for_table.get("foreign_keys"))
+            foreign_keys = tuple(
+                fk
+                for fk in _normalize_fk_map(meta_for_table.get("foreign_keys"))
+                if fk.target_table in import_table_names
+            )
         else:
             inferred_fk: list[ImportForeignKeySpec] = []
             for schema_column in schema.get(table_name, []):
@@ -564,6 +578,7 @@ def build_import_table_specs(template: str) -> tuple[ImportTableSpec, ...]:
                     schema_column.references_table
                     and schema_column.references_column
                     and schema_column.name in column_order
+                    and schema_column.references_table in import_table_names
                 ):
                     inferred_fk.append(
                         ImportForeignKeySpec(

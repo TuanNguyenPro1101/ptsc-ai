@@ -565,7 +565,12 @@ async def current_org_data_coverage(access_context: dict[str, Any] = Depends(_re
     try:
         q_path = templates_dir / template_slug / "starter_questions.json"
         if q_path.exists():
-            questions_raw = _json.loads(q_path.read_text(encoding="utf-8"))
+            _q_doc = _json.loads(q_path.read_text(encoding="utf-8"))
+            # starter_questions.json is an object {"questions": [...]}, not a top-level list.
+            if isinstance(_q_doc, dict):
+                questions_raw = _q_doc.get("questions") or []
+            elif isinstance(_q_doc, list):
+                questions_raw = _q_doc
     except Exception:
         pass
 

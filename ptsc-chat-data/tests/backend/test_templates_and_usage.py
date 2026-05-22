@@ -330,3 +330,62 @@ def test_paid_usage_resets_at_activation_time(tmp_path) -> None:
         main.settings.APP_API_KEY = original_ptsc_key
         main.settings.DATA_CONNECTOR = original_connector
         main.settings.OPERATIONS_STORE = original_ops_store
+
+
+def test_data_coverage_endpoint_returns_questions(tmp_path) -> None:
+    """D.2: /api/orgs/current/data-coverage must return a populated questions list.
+
+    Regression guard: starter_questions.json is an object {"questions": [...]},
+    so iterating the raw doc crashed the endpoint (500). The fix reads .questions.
+    """
+    original_db_path = main.DB_PATH
+    original_settings_db_path = main.settings.DB_PATH
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_ptsc_key = main.settings.APP_API_KEY
+    original_connector = main.settings.DATA_CONNECTOR
+    original_ops_store = main.settings.OPERATIONS_STORE
+
+    main.DB_PATH = str(tmp_path / "data_coverage.db")
+    main.settings.DB_PATH = main.DB_PATH
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.APP_API_KEY = "local-secret"
+    main.settings.DATA_CONNECTOR = "sqlite"
+    main.settings.OPERATIONS_STORE = "sqlite"
+
+    try:
+        with TestClient(main.app) as client:
+            create_res = client.post(
+                "/api/auth/post-signup",
+                headers={"X-App-Key": "local-secret"},
+                json={
+                    "user_id": "owner@coverage.com",
+                    "email": "owner@coverage.com",
+                    "org_name": "Coverage Org",
+                    "org_id": "coverage-org",
+                    "industry": "heavy_industry",
+                    "role": "admin",
+                    "plan": "trial",
+                },
+            )
+            assert create_res.status_code == 200
+
+            res = client.get(
+                "/api/orgs/current/data-coverage",
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "coverage-org", "X-PTSC-Role": "Admin"},
+            )
+            assert res.status_code == 200, res.text
+            body = res.json()
+            assert isinstance(body.get("tables"), dict)
+            questions = body.get("questions")
+            assert isinstance(questions, list) and questions, "expected non-empty questions list"
+            for q in questions:
+                assert q["id"]
+                assert q["status"] in {"answerable", "locked"}
+                assert isinstance(q["needs_tables"], list)
+    finally:
+        main.DB_PATH = original_db_path
+        main.settings.DB_PATH = original_settings_db_path
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.APP_API_KEY = original_ptsc_key
+        main.settings.DATA_CONNECTOR = original_connector
+        main.settings.OPERATIONS_STORE = original_ops_store

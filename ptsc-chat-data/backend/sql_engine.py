@@ -1155,9 +1155,14 @@ def _table_label_vi(industry: str, table_name: str) -> str:
                 break
     except Exception:
         pass
-    # Humanise: replace underscores, drop dim_/fact_ prefix
-    cleaned = table_name.replace("_", " ").strip()
-    return cleaned
+    # Humanise: drop dim_/fact_ prefix, replace underscores
+    stem = table_name
+    for prefix in ("dim_", "fact_"):
+        if stem.startswith(prefix):
+            stem = stem[len(prefix):]
+            break
+    cleaned = stem.replace("_", " ").strip()
+    return cleaned or table_name
 
 
 def _relation_missing_message(raw_message: str = "") -> str:
