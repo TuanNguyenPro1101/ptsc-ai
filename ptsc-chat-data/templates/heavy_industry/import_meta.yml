@@ -1,12 +1,25 @@
 {
   "tables": {
-    "dim_business_unit": { "pk": "business_unit_id" },
+    "dim_business_unit": { "pk": "business_unit_id", "tier": "core" },
     "dim_customer": { "pk": "customer_id" },
-    "dim_project": { "pk": "project_id" },
+    "dim_project": { "pk": "project_id", "tier": "core" },
     "dim_contract": { "pk": "contract_id" },
-    "fact_project_finance": { "pk": ["project_id", "date"] },
-    "fact_contract_billing": { "pk": ["contract_id", "billing_date"] },
-    "fact_ar_aging": { "pk": ["customer_id", "project_id", "as_of_date", "bucket"] }
+    "fact_project_finance": {
+      "pk": ["project_id", "date"],
+      "tier": "core",
+      "foreign_keys": { "project_id": "dim_project.project_id" }
+    },
+    "fact_contract_billing": {
+      "pk": ["contract_id", "billing_date"],
+      "foreign_keys": { "contract_id": "dim_contract.contract_id" }
+    },
+    "fact_ar_aging": {
+      "pk": ["customer_id", "project_id", "as_of_date", "bucket"],
+      "foreign_keys": {
+        "customer_id": "dim_customer.customer_id",
+        "project_id": "dim_project.project_id"
+      }
+    }
   },
   "columns": {
     "dim_business_unit.business_unit_id": { "label_vi": "Mã đơn vị", "example_1": "__VD__BU_OFFSHORE", "example_2": "__VD__BU_MARINE" },

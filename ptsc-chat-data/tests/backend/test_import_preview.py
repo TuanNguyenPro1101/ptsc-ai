@@ -61,8 +61,11 @@ def test_import_preview_accepts_template_csv_and_reports_shape(tmp_path) -> None
             assert payload["table_summaries"][0]["table_name"] == "dim_business_unit"
             assert payload["table_summaries"][0]["row_count"] == 1
             assert "unit_name" in payload["table_summaries"][0]["columns"]
-            assert payload["summary"] == {"block_count": 0, "warn_count": 6, "can_commit": True}
+            # dim_project and fact_project_finance are core → core_table_empty → block (2 blocks).
+            # dim_customer, dim_contract, fact_contract_billing, fact_ar_aging are optional → warn (4 warns).
+            assert payload["summary"] == {"block_count": 2, "warn_count": 4, "can_commit": False}
             assert payload["errors"]
+            # dim_customer (optional, empty) is processed before dim_project (core, empty) — first error is a warn.
             assert payload["errors"][0]["severity"] == "warn"
     finally:
         main.DB_PATH = original_db_path
@@ -95,7 +98,8 @@ def test_import_preview_returns_block_errors_for_invalid_rows(tmp_path) -> None:
         plan="active",
     )
 
-    assert payload["summary"]["block_count"] == 1
+    # 1 required_missing block + 2 core_table_empty blocks (dim_project, fact_project_finance).
+    assert payload["summary"]["block_count"] == 3
     assert payload["summary"]["can_commit"] is False
     assert any(item["code"] == "required_missing" for item in payload["errors"])
 
@@ -118,5 +122,6 @@ def test_import_preview_ai_summary_is_best_effort(monkeypatch, tmp_path) -> None
     finally:
         main.settings.IMPORT_AI_SUMMARY_ENABLED = original_flag
 
-    assert payload["summary"]["block_count"] == 1
+    # 1 required_missing block + 2 core_table_empty blocks (dim_project, fact_project_finance).
+    assert payload["summary"]["block_count"] == 3
     assert payload["ai_summary"] is None

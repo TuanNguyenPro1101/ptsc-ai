@@ -1,12 +1,12 @@
 {
   "tables": {
     "dim_machine": { "pk": "machine_code" },
-    "dim_product": { "pk": "sku" },
+    "dim_product": { "pk": "sku", "tier": "core" },
     "dim_bom": {
       "pk": ["sku", "component_sku"],
       "foreign_keys": { "sku": "dim_product.sku", "component_sku": "dim_product.sku" }
     },
-    "dim_customer": { "pk": "customer_code" },
+    "dim_customer": { "pk": "customer_code", "tier": "core" },
     "fact_production_run": {
       "pk": "run_id",
       "foreign_keys": { "machine_code": "dim_machine.machine_code", "sku": "dim_product.sku" }
@@ -15,6 +15,7 @@
     "fact_inventory_on_hand": { "pk": ["sku", "snapshot_date"], "foreign_keys": { "sku": "dim_product.sku" } },
     "fact_sales_order": {
       "pk": ["order_id", "sku", "customer_code"],
+      "tier": "core",
       "foreign_keys": { "sku": "dim_product.sku", "customer_code": "dim_customer.customer_code" }
     },
     "fact_invoice": { "pk": "invoice_id", "foreign_keys": { "customer_code": "dim_customer.customer_code" } },

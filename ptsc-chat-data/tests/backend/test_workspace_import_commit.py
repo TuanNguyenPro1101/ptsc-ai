@@ -226,7 +226,8 @@ def test_workspace_import_commit_returns_422_when_preview_has_block_errors(tmp_p
             )
             assert import_res.status_code == 422
             payload = import_res.json()["detail"]
-            assert payload["summary"]["block_count"] == 1
+            # 1 required_missing block + 2 core_table_empty blocks (dim_project, fact_project_finance).
+            assert payload["summary"]["block_count"] == 3
             assert payload["summary"]["can_commit"] is False
     finally:
         main.DB_PATH = original_db_path

@@ -1,10 +1,11 @@
 {
   "tables": {
-    "dim_product": { "pk": "sku" },
-    "dim_customer": { "pk": "customer_code" },
+    "dim_product": { "pk": "sku", "tier": "core" },
+    "dim_customer": { "pk": "customer_code", "tier": "core" },
     "dim_warehouse": { "pk": "warehouse_code" },
     "fact_sales": {
       "pk": ["order_id", "sku", "customer_code"],
+      "tier": "core",
       "foreign_keys": { "sku": "dim_product.sku", "customer_code": "dim_customer.customer_code" }
     },
     "fact_inventory": {

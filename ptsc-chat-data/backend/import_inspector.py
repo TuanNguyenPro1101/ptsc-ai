@@ -227,21 +227,38 @@ def inspect_import_source(
                     values.add(cell)
         pk_sets[spec.table_name] = values
 
+    # Track fk_missing rows per sheet for predicted_dropped_rows (Workstream B)
+    fk_missing_row_nums: dict[str, set[int]] = {}  # sheet → set of row numbers with ≥1 fk_missing
+    data_rows_per_sheet: dict[str, int] = {}
+
     for spec in specs:
         parsed_table = parsed.parsed_tables.get(spec.table_name)
         headers = set(parsed_table.headers) if parsed_table else set()
         if parsed_table is None or not parsed_table.rows:
-            issues.append(
-                _issue(
-                    sheet=spec.table_name,
-                    row=None,
-                    column=None,
-                    code="sheet_empty",
-                    severity="warn",
-                    message_vi="Sheet chưa có dòng dữ liệu thực.",
-                    fix_vi="Điền dữ liệu thật hoặc giữ sheet trống nếu chưa import bảng này.",
+            if spec.tier == "core":
+                issues.append(
+                    _issue(
+                        sheet=spec.table_name,
+                        row=None,
+                        column=None,
+                        code="core_table_empty",
+                        severity="block",
+                        message_vi=f"Sheet '{spec.table_name}' là dữ liệu cốt lõi của template — cần ít nhất 1 dòng để workspace trả lời được câu hỏi.",
+                        fix_vi="Điền dữ liệu vào sheet này trước khi import. Đây là sheet bắt buộc của template.",
+                    )
                 )
-            )
+            else:
+                issues.append(
+                    _issue(
+                        sheet=spec.table_name,
+                        row=None,
+                        column=None,
+                        code="sheet_empty",
+                        severity="warn",
+                        message_vi="Sheet chưa có dòng dữ liệu thực.",
+                        fix_vi="Điền dữ liệu thật hoặc giữ sheet trống nếu chưa import bảng này.",
+                    )
+                )
             continue
 
         for unknown_column in parsed_table.unknown_columns:
@@ -259,6 +276,7 @@ def inspect_import_source(
 
         seen_pk: set[str] = set()
         columns_by_name = {column.column_name: column for column in spec.columns}
+        _data_row_count = 0
         for row in parsed_table.rows:
             if row.is_example:
                 issues.append(
@@ -277,6 +295,7 @@ def inspect_import_source(
             row_has_data = any(_cell_has_value(value) for value in row.values.values())
             if not row_has_data:
                 continue
+            _data_row_count += 1
 
             if spec.key_columns:
                 pk_value = _composite_key(row.values, spec.key_columns)
@@ -329,25 +348,32 @@ def inspect_import_source(
                         )
                     )
 
+            has_fk_miss = False
             for fk in spec.foreign_keys:
                 value = str(row.values.get(fk.column_name) or "").strip()
                 if not value:
                     continue
                 if value not in pk_sets.get(fk.target_table, set()):
+                    has_fk_miss = True
                     issues.append(
                         _issue(
                             sheet=parsed_table.sheet_name,
                             row=row.row_number,
                             column=fk.column_name,
                             code="fk_missing",
-                            severity="block",
+                            severity="warn",
                             message_vi=(
                                 f"Giá trị '{value}' không tìm thấy trong sheet '{fk.target_table}' "
                                 f"(cột '{fk.target_column}')."
                             ),
-                            fix_vi="Điền đúng mã tham chiếu hoặc thêm dòng tương ứng ở sheet dimension liên quan.",
+                            fix_vi="Dòng này sẽ bị bỏ khi import vì mã tham chiếu chưa có ở sheet dimension. Bổ sung dòng dimension hoặc sửa mã nếu muốn giữ lại.",
                         )
                     )
+            if has_fk_miss:
+                sheet_key = parsed_table.sheet_name
+                fk_missing_row_nums.setdefault(sheet_key, set()).add(row.row_number)
+
+        data_rows_per_sheet[parsed_table.sheet_name] = _data_row_count
 
         missing_headers = [
             column.column_name
@@ -364,6 +390,30 @@ def inspect_import_source(
                     severity="block",
                     message_vi=f"Thiếu cột bắt buộc '{column_name}' trên header.",
                     fix_vi="Tải lại file mẫu mới nhất hoặc thêm lại đúng tên cột ở hàng header.",
+                )
+            )
+
+    # QĐ-5: build predicted_dropped_rows + high_drop_ratio warn (Workstream B)
+    predicted_dropped_rows: dict[str, int] = {}
+    for sheet, row_nums in fk_missing_row_nums.items():
+        if not row_nums:
+            continue
+        drop_count = len(row_nums)
+        predicted_dropped_rows[sheet] = drop_count
+        total = data_rows_per_sheet.get(sheet, 0)
+        if total > 0 and drop_count / total > 0.20:
+            issues.append(
+                _issue(
+                    sheet=sheet,
+                    row=None,
+                    column=None,
+                    code="high_drop_ratio",
+                    severity="warn",
+                    message_vi=(
+                        f"{drop_count}/{total} dòng ({int(100 * drop_count / total)}%) "
+                        f"của sheet '{sheet}' sẽ bị bỏ do thiếu mã tham chiếu."
+                    ),
+                    fix_vi="Bổ sung dữ liệu dimension còn thiếu để giữ lại các dòng fact tương ứng.",
                 )
             )
 
@@ -400,6 +450,7 @@ def inspect_import_source(
         "errors": issues,
         "notes": notes,
         "ai_summary": ai_summary,
+        "predicted_dropped_rows": predicted_dropped_rows,
         "summary": {
             "block_count": block_count,
             "warn_count": warn_count,

@@ -275,6 +275,7 @@ class ImportTableSpec:
     key_columns: tuple[str, ...] = ()
     columns: tuple[ImportColumnSpec, ...] = ()
     foreign_keys: tuple[ImportForeignKeySpec, ...] = ()
+    tier: str = "optional"
 
     @property
     def example_key_column(self) -> str | None:
@@ -659,6 +660,12 @@ def build_import_table_specs(template: str) -> tuple[ImportTableSpec, ...]:
             resolved_examples[f"{table_name}.{column_name}"] = (example_1, example_2)
             resolved_examples_by_column.setdefault(column_name, (example_1, example_2))
 
+        tier = "optional"
+        if isinstance(meta_for_table, dict):
+            raw_tier = str(meta_for_table.get("tier") or "").strip().lower()
+            if raw_tier in {"core", "optional"}:
+                tier = raw_tier
+
         specs.append(
             ImportTableSpec(
                 table_name=table_name,
@@ -667,6 +674,7 @@ def build_import_table_specs(template: str) -> tuple[ImportTableSpec, ...]:
                 key_columns=key_columns,
                 columns=tuple(columns),
                 foreign_keys=foreign_keys,
+                tier=tier,
             )
         )
 
