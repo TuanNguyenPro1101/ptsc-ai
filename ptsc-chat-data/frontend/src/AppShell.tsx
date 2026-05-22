@@ -128,6 +128,9 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const effectiveLockReason = isOffline
     ? 'Backend tạm thời không khả dụng — Đang thử kết nối lại...'
     : lockedReason;
+  const shellScrollClass = isSetupRoute
+    ? 'flex flex-1 min-h-0 flex-col overflow-y-auto print:overflow-visible'
+    : 'flex flex-1 min-h-0 flex-col overflow-y-auto lg:overflow-hidden print:overflow-visible';
 
   function navigateWithinApp(path: string) {
     window.history.replaceState({}, '', path);
@@ -296,7 +299,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
           {/* Scrollable content region: on mobile the banners + status card scroll
               away with the results (one scroll); on desktop they stay fixed and
               ResultPanel scrolls internally. */}
-          <div className="flex flex-1 min-h-0 flex-col overflow-y-auto lg:overflow-hidden print:overflow-visible">
+          <div data-testid="workspace-scroll-region" className={shellScrollClass}>
           {isOffline && (
             <OfflineBanner
               snapshotAt={lastOnlineAt ?? snapshot.snapshotAt}

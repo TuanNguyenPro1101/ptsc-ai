@@ -20,6 +20,7 @@ const {
 
 vi.mock('../api', () => ({
   applyCurrentOrgTemplate: mockApplyCurrentOrgTemplate,
+  buildAbsoluteApiUrl: (path: string) => `http://127.0.0.1:8010/api${path.startsWith('/') ? path : `/${path}`}`,
   commitCurrentOrgImport: mockCommitCurrentOrgImport,
   getCurrentOrgSetupState: mockGetCurrentOrgSetupState,
   listTemplates: mockListTemplates,
@@ -174,6 +175,9 @@ describe('SetupWizard', () => {
         onboardingCompleted: false,
       });
     });
+
+    const downloadLink = screen.getByRole('link', { name: /Tải mẫu Excel/i });
+    expect(downloadLink).toHaveAttribute('href', expect.stringContaining(':8010/api/templates/heavy_industry/excel'));
 
     const file = new File(['demo'], 'heavy.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
     await user.upload(screen.getByLabelText(/2. Chọn file Excel để kiểm tra/i), file);

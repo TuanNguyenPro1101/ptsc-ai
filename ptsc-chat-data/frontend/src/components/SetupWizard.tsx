@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   applyCurrentOrgTemplate,
+  buildAbsoluteApiUrl,
   commitCurrentOrgImport,
   getCurrentOrgSetupState,
   listTemplates,
@@ -186,7 +187,9 @@ export function SetupWizard({ org, onWorkspaceRefresh, onExit, initialStep = 0 }
   const warnCount = importPreview?.summary.warn_count || 0;
   const canContinueToReview = Boolean(importPreview && blockCount === 0);
   const selectedTemplateEntry = orderedTemplates.find((template) => template.slug === selectedTemplate) || null;
-  const templateDownloadHref = selectedTemplate ? `/api/templates/${selectedTemplate}/excel` : undefined;
+  const templateDownloadHref = selectedTemplate
+    ? buildAbsoluteApiUrl(`/templates/${selectedTemplate}/excel`)
+    : undefined;
 
   async function persistSetupStep(setupStep: string, onboardingCompleted = false) {
     await updateCurrentOrgSetupState({
@@ -396,6 +399,7 @@ export function SetupWizard({ org, onWorkspaceRefresh, onExit, initialStep = 0 }
                 <div className="mt-4 flex flex-wrap gap-2">
                   <a
                     href={templateDownloadHref}
+                    download={selectedTemplate ? `orca_template_${selectedTemplate}.xlsx` : undefined}
                     className={`inline-flex items-center justify-center rounded-xl px-3 py-2 text-sm font-semibold transition ${
                       templateDownloadHref
                         ? 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'

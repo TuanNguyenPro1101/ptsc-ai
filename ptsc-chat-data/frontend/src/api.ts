@@ -62,6 +62,26 @@ function apiBaseCandidates(): string[] {
   return unique(candidates.map((item) => item.replace(/\/$/, '')));
 }
 
+function absoluteApiBaseCandidates(): string[] {
+  const candidates: string[] = [];
+  if (/^https?:\/\//i.test(CONFIGURED_API_BASE)) {
+    candidates.push(CONFIGURED_API_BASE);
+  }
+
+  if (typeof window !== 'undefined' && window.location) {
+    const protocol = window.location.protocol || 'http:';
+    const hostname = window.location.hostname || '127.0.0.1';
+    candidates.push(`${protocol}//${hostname}:8010/api`);
+
+    if (hostname === 'localhost') candidates.push(`${protocol}//127.0.0.1:8010/api`);
+    if (hostname === '127.0.0.1') candidates.push(`${protocol}//localhost:8010/api`);
+  }
+
+  candidates.push('http://127.0.0.1:8010/api');
+  candidates.push('http://localhost:8010/api');
+  return unique(candidates.map((item) => item.replace(/\/$/, '')));
+}
+
 function connectionError(lastError?: unknown): Error {
   const detail = lastError instanceof Error && lastError.message ? ` (${lastError.message})` : '';
   return new Error(`Không thể kết nối tới máy chủ API. Đã thử: ${apiBaseCandidates().join(', ')}${detail}`);
@@ -78,6 +98,11 @@ function readStoredValue(key: string): string {
 
 export function getStoredWorkspaceOrgId(): string {
   return readStoredValue(ORG_ID_STORAGE_KEY);
+}
+
+export function buildAbsoluteApiUrl(path: string): string {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  return `${absoluteApiBaseCandidates()[0]}${normalizedPath}`;
 }
 
 export function persistWorkspaceIdentity(payload: Pick<OrgSummaryResponse, 'org_id' | 'role'>): void {

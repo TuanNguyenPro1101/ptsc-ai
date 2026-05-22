@@ -141,6 +141,9 @@ describe('AppShell setup and readiness gating', () => {
     expect(await screen.findByTestId('setup-wizard')).toBeInTheDocument();
     expect(screen.getByText('Hoàn tất cấu hình workspace')).toBeInTheDocument();
     expect(screen.getByText('Tenant chưa setup xong')).toBeInTheDocument();
+    const scrollRegion = screen.getByTestId('workspace-scroll-region');
+    expect(scrollRegion?.className).toContain('overflow-y-auto');
+    expect(scrollRegion?.className).not.toContain('lg:overflow-hidden');
   });
 
   it('keeps the readiness banner hidden for members and shows the empty-state notice instead', async () => {
