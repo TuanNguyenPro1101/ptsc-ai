@@ -15,7 +15,7 @@ _READINESS_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _PRIMARY_FACT_TABLE_CANDIDATES: dict[str, tuple[str, ...]] = {
     "heavy_industry": ("fact_project_finance",),
     "commerce_logistics": ("fact_sales_order", "fact_sales"),
-    "real_estate_services": ("fact_unit", "fact_sales"),
+    "real_estate_services": ("fact_revenue", "fact_sales"),
     "mechanical_manufacturing": ("fact_production_run", "fact_sales_order"),
 }
 
@@ -92,6 +92,56 @@ def _has_workspace_data(*, org_id: str, template_slug: str, active_sqlite_db_pat
     if connector == "postgres":
         return _postgres_has_data(org_id=org_id, candidate_tables=tables)
     return _sqlite_has_data(active_sqlite_db_path=active_sqlite_db_path, candidate_tables=tables)
+
+
+def get_populated_tables_map(
+    *,
+    org_id: str,
+    template_slug: str,
+    active_sqlite_db_path: str,
+) -> dict[str, bool]:
+    """Return {table_name: has_rows} for all import tables of the template.
+    Used by data-coverage endpoint (D.2) and can replace _has_workspace_data callers over time."""
+    from import_specs import build_import_table_specs
+
+    try:
+        specs = build_import_table_specs(template_slug)
+    except Exception:
+        return {}
+
+    all_tables = tuple(spec.table_name for spec in specs)
+    connector = str(settings.DATA_CONNECTOR or "sqlite").strip().lower()
+
+    if connector == "postgres":
+        if not str(settings.DATABASE_URL or "").strip():
+            return {t: False for t in all_tables}
+        populated: dict[str, bool] = {}
+        with acquire(settings.DATABASE_URL, org_id=org_id, include_public=False) as conn:
+            for table_name in all_tables:
+                try:
+                    row = conn.execute(f"SELECT 1 FROM {table_name} LIMIT 1").fetchone()
+                    populated[table_name] = row is not None
+                except Exception:
+                    populated[table_name] = False
+        return populated
+    else:
+        if not active_sqlite_db_path:
+            return {t: False for t in all_tables}
+        db_path = Path(active_sqlite_db_path)
+        if not db_path.exists():
+            return {t: False for t in all_tables}
+        conn = sqlite3.connect(str(db_path))
+        populated = {}
+        try:
+            for table_name in all_tables:
+                if not _sqlite_table_exists(conn, table_name):
+                    populated[table_name] = False
+                    continue
+                row = conn.execute(f"SELECT 1 FROM {table_name} LIMIT 1").fetchone()
+                populated[table_name] = row is not None
+        finally:
+            conn.close()
+        return populated
 
 
 def _sqlite_has_data(*, active_sqlite_db_path: str, candidate_tables: tuple[str, ...]) -> bool:

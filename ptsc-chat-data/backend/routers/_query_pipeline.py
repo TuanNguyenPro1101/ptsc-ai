@@ -47,6 +47,71 @@ from schemas import (
 logger = logging.getLogger(__name__)
 
 
+async def _maybe_empty_table_insight(
+    tables_used: list[str],
+    db_path: str,
+    access_context: dict[str, Any],
+    org: dict[str, Any] | None,
+) -> InsightResponse | None:
+    """D.1 nhánh 2: if SQL returned 0 rows and referenced tables exist but are empty,
+    return a 'cần bổ sung sheet' insight so the user knows what to fix."""
+    if not tables_used:
+        return None
+    role = str((access_context or {}).get("role") or "").strip().lower()
+    if role == "trial":
+        return None
+
+    connector = str(settings.DATA_CONNECTOR or "sqlite").strip().lower()
+    empty_tables: list[str] = []
+    try:
+        if connector == "postgres":
+            from postgres_pool import acquire
+            org_id = str((access_context or {}).get("org_id") or "").strip()
+            if not org_id or not str(settings.DATABASE_URL or "").strip():
+                return None
+            with acquire(settings.DATABASE_URL, org_id=org_id, include_public=False) as conn:
+                for tbl in tables_used:
+                    try:
+                        row = conn.execute(f"SELECT 1 FROM {tbl} LIMIT 1").fetchone()
+                        if row is None:
+                            empty_tables.append(tbl)
+                    except Exception:
+                        pass
+        else:
+            import aiosqlite
+            async with aiosqlite.connect(db_path, uri=db_path.startswith("file:")) as db:
+                for tbl in tables_used:
+                    try:
+                        async with db.execute(f"SELECT 1 FROM {tbl} LIMIT 1") as cursor:
+                            row = await cursor.fetchone()
+                            if row is None:
+                                empty_tables.append(tbl)
+                    except Exception:
+                        pass
+    except Exception:
+        return None
+
+    if not empty_tables:
+        return None
+
+    from sql_engine import _table_label_vi
+    industry = str((org or {}).get("industry") or "").strip()
+    label = _table_label_vi(industry, empty_tables[0])
+    summary = (
+        f"Câu hỏi này cần dữ liệu từ sheet '{label}', nhưng bảng này chưa có dữ liệu. "
+        "Vui lòng bổ sung trong Setup."
+    )
+    return InsightResponse(
+        summary=summary,
+        trends=[],
+        anomalies=[],
+        causes=[],
+        actions=[],
+        confidence=0.0,
+        data_sources=[],
+    )
+
+
 def _cache_key_version() -> str:
     """Return the current CACHE_KEY_VERSION without creating a circular import."""
     try:
@@ -692,11 +757,36 @@ async def _handle_hybrid_query(
         return response
 
     res = fusion.sql_answer
-    insight, charts = await _resolve_postprocess_results(
-        question=req.question, sql=res["sql"], rows=res["rows"],
-        columns=res["columns"], tables_used=res.get("tables_used", []),
-    )
-    data_gap = res.get("data_gap") if isinstance(res.get("data_gap"), dict) else None
+
+    # D.1 nhánh 2: 0 rows + tables exist but empty → tell user to add data
+    if not res.get("rows") and not res.get("data_gap"):
+        _org_for_gap: dict[str, Any] | None = None
+        try:
+            from org_store import get_org as _get_org_gap
+            _org_for_gap = _get_org_gap(str((access_context or {}).get("org_id") or ""))
+        except Exception:
+            pass
+        _empty_insight = await _maybe_empty_table_insight(
+            res.get("tables_used", []),
+            query_db_path,
+            access_context,
+            _org_for_gap,
+        )
+        if _empty_insight:
+            insight, charts = _empty_insight, []
+            data_gap = None
+        else:
+            insight, charts = await _resolve_postprocess_results(
+                question=req.question, sql=res["sql"], rows=res["rows"],
+                columns=res["columns"], tables_used=res.get("tables_used", []),
+            )
+            data_gap = res.get("data_gap") if isinstance(res.get("data_gap"), dict) else None
+    else:
+        insight, charts = await _resolve_postprocess_results(
+            question=req.question, sql=res["sql"], rows=res["rows"],
+            columns=res["columns"], tables_used=res.get("tables_used", []),
+        )
+        data_gap = res.get("data_gap") if isinstance(res.get("data_gap"), dict) else None
     if data_gap:
         insight = _build_missing_data_insight(data_gap)
         charts = []

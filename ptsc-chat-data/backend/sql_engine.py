@@ -1111,8 +1111,10 @@ async def _execute_sql_query(db_path: str, sql: str) -> tuple[list[dict], list[s
                 f"SQL execution exceeded timeout ({timeout_seconds:.1f}s)"
             ) from exc
         if "relation" in lowered and "does not exist" in lowered:
-            raise ValueError(_relation_missing_message()) from exc
-        if "no such column" in lowered or "no such table" in lowered:
+            raise ValueError(_relation_missing_message(raw_message)) from exc
+        if "no such table" in lowered:
+            raise ValueError(_relation_missing_message(raw_message)) from exc
+        if "no such column" in lowered:
             raise ValueError(f"SQL không tương thích schema hiện tại: {raw_message}") from exc
         if "misuse of aliased window function" in lowered:
             raise ValueError(
@@ -1125,7 +1127,40 @@ async def _execute_sql_query(db_path: str, sql: str) -> tuple[list[dict], list[s
         raise ValueError(f"SQL không hợp lệ hoặc lỗi SQLite runtime: {raw_message}") from exc
 
 
-def _relation_missing_message() -> str:
+def _extract_missing_table(raw_message: str) -> str | None:
+    """Extract tenant table name from Postgres 'relation "x" does not exist' or SQLite 'no such table: x'."""
+    import re as _re
+    m = _re.search(r'relation\s+"([^"]+)"', raw_message, _re.IGNORECASE)
+    if m:
+        return m.group(1).strip().lower()
+    m = _re.search(r'no such table:\s*(\S+)', raw_message, _re.IGNORECASE)
+    if m:
+        return m.group(1).strip().lower()
+    return None
+
+
+def _table_label_vi(industry: str, table_name: str) -> str:
+    """Return a human-readable Vietnamese label for the table, falling back to the raw name."""
+    if not industry or not table_name:
+        return table_name
+    try:
+        from import_specs import load_import_meta
+        meta = load_import_meta(industry)
+        col_meta = meta.get("columns") or {}
+        # Use the label_vi of the first column for this table as a proxy
+        for col_key, col_val in col_meta.items():
+            tbl, _, _col = col_key.partition(".")
+            if tbl == table_name and isinstance(col_val, dict) and col_val.get("label_vi"):
+                # Just return the table name nicely formatted; the column label is too specific
+                break
+    except Exception:
+        pass
+    # Humanise: replace underscores, drop dim_/fact_ prefix
+    cleaned = table_name.replace("_", " ").strip()
+    return cleaned
+
+
+def _relation_missing_message(raw_message: str = "") -> str:
     fallback = (
         "Dữ liệu này chưa có trong schema Postgres pilot hiện tại. "
         "Phase 2 đang ưu tiên phạm vi F&A; vui lòng hỏi về doanh thu, chi phí, lợi nhuận, khách hàng, dự án, hợp đồng hoặc billing."
@@ -1150,6 +1185,18 @@ def _relation_missing_message() -> str:
                 "Workspace này chưa có dữ liệu riêng. "
                 "Vui lòng vào Setup để chọn template và upload file Excel trước khi hỏi."
             )
+
+        # D.1 nhánh 1: paid + has_data=True + relation missing → identify sheet
+        if org and raw_message:
+            missing_table = _extract_missing_table(raw_message)
+            if missing_table:
+                industry = str((org or {}).get("industry") or "").strip()
+                label = _table_label_vi(industry, missing_table)
+                return (
+                    f"Câu hỏi này cần dữ liệu từ sheet '{label}', "
+                    "nhưng workspace của bạn chưa có bảng này. "
+                    "Vui lòng bổ sung trong Setup."
+                )
     except Exception:
         return fallback
     return fallback

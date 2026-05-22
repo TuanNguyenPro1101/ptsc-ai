@@ -816,6 +816,12 @@ export async function commitCurrentOrgImport(file: File): Promise<DataImportComm
   return normalizeApiPayload(await res.json());
 }
 
+export async function getCurrentOrgDataCoverage(): Promise<import('./types').DataCoverageResponse> {
+  const res = await apiFetch('/orgs/current/data-coverage', { headers: pilotHeaders() });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return res.json();
+}
+
 export async function getCurrentOrgDefinitions(): Promise<OrgDefinitionsResponse> {
   const res = await apiFetch('/orgs/current/definitions', { headers: pilotHeaders() });
   if (!res.ok) throw new Error(await parseErrorMessage(res));
