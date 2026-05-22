@@ -55,3 +55,46 @@ def test_template_examples_use_industry_specific_sentinel_values() -> None:
         ]
         assert sentinel_examples
         assert all(example not in {"__VD__001", "__VD__002"} for example in sentinel_examples)
+
+
+def test_template_examples_have_no_generic_vi_du_placeholders() -> None:
+    for template in (
+        "heavy_industry",
+        "commerce_logistics",
+        "real_estate_services",
+        "mechanical_manufacturing",
+    ):
+        specs = build_import_table_specs(template)
+        for spec in specs:
+            for column in spec.columns:
+                assert column.example_1 != "Ví dụ A"
+                assert column.example_2 != "Ví dụ B"
+
+
+def test_mechanical_fact_examples_follow_dimension_examples() -> None:
+    specs = {spec.table_name: spec for spec in build_import_table_specs("mechanical_manufacturing")}
+    machine_examples = {
+        column.column_name: (column.example_1, column.example_2)
+        for column in specs["dim_machine"].columns
+    }
+    product_examples = {
+        column.column_name: (column.example_1, column.example_2)
+        for column in specs["dim_product"].columns
+    }
+    customer_examples = {
+        column.column_name: (column.example_1, column.example_2)
+        for column in specs["dim_customer"].columns
+    }
+    run_examples = {
+        column.column_name: (column.example_1, column.example_2)
+        for column in specs["fact_production_run"].columns
+    }
+    order_examples = {
+        column.column_name: (column.example_1, column.example_2)
+        for column in specs["fact_sales_order"].columns
+    }
+
+    assert run_examples["machine_code"] == machine_examples["machine_code"]
+    assert run_examples["sku"] == product_examples["sku"]
+    assert order_examples["sku"] == product_examples["sku"]
+    assert order_examples["customer_code"] == customer_examples["customer_code"]

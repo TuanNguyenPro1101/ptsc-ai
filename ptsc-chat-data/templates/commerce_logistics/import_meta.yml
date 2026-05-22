@@ -36,7 +36,7 @@
     "fact_shipment.promised_date": { "label_vi": "Ngày cam kết giao", "format": "YYYY-MM-DD" },
     "fact_shipment.actual_date": { "label_vi": "Ngày giao thực tế", "format": "YYYY-MM-DD" },
     "fact_shipment.status": { "label_vi": "Trạng thái giao hàng", "enum_values": ["pending", "in_transit", "delivered", "failed"], "enum_strict": true },
-    "fact_shipment.route_code": { "label_vi": "Mã tuyến", "example_1": "R-001", "example_2": "R-002" },
-    "fact_shipment.driver_code": { "label_vi": "Mã tài xế", "example_1": "DRV-001", "example_2": "DRV-002" }
+    "fact_shipment.route_code": { "label_vi": "Mã tuyến", "example_1": "RT_HCM_Q7", "example_2": "RT_DN_HUE" },
+    "fact_shipment.driver_code": { "label_vi": "Mã tài xế", "example_1": "DRV_NGUYEN_HOA", "example_2": "DRV_TRAN_LOC" }
   }
 }

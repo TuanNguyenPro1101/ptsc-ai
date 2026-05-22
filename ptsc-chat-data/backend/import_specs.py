@@ -77,6 +77,157 @@ _DEFAULT_TEXT_EXAMPLES = {
     "status": ("active", "pending"),
     "bucket": ("0-30", "31-60"),
 }
+_CONTEXTUAL_COLUMN_EXAMPLES: dict[str, dict[str, dict[str, tuple[Any, Any]]]] = {
+    "heavy_industry": {
+        "dim_business_unit": {
+            "manager_name": ("Nguyen Van Hung", "Tran Minh Hai"),
+        },
+        "dim_customer": {
+            "revenue_concentration_risk": ("medium", "high"),
+            "customer_financial_health": ("stable", "watchlist"),
+            "revenue_loss_probability": (0.08, 0.22),
+            "contract_payment_performance": (0.94, 0.71),
+            "customer_revenue_risk_score": (28, 74),
+        },
+        "dim_project": {
+            "project_manager_id": ("PM_NGUYEN_HUNG", "PM_TRAN_HAI"),
+            "project_risk_score": (34, 79),
+            "cost_overrun_flag": (0, 1),
+        },
+        "dim_contract": {
+            "schedule_risk_level": ("amber", "red"),
+            "financial_risk_level": ("green", "amber"),
+            "performance_risk_level": ("green", "amber"),
+            "service_type_id": ("SV_OFFSHORE_OM", "SV_EPC_FLOATING"),
+            "contract_value": (12500000, 28400000),
+            "currency_usd_exposure": (0.65, 0.2),
+            "contract_risk_score": (42, 83),
+        },
+        "fact_contract_billing": {
+            "invoice_number": ("INV-EPC-A-001", "INV-OM-B-002"),
+            "exchange_rate_on_date": (25350, 25420),
+        },
+    },
+    "commerce_logistics": {
+        "dim_product": {
+            "product_name": ("Găng tay chống cắt cấp 5", "TV LED 55 inch"),
+            "brand": ("SafePro", "OrcaVision"),
+            "unit_cost": (85000, 4200000),
+            "unit_price": (150000, 6750000),
+        },
+        "dim_customer": {
+            "customer_name": ("Chuỗi cửa hàng An Phát", "Siêu thị Đà Nẵng"),
+        },
+        "dim_warehouse": {
+            "warehouse_name": ("Kho trung tâm Thủ Đức", "Kho cross-dock Đà Nẵng"),
+            "location": ("KCN Cát Lái, TP.HCM", "QL1A, Hòa Cầm, Đà Nẵng"),
+            "capacity_sqm": (12000, 4500),
+        },
+        "fact_inventory": {
+            "qty_on_hand": (520, 88),
+            "qty_reserved": (120, 24),
+            "reorder_point": (150, 30),
+        },
+        "fact_shipment": {
+            "delivery_cost": (180000, 950000),
+            "route_code": ("RT_HCM_Q7", "RT_DN_HUE"),
+            "driver_code": ("DRV_NGUYEN_HOA", "DRV_TRAN_LOC"),
+        },
+    },
+    "real_estate_services": {
+        "dim_property": {
+            "property_name": ("Căn hộ Sông Xanh Quận 7", "Resort Biển Ngọc Phú Quốc"),
+            "location": ("Nguyễn Lương Bằng, Quận 7", "Bãi Trường, Phú Quốc"),
+            "city": ("TP.HCM", "Phú Quốc"),
+            "area_sqm": (18500, 42000),
+            "total_units": (320, 84),
+        },
+        "dim_unit": {
+            "floor": (12, 1),
+            "area_sqm": (68, 240),
+            "list_price": (3200000000, 11800000000),
+        },
+        "dim_customer": {
+            "customer_name": ("Nguyễn Hoàng An", "Công ty Tân Thành SG"),
+        },
+        "dim_agent": {
+            "agent_name": ("Saigon Homes Premium", "Phu Quoc Resort Partners"),
+            "team": ("Team South", "Hospitality Partners"),
+        },
+        "fact_sales": {
+            "list_price": (3350000000, 12500000000),
+        },
+        "fact_occupancy": {
+            "available_rooms": (120, 84),
+            "occupied_rooms": (96, 71),
+            "adr": (1850000, 2650000),
+            "room_revenue": (177600000, 188150000),
+        },
+        "fact_revenue": {
+            "amount": (450000000, 920000000),
+            "cogs": (180000000, 340000000),
+        },
+    },
+    "mechanical_manufacturing": {
+        "dim_machine": {
+            "machine_name": ("Máy tiện CNC Mazak QT-200", "Máy dập servo AIDA 110T"),
+            "production_line": ("LINE-CNC-A", "LINE-PRESS-B"),
+            "capacity_per_hour": (120, 260),
+            "maintenance_cycle_days": (30, 21),
+        },
+        "dim_product": {
+            "product_name": ("Trục inox 12mm", "Vỏ hộp số nhôm"),
+            "unit_cost": (82000, 245000),
+            "unit_price": (135000, 390000),
+            "unit_of_measure": ("piece", "piece"),
+            "standard_cycle_min": (4.5, 2.8),
+        },
+        "dim_bom": {
+            "component_sku": ("__VD__SKU_PHOI_INOX", "__VD__SKU_THAN_HOP_SO"),
+            "qty_per_unit": (1.2, 2.0),
+            "unit_cost": (28000, 64000),
+        },
+        "dim_customer": {
+            "customer_name": ("Honda Việt Nam", "An Phát Distribution"),
+            "credit_limit": (5000000000, 2500000000),
+        },
+        "fact_production_run": {
+            "planned_qty": (1200, 900),
+            "actual_qty": (1140, 860),
+            "defect_qty": (18, 12),
+            "downtime_minutes": (35, 48),
+            "setup_minutes": (20, 30),
+            "run_time_minutes": (480, 450),
+        },
+        "fact_downtime": {
+            "duration_minutes": (42, 75),
+            "reason_desc": ("Gãy dao cắt, cần chỉnh lại offset", "Bảo trì PM theo kế hoạch"),
+        },
+        "fact_inventory_on_hand": {
+            "qty_on_hand": (680, 240),
+            "qty_wip": (95, 60),
+            "qty_reserved": (210, 120),
+            "unit_cost": (82000, 245000),
+        },
+        "fact_sales_order": {
+            "qty": (400, 250),
+            "unit_price": (135000, 390000),
+            "discount_pct": (0.03, 0.08),
+            "revenue": (52380000, 89700000),
+            "cogs": (32800000, 61250000),
+        },
+        "fact_invoice": {
+            "gross_amount": (52380000, 89700000),
+            "vat_amount": (5238000, 8970000),
+            "net_amount": (57618000, 98670000),
+            "paid_amount": (30000000, 45000000),
+        },
+        "fact_ar_aging": {
+            "days_outstanding": (22, 67),
+            "outstanding_amount": (27618000, 53670000),
+        },
+    },
+}
 
 
 @dataclass(frozen=True)
@@ -255,17 +406,46 @@ def _humanize_label(name: str) -> str:
     return label[:1].upper() + label[1:] if label else ""
 
 
+def _contextual_example_values(
+    template_name: str,
+    table_name: str,
+    column_name: str,
+) -> tuple[Any, Any] | None:
+    return (
+        _CONTEXTUAL_COLUMN_EXAMPLES.get(template_name, {})
+        .get(table_name, {})
+        .get(column_name)
+    )
+
+
+def _is_identity_example_column(column_name: str) -> bool:
+    normalized = str(column_name or "").strip().lower()
+    return (
+        normalized.endswith("_id")
+        or normalized.endswith("_code")
+        or normalized in {"sku", "order_id", "invoice_id", "run_id", "sale_id", "shipment_id", "downtime_id"}
+    )
+
+
 def _example_values(
     *,
+    template_name: str,
+    table_name: str,
     column_name: str,
     data_type: str,
     enum_values: tuple[str, ...],
     pk_column: str | None,
+    referenced_examples: tuple[Any, Any] | None = None,
 ) -> tuple[Any, Any]:
     if enum_values:
         first = enum_values[0]
         second = enum_values[1] if len(enum_values) > 1 else enum_values[0]
         return first, second
+    contextual_examples = _contextual_example_values(template_name, table_name, column_name)
+    if contextual_examples is not None:
+        return contextual_examples
+    if referenced_examples is not None:
+        return referenced_examples
     if pk_column and column_name == pk_column:
         return f"{EXAMPLE_ROW_SENTINEL}001", f"{EXAMPLE_ROW_SENTINEL}002"
     if column_name.endswith("_id") or column_name.endswith("_code") or column_name == "sku":
@@ -281,7 +461,8 @@ def _example_values(
         return 1000, 2500
     if column_name in _DEFAULT_TEXT_EXAMPLES:
         return _DEFAULT_TEXT_EXAMPLES[column_name]
-    return ("Ví dụ A", "Ví dụ B")
+    label = _humanize_label(column_name) or "Giá trị"
+    return (f"{label} mẫu 1", f"{label} mẫu 2")
 
 
 def _format_hint(data_type: str, column_name: str, enum_values: tuple[str, ...]) -> str:
@@ -328,6 +509,8 @@ def build_import_table_specs(template: str) -> tuple[ImportTableSpec, ...]:
     table_meta = meta.get("tables") or {}
     column_meta = meta.get("columns") or {}
     specs: list[ImportTableSpec] = []
+    resolved_examples: dict[str, tuple[Any, Any]] = {}
+    resolved_examples_by_column: dict[str, tuple[Any, Any]] = {}
 
     for item in contract:
         table_name = str(getattr(item, "name", "") or getattr(item, "table_name", "")).strip().lower()
@@ -396,6 +579,13 @@ def build_import_table_specs(template: str) -> tuple[ImportTableSpec, ...]:
             per_column_meta = column_meta.get(meta_key) if isinstance(column_meta, dict) else {}
             schema_column = schema_columns.get(column_name)
             contract_column = contract_map.get(column_name)
+            has_explicit_examples = (
+                isinstance(per_column_meta, dict)
+                and (
+                    per_column_meta.get("example_1") not in {None, ""}
+                    or per_column_meta.get("example_2") not in {None, ""}
+                )
+            )
             enum_values = ()
             if isinstance(per_column_meta, dict) and per_column_meta.get("enum_values"):
                 enum_values = tuple(str(value) for value in per_column_meta.get("enum_values") or [] if str(value).strip())
@@ -419,11 +609,31 @@ def build_import_table_specs(template: str) -> tuple[ImportTableSpec, ...]:
             if isinstance(per_column_meta, dict) and per_column_meta.get("required_override") is not None:
                 required = bool(per_column_meta.get("required_override"))
 
+            referenced_examples = None
+            if (
+                not has_explicit_examples
+                and schema_column
+                and schema_column.references_table
+                and schema_column.references_column
+            ):
+                referenced_examples = resolved_examples.get(
+                    f"{schema_column.references_table}.{schema_column.references_column}"
+                )
+            if (
+                referenced_examples is None
+                and not has_explicit_examples
+                and _is_identity_example_column(column_name)
+            ):
+                referenced_examples = resolved_examples_by_column.get(column_name)
+
             example_1, example_2 = _example_values(
+                template_name=template,
+                table_name=table_name,
                 column_name=column_name,
                 data_type=data_type,
                 enum_values=enum_values,
                 pk_column=pk_column,
+                referenced_examples=referenced_examples,
             )
             if isinstance(per_column_meta, dict):
                 if per_column_meta.get("example_1") not in {None, ""}:
@@ -446,6 +656,8 @@ def build_import_table_specs(template: str) -> tuple[ImportTableSpec, ...]:
                     comment=str((per_column_meta or {}).get("comment") or getattr(contract_column, "description", "") or (schema_column.comment if schema_column else "")),
                 )
             )
+            resolved_examples[f"{table_name}.{column_name}"] = (example_1, example_2)
+            resolved_examples_by_column.setdefault(column_name, (example_1, example_2))
 
         specs.append(
             ImportTableSpec(
