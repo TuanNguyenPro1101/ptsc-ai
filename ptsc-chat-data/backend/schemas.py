@@ -850,7 +850,15 @@ class DataImportPreviewResponse(BaseModel):
     errors: list[DataImportIssue] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
     ai_summary: Optional[str] = None
+    predicted_dropped_rows: dict[str, int] = Field(default_factory=dict)
     summary: DataImportInspectionSummary = Field(default_factory=DataImportInspectionSummary)
+
+
+class DataImportDroppedRowsItem(BaseModel):
+    sheet: str
+    fk_column: str
+    target_table: str
+    count: int
 
 
 class DataImportCommitResponse(BaseModel):
@@ -863,6 +871,8 @@ class DataImportCommitResponse(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     activated: bool = False
     notes: list[str] = Field(default_factory=list)
+    dropped_rows: list[DataImportDroppedRowsItem] = Field(default_factory=list)
+    dropped_total: int = 0
 
 
 class OrgMetricDefinition(BaseModel):

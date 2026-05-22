@@ -508,6 +508,11 @@ async def current_org_data_import(
     )
     if connector == "sqlite":
         await mdm_resolver.load_from_db(result.db_path)
+    from schemas import DataImportDroppedRowsItem
+    dropped_rows_payload = [
+        DataImportDroppedRowsItem(**item)
+        for item in (result.dropped_rows or [])
+    ]
     return DataImportCommitResponse(
         org=OrgSummaryResponse(**(updated_org or org)),
         batch_id=result.batch_id,
@@ -526,7 +531,72 @@ async def current_org_data_import(
             else "Subsequent Postgres queries for this workspace now resolve against the tenant schema only.",
             *preview.get("notes", []),
         ],
+        dropped_rows=dropped_rows_payload,
+        dropped_total=result.dropped_total,
     )
+
+
+@router.get("/api/orgs/current/data-coverage")
+async def current_org_data_coverage(access_context: dict[str, Any] = Depends(_require_admin_role)):
+    """D.2 (P1): capability map — which tables are populated + which starter questions are answerable."""
+    from readiness import get_populated_tables_map
+    import json as _json
+    from pathlib import Path as _Path
+
+    org_id = str(access_context.get("org_id") or "default")
+    org = await asyncio.to_thread(get_org, org_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    template_slug = str(org.get("industry") or "").strip()
+    if not template_slug:
+        return {"tables": {}, "questions": []}
+
+    tables_populated = await asyncio.to_thread(
+        get_populated_tables_map,
+        org_id=org_id,
+        template_slug=template_slug,
+        active_sqlite_db_path=str(org.get("active_sqlite_db_path") or ""),
+    )
+
+    # Load starter questions and metrics to compute answerable/locked
+    templates_dir = _Path(__file__).resolve().parents[2] / "templates"
+    questions_raw: list[dict] = []
+    try:
+        q_path = templates_dir / template_slug / "starter_questions.json"
+        if q_path.exists():
+            questions_raw = _json.loads(q_path.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+
+    metrics_by_id: dict[str, list[str]] = {}
+    try:
+        import yaml as _yaml
+        m_path = templates_dir / template_slug / "metrics.yml"
+        if m_path.exists():
+            m_data = _yaml.safe_load(m_path.read_text(encoding="utf-8")) or {}
+            for m in m_data.get("metrics", []):
+                mid = str(m.get("id") or m.get("name") or "").strip()
+                if mid:
+                    metrics_by_id[mid] = [str(t) for t in (m.get("source_tables") or [])]
+    except Exception:
+        pass
+
+    questions_out = []
+    for q in questions_raw:
+        q_id = str(q.get("id") or "").strip()
+        q_text = str(q.get("question") or q.get("text") or "").strip()
+        expected_metric = str(q.get("expected_metric") or "").strip()
+        mode = str(q.get("mode") or "").strip().lower()
+        if mode == "document_lookup" or not expected_metric:
+            questions_out.append({"id": q_id, "text": q_text, "status": "answerable", "needs_tables": []})
+            continue
+        source_tables = metrics_by_id.get(expected_metric, [])
+        needs_tables = [t for t in source_tables if not tables_populated.get(t)]
+        status = "locked" if needs_tables else "answerable"
+        questions_out.append({"id": q_id, "text": q_text, "status": status, "needs_tables": needs_tables})
+
+    return {"tables": tables_populated, "questions": questions_out}
 
 
 @router.get("/api/orgs/current/definitions", response_model=OrgDefinitionsResponse)

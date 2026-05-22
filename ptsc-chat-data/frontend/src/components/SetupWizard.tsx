@@ -3,12 +3,15 @@ import {
   applyCurrentOrgTemplate,
   buildAbsoluteApiUrl,
   commitCurrentOrgImport,
+  getCurrentOrgDataCoverage,
   getCurrentOrgSetupState,
   listTemplates,
   previewCurrentOrgImport,
   updateCurrentOrgSetupState,
 } from '../api';
 import type {
+  DataCoverageResponse,
+  DataImportCommitResponse,
   DataImportIssue,
   DataImportPreviewResponse,
   OrgSummaryResponse,
@@ -116,6 +119,8 @@ export function SetupWizard({ org, onWorkspaceRefresh, onExit, initialStep = 0 }
   const [stepLoading, setStepLoading] = useState('');
   const [actionError, setActionError] = useState('');
   const [actionMessage, setActionMessage] = useState('');
+  const [lastCommitResult, setLastCommitResult] = useState<DataImportCommitResponse | null>(null);
+  const [coverage, setCoverage] = useState<DataCoverageResponse | null>(null);
 
   useEffect(() => {
     setSelectedTemplate(String(org.setup_template || org.industry || '').trim());
@@ -187,6 +192,10 @@ export function SetupWizard({ org, onWorkspaceRefresh, onExit, initialStep = 0 }
   const warnCount = importPreview?.summary.warn_count || 0;
   const canContinueToReview = Boolean(importPreview && blockCount === 0);
   const selectedTemplateEntry = orderedTemplates.find((template) => template.slug === selectedTemplate) || null;
+  const hasHighDropRatio = Boolean(
+    importPreview?.errors?.some((e) => e.code === 'high_drop_ratio')
+  );
+  const totalPredictedDropped = Object.values(importPreview?.predicted_dropped_rows || {}).reduce((s, n) => s + n, 0);
   const templateDownloadHref = selectedTemplate
     ? buildAbsoluteApiUrl(`/templates/${selectedTemplate}/excel`)
     : undefined;
@@ -279,13 +288,25 @@ export function SetupWizard({ org, onWorkspaceRefresh, onExit, initialStep = 0 }
     try {
       const result = await commitCurrentOrgImport(importFile);
       setImportCommitBatchId(result.batch_id);
+      setLastCommitResult(result);
       setImportPreview(null);
       setImportFile(null);
       setReplaceConfirmed(false);
       safeWritePreview(org.org_id, null);
       await persistSetupStep('done', true);
       await Promise.resolve(onWorkspaceRefresh());
-      setActionMessage('Import thành công. Workspace đã sẵn sàng để dùng dữ liệu riêng.');
+      const baseMsg = 'Import thành công. Workspace đã sẵn sàng để dùng dữ liệu riêng.';
+      const droppedMsg = result.dropped_total > 0
+        ? ` Đã bỏ ${result.dropped_total} dòng do thiếu mã tham chiếu.`
+        : '';
+      setActionMessage(baseMsg + droppedMsg);
+      // Load capability map for done step
+      try {
+        const cov = await getCurrentOrgDataCoverage();
+        setCoverage(cov);
+      } catch {
+        // non-critical
+      }
       setCurrentStep(STEP_INDEX_BY_ID.done);
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Không thể commit import.');
@@ -534,6 +555,23 @@ export function SetupWizard({ org, onWorkspaceRefresh, onExit, initialStep = 0 }
               </div>
             )}
 
+            {totalPredictedDropped > 0 && (
+              <div className={`rounded-2xl border px-4 py-3 text-sm ${hasHighDropRatio ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>
+                <p className="font-semibold">
+                  {hasHighDropRatio ? '⚠ Cảnh báo: nhiều dòng sẽ bị bỏ khi import' : 'Dự kiến bỏ dòng khi import'}
+                </p>
+                <p className="mt-1 leading-relaxed">
+                  Tổng cộng <span className="font-bold">{totalPredictedDropped} dòng</span> sẽ bị loại do mã FK không khớp với dimension.
+                  Dòng hợp lệ vẫn được nạp đầy đủ.
+                </p>
+                {Object.entries(importPreview?.predicted_dropped_rows || {}).map(([sheet, count]) => (
+                  <p key={sheet} className="mt-1 text-xs opacity-80">
+                    {sheet}: {count} dòng
+                  </p>
+                ))}
+              </div>
+            )}
+
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <button
                 type="button"
@@ -652,6 +690,67 @@ export function SetupWizard({ org, onWorkspaceRefresh, onExit, initialStep = 0 }
                 </div>
               </div>
             </div>
+
+            {lastCommitResult && lastCommitResult.dropped_total > 0 && (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-4">
+                <p className="text-sm font-semibold text-amber-800">
+                  Đã bỏ {lastCommitResult.dropped_total} dòng do thiếu mã tham chiếu
+                </p>
+                <p className="mt-1 text-xs text-amber-700">
+                  Các dòng dưới đây bị loại khỏi workspace vì khoá ngoại không khớp với dimension tương ứng.
+                  Bổ sung dữ liệu dimension còn thiếu rồi re-upload để phục hồi.
+                </p>
+                <table className="mt-3 w-full text-xs">
+                  <thead>
+                    <tr className="border-b border-amber-200">
+                      <th className="pb-1 text-left font-semibold text-amber-700">Sheet</th>
+                      <th className="pb-1 text-left font-semibold text-amber-700">Cột FK</th>
+                      <th className="pb-1 text-left font-semibold text-amber-700">Bảng tham chiếu</th>
+                      <th className="pb-1 text-right font-semibold text-amber-700">Số dòng bỏ</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lastCommitResult.dropped_rows.map((item, i) => (
+                      <tr key={i} className="border-b border-amber-100">
+                        <td className="py-1 pr-3 text-amber-900">{item.sheet}</td>
+                        <td className="py-1 pr-3 text-amber-900">{item.fk_column}</td>
+                        <td className="py-1 pr-3 text-amber-900">{item.target_table}</td>
+                        <td className="py-1 text-right font-semibold text-amber-900">{item.count}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {coverage && (
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-4">
+                <p className="text-sm font-semibold text-slate-800">
+                  Đã mở khoá{' '}
+                  {coverage.questions.filter((q) => q.status === 'answerable').length}/
+                  {coverage.questions.length} câu hỏi mẫu
+                </p>
+                <ul className="mt-3 space-y-2">
+                  {coverage.questions.map((q) => (
+                    <li key={q.id} className="flex items-start gap-2 text-xs">
+                      {q.status === 'answerable' ? (
+                        <span className="mt-0.5 flex-shrink-0 text-emerald-600">✓</span>
+                      ) : (
+                        <span className="mt-0.5 flex-shrink-0 text-slate-400">○</span>
+                      )}
+                      <span className={q.status === 'answerable' ? 'text-slate-800' : 'text-slate-500'}>
+                        {q.text}
+                        {q.status === 'locked' && q.needs_tables && q.needs_tables.length > 0 && (
+                          <span className="ml-1 text-slate-400">
+                            — cần sheet: {q.needs_tables.join(', ')}
+                          </span>
+                        )}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <button

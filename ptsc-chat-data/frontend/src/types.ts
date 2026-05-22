@@ -564,7 +564,15 @@ export interface DataImportPreviewResponse {
   errors: DataImportIssue[];
   notes: string[];
   ai_summary?: string | null;
+  predicted_dropped_rows: Record<string, number>;
   summary: DataImportInspectionSummary;
+}
+
+export interface DataImportDroppedRowsItem {
+  sheet: string;
+  fk_column: string;
+  target_table: string;
+  count: number;
 }
 
 export interface DataImportCommitResponse {
@@ -577,6 +585,20 @@ export interface DataImportCommitResponse {
   warnings: string[];
   activated: boolean;
   notes: string[];
+  dropped_rows: DataImportDroppedRowsItem[];
+  dropped_total: number;
+}
+
+export interface DataCoverageQuestion {
+  id: string;
+  text: string;
+  status: 'answerable' | 'locked';
+  needs_tables: string[];
+}
+
+export interface DataCoverageResponse {
+  tables: Record<string, boolean>;
+  questions: DataCoverageQuestion[];
 }
 
 export interface OrgMetricDefinition {

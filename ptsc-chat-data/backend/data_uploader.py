@@ -76,6 +76,13 @@ class ImportResult:
     tables: dict[str, int]
     warnings: list[str]
     template: str = "heavy_industry"
+    dropped_rows: list[dict] = None  # type: ignore[assignment]
+    dropped_total: int = 0
+
+    def __post_init__(self):
+        # Allow mutable default; dataclass frozen so use object.__setattr__
+        if self.dropped_rows is None:
+            object.__setattr__(self, "dropped_rows", [])
 
 
 def _normalize_column(value: Any) -> str:
@@ -406,6 +413,8 @@ def import_excel_to_postgres(
         tables=loaded,
         warnings=staged.warnings,
         template=staged.template,
+        dropped_rows=staged.dropped_rows,
+        dropped_total=staged.dropped_total,
     )
 
 
@@ -588,6 +597,35 @@ def _insert_rows(conn: sqlite3.Connection, table_name: str, rows: list[dict[str,
     return 0
 
 
+def _aggregate_dropped_items(raw: list[dict]) -> list[dict]:
+    """Consolidate per-row dropped records into (sheet, fk_column, target_table) → count."""
+    totals: dict[tuple, int] = {}
+    for item in raw:
+        key = (item["sheet"], item["fk_column"], item["target_table"])
+        totals[key] = totals.get(key, 0) + item["count"]
+    return [
+        {"sheet": s, "fk_column": fc, "target_table": tt, "count": n}
+        for (s, fc, tt), n in sorted(totals.items())
+    ]
+
+
+def _soft_fk_filter(
+    rows: list[dict[str, Any]],
+    fk_column: str,
+    valid_pks: set[str],
+) -> tuple[list[dict[str, Any]], int]:
+    """Return (kept_rows, dropped_count). Rows whose fk_column value is not in valid_pks are dropped."""
+    kept: list[dict[str, Any]] = []
+    dropped = 0
+    for row in rows:
+        val = str(row.get(fk_column) or "").strip()
+        if val and val not in valid_pks:
+            dropped += 1
+        else:
+            kept.append(row)
+    return kept, dropped
+
+
 def _lookup_map(conn: sqlite3.Connection, table_name: str, key_column: str, id_column: str) -> dict[str, Any]:
     rows = conn.execute(f"SELECT {id_column}, {key_column} FROM {table_name}").fetchall()
     out: dict[str, Any] = {}
@@ -603,8 +641,11 @@ def _slug_code(value: str) -> str:
     return cleaned[:40] or "GEN"
 
 
-def _import_commerce_tables(conn: sqlite3.Connection, tables: dict[str, list[dict[str, Any]]]) -> dict[str, int]:
+def _import_commerce_tables(
+    conn: sqlite3.Connection, tables: dict[str, list[dict[str, Any]]]
+) -> tuple[dict[str, int], list[dict]]:
     loaded: dict[str, int] = {}
+    dropped_items: list[dict] = []
 
     for row in tables.get("dim_product", []):
         conn.execute(
@@ -701,8 +742,12 @@ def _import_commerce_tables(conn: sqlite3.Connection, tables: dict[str, list[dic
         warehouse_code = str(_require(row, "warehouse_code", "fact_inventory"))
         product_id = product_ids.get(sku)
         warehouse_id = warehouse_ids.get(warehouse_code)
-        if product_id is None or warehouse_id is None:
-            raise ValueError(f"Missing dimension reference for fact_inventory: sku={sku}, warehouse_code={warehouse_code}")
+        if product_id is None:
+            dropped_items.append({"sheet": "fact_inventory", "fk_column": "sku", "target_table": "dim_product", "count": 1})
+            continue
+        if warehouse_id is None:
+            dropped_items.append({"sheet": "fact_inventory", "fk_column": "warehouse_code", "target_table": "dim_warehouse", "count": 1})
+            continue
         qty_on_hand = _number(row, "qty_on_hand", 0.0)
         qty_reserved = _number(row, "qty_reserved", 0.0)
         conn.execute(
@@ -729,8 +774,12 @@ def _import_commerce_tables(conn: sqlite3.Connection, tables: dict[str, list[dic
         customer_code = str(_require(row, "customer_code", "fact_sales"))
         product_id = product_ids.get(sku)
         customer_id = customer_ids.get(customer_code)
-        if product_id is None or customer_id is None:
-            raise ValueError(f"Missing dimension reference for fact_sales: sku={sku}, customer_code={customer_code}")
+        if product_id is None:
+            dropped_items.append({"sheet": "fact_sales", "fk_column": "sku", "target_table": "dim_product", "count": 1})
+            continue
+        if customer_id is None:
+            dropped_items.append({"sheet": "fact_sales", "fk_column": "customer_code", "target_table": "dim_customer", "count": 1})
+            continue
         qty = _number(row, "qty", 0.0)
         unit_price = _number(row, "unit_price", 0.0)
         discount_pct = _number(row, "discount_pct", 0.0)
@@ -806,11 +855,14 @@ def _import_commerce_tables(conn: sqlite3.Connection, tables: dict[str, list[dic
     if delivery_count:
         loaded["fact_delivery"] = delivery_count
 
-    return loaded
+    return loaded, dropped_items
 
 
-def _import_real_estate_tables(conn: sqlite3.Connection, tables: dict[str, list[dict[str, Any]]]) -> dict[str, int]:
+def _import_real_estate_tables(
+    conn: sqlite3.Connection, tables: dict[str, list[dict[str, Any]]]
+) -> tuple[dict[str, int], list[dict]]:
     loaded: dict[str, int] = {}
+    dropped_items: list[dict] = []
 
     for row in tables.get("dim_property", []):
         conn.execute(
@@ -920,16 +972,17 @@ def _import_real_estate_tables(conn: sqlite3.Connection, tables: dict[str, list[
     service_ids = _lookup_map(conn, "dim_service_line", "service_code", "service_id")
 
     sales_rows = tables.get("fact_sales", [])
-    if sales_rows and not unit_ids:
-        raise ValueError("fact_sales import requires dim_unit rows so unit_code can be resolved.")
-
     for row in sales_rows:
         unit_code = str(_require(row, "unit_code", "fact_sales"))
         customer_code = str(_require(row, "customer_code", "fact_sales"))
         unit_id = unit_ids.get(unit_code)
         customer_id = customer_ids.get(customer_code)
-        if unit_id is None or customer_id is None:
-            raise ValueError(f"Missing dimension reference for fact_sales: unit_code={unit_code}, customer_code={customer_code}")
+        if unit_id is None:
+            dropped_items.append({"sheet": "fact_sales", "fk_column": "unit_code", "target_table": "dim_unit", "count": 1})
+            continue
+        if customer_id is None:
+            dropped_items.append({"sheet": "fact_sales", "fk_column": "customer_code", "target_table": "dim_customer", "count": 1})
+            continue
         sale_price = _number(row, "sale_price", 0.0)
         completion_pct = _number(row, "completion_pct", 0.0)
         recognized = sale_price * completion_pct if completion_pct else sale_price
@@ -959,7 +1012,8 @@ def _import_real_estate_tables(conn: sqlite3.Connection, tables: dict[str, list[
         property_code = str(_require(row, "property_code", "fact_occupancy"))
         property_id = property_ids.get(property_code)
         if property_id is None:
-            raise ValueError(f"Missing property reference for fact_occupancy: property_code={property_code}")
+            dropped_items.append({"sheet": "fact_occupancy", "fk_column": "property_code", "target_table": "dim_property", "count": 1})
+            continue
         conn.execute(
             """
             INSERT INTO fact_occupancy (
@@ -983,7 +1037,8 @@ def _import_real_estate_tables(conn: sqlite3.Connection, tables: dict[str, list[
         property_code = str(_require(row, "property_code", "fact_revenue"))
         property_id = property_ids.get(property_code)
         if property_id is None:
-            raise ValueError(f"Missing property reference for fact_revenue: property_code={property_code}")
+            dropped_items.append({"sheet": "fact_revenue", "fk_column": "property_code", "target_table": "dim_property", "count": 1})
+            continue
         revenue_type = str(_require(row, "revenue_type", "fact_revenue"))
         service_code = _slug_code(revenue_type)
         conn.execute(
@@ -1006,12 +1061,15 @@ def _import_real_estate_tables(conn: sqlite3.Connection, tables: dict[str, list[
     if tables.get("fact_revenue"):
         loaded["fact_revenue"] = len(tables["fact_revenue"])
 
-    return loaded
+    return loaded, dropped_items
 
 
-def _import_mechanical_mfg_tables(conn: sqlite3.Connection, tables: dict[str, list[dict[str, Any]]]) -> dict[str, int]:
+def _import_mechanical_mfg_tables(
+    conn: sqlite3.Connection, tables: dict[str, list[dict[str, Any]]]
+) -> tuple[dict[str, int], list[dict]]:
     """Import mechanical_manufacturing data: dims by business code, facts via lookup_map."""
     loaded: dict[str, int] = {}
+    dropped_items: list[dict] = []
 
     for row in tables.get("dim_machine", []):
         conn.execute(
@@ -1098,7 +1156,11 @@ def _import_mechanical_mfg_tables(conn: sqlite3.Connection, tables: dict[str, li
     for row in tables.get("fact_production_run", []):
         machine_id = machine_ids.get(_text(row, "machine_code"))
         product_id = product_ids.get(_text(row, "sku"))
-        if machine_id is None or product_id is None:
+        if machine_id is None:
+            dropped_items.append({"sheet": "fact_production_run", "fk_column": "machine_code", "target_table": "dim_machine", "count": 1})
+            continue
+        if product_id is None:
+            dropped_items.append({"sheet": "fact_production_run", "fk_column": "sku", "target_table": "dim_product", "count": 1})
             continue
         conn.execute(
             """
@@ -1127,6 +1189,7 @@ def _import_mechanical_mfg_tables(conn: sqlite3.Connection, tables: dict[str, li
     for row in tables.get("fact_downtime", []):
         machine_id = machine_ids.get(_text(row, "machine_code"))
         if machine_id is None:
+            dropped_items.append({"sheet": "fact_downtime", "fk_column": "machine_code", "target_table": "dim_machine", "count": 1})
             continue
         conn.execute(
             """
@@ -1150,6 +1213,7 @@ def _import_mechanical_mfg_tables(conn: sqlite3.Connection, tables: dict[str, li
     for row in tables.get("fact_inventory_on_hand", []):
         product_id = product_ids.get(_text(row, "sku"))
         if product_id is None:
+            dropped_items.append({"sheet": "fact_inventory_on_hand", "fk_column": "sku", "target_table": "dim_product", "count": 1})
             continue
         conn.execute(
             """
@@ -1172,7 +1236,11 @@ def _import_mechanical_mfg_tables(conn: sqlite3.Connection, tables: dict[str, li
     for row in tables.get("fact_sales_order", []):
         product_id = product_ids.get(_text(row, "sku"))
         customer_id = customer_ids.get(_text(row, "customer_code"))
-        if product_id is None or customer_id is None:
+        if product_id is None:
+            dropped_items.append({"sheet": "fact_sales_order", "fk_column": "sku", "target_table": "dim_product", "count": 1})
+            continue
+        if customer_id is None:
+            dropped_items.append({"sheet": "fact_sales_order", "fk_column": "customer_code", "target_table": "dim_customer", "count": 1})
             continue
         conn.execute(
             """
@@ -1202,6 +1270,7 @@ def _import_mechanical_mfg_tables(conn: sqlite3.Connection, tables: dict[str, li
     for row in tables.get("fact_invoice", []):
         customer_id = customer_ids.get(_text(row, "customer_code"))
         if customer_id is None:
+            dropped_items.append({"sheet": "fact_invoice", "fk_column": "customer_code", "target_table": "dim_customer", "count": 1})
             continue
         conn.execute(
             """
@@ -1229,6 +1298,7 @@ def _import_mechanical_mfg_tables(conn: sqlite3.Connection, tables: dict[str, li
     for row in tables.get("fact_ar_aging", []):
         customer_id = customer_ids.get(_text(row, "customer_code"))
         if customer_id is None:
+            dropped_items.append({"sheet": "fact_ar_aging", "fk_column": "customer_code", "target_table": "dim_customer", "count": 1})
             continue
         conn.execute(
             """
@@ -1248,7 +1318,7 @@ def _import_mechanical_mfg_tables(conn: sqlite3.Connection, tables: dict[str, li
     if tables.get("fact_ar_aging"):
         loaded["fact_ar_aging"] = len(tables["fact_ar_aging"])
 
-    return loaded
+    return loaded, dropped_items
 
 
 def import_excel(
@@ -1295,6 +1365,7 @@ def import_excel(
     batch_id = utcnow().strftime(f"{template}-%Y%m%d%H%M%S")
     loaded: dict[str, int] = {}
     warnings: list[str] = []
+    raw_dropped: list[dict] = []
     conn = sqlite3.connect(destination)
     try:
         _ensure_import_tables(conn, template)
@@ -1302,12 +1373,29 @@ def import_excel(
             _clear_runtime_tables(conn, template)
 
         if template == "commerce_logistics":
-            loaded = _import_commerce_tables(conn, tables)
+            loaded, raw_dropped = _import_commerce_tables(conn, tables)
         elif template == "real_estate_services":
-            loaded = _import_real_estate_tables(conn, tables)
+            loaded, raw_dropped = _import_real_estate_tables(conn, tables)
         elif template == "mechanical_manufacturing":
-            loaded = _import_mechanical_mfg_tables(conn, tables)
+            loaded, raw_dropped = _import_mechanical_mfg_tables(conn, tables)
         else:
+            # heavy_industry: build PK sets for FK filtering before inserting facts
+            project_pks = {str(r.get("project_id") or "").strip() for r in tables.get("dim_project", []) if r.get("project_id")}
+            contract_pks = {str(r.get("contract_id") or "").strip() for r in tables.get("dim_contract", []) if r.get("contract_id")}
+            customer_pks = {str(r.get("customer_id") or "").strip() for r in tables.get("dim_customer", []) if r.get("customer_id")}
+            _fk_specs: list[tuple[str, str, str, set]] = [
+                ("fact_project_finance", "project_id", "dim_project", project_pks),
+                ("fact_contract_billing", "contract_id", "dim_contract", contract_pks),
+                ("fact_ar_aging", "customer_id", "dim_customer", customer_pks),
+                ("fact_ar_aging", "project_id", "dim_project", project_pks),
+            ]
+            for sheet, fk_col, target, pk_set in _fk_specs:
+                if not tables.get(sheet):
+                    continue
+                kept, n_dropped = _soft_fk_filter(tables[sheet], fk_col, pk_set)
+                if n_dropped:
+                    raw_dropped.append({"sheet": sheet, "fk_column": fk_col, "target_table": target, "count": n_dropped})
+                tables[sheet] = kept
             for table_name in _RUNTIME_IMPORT_TABLES:
                 count = _insert_rows(conn, table_name, tables.get(table_name, []))
                 if count:
@@ -1336,6 +1424,7 @@ def import_excel(
     finally:
         conn.close()
 
+    aggregated = _aggregate_dropped_items(raw_dropped)
     return ImportResult(
         db_path=str(destination),
         source_path=str(source),
@@ -1343,6 +1432,8 @@ def import_excel(
         tables=loaded,
         warnings=warnings,
         template=template,
+        dropped_rows=aggregated,
+        dropped_total=sum(item["count"] for item in aggregated),
     )
 
 
