@@ -103,6 +103,7 @@ describe('App responsive shell', () => {
     const user = userEvent.setup();
     const { container } = render(<App />);
 
+    await vi.dynamicImportSettled();
     await screen.findByTestId('result-panel');
 
     const aside = container.querySelector('aside');
@@ -129,6 +130,7 @@ describe('App responsive shell', () => {
   it('uses the desktop highlight badge for the mobile ORCA label', async () => {
     render(<App />);
 
+    await vi.dynamicImportSettled();
     await screen.findByTestId('result-panel');
 
     const mobileOrcaBadge = screen.getByText('ORCA');
@@ -159,6 +161,7 @@ describe('App responsive shell', () => {
 
     render(<App />);
 
+    await vi.dynamicImportSettled();
     const openButton = await screen.findByRole('button', { name: 'Mở khung chat' });
     expect(openButton.className).toContain('bg-cyan-50');
     expect(openButton.querySelector('.animate-spin')).not.toBeNull();
