@@ -1,0 +1,95 @@
+<!--
+MEMORY.md — ORCA AI collective engineering memory (multi-agent steering).
+Operational tribal knowledge: gotchas, hard-won learnings, locked decisions.
+NOT a rules file (see CLAUDE.md for rules, AGENTS.md for universal agent rules,
+docs/adr/ for full decisions). Keep < ~350 lines, bullets, token-efficient.
+Prune stale entries; append durable learnings to §10.
+-->
+
+# MEMORY.md
+
+## 1. Product Mental Model
+- ORCA = multi-tenant **chat-to-data** for VN SMB/enterprise. Vietnamese question → planned intent → **guarded SQL** (allowlist + validator) on per-tenant DB → rows + chart + narrative, plus **RAG** over tenant docs and **SQL+RAG fusion**.
+- Moat (do not erode): (1) trusted **semantic layer**, (2) **tenant isolation**, (3) **hybrid SQL+RAG fusion**, (4) governance/auditability.
+- 4 industry templates: `heavy_industry` (the original; most code paths were built for it), `commerce_logistics`, `real_estate_services`, `mechanical_manufacturing`.
+- Correctness / auditability / reproducibility / tenant-safety **>** UX polish. Never trade a trust guarantee for UX.
+
+## 2. Critical Constraints (agents forget these)
+- **Demo DB frozen:** never reseed `ptsc-chat-data/ptsc_demo.db` without approval (demo scripts depend on seed values).
+- **Bump `CACHE_KEY_VERSION`** (`backend/cache.py`) on ANY planner/SQL/metric/prompt semantic change, else cached answers hide the change. Current: `sql-v27-heavy-gate-deterministic`.
+- **`templates/*/schema.sql` is source of truth.** `semantic.py` `ALLOWED_TABLES` + `SCHEMA_DDL` must stay in sync → run `scripts/check_schema_sync.py` (only compares heavy_industry's 16 tables).
+- **Pre-aggregate billing per project/contract** before joining `fact_contract_billing` → `dim_contract` (direct join fans out installments and inflates `contract_value`/revenue).
+- **Personas = narrative tone only.** Never affect SQL or numbers.
+- **VAS overlay is per-tenant** (migration 011 creates only the matching `v_journal_entry_<industry>` view). No UNION across templates.
+- **New signups = `role="trial"`**, not admin. Trial gated 14 days; promotion needs activation key (`POST /api/orgs/current/activate`).
+- **Do not touch Stripe files** (`billing_webhooks.py`, `stripe_state_machine.py`, `pilot_expiration.py`, Stripe sections of `billing.py`) — dormant; activation-key model is the VN path.
+- Frontend lives in `ptsc-chat-data/frontend/`. Root `/package.json` + `/src` are an unrelated scaffold — ignore.
+- Never amend / `--no-verify` / force-push without explicit user confirmation.
+
+## 3. Known Failure Patterns (lived through these — check first)
+- **Planner is heavy_industry-biased everywhere.** The #1 recurring class of bug for non-heavy templates. Symptoms: a `mechanical`/`commerce`/`real_estate` workspace gets SQL against `fact_project_finance`/`dim_project` (heavy tables that don't exist) → "Câu hỏi này cần dữ liệu từ sheet 'project finance'". Root causes, in layers (all must be template-scoped):
+  1. `metric_registry.get_current_org_template()` had a hardcoded allowlist that omitted new templates → silent fallback to heavy. Now derives from `templates/` dir.
+  2. `metric_prompt_catalog()` seeded static heavy `REGISTRY` metrics (`revenue`/`cost`/`profit`) into **every** template's KPI catalog → LLM picks heavy `revenue`. Now seeds `REGISTRY` only when template == heavy_industry.
+  3. `prompts/sql.py` had hardcoded heavy entity-mapping ("Revenue from fact_project_finance…"). Now template-agnostic + `{entity_hints}` built from the scoped catalog.
+  4. **Deterministic SQL builders** (`planner_sql.py build_deterministic_sql`, ~1640 LOC) are ALL hardcoded to `fact_project_finance`. Gated via `_is_heavy_industry()` → return `None` for non-heavy → caller falls through to LLM path.
+  5. **`QUERY_COMPILER` (`metadata_registry.py`) is heavy-only** and NOT template-aware: `compile_metric_query('revenue')` emits `FROM fact_project_finance` for any template. The `sql_engine.py` deterministic-fallback is now gated to heavy so non-heavy falls to the template-aware LLM path. (Anti-pattern: assuming QUERY_COMPILER is template-aware — it is NOT.)
+  - When debugging a non-heavy SQL bug: trace intent → strategy(deterministic/llm) → builders → QUERY_COMPILER fallback → LLM. Any heavy-hardcoded layer not gated = the bug.
+- **Cache masking:** change "has no effect" → bump `CACHE_KEY_VERSION` and/or clear `ptsc-chat-data/.cache/`. Per-org cache version also exists (`bump_org_cache_version`).
+- **RAG / fusion routing:**
+  - RAG is **off** unless `ENABLE_RAG=true` (prod sets it; **local default is false** → RAG branches silently skipped). Repros of intent/RAG routing MUST set `ENABLE_RAG=true` or you get false negatives.
+  - Document questions route via `request_intent.py` `DOCUMENT_LOOKUP_PATTERN` (matches on diacritic-stripped text, e.g. `bao gia`). Mixed analytics+doc → hybrid (`fusion.py detect_hybrid_intent` → `_handle_hybrid_query`).
+  - Retrieval (`document_store.search_documents`) is tenant-scoped by `tenant_id`. `_connect()` resolves the tenant schema from request-context org_id.
+- **Auth modes differ:** prod = Supabase JWT (role hydrated from DB membership); local/tests = header mode (`X-PTSC-Role`/`X-PTSC-Org-Id`, role = header value, NO DB hydration). A "trial RBAC regression" in header-mode tests is usually a false positive.
+- **Orphaned UI:** `frontend/src/components/WorkspaceSetupPanel.tsx` is NOT mounted; the live onboarding is `SetupWizard.tsx` (route `/dashboard/setup`). Don't assume a built component is reachable — grep for its mount.
+
+## 4. Architecture Decisions (compressed — see docs/adr/)
+- **Multi-tenancy:** prod `DATA_CONNECTOR=postgres`, per-tenant schema `org_<org_id>` (Supabase pooler 6543, pgBouncer → `prepare_threshold=None`); control-plane (orgs/members/keys/audit/documents) in `public`. Local = sqlite per tenant. Data-plane `acquire(..., include_public=False)`.
+- **Activation key model** (ADR-017): trial → key `ORCA-<TIER>-xxxx` → `plan='active'` + `tier` (starter/growth/business). Limits by tier: queries 500/2000/10000, seats 3/10/30, RAG docs 15/50/200 (`billing.py` `_BASE_PLANS`).
+- **Planner philosophy:** deterministic > creative; allowlist-first; explicit `validate_sql_or_raise`. Template-scope everything before assuming heavy.
+- **RAG policy (locked):** trial auto-seeds **2** showcase sample-corpus docs (matched to starter questions); paid uploads **own** docs (no sample); **activation purges** sample docs (`delete_sample_corpus_docs`). Doc upload/list/delete = admin-only `/api/orgs/current/documents`.
+- **Module splits:** `main.py` = composition root (ADR-013, routers in `backend/routers/`); planner split into `planner.py`/`planner_text.py`/`planner_intent.py`/`planner_sql.py` (ADR-012); prompts one-per-file in `backend/prompts/` (ADR-011).
+
+## 5. Engineering Workflow
+- **Before coding:** read the existing impl + its tests + relevant ADR. State assumptions; surface trade-offs; don't pick silently on cascade points.
+- **Verify gates (must be green before "done"):**
+  - `REDIS_URL= .venv/bin/pytest tests/backend -q` (baseline ~982 pass)
+  - `python scripts/verify_demo_9q_local.py` → 9/9 (heavy regression guard) — then `git restore` the `docs/demo-9q-local-verify*.json` artifacts (they get dirtied; do NOT commit them).
+  - `python scripts/check_schema_sync.py`
+  - `cd frontend && npm run test:run && npx tsc --noEmit`
+  - pg-gated tests: `PTSC_TEST_POSTGRES_URL=postgresql://ptsc:ptsc@localhost:5432/ptsc_ai` (Docker: `docker compose up -d postgres redis`).
+- **Prod investigation (read-only):** `railway run -- ./.venv/bin/python -c "...psycopg SELECT..."` injects prod env; scope queries to the tenant schema. Redact secrets in output. Never write to prod without explicit user confirmation.
+- **CTO/dev split:** dev executes; the human + CTO-agent decide on cascade points. Briefs to dev contain locked decisions + execution + AC only. Trust-but-verify dev reports: re-run gates, repro the actual reported symptom (don't trust "fixed" claims — patches have shipped with wrong root-cause claims).
+
+## 6. Current System State
+- Branch: **`v7-fast-track`**. Prod: Railway service `orca-ai` (api.orca.thegeng.com), auto-deploys on push to this branch; `ENABLE_RAG=true`, `DATA_CONNECTOR=postgres`.
+- Active focus: paid self-serve flow (activation → tier limits → Excel onboarding → RAG), template correctness across all 4 templates.
+- Deferred: Next.js migration, advanced docs site, full i18n, Stripe live E2E.
+
+## 7. Technical Debt (don't worsen)
+- **Metric registry / planner is heavy-biased.** `metadata_registry.REGISTRY` + `QUERY_COMPILER` only know heavy metrics; non-heavy relies on the LLM path. Proper fix = make the compiler/registry template-aware (large). Until then, gate heavy paths for non-heavy.
+- `planner_sql.py` ~1640 LOC of heavy SQL templates.
+- `semantic.py` SCHEMA_DDL tightly coupled to heavy schema.sql; `check_schema_sync` only checks heavy.
+- VAS shared metric `doanh_thu_vas_vs_dieu_hanh` references `fact_project_finance` and leaks into non-heavy catalogs (low-impact; VAS-overlay scoping follow-up).
+- `WorkspaceSetupPanel.tsx` orphaned (upload moved to SetupWizard) — candidate for deletion.
+- **Security:** a Supabase Postgres password was exposed in chat — rotate before scaling pilots.
+
+## 8. Anti-patterns (do NOT)
+- Prompt-only fixes for a structural problem (gate the real path, don't just edit the prompt).
+- Assume a template is heavy / assume QUERY_COMPILER or REGISTRY is template-aware.
+- Bypass `validate_sql_or_raise` or the table allowlist.
+- Add hidden fallback logic; mutate prompts without bumping `*_PROMPT_VERSION` (+ cache).
+- Create parallel semantic registries / duplicate setup panels.
+- Silently weaken evals or skip tests to make a change "pass".
+- Trust `org_id` from request body/query params — only RequestContext (JWT-hydrated) / `access_context`.
+- Broad refactors bundled with a fix; reseed demo DB; touch Stripe.
+
+## 9. Success Criteria ("what good looks like")
+- Minimal diff, traceable to the request; deterministic; test-backed; tenant-safe; reversible; observable.
+- Cascade changes (planner/SQL/cache/schema/prompt/RAG) ship with: version bump + demo-9q green + cross-template consideration (4 templates, not just heavy).
+- Bad: magic behavior, hidden state, prompt-only fix, heavy-only assumption applied to all templates, broad refactor.
+
+## 10. Recent Learnings (append durable; prune stale)
+- 2026-05: Non-heavy "doanh thu"/financial questions failed because heavy hardcoding spanned 5 layers (see §3). Fixing only the catalog/prompt is insufficient — the deterministic builders AND the QUERY_COMPILER fallback in `sql_engine.py` also had to be gated to heavy. Lesson: when a heavy-only assumption causes a non-heavy bug, audit EVERY SQL-generation layer end-to-end.
+- 2026-05: Local repros of RAG/intent routing gave false results because `ENABLE_RAG` defaults to false locally; always set it true to mirror prod.
+- 2026-05: A dev patch claimed a fallback was "template-aware" when it wasn't — verify such claims by reading the actual fallback code, not the report.
+- 2026-05: `get_current_org_template()` reads `orgs.industry`; the SetupWizard sets `industry` via `applyCurrentOrgTemplate` (mode keep). If a workspace shows the wrong template's schema, check that `industry` (not just `setup_template`) is set.

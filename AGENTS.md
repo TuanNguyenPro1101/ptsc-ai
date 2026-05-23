@@ -12,8 +12,11 @@ Thứ tự bắt buộc:
 1. `README.md` — tổng quan stack, quick start, endpoints
 2. `AGENTS.md` (file này) — nguyên tắc + scope từng role
 3. `CLAUDE.md` — critical rules, cascade points, current state
+4. `MEMORY.md` — collective engineering memory: gotchas, known failure patterns, locked decisions, recent learnings. **Đọc §2 (Constraints), §3 (Known Failure Patterns), §8 (Anti-patterns) trước khi đụng planner/SQL/RAG/tenant code** — đây là những thứ agent hay quên và đã gây bug lặp lại.
 
-Nếu chưa đọc cả ba, **dừng lại**. Không bắt đầu bất kỳ task nào.
+Nếu chưa đọc cả bốn, **dừng lại**. Không bắt đầu bất kỳ task nào.
+
+> Lưu ý cascade quan trọng (xem MEMORY.md §3): pipeline được xây heavy_industry-first. Khi sửa cho template non-heavy (`commerce_logistics`, `real_estate_services`, `mechanical_manufacturing`), audit ĐỦ các tầng sinh SQL (metric catalog → prompt → deterministic builders → QUERY_COMPILER → LLM), đừng chỉ sửa prompt. Repro RAG/intent phải bật `ENABLE_RAG=true` (local mặc định false).
 
 ---
 
@@ -74,7 +77,8 @@ Trước khi bắt đầu code, **phải hỏi** nếu task liên quan đến:
 | `backend/semantic.py` → `ALLOWED_TABLES`, `SCHEMA_DDL` | SQL validator sẽ trip |
 | Bất kỳ file nào trong `backend/prompts/` | Thay đổi prompt ảnh hưởng toàn bộ output |
 | `templates/*/schema.sql` hoặc `metrics.yml` | Cascade sang mock_data + semantic + migrations |
-| `backend/migrations/` | Thứ tự migration có dependencies |
+| `infra/postgres/init/*.sql` (prod) + `backend/sqlite_migrations.py` (local) | Thứ tự migration có dependencies; per-tenant `orgs.industry` model — không UNION ALL across templates |
+| Planner SQL paths cho template non-heavy (`metric_registry`, `metadata_registry`/QUERY_COMPILER, `planner_sql.py`, `prompts/sql.py`) | Hardcode heavy_industry — sửa sai làm vỡ template khác (xem MEMORY.md §3) |
 | Thêm dependency mới (pip/npm) | Phải review ảnh hưởng bundle/prod |
 | Xóa file hoặc rename module | Import chain có thể bị vỡ |
 

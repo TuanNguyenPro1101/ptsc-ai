@@ -84,6 +84,8 @@ More: [ptsc-chat-data/docs/troubleshooting/common-errors.md](ptsc-chat-data/docs
 
 Detailed docs are split out — do not duplicate their content here.
 
+- [MEMORY.md](MEMORY.md) — **collective engineering memory** (gotchas, known failure patterns, locked decisions, recent learnings). Read this early; it captures tribal knowledge agents repeatedly forget.
+- [AGENTS.md](AGENTS.md) — universal agent rules + commit discipline.
 - [docs/INDEX.md](ptsc-chat-data/docs/INDEX.md) — navigation hub
 - [docs/QUICK_REF.md](ptsc-chat-data/docs/QUICK_REF.md) — one-page cheat sheet
 - [docs/API.md](ptsc-chat-data/docs/API.md) — endpoint surface, schemas, streaming envelope
@@ -92,18 +94,19 @@ Detailed docs are split out — do not duplicate their content here.
 - [docs/DEPLOYMENT.md](ptsc-chat-data/docs/DEPLOYMENT.md) — production env, gating, smoke
 - [docs/rollout-roadmap.md](ptsc-chat-data/docs/rollout-roadmap.md) — phased rollout plan + open decisions
 - [docs/template-enrichment/](ptsc-chat-data/docs/template-enrichment/) — VAS TT200 overlay, KPI lock, persona spec, few-shot corpus
-- [docs/adr/](ptsc-chat-data/docs/adr/) — **Architecture Decision Records** (ADR-001..013). Read these BEFORE proposing changes that touch cache versioning, metric registry, schema sync, VAS overlay, tenant isolation, personas, few-shot pipeline, Pydantic DTOs, RAG routing, the decision layer, prompt centralization, planner module split, or the main.py router split.
+- [docs/adr/](ptsc-chat-data/docs/adr/) — **Architecture Decision Records** (ADR-001..017). Read these BEFORE proposing changes that touch cache versioning, metric registry, schema sync, VAS overlay, tenant isolation, personas, few-shot pipeline, Pydantic DTOs, RAG routing, the decision layer, prompt centralization, planner module split, main.py router split, agent capability registry, MCP gateway, connector interface, or the activation-key model.
 - [docs/demo-results/](ptsc-chat-data/docs/demo-results/) — captured demo run output
 
 ## Current State
 
-- Branch: `v7-fast-track` — production work for the template-enrichment v2 initiative (VAS overlay + KPI enrichment + personas). The `v6` branch holds a locked demo; do not touch it.
-- Cache key version: `sql-v22-planner-split` ([backend/cache.py](ptsc-chat-data/backend/cache.py:9))
+- Branch: `v7-fast-track` — production work: template-enrichment v2 (VAS + KPI + personas) **plus the paid self-serve flow** (activation key → tier limits → Excel onboarding → RAG). The `v6` branch holds a locked demo; do not touch it. Prod = Railway service `orca-ai` (api.orca.thegeng.com), auto-deploys on push; `DATA_CONNECTOR=postgres`, `ENABLE_RAG=true`.
+- Cache key version: `sql-v27-heavy-gate-deterministic` ([backend/cache.py](ptsc-chat-data/backend/cache.py:9))
 - Prompt package: [backend/prompts/](ptsc-chat-data/backend/prompts/) (one prompt per file, each with its own `*_PROMPT_VERSION` — see ADR-011)
 - Planner: 4 cohesive modules — [planner.py](ptsc-chat-data/backend/planner.py) (coordinator, 747 LOC) · [planner_text.py](ptsc-chat-data/backend/planner_text.py) (pure utils, 76 LOC) · [planner_intent.py](ptsc-chat-data/backend/planner_intent.py) (detection, 602 LOC) · [planner_sql.py](ptsc-chat-data/backend/planner_sql.py) (SQL gen, 1640 LOC). Was 2882 LOC monolith. See ADR-012.
 - HTTP surface: [main.py](ptsc-chat-data/backend/main.py) is now a 322-LOC composition root (was 3230 LOC). Routes live in [backend/routers/](ptsc-chat-data/backend/routers/): 9 domain routers (health, auth, billing, templates, orgs, privacy, ops, feedback, query, sessions) + 4 shared helper modules (`_deps`, `_audit`, `_public`, `_query_pipeline`). See ADR-013.
-- KPI catalog: **59 total** (heavy_industry 21 + commerce_logistics 18 + real_estate_services 15 + shared VAS 5). See [docs/template-enrichment/phase-a-kpi-lock.md](ptsc-chat-data/docs/template-enrichment/phase-a-kpi-lock.md).
+- KPI catalog: heavy_industry 21 + commerce_logistics 18 + real_estate_services 15 + mechanical_manufacturing 12 + shared VAS 5. See [docs/template-enrichment/phase-a-kpi-lock.md](ptsc-chat-data/docs/template-enrichment/phase-a-kpi-lock.md). **`mechanical_manufacturing` is the 4th template; much of the planner was built heavy-first.** The metric catalog, SQL prompt, deterministic builders, and the QUERY_COMPILER fallback are now **template-scoped to heavy_industry** so non-heavy templates use the template-aware LLM path (else they emit SQL against non-existent `fact_project_finance`). See MEMORY.md §3.
+- RAG: tenant-scoped document store + SQL+RAG fusion (ADR-009). Upload/list/delete via admin-only `/api/orgs/current/documents`. Trial auto-seeds 2 showcase docs; paid uploads own docs; **activation purges sample docs**.
 - Personas: common CEO/CFO/COO/CTO/Consultant lens plus domain-specific roles per template (30 total). Loader at [backend/personas.py](ptsc-chat-data/backend/personas.py); endpoint `GET /api/templates/{slug}/personas`.
-- Migrations applied: 001–011. Migration 008–011 added VAS overlay (orgs VAS fields, `vn_vat_rate` INTEGER→REAL fraction, `dim_account` + `dim_date`, per-tenant `v_journal_entry_*` view).
+- Migrations: two tracks. Postgres control-plane bootstrap [infra/postgres/init/](ptsc-chat-data/infra/postgres/init/) → 001–013 (012 activation, 013 onboarding setup state). SQLite [backend/sqlite_migrations.py](ptsc-chat-data/backend/sqlite_migrations.py) → through 022 (018 activation_keys, 019 org_activation, 020 trial_role, 021 email_briefing, 022 onboarding_setup_state). VAS overlay was 008–011.
 
 For phased rollout context (Phase 0 demo → Phase 1 F&A pilot → Phase 2 domain expansion → Phase 3 enterprise), see [docs/rollout-roadmap.md](ptsc-chat-data/docs/rollout-roadmap.md).
