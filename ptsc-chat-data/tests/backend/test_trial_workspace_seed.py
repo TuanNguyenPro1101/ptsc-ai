@@ -139,6 +139,19 @@ def test_ingest_sample_corpus_respects_limit(monkeypatch) -> None:
     assert all(name.lower() != "readme.md" for name in seen)
 
 
+def test_ingest_sample_corpus_filenames_selects_exact_docs(monkeypatch) -> None:
+    """Trial seeds the specific docs that back the showcase RAG/fusion questions."""
+    import template_catalog as tc
+
+    monkeypatch.setattr(tc.settings, "ENABLE_RAG", True)
+    seen: list[str] = []
+    monkeypatch.setattr(tc, "ingest_document", lambda p, *, tenant_id, metadata: seen.append(Path(p).name) or {"doc_id": Path(p).name})
+    wanted = ("hop_dong_dich_vu_ky_thuat_dau_khi.md", "quy_che_thanh_toan_nha_thau.md")
+    result = tc.ingest_sample_corpus("org_trial", "heavy_industry", limit=2, filenames=wanted)
+    assert result["ingested"] == 2
+    assert seen == list(wanted)
+
+
 def _apply_template(monkeypatch, plan: str):
     """Run apply_template_to_org with bootstrap on, capturing whether sample
     corpus was ingested. DB writes are stubbed."""

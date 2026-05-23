@@ -143,21 +143,33 @@ def get_template_detail(slug: str) -> dict[str, Any]:
     raise ValueError(f"Unknown template slug: {resolved_slug}")
 
 
-def ingest_sample_corpus(org_id: str, template_slug: str, *, limit: int | None = None) -> dict[str, Any]:
+def ingest_sample_corpus(
+    org_id: str,
+    template_slug: str,
+    *,
+    limit: int | None = None,
+    filenames: tuple[str, ...] | None = None,
+) -> dict[str, Any]:
     """Ingest a template's sample_corpus documents into the tenant RAG scope.
 
     No-op when ENABLE_RAG is disabled. `limit` caps how many docs are ingested
-    (trial workspaces get 2; paid bootstrap passes None for all). README files
-    are skipped. Returns {"ingested": int, "skipped": [str], "reason": str}.
+    (trial workspaces get 2; paid bootstrap passes None for all). `filenames`,
+    when given, ingests exactly those files in order (used so trial seeds the
+    docs that back the showcase RAG/fusion starter questions). README files are
+    skipped. Returns {"ingested": int, "skipped": [str], "reason": str}.
     """
     if not settings.ENABLE_RAG:
         return {"ingested": 0, "skipped": [], "reason": "rag_disabled"}
     if not template_exists(template_slug):
         return {"ingested": 0, "skipped": [], "reason": "unknown_template"}
     corpus_dir = _template_dir(template_slug) / "sample_corpus"
+    if filenames:
+        candidate_paths = [corpus_dir / name for name in filenames]
+    else:
+        candidate_paths = sorted(corpus_dir.glob("*"))
     ingested = 0
     skipped: list[str] = []
-    for path in sorted(corpus_dir.glob("*")):
+    for path in candidate_paths:
         if not path.is_file() or path.name.lower() == "readme.md":
             continue
         if limit is not None and ingested >= limit:

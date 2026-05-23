@@ -44,6 +44,14 @@
       "text": "Điều khoản thanh toán và bảo lãnh thực hiện hợp đồng thường quy định gì theo hợp đồng dịch vụ kỹ thuật dầu khí?",
       "expected_intent": "document_lookup",
       "expected_doc_type": "contract"
+    },
+    {
+      "id": "Q7",
+      "text": "Top 5 hợp đồng theo giá trị, kèm điều khoản thanh toán và tiến độ giải ngân theo quy chế thanh toán nhà thầu",
+      "expected_intent": "analytics_query",
+      "expected_metric": "contract_value",
+      "expected_dim": "dim_contract",
+      "hybrid_mode": true
     }
   ]
 }

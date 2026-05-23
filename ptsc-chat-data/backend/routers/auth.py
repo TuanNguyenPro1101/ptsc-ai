@@ -153,7 +153,14 @@ def _auto_provision_org_for_principal(principal: AuthPrincipal) -> dict[str, obj
     try:
         from template_catalog import ingest_sample_corpus
 
-        corpus_result = ingest_sample_corpus(org_id, "heavy_industry", limit=2)
+        corpus_result = ingest_sample_corpus(
+            org_id,
+            "heavy_industry",
+            limit=2,
+            # Seed exactly the docs that back the showcase RAG/fusion starter
+            # questions so trial users get real hits when they click them.
+            filenames=("hop_dong_dich_vu_ky_thuat_dau_khi.md", "quy_che_thanh_toan_nha_thau.md"),
+        )
         if int(corpus_result.get("ingested") or 0) > 0:
             _append_membership_audit_log(
                 org_id=org_id,
