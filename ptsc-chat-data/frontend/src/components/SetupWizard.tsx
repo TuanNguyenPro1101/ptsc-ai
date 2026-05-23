@@ -3,20 +3,24 @@ import {
   applyCurrentOrgTemplate,
   buildAbsoluteApiUrl,
   commitCurrentOrgImport,
+  deleteOrgDocument,
   getCurrentOrgDataCoverage,
   getCurrentOrgSetupState,
+  getOrgDocuments,
   inviteCurrentOrgMember,
   listCurrentOrgMembers,
   listTemplates,
   previewCurrentOrgImport,
   updateCurrentOrgProfile,
   updateCurrentOrgSetupState,
+  uploadOrgDocument,
 } from '../api';
 import type {
   DataCoverageResponse,
   DataImportCommitResponse,
   DataImportIssue,
   DataImportPreviewResponse,
+  OrgDocumentRecord,
   OrgMemberRecord,
   OrgSummaryResponse,
   OrgUsageResponse,
@@ -132,6 +136,12 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
   const [membersLoading, setMembersLoading] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteLoading, setInviteLoading] = useState(false);
+  const [orgDocs, setOrgDocs] = useState<OrgDocumentRecord[]>([]);
+  const [docFile, setDocFile] = useState<File | null>(null);
+  const [docLoading, setDocLoading] = useState(false);
+  const [docError, setDocError] = useState('');
+
+  const onboardingDone = Boolean(org.onboarding_completed_at);
 
   useEffect(() => {
     setSelectedTemplate(String(org.setup_template || org.industry || '').trim());
@@ -225,6 +235,46 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
   const ragDocLimit = Number(usage?.limits.rag_doc_limit || 0);
   const ragDocsUploaded = Number(usage?.usage.rag_docs_uploaded || 0);
   const ragUnavailable = ragDocLimit <= 0;
+  const ragAtLimit = !ragUnavailable && orgDocs.length >= ragDocLimit;
+
+  useEffect(() => {
+    if (currentStep !== STEP_INDEX_BY_ID.done || ragUnavailable) return;
+    let active = true;
+    getOrgDocuments()
+      .then((items) => { if (active) setOrgDocs(items); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [currentStep, ragUnavailable]);
+
+  async function handleUploadDoc() {
+    if (!docFile) return;
+    setDocLoading(true);
+    setDocError('');
+    try {
+      await uploadOrgDocument(docFile);
+      setDocFile(null);
+      setOrgDocs(await getOrgDocuments());
+      await Promise.resolve(onWorkspaceRefresh());
+    } catch (error) {
+      setDocError(error instanceof Error ? error.message : 'Không thể tải tài liệu.');
+    } finally {
+      setDocLoading(false);
+    }
+  }
+
+  async function handleDeleteDoc(docId: string) {
+    setDocLoading(true);
+    setDocError('');
+    try {
+      await deleteOrgDocument(docId);
+      setOrgDocs(await getOrgDocuments());
+      await Promise.resolve(onWorkspaceRefresh());
+    } catch (error) {
+      setDocError(error instanceof Error ? error.message : 'Không thể xóa tài liệu.');
+    } finally {
+      setDocLoading(false);
+    }
+  }
 
   async function persistSetupStep(setupStep: string, onboardingCompleted = false) {
     await updateCurrentOrgSetupState({
@@ -401,22 +451,28 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
       </div>
 
       <div className="grid gap-2 border-b border-slate-200 px-4 py-4 sm:grid-cols-2 lg:grid-cols-4 sm:px-5">
-        {STEP_LABELS.map((step, index) => (
-          <div
-            key={step.id}
-            className={`rounded-2xl border px-3 py-3 ${
-              index === currentStep
-                ? 'border-cyan-300 bg-cyan-50'
-                : index < currentStep
-                  ? 'border-emerald-200 bg-emerald-50'
-                  : 'border-slate-200 bg-slate-50'
-            }`}
-          >
-            <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-500">Step {index + 1}</p>
-            <p className="mt-1 text-sm font-semibold text-slate-900">{step.title}</p>
-            <p className="mt-1 text-xs leading-relaxed text-slate-600">{step.description}</p>
-          </div>
-        ))}
+        {STEP_LABELS.map((step, index) => {
+          const completed = onboardingDone || index < currentStep;
+          const active = !onboardingDone && index === currentStep;
+          return (
+            <div
+              key={step.id}
+              className={`rounded-2xl border px-3 py-3 ${
+                active
+                  ? 'border-cyan-300 bg-cyan-50'
+                  : completed
+                    ? 'border-emerald-300 bg-emerald-50'
+                    : 'border-slate-200 bg-slate-50'
+              }`}
+            >
+              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-500">
+                Step {index + 1}{completed ? ' ✓' : ''}
+              </p>
+              <p className="mt-1 text-sm font-semibold text-slate-900">{step.title}</p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-600">{step.description}</p>
+            </div>
+          );
+        })}
       </div>
 
       {(actionError || actionMessage) && (
@@ -898,9 +954,45 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
                   Tải tài liệu để hỏi theo văn bản (không bắt buộc)
                 </p>
                 <p className="mt-1 text-sm leading-relaxed text-cyan-800">
-                  Workspace hỗ trợ tra cứu tài liệu (PDF, .md, .txt, .docx). Vào mục "Tài liệu (RAG)" trong cài đặt workspace để upload.
-                  {usage && ` Hiện đang dùng ${ragDocsUploaded}/${ragDocLimit} tài liệu của gói.`}
+                  Hỗ trợ PDF, .md, .txt, .docx. Đã dùng {orgDocs.length}/{ragDocLimit} tài liệu của gói.
                 </p>
+                <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <input
+                    type="file"
+                    accept=".pdf,.md,.txt,.docx"
+                    onChange={(event) => { setDocFile(event.target.files?.[0] || null); setDocError(''); }}
+                    className="block w-full rounded-xl border border-cyan-200 bg-white px-3 py-2 text-sm sm:flex-1"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleUploadDoc}
+                    disabled={!docFile || docLoading || ragAtLimit}
+                    className="shrink-0 rounded-xl bg-cyan-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-800 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {docLoading ? 'Đang tải...' : 'Tải tài liệu lên'}
+                  </button>
+                </div>
+                {ragAtLimit && (
+                  <p className="mt-2 text-xs text-cyan-800">Đã đạt giới hạn {ragDocLimit} tài liệu của gói. Xóa bớt để tải thêm.</p>
+                )}
+                {docError && <p className="mt-2 text-xs text-rose-600">{docError}</p>}
+                {orgDocs.length > 0 && (
+                  <ul className="mt-3 space-y-1">
+                    {orgDocs.map((doc) => (
+                      <li key={doc.doc_id} className="flex items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 text-sm text-slate-700">
+                        <span className="truncate">{doc.title || doc.doc_id}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteDoc(doc.doc_id)}
+                          disabled={docLoading}
+                          className="shrink-0 text-xs font-semibold text-rose-600 transition hover:text-rose-700 disabled:opacity-60"
+                        >
+                          Xóa
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             )}
 
@@ -910,7 +1002,7 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
                 onClick={onExit}
                 className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800"
               >
-                Vào dashboard
+                Trải nghiệm ngay
               </button>
               <button
                 type="button"

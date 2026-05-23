@@ -12,6 +12,10 @@ const {
   mockPreviewCurrentOrgImport,
   mockUpdateCurrentOrgProfile,
   mockUpdateCurrentOrgSetupState,
+  mockGetCurrentOrgDataCoverage,
+  mockGetOrgDocuments,
+  mockUploadOrgDocument,
+  mockDeleteOrgDocument,
 } = vi.hoisted(() => ({
   mockApplyCurrentOrgTemplate: vi.fn(),
   mockCommitCurrentOrgImport: vi.fn(),
@@ -22,6 +26,10 @@ const {
   mockPreviewCurrentOrgImport: vi.fn(),
   mockUpdateCurrentOrgProfile: vi.fn(),
   mockUpdateCurrentOrgSetupState: vi.fn(),
+  mockGetCurrentOrgDataCoverage: vi.fn(() => Promise.resolve({ tables: {}, questions: [] })),
+  mockGetOrgDocuments: vi.fn(() => Promise.resolve([])),
+  mockUploadOrgDocument: vi.fn(),
+  mockDeleteOrgDocument: vi.fn(),
 }));
 
 vi.mock('../api', () => ({
@@ -29,6 +37,10 @@ vi.mock('../api', () => ({
   buildAbsoluteApiUrl: (path: string) => `http://127.0.0.1:8010/api${path.startsWith('/') ? path : `/${path}`}`,
   commitCurrentOrgImport: mockCommitCurrentOrgImport,
   getCurrentOrgSetupState: mockGetCurrentOrgSetupState,
+  getCurrentOrgDataCoverage: mockGetCurrentOrgDataCoverage,
+  getOrgDocuments: mockGetOrgDocuments,
+  uploadOrgDocument: mockUploadOrgDocument,
+  deleteOrgDocument: mockDeleteOrgDocument,
   inviteCurrentOrgMember: mockInviteCurrentOrgMember,
   listCurrentOrgMembers: mockListCurrentOrgMembers,
   listTemplates: mockListTemplates,
@@ -220,7 +232,7 @@ describe('SetupWizard', () => {
     });
 
     expect(await screen.findByText('Dữ liệu riêng đã sẵn sàng')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Vào dashboard/i }));
+    await user.click(screen.getByRole('button', { name: /Trải nghiệm ngay/i }));
     expect(onExit).toHaveBeenCalledTimes(1);
     expect(onWorkspaceRefresh).toHaveBeenCalled();
   });
