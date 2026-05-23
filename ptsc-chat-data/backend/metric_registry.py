@@ -63,6 +63,29 @@ def _load_shared_vas_records() -> list[dict[str, Any]]:
     return records
 
 
+@functools.lru_cache(maxsize=1)
+def _known_templates() -> frozenset[str]:
+    """Industry slugs that have a template definition on disk (excludes _shared).
+
+    Derived from the templates/ directory so a newly added template is picked up
+    automatically — a hardcoded list silently routed it to the heavy_industry
+    fallback (e.g. mechanical_manufacturing was missing here, so its workspaces
+    ran against the heavy_industry schema and every query hit a missing table).
+    """
+    fallback = frozenset(
+        {"heavy_industry", "commerce_logistics", "real_estate_services", "mechanical_manufacturing"}
+    )
+    try:
+        discovered = frozenset(
+            p.name
+            for p in _TEMPLATES_DIR.iterdir()
+            if p.is_dir() and not p.name.startswith("_") and (p / "metrics.yml").exists()
+        )
+        return discovered or fallback
+    except Exception:
+        return fallback
+
+
 def get_current_org_template() -> str:
     """Return the industry template slug for the current request context.
 
@@ -70,7 +93,7 @@ def get_current_org_template() -> str:
     when that module is available. Falls back to 'heavy_industry' until C1.3
     (RequestContext) is wired up.
     """
-    known = {"heavy_industry", "commerce_logistics", "real_estate_services"}
+    known = _known_templates()
     org_id = get_current_org_id()
     if org_id in known:
         return org_id

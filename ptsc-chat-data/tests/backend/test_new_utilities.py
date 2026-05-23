@@ -21,6 +21,37 @@ if str(BACKEND_DIR) not in sys.path:
 
 import definitions_store
 import rag_embeddings
+import metric_registry
+import org_store
+from request_context import RequestContext, request_context_scope
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# metric_registry.get_current_org_template — template context resolution
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def test_known_templates_includes_all_four_templates() -> None:
+    known = metric_registry._known_templates()
+    for slug in (
+        "heavy_industry",
+        "commerce_logistics",
+        "real_estate_services",
+        "mechanical_manufacturing",
+    ):
+        assert slug in known, f"{slug} missing from known templates"
+
+
+def test_get_current_org_template_resolves_mechanical_manufacturing() -> None:
+    """Regression: a 4th template (mechanical_manufacturing) used to be absent from
+    the hardcoded allowlist, so its workspaces silently fell back to heavy_industry
+    and every query targeted fact_project_finance (a non-existent table)."""
+    with request_context_scope(RequestContext(org_id="mech-org")):
+        with patch.object(
+            org_store,
+            "get_org",
+            return_value={"org_id": "mech-org", "industry": "mechanical_manufacturing"},
+        ):
+            assert metric_registry.get_current_org_template() == "mechanical_manufacturing"
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
