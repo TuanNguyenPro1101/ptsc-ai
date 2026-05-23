@@ -356,16 +356,24 @@ def metric_catalog() -> dict[str, dict[str, Any]]:
 
 
 def metric_prompt_catalog() -> dict[str, dict[str, Any]]:
-    catalog = {
-        name: {
-            "source_table": spec.source_table,
-            "expression": spec.expression,
-            "date_field": spec.date_field,
-            "grain": spec.grain,
-            "supported_dimensions": spec.supported_dimensions,
+    # Only seed from the static heavy_industry REGISTRY when the current request
+    # context is for heavy_industry.  For all other templates the base is empty
+    # so that their LLM prompt only sees the template-specific + VAS metrics
+    # (loaded below via load_effective_metric_records), never the heavy ones.
+    current_template = get_current_org_template()
+    if current_template == "heavy_industry":
+        catalog: dict[str, dict[str, Any]] = {
+            name: {
+                "source_table": spec.source_table,
+                "expression": spec.expression,
+                "date_field": spec.date_field,
+                "grain": spec.grain,
+                "supported_dimensions": spec.supported_dimensions,
+            }
+            for name, spec in sorted(REGISTRY.metric_by_name.items())
         }
-        for name, spec in sorted(REGISTRY.metric_by_name.items())
-    }
+    else:
+        catalog = {}
     for item in load_effective_metric_records():
         name = str(item.get("name") or "").strip()
         expression = str(item.get("formula_expression") or "").strip()
@@ -389,6 +397,16 @@ def metric_prompt_catalog() -> dict[str, dict[str, Any]]:
             "description": item.get("description") or "",
         }
     return catalog
+
+
+def effective_metric_names() -> frozenset[str]:
+    """Return the template-scoped set of metric names for the current request.
+
+    Use this instead of REGISTRY.metric_by_name for has_metric_kpi checks so
+    that non-heavy templates don't incorrectly treat heavy-only KPIs (e.g.
+    'revenue', 'profit') as known metrics.
+    """
+    return frozenset(metric_prompt_catalog().keys())
 
 
 def allowed_metric_names() -> set[str]:

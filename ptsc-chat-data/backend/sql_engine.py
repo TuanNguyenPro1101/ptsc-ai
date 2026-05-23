@@ -13,7 +13,7 @@ from learning_store import (
     upsert_semantic_sql_cache,
 )
 from llm import generate_sql
-from metric_registry import metric_prompt_catalog
+from metric_registry import effective_metric_names, get_current_org_template, metric_prompt_catalog
 from semantic import SCHEMA_DDL, SCHEMA_COLUMNS, ALLOWED_TABLES, field_labels, load_current_schema_ddl
 from planner import build_query_plan, build_deterministic_sql, heuristic_plan
 from config import settings
@@ -938,7 +938,10 @@ def _required_tables_for_plan(plan: QueryPlan) -> list[str]:
     intent = plan.intent
     metric = (plan.ranking_metric or (plan.kpis[0] if plan.kpis else "revenue")).strip().lower()
     is_detail = plan.detail_level == "detail" or plan.query_mode == "breakdown"
-    has_metric_kpi = any(str(k).strip().lower() in REGISTRY.metric_by_name for k in (plan.kpis or []))
+    # Use template-scoped metric names so non-heavy KPIs (e.g. sales_revenue) are
+    # recognised as valid metrics and don't accidentally trigger the strict-schema branch.
+    _eff_metrics = effective_metric_names()
+    has_metric_kpi = any(str(k).strip().lower() in _eff_metrics for k in (plan.kpis or []))
 
     if is_detail and intent in STRICT_SCHEMA_INTENTS and not has_metric_kpi:
         entity_spec = REGISTRY.entity_by_type.get(intent)
@@ -956,16 +959,22 @@ def _required_tables_for_plan(plan: QueryPlan) -> list[str]:
     if metric in metric_table_map:
         tables.update(metric_table_map[metric])
 
+    # fact_project_finance is a heavy_industry-only table; don't require it for
+    # other templates or the SQL validator will reject correct non-heavy SQL.
+    is_heavy = get_current_org_template() == "heavy_industry"
+
     if intent == "project":
-        tables.update({"dim_project", "fact_project_finance"})
-        if is_detail or metric in {"project_value"}:
-            tables.add("dim_contract")
+        if is_heavy:
+            tables.update({"dim_project", "fact_project_finance"})
+            if is_detail or metric in {"project_value"}:
+                tables.add("dim_contract")
     elif intent == "customer":
         tables.add("dim_customer")
-        if is_detail or metric in {"project_value", "revenue", "cost", "profit", "margin"}:
-            tables.add("dim_contract")
-        if is_detail or metric in {"revenue", "cost", "profit", "margin", "project_progress", "duration_vs_plan"}:
-            tables.add("fact_project_finance")
+        if is_heavy:
+            if is_detail or metric in {"project_value", "revenue", "cost", "profit", "margin"}:
+                tables.add("dim_contract")
+            if is_detail or metric in {"revenue", "cost", "profit", "margin", "project_progress", "duration_vs_plan"}:
+                tables.add("fact_project_finance")
     elif intent == "contract":
         tables.add("dim_contract")
         if is_detail:
@@ -980,7 +989,7 @@ def _required_tables_for_plan(plan: QueryPlan) -> list[str]:
 
 def _required_columns_for_plan(plan: QueryPlan) -> list[str]:
     detail_mode = plan.detail_level == "detail" or plan.query_mode == "breakdown"
-    has_metric_kpi = any(str(k).strip().lower() in REGISTRY.metric_by_name for k in (plan.kpis or []))
+    has_metric_kpi = any(str(k).strip().lower() in effective_metric_names() for k in (plan.kpis or []))
     if detail_mode and plan.intent in STRICT_SCHEMA_INTENTS and not has_metric_kpi:
         entity_spec = REGISTRY.entity_by_type.get(plan.intent)
         if entity_spec and entity_spec.default_detail_fields:
@@ -1013,7 +1022,7 @@ def _validate_sql_result_against_plan(
     sql_lower = sql.lower()
     order_clause = _extract_order_by_clause(sql)
     detail_mode = plan.detail_level == "detail" or plan.query_mode == "breakdown"
-    has_metric_kpi = any(str(k).strip().lower() in REGISTRY.metric_by_name for k in (plan.kpis or []))
+    has_metric_kpi = any(str(k).strip().lower() in effective_metric_names() for k in (plan.kpis or []))
     strict_detail_mode = detail_mode and plan.intent in STRICT_SCHEMA_INTENTS and not has_metric_kpi
     resolved = (conversation_context or {}).get("resolved_reference") or {}
     is_relationship_lookup = isinstance(resolved, dict) and str(resolved.get("operation", "")).strip().lower() == "relationship_lookup"
@@ -1360,9 +1369,18 @@ async def run_pipeline(
         add_entity(await mdm_resolver.resolve_entity(phrase))
 
     # Step 3: LLM SQL
+    _catalog = metric_prompt_catalog()
+    _hint_lines = [
+        f"- {name}: source_table={info.get('source_table') or 'n/a'}"
+        + (f", label={info['label']}" if info.get("label") else "")
+        for name, info in sorted(_catalog.items())
+        if info.get("source_table")
+    ]
+    _entity_hints = "\n".join(_hint_lines) if _hint_lines else "(no template-specific hints available)"
     prompt = SQL_SYSTEM_PROMPT.format(
         schema=load_current_schema_ddl(),
-        kpis=json.dumps(metric_prompt_catalog(), ensure_ascii=False),
+        kpis=json.dumps(_catalog, ensure_ascii=False),
+        entity_hints=_entity_hints,
         max_rows=settings.MAX_RESULT_ROWS
     )
     prompt_entities = _prepare_entities_for_prompt(entities, question)

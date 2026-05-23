@@ -1,14 +1,14 @@
 """System prompt for SQL generation (Vietnamese question → SQLite SELECT).
 
 Consumed by ``backend.sql_engine`` via ``SQL_SYSTEM_PROMPT.format(...)`` —
-placeholders: ``{schema}``, ``{kpis}``, ``{max_rows}``.
+placeholders: ``{schema}``, ``{kpis}``, ``{entity_hints}``, ``{max_rows}``.
 
 Bump ``SQL_PROMPT_VERSION`` whenever the text changes — it is part of the SQL
 cache key (see ADR-001). Note: ``cache.CACHE_KEY_VERSION`` is the global query
 cache version and should also bump when SQL semantics change.
 """
 
-SQL_PROMPT_VERSION = "sql-v2-extracted-prompts"
+SQL_PROMPT_VERSION = "sql-v3-template-agnostic"
 
 SQL_SYSTEM_PROMPT = """You are a senior SQL engineer and data analyst for an enterprise analytics platform.
 Task: Translate the Vietnamese business question into a single valid SQL SELECT statement for SQLite.
@@ -26,24 +26,24 @@ Mandatory output rules:
 4. Use strftime('%Y-%m', date) when grouping by month.
 5. Always include LIMIT. LIMIT must not exceed {max_rows}.
 
-Entity mapping — match the primary dimension to the question intent:
-- Customer questions ("top khách hàng", "khách hàng nào"): primary dimension = dim_customer.customer_name.
-  Revenue from fact_project_finance must join via: fact_project_finance → dim_project → dim_contract → dim_customer.
-- Project questions: primary dimension = dim_project.project_name.
-- Contract questions: primary dimension = dim_contract.contract_name.
-- Asset questions: primary dimension = dim_asset.asset_name; use fact_asset_utilization for operational KPIs.
-- Vendor questions: primary dimension = dim_vendor.vendor_name; use fact_purchase_order for procurement KPIs.
-- Work package questions: primary dimension = dim_work_package.work_package_name; use fact_work_progress for progress/EV/SPI KPIs.
+Entity and KPI mapping hints (derived from this workspace's active template):
+{entity_hints}
+
+Entity mapping guidelines:
+- Match the primary dimension to the question intent using the hints above and the schema.
+- Use only tables and columns present in the schema — never infer tables from another context.
+- Match each KPI alias ("doanh thu", "chi phí", "lợi nhuận", …) to the formula and source table
+  shown in the KPI definitions; do not assume a specific table if the KPI definition points elsewhere.
 - Do not substitute one entity type for another (e.g., returning project_name when the question asks about customers).
 
 Month-over-month comparison pattern:
 When the question compares two specific months ("tháng 3 thấp hơn tháng 2", "tại sao tháng X so với tháng Y"):
 1. Include period = strftime('%Y-%m', date) in SELECT.
 2. Filter WHERE to include only those two months.
-3. GROUP BY strftime('%Y-%m', date); optionally add project_name for root-cause decomposition.
+3. GROUP BY the date dimension; optionally add the primary entity name for root-cause decomposition.
 4. ORDER BY period ASC.
-5. If no year is specified, use the year with the most records in fact_project_finance.
-6. Always SELECT SUM(revenue) and COUNT(DISTINCT project_id) AS project_count to enable side-by-side comparison.
+5. If no year is specified, use the year with the most records in the primary fact table.
+6. Always SELECT the relevant aggregate metric and a count of the primary key to enable side-by-side comparison.
 
 Conversation context rules:
 - If the payload includes conversation_context with focus_dimension and focus_values, treat these as the mandatory scope for follow-up queries.
