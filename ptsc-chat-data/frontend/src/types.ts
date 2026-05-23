@@ -601,6 +601,21 @@ export interface DataCoverageResponse {
   questions: DataCoverageQuestion[];
 }
 
+export interface OrgDocumentRecord {
+  doc_id: string;
+  title: string;
+  doc_type: string;
+  created_at: string | null;
+  size: number | null;
+}
+
+export interface OrgDocumentUploadResponse {
+  doc_id: string;
+  title: string;
+  doc_type: string;
+  chunks: number;
+}
+
 export interface OrgMetricDefinition {
   name: string;
   label: string;

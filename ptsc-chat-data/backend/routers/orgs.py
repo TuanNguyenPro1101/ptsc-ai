@@ -52,6 +52,8 @@ from schemas import (
     OrgDefinitionsResponse,
     OrgDefinitionsUpdateRequest,
     OrgDeleteResponse,
+    OrgDocumentRecord,
+    OrgDocumentUploadResponse,
     OrgMemberInviteResponse,
     OrgReadinessResponse,
     OrgMemberCreateRequest,
@@ -789,6 +791,82 @@ async def current_org_delete(access_context: dict[str, Any] = Depends(_require_a
         org_id=str(access_context.get("org_id") or "default"),
     )
     return OrgDeleteResponse(**deleted)
+
+
+_ALLOWED_RAG_EXTENSIONS = {".txt", ".md", ".pdf", ".docx"}
+
+
+@router.post("/api/orgs/current/documents", response_model=OrgDocumentUploadResponse)
+async def upload_current_org_document(
+    file: UploadFile = File(...),
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
+    """#2b — Upload a RAG document into the org's tenant corpus."""
+    from document_store import RagDocLimitError, ingest_document
+
+    org_id = str(access_context.get("org_id") or "default")
+    suffix = Path(str(file.filename or "")).suffix.lower()
+    if suffix not in _ALLOWED_RAG_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Định dạng file không hỗ trợ. Chỉ chấp nhận: {', '.join(sorted(_ALLOWED_RAG_EXTENSIONS))}.",
+        )
+
+    raw = await file.read()
+    filename = str(file.filename or "upload").strip()
+    title = Path(filename).stem.replace("_", " ").replace("-", " ")
+
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        tmp.write(raw)
+        tmp_path = tmp.name
+
+    try:
+        result = await asyncio.to_thread(
+            ingest_document,
+            tmp_path,
+            title=title,
+            metadata={"source": "user_upload", "file_size_bytes": len(raw)},
+            tenant_id=org_id,
+        )
+    except RagDocLimitError as exc:
+        raise HTTPException(status_code=402, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        Path(tmp_path).unlink(missing_ok=True)
+
+    return OrgDocumentUploadResponse(
+        doc_id=result.doc_id,
+        title=result.title,
+        doc_type=result.doc_type,
+        chunks=result.chunks,
+    )
+
+
+@router.get("/api/orgs/current/documents", response_model=list[OrgDocumentRecord])
+async def list_current_org_documents(
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
+    """#2b — List RAG documents uploaded to the org's tenant corpus."""
+    from document_store import list_documents
+
+    org_id = str(access_context.get("org_id") or "default")
+    docs = await asyncio.to_thread(list_documents, org_id)
+    return [OrgDocumentRecord(**d) for d in docs]
+
+
+@router.delete("/api/orgs/current/documents/{doc_id}", status_code=204)
+async def delete_current_org_document(
+    doc_id: str,
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
+    """#2b — Delete a RAG document and its chunks from the org's tenant corpus."""
+    from document_store import delete_document
+
+    org_id = str(access_context.get("org_id") or "default")
+    deleted = await asyncio.to_thread(delete_document, org_id, doc_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Tài liệu không tìm thấy trong workspace này.")
 
 
 @router.post("/api/orgs/current/audit/prune")

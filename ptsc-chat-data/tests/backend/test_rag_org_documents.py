@@ -1,0 +1,332 @@
+"""#2b — RAG document endpoints: upload / list / delete.
+
+Tests cover:
+- Successful upload returns OrgDocumentUploadResponse shape
+- Invalid extension → 400
+- RagDocLimitError → 402
+- Non-admin → 403
+- Trial user → 402
+- List: empty then populated after upload
+- Tenant isolation: org-A docs not visible to org-B
+- Delete: 204 on success, 404 when missing or wrong tenant
+- Invite seat-limit enforcement (#1 AC)
+"""
+
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+from fastapi.testclient import TestClient
+
+BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+import main
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _setup_settings(tmp_path, monkeypatch, db_name: str = "rag_docs.db"):
+    monkeypatch.setattr(main, "DB_PATH", str(tmp_path / db_name))
+    monkeypatch.setattr(main.settings, "DB_PATH", str(tmp_path / db_name))
+    monkeypatch.setattr(main.settings, "OPENAI_API_KEY", "sk-test-key")
+    monkeypatch.setattr(main.settings, "APP_API_KEY", "local-secret")
+    monkeypatch.setattr(main.settings, "DATA_CONNECTOR", "sqlite")
+
+
+def _admin_headers(org_id: str = "rag-org", user: str = "admin@example.com") -> dict[str, str]:
+    return {
+        "X-App-Key": "local-secret",
+        "X-App-Org-Id": org_id,
+        "X-App-User": user,
+        "X-App-Role": "admin",
+    }
+
+
+def _viewer_headers(org_id: str = "rag-org", user: str = "viewer@example.com") -> dict[str, str]:
+    return {
+        "X-App-Key": "local-secret",
+        "X-App-Org-Id": org_id,
+        "X-App-User": user,
+        "X-App-Role": "viewer",
+    }
+
+
+def _trial_headers(org_id: str = "rag-org", user: str = "trial@example.com") -> dict[str, str]:
+    return {
+        "X-App-Key": "local-secret",
+        "X-App-Org-Id": org_id,
+        "X-App-User": user,
+        "X-App-Role": "trial",
+    }
+
+
+def _provision_org(client: TestClient, org_id: str = "rag-org", user: str = "admin@example.com") -> None:
+    res = client.post(
+        "/api/auth/post-signup",
+        headers={"X-App-Key": "local-secret"},
+        json={
+            "user_id": user,
+            "email": user,
+            "org_name": "RAG Test Org",
+            "org_id": org_id,
+            "industry": "heavy_industry",
+            "role": "admin",
+            "plan": "trial",
+        },
+    )
+    assert res.status_code == 200
+
+
+def _fake_ingest_result(doc_id: str = "doc_abc123", chunks: int = 3):
+    return SimpleNamespace(
+        doc_id=doc_id,
+        title="Test Doc",
+        doc_type="policy",
+        chunks=chunks,
+    )
+
+
+def _fake_doc_record(doc_id: str = "doc_abc123", tenant_id: str = "rag-org") -> dict:
+    return {
+        "doc_id": doc_id,
+        "title": "Test Doc",
+        "doc_type": "policy",
+        "created_at": "2026-05-23T00:00:00+00:00",
+        "size": 1024,
+    }
+
+
+def _txt_upload(filename: str = "policy.txt") -> tuple[str, tuple]:
+    return ("file", (filename, b"dummy content", "text/plain"))
+
+
+# ---------------------------------------------------------------------------
+# Upload tests
+# ---------------------------------------------------------------------------
+
+
+def test_upload_document_returns_upload_response(tmp_path, monkeypatch) -> None:
+    _setup_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr("document_store.ingest_document", lambda *a, **kw: _fake_ingest_result())
+
+    with TestClient(main.app) as client:
+        _provision_org(client)
+        res = client.post(
+            "/api/orgs/current/documents",
+            headers=_admin_headers(),
+            files=[_txt_upload("report.txt")],
+        )
+    assert res.status_code == 200
+    payload = res.json()
+    assert payload["doc_id"] == "doc_abc123"
+    assert payload["chunks"] == 3
+    assert payload["doc_type"] == "policy"
+
+
+def test_upload_document_rejects_unsupported_extension(tmp_path, monkeypatch) -> None:
+    _setup_settings(tmp_path, monkeypatch)
+
+    with TestClient(main.app) as client:
+        _provision_org(client)
+        res = client.post(
+            "/api/orgs/current/documents",
+            headers=_admin_headers(),
+            files=[("file", ("data.csv", b"a,b,c", "text/csv"))],
+        )
+    assert res.status_code == 400
+    assert "Định dạng" in res.json()["detail"]
+
+
+def test_upload_document_returns_402_when_rag_limit_reached(tmp_path, monkeypatch) -> None:
+    _setup_settings(tmp_path, monkeypatch)
+    from document_store import RagDocLimitError
+
+    def _raise(*a, **kw):
+        raise RagDocLimitError("Đã đạt giới hạn tài liệu RAG của gói.")
+
+    monkeypatch.setattr("document_store.ingest_document", _raise)
+
+    with TestClient(main.app) as client:
+        _provision_org(client)
+        res = client.post(
+            "/api/orgs/current/documents",
+            headers=_admin_headers(),
+            files=[_txt_upload("policy.txt")],
+        )
+    assert res.status_code == 402
+
+
+def test_upload_document_returns_403_for_non_admin(tmp_path, monkeypatch) -> None:
+    _setup_settings(tmp_path, monkeypatch)
+
+    with TestClient(main.app) as client:
+        _provision_org(client)
+        res = client.post(
+            "/api/orgs/current/documents",
+            headers=_viewer_headers(),
+            files=[_txt_upload("policy.txt")],
+        )
+    assert res.status_code == 403
+
+
+def test_upload_document_returns_402_for_trial_user(tmp_path, monkeypatch) -> None:
+    _setup_settings(tmp_path, monkeypatch)
+
+    with TestClient(main.app) as client:
+        _provision_org(client)
+        res = client.post(
+            "/api/orgs/current/documents",
+            headers=_trial_headers(),
+            files=[_txt_upload("policy.txt")],
+        )
+    assert res.status_code == 402
+
+
+# ---------------------------------------------------------------------------
+# List tests
+# ---------------------------------------------------------------------------
+
+
+def test_list_documents_returns_empty_initially(tmp_path, monkeypatch) -> None:
+    _setup_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr("document_store.list_documents", lambda tenant_id: [])
+
+    with TestClient(main.app) as client:
+        _provision_org(client)
+        res = client.get("/api/orgs/current/documents", headers=_admin_headers())
+    assert res.status_code == 200
+    assert res.json() == []
+
+
+def test_list_documents_returns_docs_for_tenant(tmp_path, monkeypatch) -> None:
+    _setup_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        "document_store.list_documents",
+        lambda tenant_id: [_fake_doc_record(tenant_id=tenant_id)] if tenant_id == "rag-org" else [],
+    )
+
+    with TestClient(main.app) as client:
+        _provision_org(client)
+        res = client.get("/api/orgs/current/documents", headers=_admin_headers())
+    assert res.status_code == 200
+    docs = res.json()
+    assert len(docs) == 1
+    assert docs[0]["doc_id"] == "doc_abc123"
+
+
+def test_list_documents_tenant_isolation(tmp_path, monkeypatch) -> None:
+    """Org-A's documents are not returned for org-B."""
+    _setup_settings(tmp_path, monkeypatch)
+
+    def _scoped_list(tenant_id):
+        if tenant_id == "org-a":
+            return [_fake_doc_record(doc_id="doc_org_a", tenant_id="org-a")]
+        return []
+
+    monkeypatch.setattr("document_store.list_documents", _scoped_list)
+
+    with TestClient(main.app) as client:
+        _provision_org(client, org_id="org-a", user="admin-a@example.com")
+        _provision_org(client, org_id="org-b", user="admin-b@example.com")
+
+        res_a = client.get("/api/orgs/current/documents", headers=_admin_headers(org_id="org-a"))
+        res_b = client.get("/api/orgs/current/documents", headers=_admin_headers(org_id="org-b", user="admin-b@example.com"))
+
+    assert res_a.status_code == 200
+    assert len(res_a.json()) == 1
+    assert res_b.status_code == 200
+    assert len(res_b.json()) == 0
+
+
+# ---------------------------------------------------------------------------
+# Delete tests
+# ---------------------------------------------------------------------------
+
+
+def test_delete_document_returns_204(tmp_path, monkeypatch) -> None:
+    _setup_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr("document_store.delete_document", lambda tenant_id, doc_id: True)
+
+    with TestClient(main.app) as client:
+        _provision_org(client)
+        res = client.delete("/api/orgs/current/documents/doc_abc123", headers=_admin_headers())
+    assert res.status_code == 204
+
+
+def test_delete_document_returns_404_when_not_found(tmp_path, monkeypatch) -> None:
+    _setup_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr("document_store.delete_document", lambda tenant_id, doc_id: False)
+
+    with TestClient(main.app) as client:
+        _provision_org(client)
+        res = client.delete("/api/orgs/current/documents/doc_missing", headers=_admin_headers())
+    assert res.status_code == 404
+
+
+def test_delete_document_returns_403_for_non_admin(tmp_path, monkeypatch) -> None:
+    _setup_settings(tmp_path, monkeypatch)
+
+    with TestClient(main.app) as client:
+        _provision_org(client)
+        res = client.delete("/api/orgs/current/documents/doc_abc123", headers=_viewer_headers())
+    assert res.status_code == 403
+
+
+def test_delete_document_tenant_scoped(tmp_path, monkeypatch) -> None:
+    """Delete with wrong tenant_id returns 404 (doc exists for org-a, not org-b)."""
+    _setup_settings(tmp_path, monkeypatch)
+
+    def _scoped_delete(tenant_id, doc_id):
+        return tenant_id == "org-a" and doc_id == "doc_org_a"
+
+    monkeypatch.setattr("document_store.delete_document", _scoped_delete)
+
+    with TestClient(main.app) as client:
+        _provision_org(client, org_id="org-a", user="admin-a@example.com")
+        _provision_org(client, org_id="org-b", user="admin-b@example.com")
+
+        res_wrong_tenant = client.delete(
+            "/api/orgs/current/documents/doc_org_a",
+            headers=_admin_headers(org_id="org-b", user="admin-b@example.com"),
+        )
+
+    assert res_wrong_tenant.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Invite seat-limit test (#1 AC)
+# ---------------------------------------------------------------------------
+
+
+def test_invite_blocked_when_seat_limit_reached(tmp_path, monkeypatch) -> None:
+    """Inviting beyond the org's seat_limit returns a 403 plan-limit error."""
+    _setup_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr("routers.orgs._send_supabase_email_invite", lambda **_kw: None)
+
+    import sqlite3
+
+    with TestClient(main.app) as client:
+        _provision_org(client, org_id="seat-org", user="owner@example.com")
+
+        # Force seat_limit = 1 directly on the orgs row so the owner fills the seat
+        conn = sqlite3.connect(main.DB_PATH)
+        try:
+            conn.execute("UPDATE orgs SET seat_limit = 1 WHERE org_id = ?", ("seat-org",))
+            conn.commit()
+        finally:
+            conn.close()
+
+        res = client.post(
+            "/api/orgs/current/members/invite",
+            headers=_admin_headers(org_id="seat-org", user="owner@example.com"),
+            json={"email": "newmember@example.com", "role": "viewer"},
+        )
+
+    assert res.status_code == 403
+    detail = res.json()["detail"]
+    assert detail["code"] == "seat_limit_reached"
+    assert detail["limit"] == 1

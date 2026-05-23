@@ -311,6 +311,63 @@ _VI_STOPWORDS = {
 }
 
 
+def list_documents(tenant_id: str | None = None) -> list[dict[str, Any]]:
+    """Return all documents for a tenant, ordered newest first."""
+    ensure_document_tables()
+    resolved_tenant_id = _current_tenant_id(tenant_id)
+    with _connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT doc_id, title, doc_type, created_at, metadata
+            FROM documents
+            WHERE tenant_id = %s
+            ORDER BY created_at DESC
+            """,
+            (resolved_tenant_id,),
+        ).fetchall()
+    result = []
+    for row in rows:
+        meta = row.get("metadata") or {}
+        if isinstance(meta, str):
+            try:
+                import json as _json
+                meta = _json.loads(meta)
+            except Exception:
+                meta = {}
+        result.append(
+            {
+                "doc_id": row["doc_id"],
+                "title": row["title"],
+                "doc_type": row["doc_type"],
+                "created_at": str(row["created_at"]) if row.get("created_at") else None,
+                "size": meta.get("file_size_bytes"),
+            }
+        )
+    return result
+
+
+def delete_document(tenant_id: str | None = None, doc_id: str = "") -> bool:
+    """Delete a document + chunks for a tenant. Returns True if found and deleted."""
+    ensure_document_tables()
+    resolved_tenant_id = _current_tenant_id(tenant_id)
+    resolved_doc_id = str(doc_id or "").strip()
+    if not resolved_doc_id:
+        return False
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM documents WHERE tenant_id = %s AND doc_id = %s LIMIT 1",
+            (resolved_tenant_id, resolved_doc_id),
+        ).fetchone()
+        if not row:
+            return False
+        # document_chunks.doc_id has ON DELETE CASCADE, so deleting the parent is enough.
+        conn.execute(
+            "DELETE FROM documents WHERE tenant_id = %s AND doc_id = %s",
+            (resolved_tenant_id, resolved_doc_id),
+        )
+    return True
+
+
 def _build_tsquery_or(query: str) -> str:
     """Convert a natural-language query to a tsquery OR expression.
 

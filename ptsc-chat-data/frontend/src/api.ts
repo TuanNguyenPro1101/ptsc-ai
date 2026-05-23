@@ -822,6 +822,32 @@ export async function getCurrentOrgDataCoverage(): Promise<import('./types').Dat
   return res.json();
 }
 
+export async function getOrgDocuments(): Promise<import('./types').OrgDocumentRecord[]> {
+  const res = await apiFetch('/orgs/current/documents', { headers: pilotHeaders() });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function uploadOrgDocument(file: File): Promise<import('./types').OrgDocumentUploadResponse> {
+  const form = new FormData();
+  form.append('file', file);
+  const res = await apiFetch('/orgs/current/documents', {
+    method: 'POST',
+    headers: pilotHeaders(),
+    body: form,
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function deleteOrgDocument(docId: string): Promise<void> {
+  const res = await apiFetch(`/orgs/current/documents/${docId}`, {
+    method: 'DELETE',
+    headers: pilotHeaders(),
+  });
+  if (!res.ok && res.status !== 204) throw new Error(await parseErrorMessage(res));
+}
+
 export async function getCurrentOrgDefinitions(): Promise<OrgDefinitionsResponse> {
   const res = await apiFetch('/orgs/current/definitions', { headers: pilotHeaders() });
   if (!res.ok) throw new Error(await parseErrorMessage(res));

@@ -610,6 +610,21 @@ class OrgMemberInviteResponse(BaseModel):
     expires_at: str
 
 
+class OrgDocumentRecord(BaseModel):
+    doc_id: str
+    title: str
+    doc_type: str
+    created_at: Optional[str] = None
+    size: Optional[int] = None
+
+
+class OrgDocumentUploadResponse(BaseModel):
+    doc_id: str
+    title: str
+    doc_type: str
+    chunks: int
+
+
 class OrgProfileUpdateRequest(BaseModel):
     org_name: Optional[str] = Field(default=None, max_length=200)
     industry: Optional[str] = Field(default=None, max_length=100)
