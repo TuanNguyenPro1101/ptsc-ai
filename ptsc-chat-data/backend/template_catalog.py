@@ -225,9 +225,14 @@ def apply_template_to_org(
             f"Mode=keep: metrics and sample corpus swapped (old: {old_template} → new: {template_slug}). "
             "Previously uploaded data is retained — queries may fail if schema differs from new template."
         )
+    org_plan = str((existing_org or {}).get("plan") or "").strip().lower()
     if bootstrap_sample_corpus:
         if not settings.ENABLE_RAG:
             notes.append("Sample corpus bootstrap skipped because ENABLE_RAG is disabled.")
+        elif org_plan and org_plan != "trial":
+            # Per product decision: paid/activated workspaces never auto-seed the
+            # generic sample corpus — they upload their own documents instead.
+            notes.append("Sample corpus bootstrap skipped: paid workspaces upload their own documents.")
         else:
             result = ingest_sample_corpus(org_id, template_slug)
             ingested_documents = int(result.get("ingested") or 0)

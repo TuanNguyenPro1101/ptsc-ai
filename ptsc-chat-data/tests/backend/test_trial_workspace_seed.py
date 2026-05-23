@@ -137,3 +137,30 @@ def test_ingest_sample_corpus_respects_limit(monkeypatch) -> None:
     assert result["ingested"] == 2
     assert len(seen) == 2
     assert all(name.lower() != "readme.md" for name in seen)
+
+
+def _apply_template(monkeypatch, plan: str):
+    """Run apply_template_to_org with bootstrap on, capturing whether sample
+    corpus was ingested. DB writes are stubbed."""
+    import template_catalog as tc
+    import org_store
+
+    monkeypatch.setattr(tc.settings, "ENABLE_RAG", True)
+    monkeypatch.setattr(org_store, "get_org", lambda oid: {"org_id": oid, "industry": "heavy_industry", "plan": plan})
+    monkeypatch.setattr(tc, "update_org_profile", lambda **kw: {"org_id": kw.get("org_id"), "industry": kw.get("industry"), "plan": plan})
+    monkeypatch.setattr(org_store, "update_org_setup_state", lambda **kw: None)
+    calls: list[str] = []
+    monkeypatch.setattr(tc, "ingest_sample_corpus", lambda oid, slug, **kw: calls.append(slug) or {"ingested": 1, "skipped": [], "reason": "ok"})
+    payload = tc.apply_template_to_org(org_id="org_x", template_slug="heavy_industry", bootstrap_sample_corpus=True, mode="keep")
+    return calls, payload
+
+
+def test_paid_workspace_does_not_seed_sample_corpus(monkeypatch) -> None:
+    calls, payload = _apply_template(monkeypatch, plan="active")
+    assert calls == [], "paid/activated workspace must NOT auto-seed sample corpus"
+    assert any("paid workspaces upload their own" in n for n in payload.get("notes", []))
+
+
+def test_trial_workspace_still_seeds_sample_corpus(monkeypatch) -> None:
+    calls, _ = _apply_template(monkeypatch, plan="trial")
+    assert calls == ["heavy_industry"], "trial workspace should still seed sample corpus"
