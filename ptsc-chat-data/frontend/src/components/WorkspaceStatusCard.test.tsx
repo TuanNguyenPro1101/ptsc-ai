@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -11,6 +12,10 @@ vi.mock('./UsageDashboard', () => ({
 }));
 
 import { WorkspaceStatusCard } from './WorkspaceStatusCard';
+
+afterEach(() => {
+  cleanup();
+});
 
 const ORG_FIXTURE = {
   org_id: 'org_alpha',
@@ -58,5 +63,33 @@ describe('WorkspaceStatusCard', () => {
     await user.click(screen.getByRole('button', { name: /Mở rộng chi tiết sử dụng/i }));
 
     expect(screen.getByTestId('usage-dashboard')).toBeInTheDocument();
+  });
+
+  it('shows a setup shortcut for admins', () => {
+    render(
+      <WorkspaceStatusCard
+        org={{
+          ...ORG_FIXTURE,
+          active_imported_at: '2026-05-22T14:25:52Z',
+          active_import_batch_id: 'mechanical_manufacturing-20260522142547',
+          onboarding_completed_at: '2026-05-22T14:25:55Z',
+        }}
+        usage={USAGE_FIXTURE}
+      />,
+    );
+
+    const link = screen.getByRole('link', { name: 'Mở setup' });
+    expect(link).toHaveAttribute('href', '/dashboard/setup');
+  });
+
+  it('hides the setup shortcut for non-admin roles', () => {
+    render(
+      <WorkspaceStatusCard
+        org={{ ...ORG_FIXTURE, role: 'viewer' }}
+        usage={USAGE_FIXTURE}
+      />,
+    );
+
+    expect(screen.queryByRole('link', { name: /setup/i })).not.toBeInTheDocument();
   });
 });

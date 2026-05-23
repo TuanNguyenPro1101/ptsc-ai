@@ -74,6 +74,7 @@ from schemas import (
 )
 from semantic import field_labels
 from units import build_unit_metadata
+from org_store import get_org
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -88,6 +89,25 @@ def _record_trial_query_success(access_context: dict[str, Any], snapshot: dict[s
     if not org_id or org_id == "default":
         return 0
     return int(increment_trial_query_count(org_id) or 0)
+
+
+def _resolve_workspace_template_slug(access_context: dict[str, Any]) -> str | None:
+    org_id = str(access_context.get("org_id") or "").strip()
+    if not org_id or org_id == "default":
+        return None
+    try:
+        org = get_org(org_id) or {}
+    except Exception:
+        return None
+    slug = str(org.get("setup_template") or org.get("industry") or "").strip()
+    return slug or None
+
+
+def _classify_request_intent_for_workspace(main_module: Any, question: str, template_slug: str | None):
+    try:
+        return main_module.classify_request_intent(question, template_slug=template_slug)
+    except TypeError:
+        return main_module.classify_request_intent(question)
 
 
 @router.post("/api/rag/search", response_model=RagSearchResponse)
@@ -127,7 +147,8 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
     from personas import set_current_persona_id, reset_current_persona_id
     persona_token = set_current_persona_id(req.persona_id or "")
     try:
-        request_intent = _main.classify_request_intent(req.question)
+        template_slug = _resolve_workspace_template_slug(access_context)
+        request_intent = _classify_request_intent_for_workspace(_main, req.question, template_slug)
         followup_context = _main.session_context_store.get_followup_context(req.session_id, req.question)
 
         # C5.2: Hybrid mode — run SQL + RAG in parallel when intent straddles both
@@ -152,7 +173,7 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
             )
             return _serialize_query_response(response)
         if request_intent.request_intent != "analytics_query":
-            message = build_direct_response(request_intent)
+            message = build_direct_response(request_intent, template_slug=template_slug)
             latency = int((time.time() - start) * 1000)
             observability = finalize_trace(trace_id, total_latency_ms=latency)
             response = _build_direct_query_response(req, request_intent, message, latency, query_id, access_context)
@@ -328,7 +349,8 @@ async def query_stream(req: QueryRequest, request: Request):
         from personas import set_current_persona_id, reset_current_persona_id
         persona_token = set_current_persona_id(req.persona_id or "")
         try:
-            request_intent = _main.classify_request_intent(req.question)
+            template_slug = _resolve_workspace_template_slug(access_context)
+            request_intent = _classify_request_intent_for_workspace(_main, req.question, template_slug)
             sanitized_request_intent = _sanitize_public_request_intent(request_intent)
             yield _sse_envelope(
                 "request_intent",
@@ -364,7 +386,7 @@ async def query_stream(req: QueryRequest, request: Request):
                 yield _sse_envelope("done", {"response": _serialize_query_response(response).model_dump()})
                 return
             if request_intent.request_intent != "analytics_query":
-                message = build_direct_response(request_intent)
+                message = build_direct_response(request_intent, template_slug=template_slug)
                 yield _sse_envelope("message", {"message": message})
                 latency = int((time.time() - start) * 1000)
                 observability = finalize_trace(trace_id, total_latency_ms=latency)

@@ -24,7 +24,7 @@ if str(BACKEND_DIR) not in sys.path:
 from config import settings
 from conversation_context import SessionContextStore
 from document_store import DocumentChunk, infer_doc_type, read_document, split_chunks
-from request_intent import classify_request_intent
+from request_intent import build_direct_response, classify_request_intent
 
 
 # ---------------------------------------------------------------------------
@@ -83,6 +83,30 @@ def test_low_signal_gibberish_gets_friendly_direct_response() -> None:
     assert decision.request_intent == "greeting_or_help"
     assert decision.blocked is True
     assert decision.reason == "low_signal_or_unsupported_question"
+
+
+def test_template_scoped_help_response_uses_workspace_starter_questions() -> None:
+    decision = classify_request_intent("xin chào", template_slug="mechanical_manufacturing")
+    response = build_direct_response(decision, template_slug="mechanical_manufacturing")
+
+    assert decision.request_intent == "greeting_or_help"
+    assert any("OEE" in item for item in decision.suggested_questions)
+    assert "PTSC" not in response
+    assert "Mechanical Manufacturing" in response
+    assert "downtime" in response.lower()
+
+
+def test_template_scoped_out_of_scope_response_drops_legacy_branding() -> None:
+    decision = classify_request_intent(
+        "thời tiết hôm nay thế nào và nên mua cổ phiếu nào",
+        template_slug="mechanical_manufacturing",
+    )
+    response = build_direct_response(decision, template_slug="mechanical_manufacturing")
+
+    assert decision.request_intent == "out_of_scope"
+    assert "PTSC" not in response
+    assert "workspace" not in response.lower() or "workspace này" in response.lower()
+    assert "OEE" in response
 
 
 # ---------------------------------------------------------------------------

@@ -41,6 +41,11 @@ export function WorkspaceStatusCard({ org, usage, loading = false, error = '', p
   const isTrial =
     String(org.plan || '').trim().toLowerCase() === 'trial' ||
     String(org.role || '').trim().toLowerCase() === 'trial';
+  const role = String(org.role || '').trim().toLowerCase();
+  const isAdminRole = role === 'admin' || role === 'owner';
+  const hasImportedData = Boolean(org.active_imported_at || org.active_import_batch_id);
+  const setupCompleted = Boolean(org.onboarding_completed_at) && hasImportedData;
+  const setupActionLabel = setupCompleted ? 'Mở setup' : 'Hoàn tất setup';
   const planLabel = isTrial ? 'Dùng thử' : org.plan;
   const queryLimit = isTrial ? 50 : usage.limits.monthly_query_limit;
 
@@ -66,6 +71,14 @@ export function WorkspaceStatusCard({ org, usage, loading = false, error = '', p
             </span>
           )}
         </div>
+        {isAdminRole && (
+          <a
+            href="/dashboard/setup"
+            className="inline-flex items-center rounded-lg border border-cyan-200 bg-cyan-50 px-2.5 py-1 text-[11px] font-semibold text-cyan-800 transition-colors hover:bg-cyan-100"
+          >
+            {setupActionLabel}
+          </a>
+        )}
         <button
           type="button"
           onClick={() => setCollapsed((v) => !v)}

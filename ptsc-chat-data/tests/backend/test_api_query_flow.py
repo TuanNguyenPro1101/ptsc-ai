@@ -279,6 +279,48 @@ def test_api_query_greeting_or_help_bypasses_pipeline_and_logs_request_intent(tm
         main.settings.LOG_FILE = original_log_file
 
 
+def test_api_query_greeting_or_help_uses_workspace_template_examples() -> None:
+    original_run_pipeline = main.run_pipeline
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_auth_enabled = main.settings.AUTH_ENABLED
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.AUTH_ENABLED = False
+
+    async def should_not_run_pipeline(_question: str, _db_path: str, conversation_context=None):
+        raise AssertionError("run_pipeline should not be called for greeting/help")
+
+    main.run_pipeline = should_not_run_pipeline
+
+    from routers import query as query_router
+
+    original_get_org = query_router.get_org
+    query_router.get_org = lambda _org_id: {
+        "org_id": "org_mech",
+        "industry": "mechanical_manufacturing",
+        "setup_template": "mechanical_manufacturing",
+    }
+
+    try:
+        with TestClient(main.app) as client:
+            response = client.post(
+                "/api/query",
+                json={"question": "bạn làm được gì", "session_id": "session_help_mech"},
+                headers={"X-PTSC-Org-Id": "org_mech", "X-PTSC-Role": "Admin", "X-PTSC-User": "owner@example.com"},
+            )
+            assert response.status_code == 200
+            payload = response.json()
+            summary = payload["insight"]["summary"]
+            assert payload["request_intent"]["request_intent"] == "greeting_or_help"
+            assert "PTSC" not in summary
+            assert "Mechanical Manufacturing" in summary
+            assert "OEE" in summary
+    finally:
+        query_router.get_org = original_get_org
+        main.run_pipeline = original_run_pipeline
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.AUTH_ENABLED = original_auth_enabled
+
+
 def test_api_query_out_of_scope_bypasses_pipeline() -> None:
     original_run_pipeline = main.run_pipeline
     original_api_key = main.settings.OPENAI_API_KEY

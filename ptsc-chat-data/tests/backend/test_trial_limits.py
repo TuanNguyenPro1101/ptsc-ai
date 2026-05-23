@@ -14,6 +14,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import main
+import billing_webhooks
 from schemas import RequestIntentDecision
 
 
@@ -463,6 +464,7 @@ def test_setup_intent_webhook_sets_payment_method_added_at(tmp_path) -> None:
     main.settings.DATA_CONNECTOR = "sqlite"
     main.settings.OPERATIONS_STORE = "sqlite"
     main.settings.STRIPE_WEBHOOK_SECRET = "whsec_test"
+    billing_webhooks._processed_event_ids.clear()
 
     try:
         with TestClient(main.app) as client:
@@ -505,6 +507,7 @@ def test_setup_intent_webhook_sets_payment_method_added_at(tmp_path) -> None:
             assert webhook_res.json()["processed"] is True
             assert webhook_res.json()["applied"]["payment_method_added_at"]
     finally:
+        billing_webhooks._processed_event_ids.clear()
         main.DB_PATH = original_db_path
         main.settings.DB_PATH = original_settings_db_path
         main.settings.OPENAI_API_KEY = original_api_key

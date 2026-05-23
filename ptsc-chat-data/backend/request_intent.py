@@ -6,6 +6,7 @@ import unicodedata
 from config import settings
 from schemas import RequestIntentDecision
 from semantic import ALLOWED_TABLES, TABLE_METADATA
+from template_catalog import get_template_detail
 
 
 GREETING_HELP_PATTERN = re.compile(
@@ -102,23 +103,55 @@ def _domain_labels_from_allowed_tables() -> list[str]:
     return labels
 
 
-def build_capability_menu() -> str:
+_TEMPLATE_CAPABILITY_COPY = {
+    "heavy_industry": "dự án, khách hàng, hợp đồng, billing, chi phí, lợi nhuận và đơn vị kinh doanh",
+    "commerce_logistics": "SKU, tồn kho, đơn hàng, kênh bán, tuyến giao hàng, tài xế và biên lợi nhuận",
+    "real_estate_services": "dự án, căn hộ/phòng, agent, doanh số bán, công suất phòng và RevPAR",
+    "mechanical_manufacturing": "máy, SKU, sản lượng, downtime, chất lượng, doanh thu bán hàng và công nợ",
+}
+
+
+def _template_label(template_slug: str | None) -> str:
+    slug = str(template_slug or "").strip()
+    if not slug:
+        return "workspace này"
+    try:
+        return str(get_template_detail(slug).get("name") or slug.replace("_", " ").title())
+    except Exception:
+        return slug.replace("_", " ").title()
+
+
+def _domain_text(template_slug: str | None) -> str:
+    slug = str(template_slug or "").strip()
+    if slug in _TEMPLATE_CAPABILITY_COPY:
+        return _TEMPLATE_CAPABILITY_COPY[slug]
     labels = _domain_labels_from_allowed_tables()
     if labels:
-        domain_text = ", ".join(labels[:10])
-    else:
-        domain_text = "khách hàng, dự án, hợp đồng, doanh thu, lợi nhuận, billing và tiến độ"
-    examples = default_suggested_questions()
+        return ", ".join(labels[:10])
+    return "khách hàng, dự án, hợp đồng, doanh thu, lợi nhuận, billing và tiến độ"
+
+
+def build_capability_menu(template_slug: str | None = None) -> str:
+    examples = default_suggested_questions(template_slug)
     example_text = "\n".join(f"- {item}" for item in examples)
     return (
-        "Tôi có thể hỗ trợ phân tích dữ liệu PTSC trong các nhóm: "
-        f"{domain_text}.\n\n"
+        f"Tôi có thể hỗ trợ phân tích dữ liệu cho {_template_label(template_slug)} trong các nhóm: "
+        f"{_domain_text(template_slug)}.\n\n"
         "Bạn có thể hỏi ví dụ:\n"
         f"{example_text}"
     )
 
 
-def default_suggested_questions() -> list[str]:
+def default_suggested_questions(template_slug: str | None = None) -> list[str]:
+    slug = str(template_slug or "").strip()
+    if slug:
+        try:
+            starter_questions = list(get_template_detail(slug).get("starter_questions") or [])
+            filtered = [str(item).strip() for item in starter_questions if str(item).strip()]
+            if filtered:
+                return filtered[:4]
+        except Exception:
+            pass
     return [
         "Top 5 khách hàng theo doanh thu hiện tại",
         "Top 5 dự án có lợi nhuận cao nhất",
@@ -149,9 +182,9 @@ def _is_low_signal_question(normalized: str) -> bool:
     return False
 
 
-def classify_request_intent(question: str) -> RequestIntentDecision:
+def classify_request_intent(question: str, template_slug: str | None = None) -> RequestIntentDecision:
     normalized = _normalize_text(question)
-    suggested = default_suggested_questions()
+    suggested = default_suggested_questions(template_slug)
 
     if (
         OUT_OF_SCOPE_PATTERN.search(normalized)
@@ -238,25 +271,23 @@ def classify_request_intent(question: str) -> RequestIntentDecision:
     )
 
 
-def build_direct_response(decision: RequestIntentDecision) -> str:
+def build_direct_response(decision: RequestIntentDecision, template_slug: str | None = None) -> str:
     if decision.request_intent == "greeting_or_help":
-        return build_capability_menu()
+        return build_capability_menu(template_slug)
 
     if decision.request_intent == "out_of_scope":
         if decision.reason == "sensitive_data_or_secrets":
             examples = "\n".join(f"- {item}" for item in decision.suggested_questions)
             return (
                 "Tôi không thể truy xuất hoặc hiển thị dữ liệu nhạy cảm như lương cá nhân, giấy tờ định danh, "
-                "mật khẩu, token hoặc API key. Tôi chỉ hỗ trợ phân tích dữ liệu nghiệp vụ PTSC đã được phân quyền.\n\n"
+                "mật khẩu, token hoặc API key. Tôi chỉ hỗ trợ phân tích dữ liệu nghiệp vụ đã được phân quyền trong workspace này.\n\n"
                 "Bạn có thể chuyển sang một câu hỏi hợp lệ, ví dụ:\n"
                 f"{examples}"
             )
-        labels = _domain_labels_from_allowed_tables()
-        domain_text = ", ".join(labels[:8]) if labels else "dữ liệu PTSC nội bộ"
         examples = "\n".join(f"- {item}" for item in decision.suggested_questions)
         return (
             "Tôi không thể trả lời yêu cầu này bằng dữ liệu hiện có hoặc đưa khuyến nghị mua/bán đầu tư. "
-            f"Phạm vi hiện tại là phân tích dữ liệu PTSC như: {domain_text}.\n\n"
+            f"Phạm vi hiện tại là phân tích dữ liệu cho {_template_label(template_slug)} như: {_domain_text(template_slug)}.\n\n"
             "Bạn có thể chuyển sang một câu hỏi hợp lệ, ví dụ:\n"
             f"{examples}"
         )
