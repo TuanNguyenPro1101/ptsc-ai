@@ -1421,7 +1421,12 @@ async def run_pipeline(
     sql: str | None = None
     if planner.strategy == "deterministic":
         sql = build_deterministic_sql(planner, conversation_context)
-        if not sql:
+        # QUERY_COMPILER (metadata_registry) only knows the static heavy_industry
+        # metrics (revenue/cost/profit -> fact_project_finance), so its output is
+        # invalid for other templates. Skip it for non-heavy so the plan falls
+        # through to the template-aware LLM SQL path instead of emitting a query
+        # against a non-existent fact_project_finance table.
+        if not sql and get_current_org_template() == "heavy_industry":
             metric = (planner.ranking_metric or (planner.kpis[0] if planner.kpis else "")).strip().lower()
             dimension = planner.dimensions[0] if planner.dimensions else ""
             compiled_sql, _debug = QUERY_COMPILER.compile_metric_query(

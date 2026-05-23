@@ -28,6 +28,7 @@ from planner_intent import (
     is_contract_type_count_question,
     metric_expr,
 )
+from metric_registry import get_current_org_template
 from planner_text import (
     match_text,
     normalize_fields,
@@ -35,6 +36,11 @@ from planner_text import (
     time_bucket,
 )
 from schemas import QueryPlan
+
+
+def _is_heavy_industry() -> bool:
+    """Return True when the current request context is heavy_industry template."""
+    return get_current_org_template() == "heavy_industry"
 
 
 DEFAULT_METRIC_BY_INTENT = {
@@ -428,7 +434,13 @@ def apply_where_clause(sql: str, where_clause: str | None) -> str:
 
 
 
-def base_finance_from(dimension: str) -> tuple[str, str]:
+def base_finance_from(dimension: str) -> tuple[str, str] | None:
+    """Return FROM clause for fact_project_finance joins.
+
+    Returns None for non-heavy_industry templates since the table doesn't exist.
+    """
+    if not _is_heavy_industry():
+        return None
     if dimension == "customer_name":
         return (
             "FROM fact_project_finance f "
@@ -471,8 +483,13 @@ def build_business_unit_comparison_sql(
     plan: QueryPlan,
     conversation_context: dict[str, Any] | None,
     limit: int,
-) -> str:
-    """Q7: BU comparison — profit margin + billing collection rate per operation zone."""
+) -> str | None:
+    """Q7: BU comparison — profit margin + billing collection rate per operation zone.
+
+    Uses fact_project_finance; returns None for non-heavy templates.
+    """
+    if not _is_heavy_industry():
+        return None
     # Pre-aggregate billing per project to avoid fan-out when a project has multiple
     # contracts each with multiple installments (would inflate revenue and contract_value).
     sql = (
@@ -519,13 +536,18 @@ def build_project_ranking_sql(
     plan: QueryPlan,
     conversation_context: dict[str, Any] | None,
     limit: int,
-) -> str:
+) -> str | None:
     """Q1: Project ranking with margin, planned_progress, and temporal period support.
 
     `project_value` is a heuristic metric sourced from `dim_contract.contract_value`
     rolled up per project, so it requires a CTE join when the user asks
     "dự án nào có giá trị cao nhất".
+
+    This template uses fact_project_finance which only exists for heavy_industry.
+    Non-heavy templates return None to fall through to the LLM path.
     """
+    if not _is_heavy_industry():
+        return None
     raw_metric = (plan.kpis[0] if plan.kpis else None) or plan.ranking_metric or "profit"
     metric_exprs: dict[str, str] = {
         "profit": "ROUND(SUM(f.revenue - f.cost), 2)",
@@ -957,7 +979,9 @@ def build_deterministic_sql(
 
     # Q7: Business unit comparison — always use dedicated template before compiler path
     if plan.intent == "business_unit" and plan.query_mode in {"comparison", "breakdown", "ranking"}:
-        return build_business_unit_comparison_sql(plan, conversation_context, limit)
+        bu_sql = build_business_unit_comparison_sql(plan, conversation_context, limit)
+        if bu_sql is not None:
+            return bu_sql
 
     if (
         plan.intent == "contract"
@@ -1018,7 +1042,10 @@ def build_deterministic_sql(
     # Q1 override: always use comprehensive ranking template for project+ranking+project_name
     # regardless of which KPI the planner chose as primary (duration_vs_plan may leak in).
     if plan.query_mode == "ranking" and plan.intent == "project" and (dimension or "project_name") == "project_name":
-        return build_project_ranking_sql(plan, conversation_context, limit)
+        result = build_project_ranking_sql(plan, conversation_context, limit)
+        if result is not None:
+            return result
+        return None  # non-heavy: fall through to LLM via caller
 
     # Q3 override: customer billing risk with unpaid_pct — must come before the generic
     # QUERY_COMPILER risk path that would otherwise return only customer_revenue_risk_score.
@@ -1123,6 +1150,9 @@ def build_deterministic_sql(
 
     # Detail/breakdown templates must run before summary metric branches.
     if is_detail and (dimension or "project_name") == "project_name":
+        # Uses fact_project_finance — heavy_industry only.
+        if not _is_heavy_industry():
+            return None
         include_period = plan.time_grain != "none"
         period_select = (
             "MAX(f.latest_period) AS period, "
@@ -1177,6 +1207,9 @@ def build_deterministic_sql(
         return f"{sql} ORDER BY {order_metric} DESC LIMIT {limit}"
 
     if is_detail and (dimension or "customer_name") == "customer_name":
+        # Uses fact_project_finance — heavy_industry only.
+        if not _is_heavy_industry():
+            return None
         include_period = plan.time_grain != "none"
         period_select = (
             "MAX(f.latest_period) AS period, "
@@ -1402,6 +1435,9 @@ def build_deterministic_sql(
         return sql
 
     if (dimension or "project_name") == "customer_name" and metric in {"revenue", "profit", "margin", "project_value"}:
+        # Uses fact_project_finance — heavy_industry only.
+        if not _is_heavy_industry():
+            return None
         sql = (
             "SELECT cu.customer_name AS customer_name, "
             "ROUND(COALESCE(c.project_value, 0), 2) AS project_value, "
@@ -1499,7 +1535,10 @@ def build_deterministic_sql(
         return f"{sql} GROUP BY p.project_name ORDER BY project_value DESC LIMIT {limit}"
 
     if metric == "duration_vs_plan":
-        from_sql, dimension_expr = base_finance_from(dimension or "project_name")
+        finance_from = base_finance_from(dimension or "project_name")
+        if finance_from is None:
+            return None
+        from_sql, dimension_expr = finance_from
         elapsed_expr = "(julianday(MAX(f.date)) - julianday(MIN(f.date))) / 30.0"
         actual_total_expr = f"{elapsed_expr} / NULLIF(AVG(f.actual_progress), 0)"
         planned_total_expr = f"{elapsed_expr} / NULLIF(MAX(p.planned_progress), 0)"
@@ -1530,6 +1569,9 @@ def build_deterministic_sql(
 
     if plan.query_mode == "risk" and (dimension or "project_name") == "project_name":
         # Q5: projects delayed vs plan but still billing normally.
+        # Uses fact_project_finance — heavy_industry only.
+        if not _is_heavy_industry():
+            return None
         # Pre-aggregate billing per project to avoid fan-out from multiple
         # contracts × installment rows inflating contract_value.
         sql = (
@@ -1591,7 +1633,10 @@ def build_deterministic_sql(
     # so we guarantee margin, planned_progress, period columns regardless of which KPIs the
     # LLM planner chose (it may return duration_vs_plan as the only KPI for "so sánh với kế hoạch").
     if plan.query_mode == "ranking" and (dimension or "project_name") == "project_name":
-        return build_project_ranking_sql(plan, conversation_context, limit)
+        result = build_project_ranking_sql(plan, conversation_context, limit)
+        if result is not None:
+            return result
+        # Non-heavy: fall through to LLM path (return None at end of function)
 
     # Q4: cost spike detection via LAG — fire for any project-level comparison that
     # mentions cost in any KPI position (LLM may not always put cost first).
@@ -1603,7 +1648,12 @@ def build_deterministic_sql(
     ):
         return build_cost_spike_sql(limit)
 
-    from_sql, dimension_expr = base_finance_from(dimension or "project_name")
+    # Final fallback: generic finance SQL using fact_project_finance.
+    # Only available for heavy_industry; non-heavy returns None → LLM path.
+    finance_from = base_finance_from(dimension or "project_name")
+    if finance_from is None:
+        return None
+    from_sql, dimension_expr = finance_from
     metric_sql_expr = metric_expr(metric)
 
     bucket_expr = time_bucket("f.date", plan.time_grain)

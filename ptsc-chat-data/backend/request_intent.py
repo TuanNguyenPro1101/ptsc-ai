@@ -54,6 +54,7 @@ DOCUMENT_LOOKUP_PATTERN = re.compile(
     r"cong van|thong tu|nghi dinh|thong bao|"   # official letter / circular
     r"kiem toan|bao cao kiem toan|audit report|" # audit
     r"tai lieu|van ban|huong dan|so tay|"        # document / handbook
+    r"bao gia|bang bao gia|"                     # quotation / price quote
     r"theo quy dinh|theo dieu|theo khoan|theo phu luc"
     r")\b",
     flags=re.IGNORECASE,

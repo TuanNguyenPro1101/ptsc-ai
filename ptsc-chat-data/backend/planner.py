@@ -6,7 +6,7 @@ from typing import Any
 from config import settings
 from llm import generate_structured_output
 from metadata_registry import QUERY_COMPILER, REGISTRY
-from metric_registry import allowed_metric_names
+from metric_registry import allowed_metric_names, get_current_org_template
 from planner_intent import (
     COMPILER_FIRST_INTENTS,
     DEFAULT_KPI_BY_INTENT,
@@ -126,6 +126,14 @@ def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
     kpis = [k for k in plan.kpis if k in get_allowed_metrics()]
     rationale_text = str(plan.rationale or "").strip().lower()
     preserve_explicit_profile = rationale_text.startswith("heuristic-demo-") or "contract_type_count" in rationale_text
+
+    # Heavy-only heuristic KPIs: these are realized by deterministic builders
+    # that depend on fact_project_finance / dim_project columns only present in
+    # heavy_industry. Strip them for non-heavy templates so the plan falls
+    # through to the template-aware LLM path.
+    _HEAVY_ONLY_HEURISTIC_KPIS = {"project_value", "duration_vs_plan"}
+    if get_current_org_template() != "heavy_industry" and not preserve_explicit_profile:
+        kpis = [k for k in kpis if k not in _HEAVY_ONLY_HEURISTIC_KPIS]
 
     intent = plan.intent if plan.intent in SUPPORTED_INTENTS else "generic"
     query_mode = plan.query_mode if plan.query_mode in {"ranking", "comparison", "trend", "risk", "breakdown", "generic"} else "generic"

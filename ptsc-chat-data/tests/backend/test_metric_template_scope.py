@@ -139,3 +139,43 @@ def test_mechanical_catalog_is_smaller_than_heavy(monkeypatch) -> None:
     assert len(cat_mech) < len(cat_heavy), (
         f"mechanical catalog ({len(cat_mech)}) should be smaller than heavy ({len(cat_heavy)})"
     )
+
+
+# ---------------------------------------------------------------------------
+# Deterministic builder + compiler gate (patch 0001 + CTO fix)
+# ---------------------------------------------------------------------------
+
+def test_deterministic_builder_gated_to_heavy(monkeypatch) -> None:
+    """build_deterministic_sql must return None for non-heavy templates (so the
+    caller falls through to the template-aware LLM path) and real SQL for heavy."""
+    from schemas import QueryPlan
+    from planner_sql import build_deterministic_sql
+
+    plan = QueryPlan(
+        intent="project",
+        query_mode="ranking",
+        strategy="deterministic",
+        kpis=["revenue"],
+        dimensions=["project_name"],
+        limit=10,
+    )
+
+    _set_template(monkeypatch, "mechanical_manufacturing")
+    assert build_deterministic_sql(plan, None) is None, "non-heavy must not get heavy deterministic SQL"
+
+    _set_template(monkeypatch, "heavy_industry")
+    heavy_sql = build_deterministic_sql(plan, None)
+    assert heavy_sql and "fact_project_finance" in heavy_sql, "heavy must still use deterministic builder"
+
+
+def test_query_compiler_is_heavy_only(monkeypatch) -> None:
+    """QUERY_COMPILER only knows heavy metrics; it emits fact_project_finance for
+    'revenue' regardless of template — which is why sql_engine gates it to heavy.
+    Non-heavy metric names (sales_revenue) are unknown -> None."""
+    from metadata_registry import QUERY_COMPILER
+
+    _set_template(monkeypatch, "mechanical_manufacturing")
+    heavy_sql, _ = QUERY_COMPILER.compile_metric_query(metric="revenue", dimension_field="", limit=10, conversation_context=None)
+    assert heavy_sql and "fact_project_finance" in heavy_sql
+    mech_sql, _ = QUERY_COMPILER.compile_metric_query(metric="sales_revenue", dimension_field="", limit=10, conversation_context=None)
+    assert not mech_sql
