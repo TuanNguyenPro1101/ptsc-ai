@@ -6,15 +6,21 @@ const {
   mockApplyCurrentOrgTemplate,
   mockCommitCurrentOrgImport,
   mockGetCurrentOrgSetupState,
+  mockInviteCurrentOrgMember,
+  mockListCurrentOrgMembers,
   mockListTemplates,
   mockPreviewCurrentOrgImport,
+  mockUpdateCurrentOrgProfile,
   mockUpdateCurrentOrgSetupState,
 } = vi.hoisted(() => ({
   mockApplyCurrentOrgTemplate: vi.fn(),
   mockCommitCurrentOrgImport: vi.fn(),
   mockGetCurrentOrgSetupState: vi.fn(),
+  mockInviteCurrentOrgMember: vi.fn(),
+  mockListCurrentOrgMembers: vi.fn(),
   mockListTemplates: vi.fn(),
   mockPreviewCurrentOrgImport: vi.fn(),
+  mockUpdateCurrentOrgProfile: vi.fn(),
   mockUpdateCurrentOrgSetupState: vi.fn(),
 }));
 
@@ -23,8 +29,11 @@ vi.mock('../api', () => ({
   buildAbsoluteApiUrl: (path: string) => `http://127.0.0.1:8010/api${path.startsWith('/') ? path : `/${path}`}`,
   commitCurrentOrgImport: mockCommitCurrentOrgImport,
   getCurrentOrgSetupState: mockGetCurrentOrgSetupState,
+  inviteCurrentOrgMember: mockInviteCurrentOrgMember,
+  listCurrentOrgMembers: mockListCurrentOrgMembers,
   listTemplates: mockListTemplates,
   previewCurrentOrgImport: mockPreviewCurrentOrgImport,
+  updateCurrentOrgProfile: mockUpdateCurrentOrgProfile,
   updateCurrentOrgSetupState: mockUpdateCurrentOrgSetupState,
 }));
 
@@ -80,6 +89,9 @@ describe('SetupWizard', () => {
       setup_updated_at: null,
       onboarding_completed_at: null,
     });
+    mockUpdateCurrentOrgProfile.mockResolvedValue({ ...ORG_FIXTURE });
+    mockListCurrentOrgMembers.mockResolvedValue([]);
+    mockInviteCurrentOrgMember.mockResolvedValue({ invite_id: 'invite_test', invited_at: '', expires_at: '' });
     mockApplyCurrentOrgTemplate.mockResolvedValue({});
     mockUpdateCurrentOrgSetupState.mockResolvedValue({
       org_id: 'org_alpha',

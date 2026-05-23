@@ -5,8 +5,11 @@ import {
   commitCurrentOrgImport,
   getCurrentOrgDataCoverage,
   getCurrentOrgSetupState,
+  inviteCurrentOrgMember,
+  listCurrentOrgMembers,
   listTemplates,
   previewCurrentOrgImport,
+  updateCurrentOrgProfile,
   updateCurrentOrgSetupState,
 } from '../api';
 import type {
@@ -14,6 +17,7 @@ import type {
   DataImportCommitResponse,
   DataImportIssue,
   DataImportPreviewResponse,
+  OrgMemberRecord,
   OrgSummaryResponse,
   OrgUsageResponse,
   TemplateCatalogEntry,
@@ -124,12 +128,18 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
   const [lastCommitResult, setLastCommitResult] = useState<DataImportCommitResponse | null>(null);
   const [coverage, setCoverage] = useState<DataCoverageResponse | null>(null);
   const [corpusLoading, setCorpusLoading] = useState(false);
+  const [orgName, setOrgName] = useState(String(org.org_name || '').trim());
+  const [members, setMembers] = useState<OrgMemberRecord[]>([]);
+  const [membersLoading, setMembersLoading] = useState(false);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteLoading, setInviteLoading] = useState(false);
 
   useEffect(() => {
     setSelectedTemplate(String(org.setup_template || org.industry || '').trim());
     setImportCommitBatchId(String(org.active_import_batch_id || '').trim());
+    setOrgName(String(org.org_name || '').trim());
     setCurrentStep(deriveInitialStep(org, initialStep));
-  }, [initialStep, org.active_import_batch_id, org.industry, org.onboarding_completed_at, org.setup_step, org.setup_template]);
+  }, [initialStep, org.active_import_batch_id, org.industry, org.onboarding_completed_at, org.org_name, org.setup_step, org.setup_template]);
 
   useEffect(() => {
     let active = true;
@@ -181,6 +191,17 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
     safeWritePreview(org.org_id, importPreview);
   }, [org.org_id, importPreview]);
 
+  useEffect(() => {
+    if (currentStep !== STEP_INDEX_BY_ID.done || org.role !== 'admin') return;
+    let active = true;
+    setMembersLoading(true);
+    listCurrentOrgMembers()
+      .then((items) => { if (active) setMembers(items); })
+      .catch(() => {})
+      .finally(() => { if (active) setMembersLoading(false); });
+    return () => { active = false; };
+  }, [currentStep, org.role]);
+
   const orderedTemplates = useMemo(() => {
     const bySlug = new Map(templates.map((item) => [item.slug, item]));
     return TEMPLATE_ORDER.map((slug) => bySlug.get(slug)).filter(Boolean) as TemplateCatalogEntry[];
@@ -216,6 +237,10 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
   }
 
   async function handleTemplateContinue() {
+    if (!orgName.trim()) {
+      setActionError('Nhập tên workspace trước khi tiếp tục.');
+      return;
+    }
     if (!selectedTemplate) {
       setActionError('Chọn một template trước khi tiếp tục.');
       return;
@@ -224,13 +249,14 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
     setActionError('');
     setActionMessage('');
     try {
+      await updateCurrentOrgProfile({ orgName: orgName.trim() });
       await applyCurrentOrgTemplate(selectedTemplate, false, 'keep');
       await persistSetupStep('upload');
       await Promise.resolve(onWorkspaceRefresh());
       setImportPreview(null);
       setImportFile(null);
       setReplaceConfirmed(false);
-      setActionMessage('Đã áp dụng template và lưu trạng thái onboarding.');
+      setActionMessage('Đã lưu tên workspace, áp dụng template và lưu trạng thái onboarding.');
       setCurrentStep(STEP_INDEX_BY_ID.upload);
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Không thể áp dụng template.');
@@ -277,6 +303,31 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
       setActionError(error instanceof Error ? error.message : 'Không thể lưu trạng thái wizard.');
     } finally {
       setStepLoading('');
+    }
+  }
+
+  async function handleInviteMember() {
+    const email = inviteEmail.trim();
+    if (!email) return;
+    const seatLimit = Number(usage?.limits.seat_limit || org.seat_limit || 0);
+    const seatsUsed = usage?.usage.seats_used ?? members.length;
+    if (seatLimit > 0 && seatsUsed >= seatLimit) {
+      setActionError(`Workspace đã đạt giới hạn ${seatLimit} thành viên của gói hiện tại.`);
+      return;
+    }
+    setInviteLoading(true);
+    setActionError('');
+    setActionMessage('');
+    try {
+      await inviteCurrentOrgMember({ email, role: 'viewer' });
+      setInviteEmail('');
+      setActionMessage(`Đã gửi lời mời tới ${email}.`);
+      const updated = await listCurrentOrgMembers();
+      setMembers(updated);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Không thể gửi lời mời.');
+    } finally {
+      setInviteLoading(false);
     }
   }
 
@@ -403,6 +454,22 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
       <div className="px-4 py-5 sm:px-5">
         {currentStep === STEP_INDEX_BY_ID.template && (
           <div className="space-y-5">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4">
+              <label className="block text-sm font-medium text-slate-700">
+                Tên workspace <span className="text-rose-500">*</span>
+                <input
+                  type="text"
+                  value={orgName}
+                  onChange={(event) => setOrgName(event.target.value)}
+                  placeholder="Ví dụ: Công ty TNHH ABC"
+                  className="mt-2 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm placeholder:text-slate-400 focus:border-cyan-300 focus:outline-none focus:ring-2 focus:ring-cyan-100"
+                />
+              </label>
+              {!orgName.trim() && (
+                <p className="mt-1 text-xs text-rose-600">Tên workspace là bắt buộc để tiếp tục.</p>
+              )}
+            </div>
+
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
               {templatesLoading ? (
                 <p className="text-sm text-slate-500">Đang tải template catalog...</p>
@@ -431,7 +498,7 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
               <button
                 type="button"
                 onClick={handleTemplateContinue}
-                disabled={stepLoading === 'template' || !selectedTemplate}
+                disabled={stepLoading === 'template' || !selectedTemplate || !orgName.trim()}
                 className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {stepLoading === 'template' ? 'Đang áp dụng...' : 'Khóa template và tiếp tục'}
@@ -806,6 +873,73 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
                     </li>
                   ))}
                 </ul>
+              </div>
+            )}
+
+            {org.role === 'admin' && (
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-sm font-semibold text-slate-900">Mời thành viên</p>
+                  {usage && (
+                    <span className="text-xs text-slate-500">
+                      {usage.usage.seats_used}/{usage.limits.seat_limit} ghế đã dùng
+                    </span>
+                  )}
+                </div>
+                {membersLoading ? (
+                  <p className="text-xs text-slate-500">Đang tải danh sách...</p>
+                ) : members.length > 0 && (
+                  <div className="space-y-1">
+                    {members.map((m) => (
+                      <div key={m.user_id} className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs">
+                        <span className="flex-1 truncate text-slate-700">{m.user_email || m.user_id}</span>
+                        <span className="shrink-0 capitalize text-slate-500">{m.role}</span>
+                        {m.invite_pending && <span className="shrink-0 text-amber-600">Chờ xác nhận</span>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {(() => {
+                  const seatLimit = Number(usage?.limits.seat_limit || org.seat_limit || 0);
+                  const seatsUsed = usage?.usage.seats_used ?? members.length;
+                  const atLimit = seatLimit > 0 && seatsUsed >= seatLimit;
+                  return atLimit ? (
+                    <p className="text-xs text-amber-700">
+                      Workspace đã đạt giới hạn {seatLimit} thành viên. Nâng gói để thêm thành viên mới.
+                    </p>
+                  ) : (
+                    <div className="flex gap-2">
+                      <input
+                        type="email"
+                        value={inviteEmail}
+                        onChange={(event) => setInviteEmail(event.target.value)}
+                        onKeyDown={(event) => { if (event.key === 'Enter') handleInviteMember(); }}
+                        placeholder="email@example.com"
+                        className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm placeholder:text-slate-400 focus:border-cyan-300 focus:outline-none focus:ring-2 focus:ring-cyan-100"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleInviteMember}
+                        disabled={inviteLoading || !inviteEmail.trim()}
+                        className="shrink-0 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {inviteLoading ? 'Đang gửi...' : 'Mời'}
+                      </button>
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
+
+            {!ragUnavailable && (
+              <div className="rounded-2xl border border-cyan-200 bg-cyan-50 px-4 py-4">
+                <p className="text-sm font-semibold text-cyan-900">
+                  Tải tài liệu để hỏi theo văn bản (không bắt buộc)
+                </p>
+                <p className="mt-1 text-sm leading-relaxed text-cyan-800">
+                  Workspace hỗ trợ tra cứu tài liệu (PDF, .md, .txt, .docx). Vào mục "Tài liệu (RAG)" trong cài đặt workspace để upload.
+                  {usage && ` Hiện đang dùng ${ragDocsUploaded}/${ragDocLimit} tài liệu của gói.`}
+                </p>
               </div>
             )}
 
