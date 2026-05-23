@@ -108,3 +108,32 @@ def test_seed_handles_missing_demo_db(tmp_path, monkeypatch) -> None:
     result = seed_trial_workspace(org_id="org_y", db_path=str(tmp_path / "ops.db"))
     assert result["seeded"] is False
     assert result["reason"] == "seed_db_missing"
+
+
+# ── trial RAG corpus (#2a): auto-ingest capped at 2 docs ────────────────────────
+
+def test_ingest_sample_corpus_noop_when_rag_disabled(monkeypatch) -> None:
+    import template_catalog as tc
+
+    monkeypatch.setattr(tc.settings, "ENABLE_RAG", False)
+    result = tc.ingest_sample_corpus("org_trial", "heavy_industry", limit=2)
+    assert result["ingested"] == 0
+    assert result["reason"] == "rag_disabled"
+
+
+def test_ingest_sample_corpus_respects_limit(monkeypatch) -> None:
+    """With RAG enabled, trial ingest must stop at the 2-doc cap and skip README."""
+    import template_catalog as tc
+
+    monkeypatch.setattr(tc.settings, "ENABLE_RAG", True)
+    seen: list[str] = []
+
+    def _fake_ingest(path, *, tenant_id, metadata):
+        seen.append(Path(path).name)
+        return {"doc_id": Path(path).name}
+
+    monkeypatch.setattr(tc, "ingest_document", _fake_ingest)
+    result = tc.ingest_sample_corpus("org_trial", "heavy_industry", limit=2)
+    assert result["ingested"] == 2
+    assert len(seen) == 2
+    assert all(name.lower() != "readme.md" for name in seen)

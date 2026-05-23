@@ -148,6 +148,22 @@ def _auto_provision_org_for_principal(principal: AuthPrincipal) -> dict[str, obj
             org = get_org(org_id) or org  # refresh to surface active_sqlite_db_path
     except Exception:
         logger.exception("Failed to seed trial workspace for org_id=%s", org_id)
+    # Trial RAG: ingest up to 2 sample-corpus docs so document_lookup works on
+    # trial. No-op when ENABLE_RAG is disabled. Capped at 2 per product decision.
+    try:
+        from template_catalog import ingest_sample_corpus
+
+        corpus_result = ingest_sample_corpus(org_id, "heavy_industry", limit=2)
+        if int(corpus_result.get("ingested") or 0) > 0:
+            _append_membership_audit_log(
+                org_id=org_id,
+                user_id=user_id,
+                user_role="trial",
+                action="org.trial_corpus_seeded",
+                source="post_signup",
+            )
+    except Exception:
+        logger.exception("Failed to seed trial RAG corpus for org_id=%s", org_id)
     return _org_response_payload(org, role="trial")
 
 
