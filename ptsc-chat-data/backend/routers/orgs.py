@@ -209,6 +209,16 @@ async def activate_current_org(req: OrgActivationRequest, request: Request):
     seat_limit = TIER_SEAT_LIMITS.get(tier, 3)
     features = TIER_FEATURES.get(tier, [])
 
+    # Paid workspaces start with an empty RAG corpus: purge any trial-only sample
+    # docs so the activated user only sees documents they upload themselves.
+    # Best-effort — never block activation.
+    try:
+        from document_store import delete_sample_corpus_docs
+
+        await asyncio.to_thread(delete_sample_corpus_docs, org_id)
+    except Exception:
+        pass
+
     # Subscription detail email (transactional, best-effort — never block activation).
     if user_email:
         try:

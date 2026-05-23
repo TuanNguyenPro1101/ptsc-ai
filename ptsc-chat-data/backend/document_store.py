@@ -368,6 +368,37 @@ def delete_document(tenant_id: str | None = None, doc_id: str = "") -> bool:
     return True
 
 
+def delete_sample_corpus_docs(tenant_id: str | None = None) -> int:
+    """Delete bootstrap sample-corpus docs (+chunks) for a tenant. Returns count.
+
+    Called on activation so paid workspaces start with an empty RAG corpus —
+    sample docs are a trial-only demo aid; activated users upload their own docs.
+    No-op when RAG is disabled. Best-effort: callers should not block on failure.
+    """
+    if not settings.ENABLE_RAG:
+        return 0
+    ensure_document_tables()
+    resolved_tenant_id = _current_tenant_id(tenant_id)
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT doc_id FROM documents WHERE tenant_id = %s AND metadata->>'bootstrap' = 'sample_corpus'",
+            (resolved_tenant_id,),
+        ).fetchall()
+        doc_ids = [r["doc_id"] for r in rows]
+        if not doc_ids:
+            return 0
+        # Defensive (independent of cascade): clear chunks then parents, scoped to tenant.
+        conn.execute(
+            "DELETE FROM document_chunks WHERE tenant_id = %s AND doc_id = ANY(%s)",
+            (resolved_tenant_id, doc_ids),
+        )
+        conn.execute(
+            "DELETE FROM documents WHERE tenant_id = %s AND metadata->>'bootstrap' = 'sample_corpus'",
+            (resolved_tenant_id,),
+        )
+    return len(doc_ids)
+
+
 def _build_tsquery_or(query: str) -> str:
     """Convert a natural-language query to a tsquery OR expression.
 

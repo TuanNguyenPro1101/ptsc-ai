@@ -33,3 +33,56 @@ def test_rag_search_request_validation() -> None:
     req = RagSearchRequest(question="quy định tạm ứng là gì?", top_k=3, doc_types=["policy"])
     assert req.top_k == 3
     assert req.doc_types == ["policy"]
+
+
+# ── delete_sample_corpus_docs (activation clears trial sample docs) ──────────────
+
+class _FakeRow(dict):
+    pass
+
+
+class _FakeConn:
+    def __init__(self, doc_rows):
+        self._doc_rows = doc_rows
+        self.executed: list[str] = []
+
+    def execute(self, sql, params=None):
+        self.executed.append(sql)
+
+        class _Result:
+            def __init__(self, rows):
+                self._rows = rows
+
+            def fetchall(self):
+                return self._rows
+
+        return _Result(self._doc_rows if sql.strip().upper().startswith("SELECT") else [])
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_delete_sample_corpus_noop_when_rag_disabled(monkeypatch) -> None:
+    import document_store as ds
+
+    monkeypatch.setattr(ds.settings, "ENABLE_RAG", False)
+    assert ds.delete_sample_corpus_docs("org_x") == 0
+
+
+def test_delete_sample_corpus_targets_only_sample_docs(monkeypatch) -> None:
+    import document_store as ds
+
+    monkeypatch.setattr(ds.settings, "ENABLE_RAG", True)
+    monkeypatch.setattr(ds, "ensure_document_tables", lambda: None)
+    monkeypatch.setattr(ds, "_current_tenant_id", lambda t=None: "org_x")
+    conn = _FakeConn([_FakeRow(doc_id="d1"), _FakeRow(doc_id="d2")])
+    monkeypatch.setattr(ds, "_connect", lambda: conn)
+
+    deleted = ds.delete_sample_corpus_docs("org_x")
+    assert deleted == 2
+    deletes = [s for s in conn.executed if s.strip().upper().startswith("DELETE")]
+    assert any("sample_corpus" in s for s in deletes), "must filter on bootstrap=sample_corpus"
+    assert any("document_chunks" in s for s in deletes), "must also clear chunks"
