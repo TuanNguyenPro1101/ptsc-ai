@@ -14,7 +14,7 @@ import functools
 import re
 
 from metadata_registry import REGISTRY
-from metric_registry import allowed_metric_names
+from metric_registry import allowed_metric_names, get_current_org_template
 from planner_text import match_text, normalize_compact, normalize_text
 from schemas import QueryPlan
 
@@ -122,6 +122,72 @@ KPI_PRIORITY = {
     "revenue": 16,
     "cost": 17,
     "project_progress": 18,
+}
+
+TEMPLATE_KPI_KEYWORDS = {
+    "mechanical_manufacturing": [
+        ("oee", re.compile(r"(\boee\b|hi[eệ]u\s*su[aấ]t\s*thi[eế]t\s*b[iị]|overall\s*equipment|availability|performance|quality)", flags=re.IGNORECASE)),
+        ("defect_rate", re.compile(r"(t[yỷ]\s*l[eệ]\s*l[oỗ]i|defect|ph[eế]\s*ph[aẩ]m|\bng\b|scrap)", flags=re.IGNORECASE)),
+        ("production_yield", re.compile(r"(s[aả]n\s*l[uư][oợ]ng|output|s[oố]\s*l[uư][oợ]ng\s*s[aả]n\s*xu[aấ]t|yield|good\s*qty)", flags=re.IGNORECASE)),
+        ("downtime_hours_by_reason", re.compile(r"(downtime|d[uừ]ng\s*m[aá]y|gi[oờ]\s*d[uừ]ng\s*m[aá]y|th[oờ]i\s*gian\s*d[uừ]ng|breakdown)", flags=re.IGNORECASE)),
+        ("sales_revenue", re.compile(r"(doanh\s*thu|revenue|doanh\s*s[oố]|sales|b[aá]n\s*h[aà]ng)", flags=re.IGNORECASE)),
+        ("ar_days_outstanding", re.compile(r"(c[oô]ng\s*n[oợ]|\bdso\b|days\s*outstanding|receivables|thu\s*h[oồ]i\s*c[oô]ng\s*n[oợ])", flags=re.IGNORECASE)),
+        ("gross_margin_by_sku", re.compile(r"(gross\s*margin|bi[eê]n\s*l[oợ]i\s*nhu[aậ]n|margin|l[oợ]i\s*nhu[aậ]n|profit)", flags=re.IGNORECASE)),
+        ("inventory_on_hand_days", re.compile(r"(t[oồ]n\s*kho|inventory\s*days|days\s*on\s*hand|\bdoh\b|stock\s*days)", flags=re.IGNORECASE)),
+        ("wip_value", re.compile(r"(\bwip\b|h[aà]ng\s*d[oở]\s*dang|work\s*in\s*progress)", flags=re.IGNORECASE)),
+    ],
+    "commerce_logistics": [
+        ("revenue_by_channel", re.compile(r"(k[eê]nh|online|offline|marketplace|channel).*(doanh\s*thu|revenue|doanh\s*s[oố])|(doanh\s*thu|revenue).*(k[eê]nh|online|offline|marketplace|channel)", flags=re.IGNORECASE)),
+        ("revenue_net", re.compile(r"(top.*sku|sku.*doanh\s*thu|s[aả]n\s*ph[aẩ]m.*doanh\s*thu|doanh\s*thu\s*thu[aầ]n|net\s*revenue|net\s*sales|doanh\s*thu|revenue|doanh\s*s[oố])", flags=re.IGNORECASE)),
+        ("gross_margin_pct", re.compile(r"(bi[eê]n\s*l[oợ]i\s*nhu[aậ]n|gross\s*margin|margin|t[yỷ]\s*su[aấ]t\s*l[oợ]i\s*nhu[aậ]n)", flags=re.IGNORECASE)),
+        ("gross_profit", re.compile(r"(gross\s*profit|l[oợ]i\s*nhu[aậ]n\s*g[oộ]p|l[aã]i\s*g[oộ]p|profit|l[oợ]i\s*nhu[aậ]n)", flags=re.IGNORECASE)),
+        ("inventory_turnover", re.compile(r"(v[oò]ng\s*quay\s*t[oồ]n\s*kho|inventory\s*turnover|turnover)", flags=re.IGNORECASE)),
+        ("dio", re.compile(r"(\bdio\b|s[oố]\s*ng[aà]y\s*t[oồ]n\s*kho|days\s*inventory)", flags=re.IGNORECASE)),
+        ("stockout_rate", re.compile(r"(h[eế]t\s*h[aà]ng|stockout|out\s*of\s*stock)", flags=re.IGNORECASE)),
+        ("aov", re.compile(r"(\baov\b|gi[aá]\s*tr[iị]\s*[dđ][oơ]n|average\s*order)", flags=re.IGNORECASE)),
+        ("on_time_delivery_pct", re.compile(r"(giao\s*[dđ][uú]ng\s*h[aạ]n|on[-\s]*time\s*delivery|\botd\b|giao\s*h[aà]ng.*ch[aậ]m|tuy[eế]n.*giao)", flags=re.IGNORECASE)),
+        ("driver_otd", re.compile(r"(t[aà]i\s*x[eế]|driver).*(giao|[dđ][oơ]n|otd|on[-\s]*time)", flags=re.IGNORECASE)),
+        ("return_rate", re.compile(r"([dđ][oổ]i\s*tr[aả]|return\s*rate|ho[aà]n\s*h[aà]ng|tr[aả]\s*h[aà]ng)", flags=re.IGNORECASE)),
+        ("cost_per_delivery", re.compile(r"(chi\s*ph[ií]\s*giao|delivery\s*cost|cost\s*per\s*order)", flags=re.IGNORECASE)),
+    ],
+    "real_estate_services": [
+        ("occupancy_rate", re.compile(r"(c[oô]ng\s*su[aấ]t\s*ph[oò]ng|occupancy|\bocc\b|t[yỷ]\s*l[eệ]\s*l[aấ]p\s*[dđ][aầ]y)", flags=re.IGNORECASE)),
+        ("revpar", re.compile(r"(revpar|doanh\s*thu.*ph[oò]ng\s*kh[aả]\s*d[uụ]ng|revenue\s*per\s*available\s*room)", flags=re.IGNORECASE)),
+        ("adr", re.compile(r"(\badr\b|average\s*daily\s*rate|gi[aá]\s*ph[oò]ng\s*trung\s*b[iì]nh)", flags=re.IGNORECASE)),
+        ("agent_productivity", re.compile(r"(agent|m[oô]i\s*gi[oớ]i).*(doanh\s*s[oố]|hi[eệ]u\s*su[aấ]t|n[aă]ng\s*su[aấ]t|deal)|(doanh\s*s[oố]|hi[eệ]u\s*su[aấ]t|n[aă]ng\s*su[aấ]t|deal).*(agent|m[oô]i\s*gi[oớ]i)", flags=re.IGNORECASE)),
+        ("units_sold", re.compile(r"(c[aă]n.*b[aá]n|units\s*sold|[dđ][aã]\s*b[aá]n|s[oố]\s*c[aă]n|s[oố]\s*h[oợ]p\s*[dđ][oồ]ng)", flags=re.IGNORECASE)),
+        ("recognized_revenue_pct_completion", re.compile(r"(doanh\s*thu\s*ghi\s*nh[aậ]n|recognized\s*revenue|ifrs\s*15|percent\s*of\s*completion|\bpoc\b|doanh\s*thu|revenue)", flags=re.IGNORECASE)),
+        ("commission_payout", re.compile(r"(hoa\s*h[oồ]ng|commission|agent\s*commission|ph[ií]\s*m[oô]i\s*gi[oớ]i)", flags=re.IGNORECASE)),
+        ("cogs_pct_fnb", re.compile(r"(\bcogs\b|food\s*cost|beverage\s*cost|gi[aá]\s*v[oố]n|chi\s*ph[ií])", flags=re.IGNORECASE)),
+        ("pipeline_coverage", re.compile(r"(pipeline|ph[uủ]\s*pipeline|booking\s*pipeline)", flags=re.IGNORECASE)),
+        ("conversion_rate", re.compile(r"(conversion|t[yỷ]\s*l[eệ]\s*chuy[eể]n\s*[dđ][oổ]i|booking\s*to\s*sale|t[yỷ]\s*l[eệ]\s*ch[oố]t)", flags=re.IGNORECASE)),
+        ("sell_through_rate", re.compile(r"(sell\s*through|t[yỷ]\s*l[eệ]\s*h[aấ]p\s*th[uụ]|absorption|t[yỷ]\s*l[eệ]\s*b[aá]n)", flags=re.IGNORECASE)),
+        ("asp", re.compile(r"(\basp\b|gi[aá]\s*b[aá]n\s*trung\s*b[iì]nh|average\s*selling\s*price)", flags=re.IGNORECASE)),
+    ],
+}
+
+LEGACY_KPI_TEMPLATE_MAP = {
+    "mechanical_manufacturing": {
+        "revenue": "sales_revenue",
+        "cost": "gross_margin_by_sku",
+        "profit": "gross_margin_by_sku",
+        "margin": "gross_margin_by_sku",
+        "billing_gap": "ar_days_outstanding",
+        "asset_downtime_hours": "downtime_hours_by_reason",
+    },
+    "commerce_logistics": {
+        "revenue": "revenue_net",
+        "cost": "cost_per_delivery",
+        "profit": "gross_profit",
+        "margin": "gross_margin_pct",
+    },
+    "real_estate_services": {
+        "revenue": "recognized_revenue_pct_completion",
+        "cost": "cogs_pct_fnb",
+        "profit": "recognized_revenue_pct_completion",
+        "margin": "cogs_pct_fnb",
+        "project_value": "asp",
+    },
 }
 
 DEFAULT_KPI_BY_INTENT = {
@@ -539,10 +605,18 @@ def is_contract_type_count_question(question: str) -> bool:
 
 def detect_kpis(question: str, *, intent: str = "generic") -> list[str]:
     search_text = match_text(question)
+    template = get_current_org_template()
+    template_matches: list[str] = []
+    for kpi_name, pattern in TEMPLATE_KPI_KEYWORDS.get(template, []):
+        if pattern.search(search_text):
+            template_matches.append(kpi_name)
+    if template_matches:
+        return list(dict.fromkeys(template_matches))[:3]
+
     selected: list[str] = []
     for kpi_name, pattern in KPI_KEYWORDS.items():
         if pattern.search(search_text):
-            selected.append(kpi_name)
+            selected.append(LEGACY_KPI_TEMPLATE_MAP.get(template, {}).get(kpi_name, kpi_name))
     if selected:
         selected = sorted(set(selected), key=lambda name: KPI_PRIORITY.get(name, 99))
         return selected[:3]

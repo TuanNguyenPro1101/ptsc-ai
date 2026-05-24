@@ -1,12 +1,12 @@
 [
-  {"question": "doanh thu tháng này bao nhiêu", "expected_intent": "analytics_query", "expected_kpis": ["revenue"], "forbidden_tables": ["fact_project_finance"]},
-  {"question": "top 5 sản phẩm có doanh thu cao nhất", "expected_intent": "analytics_query", "expected_kpis": ["revenue"], "forbidden_tables": ["fact_project_finance"]},
-  {"question": "máy nào có downtime cao nhất", "expected_intent": "analytics_query", "expected_kpis": ["asset_downtime_hours"], "forbidden_tables": ["fact_project_finance"]},
-  {"question": "hợp đồng nào có công nợ cao nhất", "expected_intent": "analytics_query", "expected_kpis": ["billing_gap"], "forbidden_tables": ["fact_project_finance"]},
-  {"question": "so sánh doanh thu quý 1 và quý 2", "expected_intent": "analytics_query", "expected_kpis": ["revenue"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "doanh thu tháng này bao nhiêu", "expected_intent": "analytics_query", "expected_kpis": ["sales_revenue"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "top 5 sản phẩm có doanh thu cao nhất", "expected_intent": "analytics_query", "expected_kpis": ["sales_revenue"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "máy nào có downtime cao nhất", "expected_intent": "analytics_query", "expected_kpis": ["downtime_hours_by_reason"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "tỷ lệ lỗi sản xuất theo tháng", "expected_intent": "analytics_query", "expected_kpis": ["defect_rate"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "so sánh doanh thu quý 1 và quý 2", "expected_intent": "analytics_query", "expected_kpis": ["sales_revenue"], "forbidden_tables": ["fact_project_finance"]},
   {"question": "điều khoản thanh toán trong hợp đồng là gì", "expected_intent": "document_lookup", "expected_kpis": []},
   {"question": "các báo giá gần nhất có giá trị bao nhiêu", "expected_intent": "document_lookup", "expected_kpis": []},
   {"question": "quy trình kiểm tra chất lượng", "expected_intent": "document_lookup", "expected_kpis": []},
-  {"question": "xu hướng công nợ 6 tháng gần nhất", "expected_intent": "analytics_query", "expected_kpis": ["billing_gap"], "forbidden_tables": ["fact_project_finance"]},
-  {"question": "tổng chi phí sản xuất năm nay", "expected_intent": "analytics_query", "expected_kpis": ["cost"], "forbidden_tables": ["fact_project_finance"]}
+  {"question": "xu hướng công nợ 6 tháng gần nhất", "expected_intent": "analytics_query", "expected_kpis": ["ar_days_outstanding"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "sản lượng thực xuất năm nay", "expected_intent": "analytics_query", "expected_kpis": ["production_yield"], "forbidden_tables": ["fact_project_finance"]}
 ]

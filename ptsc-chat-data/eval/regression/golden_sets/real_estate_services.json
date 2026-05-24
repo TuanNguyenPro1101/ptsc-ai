@@ -1,12 +1,12 @@
 [
-  {"question": "top dự án theo doanh thu", "expected_intent": "analytics_query", "expected_kpis": ["revenue"], "forbidden_tables": ["fact_project_finance"]},
-  {"question": "so sánh doanh thu 2 dự án", "expected_intent": "analytics_query", "expected_kpis": ["revenue"], "forbidden_tables": ["fact_project_finance"]},
-  {"question": "khách hàng nào có doanh thu cao nhất", "expected_intent": "analytics_query", "expected_kpis": ["revenue"], "forbidden_tables": ["fact_project_finance"]},
-  {"question": "xu hướng chi phí theo tháng", "expected_intent": "analytics_query", "expected_kpis": ["cost"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "công suất phòng tháng này", "expected_intent": "analytics_query", "expected_kpis": ["occupancy_rate"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "RevPAR theo dự án", "expected_intent": "analytics_query", "expected_kpis": ["revpar"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "doanh số agent nào cao nhất", "expected_intent": "analytics_query", "expected_kpis": ["agent_productivity"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "xu hướng chi phí theo tháng", "expected_intent": "analytics_query", "expected_kpis": ["cogs_pct_fnb"], "forbidden_tables": ["fact_project_finance"]},
   {"question": "hợp đồng mua bán có điều khoản phạt gì", "expected_intent": "document_lookup", "expected_kpis": []},
   {"question": "quy chế quản lý tòa nhà", "expected_intent": "document_lookup", "expected_kpis": []},
-  {"question": "tổng doanh thu năm 2024", "expected_intent": "analytics_query", "expected_kpis": ["revenue"], "forbidden_tables": ["fact_project_finance"]},
-  {"question": "chi phí bảo trì theo quý", "expected_intent": "analytics_query", "expected_kpis": ["cost"], "forbidden_tables": ["fact_project_finance"]},
-  {"question": "dịch vụ nào có doanh thu cao nhất", "expected_intent": "analytics_query", "expected_kpis": ["revenue"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "tổng doanh thu ghi nhận năm 2024", "expected_intent": "analytics_query", "expected_kpis": ["recognized_revenue_pct_completion"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "hoa hồng agent theo quý", "expected_intent": "analytics_query", "expected_kpis": ["commission_payout"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "tỷ lệ chuyển đổi booking sang hợp đồng", "expected_intent": "analytics_query", "expected_kpis": ["conversion_rate"], "forbidden_tables": ["fact_project_finance"]},
   {"question": "chính sách cho thuê căn hộ", "expected_intent": "document_lookup", "expected_kpis": []}
 ]

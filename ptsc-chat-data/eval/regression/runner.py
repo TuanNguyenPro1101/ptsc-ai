@@ -30,6 +30,7 @@ def _eval_single_question(question_data: dict[str, Any], template: str) -> dict[
     """Evaluate a single golden question. Returns pass/fail + details."""
     from planner import heuristic_plan
     from planner_intent import detect_kpis
+    from request_context import RequestContext, request_context_scope
     from request_intent import classify_request_intent
     from unittest.mock import patch
 
@@ -40,37 +41,40 @@ def _eval_single_question(question_data: dict[str, Any], template: str) -> dict[
 
     failures: list[str] = []
 
-    # Test intent classification (with LLM disabled for deterministic regression)
-    with patch("config.settings.ENABLE_RAG", True), \
-         patch("config.settings.ENABLE_LLM_INTENT_CLASSIFIER", False):
-        result = classify_request_intent(question, template_slug=template)
-        if expected_intent and result.request_intent != expected_intent and not result.hybrid_mode:
-            failures.append(
-                f"intent: expected '{expected_intent}', got '{result.request_intent}'"
-            )
+    org_id = f"eval-{template}"
+    with patch("org_store.get_org", return_value={"org_id": org_id, "industry": template, "plan": "active"}):
+        with request_context_scope(RequestContext(org_id=org_id)):
+            # Test intent classification (with LLM disabled for deterministic regression)
+            with patch("config.settings.ENABLE_RAG", True), \
+                 patch("config.settings.ENABLE_LLM_INTENT_CLASSIFIER", False):
+                result = classify_request_intent(question, template_slug=template)
+                if expected_intent and result.request_intent != expected_intent and not result.hybrid_mode:
+                    failures.append(
+                        f"intent: expected '{expected_intent}', got '{result.request_intent}'"
+                    )
 
-    # Test KPI detection
-    if expected_kpis:
-        detected = detect_kpis(question)
-        for kpi in expected_kpis:
-            if kpi not in detected:
-                failures.append(f"kpi: expected '{kpi}' in {detected}")
+            # Test KPI detection
+            if expected_kpis:
+                detected = detect_kpis(question)
+                for kpi in expected_kpis:
+                    if kpi not in detected:
+                        failures.append(f"kpi: expected '{kpi}' in {detected}")
 
-    # Test planner deterministic table leakage. Non-heavy templates currently
-    # fall through to template-aware LLM SQL, so this gate only validates the
-    # deterministic path when it emits SQL.
-    if expected_intent == "analytics_query":
-        plan = heuristic_plan(question)
-        if forbidden_tables:
-            # Check that deterministic SQL won't reference forbidden tables
-            from planner_sql import build_deterministic_sql
-            with patch("planner_sql._is_heavy_industry", return_value=(template == "heavy_industry")):
-                sql = build_deterministic_sql(plan, conversation_context=None)
-                if sql:
-                    sql_lower = sql.lower()
-                    for table in forbidden_tables:
-                        if table in sql_lower:
-                            failures.append(f"table_leak: '{table}' in SQL for {template}")
+            # Test planner deterministic table leakage. Non-heavy templates currently
+            # fall through to template-aware LLM SQL, so this gate only validates the
+            # deterministic path when it emits SQL.
+            if expected_intent == "analytics_query":
+                plan = heuristic_plan(question)
+                if forbidden_tables:
+                    # Check that deterministic SQL won't reference forbidden tables
+                    from planner_sql import build_deterministic_sql
+
+                    sql = build_deterministic_sql(plan, conversation_context=None)
+                    if sql:
+                        sql_lower = sql.lower()
+                        for table in forbidden_tables:
+                            if table in sql_lower:
+                                failures.append(f"table_leak: '{table}' in SQL for {template}")
 
     return {
         "question": question,

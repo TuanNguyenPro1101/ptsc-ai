@@ -13,6 +13,7 @@ COPY backend/ .
 # Without this the Postgres per-tenant provisioning for activated orgs fails with
 # "Unknown industry template ...: /app/templates/<industry>/schema.sql not found".
 COPY templates/ /app/templates/
+COPY skills/ /app/skills/
 RUN mkdir -p /app/.cache \
         /app/tenant_overrides \
         /app/tenant_datasets \

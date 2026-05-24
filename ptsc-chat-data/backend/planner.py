@@ -164,6 +164,9 @@ def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
     if not coverage_profile:
         coverage_profile = build_coverage_profile(intent, detail_level, kpis)
 
+    if get_current_org_template() != "heavy_industry" and not preserve_explicit_profile:
+        strategy = "llm"
+
     if strategy == "deterministic":
         profile_metric = kpis[0] if kpis else fallback_metric
         profile = _resolve_deterministic_profile(intent, query_mode, detail_level, profile_metric)
@@ -779,4 +782,3 @@ async def build_query_plan(
         return _apply_resolved_reference_to_fallback(refined, conversation_context)
     except Exception:
         return fallback
-

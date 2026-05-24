@@ -4,6 +4,7 @@ from schemas import InsightResponse, ChartConfig, ChartSelection, ActionItem
 from semantic import field_label, field_labels
 from config import settings
 from cache import get_named_cache, set_named_cache
+from pathlib import Path
 from units import (
   CURRENCY_COLUMNS,
   RATIO_COLUMNS,
@@ -11,7 +12,7 @@ from units import (
   format_value_for_column,
   metric_family_for_column,
 )
-from metric_registry import allowed_metric_names
+from metric_registry import allowed_metric_names, get_current_org_template
 from prompts.charts import CHART_PROMPT_VERSION, CHART_SYSTEM_PROMPT  # noqa: F401
 from prompts.insight import (  # noqa: F401
     INSIGHT_EVIDENCE_APPEND,
@@ -1508,11 +1509,44 @@ def _resolve_persona_hint_for_request() -> dict[str, Any] | None:
       return None
 
 
+def _skill_insight_context_for_request() -> str:
+  try:
+    import yaml
+
+    template = get_current_org_template()
+    skills_dir = Path(__file__).resolve().parents[1] / "skills"
+    parts: list[str] = []
+    for skill_dir in sorted(skills_dir.iterdir()) if skills_dir.exists() else []:
+      manifest_path = skill_dir / "manifest.yml"
+      prompt_path = skill_dir / "prompts" / "insight.md"
+      if not manifest_path.exists() or not prompt_path.exists():
+        continue
+      manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
+      if template not in (manifest.get("templates") or []):
+        continue
+      display_name = str(manifest.get("display_name") or skill_dir.name).strip()
+      parts.append(f"# Skill: {display_name}\n{prompt_path.read_text(encoding='utf-8')}")
+    return "\n\n".join(parts).strip()
+  except Exception:
+    return ""
+
+
+def _insight_system_prompt_for_request() -> tuple[str, str]:
+  skill_context = _skill_insight_context_for_request()
+  if not skill_context:
+    return f"{INSIGHT_SYSTEM_PROMPT}\n{INSIGHT_EVIDENCE_APPEND}", INSIGHT_PROMPT_VERSION
+  return (
+    f"{INSIGHT_SYSTEM_PROMPT}\n\n{skill_context}\n{INSIGHT_EVIDENCE_APPEND}",
+    f"{INSIGHT_PROMPT_VERSION}:skill:{get_current_org_template()}",
+  )
+
+
 async def generate_insight_payload(question: str, sql: str, rows: list[dict], tables: list[str]) -> InsightResponse:
     columns = list(rows[0].keys()) if rows else []
     labels_map = field_labels(columns)
     force_mode = _select_generation_mode(question, rows, columns, kind="insight")
     persona_hint = _resolve_persona_hint_for_request()
+    insight_system_prompt, insight_prompt_version = _insight_system_prompt_for_request()
     cache_key = _build_generation_cache_key(
       namespace="insight",
       question=question,
@@ -1521,7 +1555,7 @@ async def generate_insight_payload(question: str, sql: str, rows: list[dict], ta
       columns=columns,
       tables=tables,
       force_mode=force_mode,
-      prompt_version=INSIGHT_PROMPT_VERSION,
+      prompt_version=insight_prompt_version,
       persona_id=str((persona_hint or {}).get("id") or ""),
       persona_version=str((persona_hint or {}).get("definition_version") or ""),
     )
@@ -1593,7 +1627,7 @@ async def generate_insight_payload(question: str, sql: str, rows: list[dict], ta
     try:
       insight = await generate_structured_output(
         kind="insight",
-        system_prompt=f"{INSIGHT_SYSTEM_PROMPT}\n{INSIGHT_EVIDENCE_APPEND}",
+        system_prompt=insight_system_prompt,
         user_prompt=json.dumps(user_payload, ensure_ascii=False),
         model_type=InsightResponse,
         temperature=0.2,
@@ -1612,7 +1646,7 @@ async def generate_insight_payload(question: str, sql: str, rows: list[dict], ta
       )
       fallback_force_mode = force_mode if settings.production_upgrades_enabled or settings.ENABLE_INSIGHT_FALLBACK_FORCE_MODE else None
       payload = await llm_generate_insight(
-        f"{INSIGHT_SYSTEM_PROMPT}\n{INSIGHT_EVIDENCE_APPEND}",
+        insight_system_prompt,
         fallback_prompt,
         force_mode=fallback_force_mode,
       )
