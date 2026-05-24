@@ -97,9 +97,9 @@ def ensure_document_tables() -> None:
     CREATE INDEX IF NOT EXISTS idx_document_chunks_doc_id ON document_chunks(doc_id);
     CREATE INDEX IF NOT EXISTS idx_document_chunks_tenant ON document_chunks(tenant_id);
     CREATE INDEX IF NOT EXISTS idx_document_chunks_tsv ON document_chunks USING gin (content_tsv);
-    CREATE INDEX IF NOT EXISTS idx_document_chunks_embedding
-        ON document_chunks USING ivfflat (embedding vector_cosine_ops)
-        WITH (lists = 64);
+    CREATE INDEX IF NOT EXISTS idx_document_chunks_embedding_hnsw
+        ON document_chunks USING hnsw (embedding vector_cosine_ops)
+        WITH (m = 16, ef_construction = 64);
     """
     with _connect() as conn:
         conn.execute(ddl)

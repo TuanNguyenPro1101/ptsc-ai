@@ -35,6 +35,31 @@ def test_rag_search_request_validation() -> None:
     assert req.doc_types == ["policy"]
 
 
+def test_ensure_document_tables_creates_hnsw_index(monkeypatch) -> None:
+    import document_store as ds
+
+    class _Conn:
+        sql = ""
+
+        def execute(self, sql, params=None):
+            self.sql = sql
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    conn = _Conn()
+    monkeypatch.setattr(ds, "embedding_dim", lambda: 1536)
+    monkeypatch.setattr(ds, "_connect", lambda: conn)
+
+    ds.ensure_document_tables()
+
+    assert "USING hnsw" in conn.sql
+    assert "idx_document_chunks_embedding_hnsw" in conn.sql
+
+
 # ── delete_sample_corpus_docs (activation clears trial sample docs) ──────────────
 
 class _FakeRow(dict):

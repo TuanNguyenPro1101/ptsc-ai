@@ -131,20 +131,20 @@ Enable the API endpoint:
 ```env
 ENABLE_RAG=true
 RAG_DATABASE_URL=postgresql://orca:orca@localhost:5432/orca_ai
-# Keep canary RAG upgrades off until the golden/RAG evals pass for the target tenant.
-RAG_SYNTHESIS_ENABLED=false
-ENABLE_LLM_INTENT_CLASSIFIER=false
-RAG_CROSS_ENCODER_RERANKER_ENABLED=false
+# Paid-user test canary defaults.
+RAG_SYNTHESIS_ENABLED=true
+ENABLE_LLM_INTENT_CLASSIFIER=true
+RAG_CROSS_ENCODER_RERANKER_ENABLED=true
 AUTH_ENABLED=true
 APP_API_KEY=<shared-local-secret>
 ```
 
 Optional RAG upgrades:
 
-- `RAG_SYNTHESIS_ENABLED=true` adds a grounded Vietnamese answer over the retrieved snippets. Enable per environment after checking citations and latency.
+- `RAG_SYNTHESIS_ENABLED=true` adds a grounded Vietnamese answer over the retrieved snippets.
 - `ENABLE_LLM_INTENT_CLASSIFIER=true` only handles ambiguous routing cases; regex safety and strong analytics/document rules remain authoritative.
-- `RAG_CROSS_ENCODER_RERANKER_ENABLED=true` uses a local `sentence-transformers` cross-encoder if that dependency and model are pre-installed. Do not enable it on a cold runtime that downloads models during user requests.
-- HNSW for `document_chunks.embedding` is an online database rollout, not an app-startup side effect. Check `SELECT extversion FROM pg_extension WHERE extname='vector';`, run `psql "$DATABASE_URL" -f scripts/rag_hnsw_index.sql` during a maintenance window, compare recall/latency, then drop the old IVFFlat index only after rollback is no longer needed.
+- `RAG_CROSS_ENCODER_RERANKER_ENABLED=true` uses a local `sentence-transformers` cross-encoder if that dependency and model are pre-installed. If unavailable, the pipeline falls back to the LLM reranker.
+- Startup creates `idx_document_chunks_embedding_hnsw` when ensuring RAG tables. The manual `scripts/rag_hnsw_index.sql` remains useful for creating the index ahead of deploy or recreating it with `CONCURRENTLY`.
 
 ## Rollout Roadmap
 

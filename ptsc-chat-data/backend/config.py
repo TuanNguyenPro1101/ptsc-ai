@@ -85,7 +85,7 @@ class Settings(BaseSettings):
     RAG_TOP_K: int = 12
     RAG_SIMILARITY_THRESHOLD: float = 0.15
     RAG_CONFIDENCE_GATE: float = 0.40
-    RAG_SYNTHESIS_ENABLED: bool = False
+    RAG_SYNTHESIS_ENABLED: bool = True
     RAG_SYNTHESIS_MODEL: str = "gpt-5.4-nano-2026-03-17"
     RAG_SYNTHESIS_MAX_TOKENS: int = 512
     RAG_SYNTHESIS_TIMEOUT_SECONDS: float = 8.0
@@ -98,10 +98,10 @@ class Settings(BaseSettings):
     RAG_RERANKER_ENABLED: bool = True
     RAG_RERANKER_MODEL: str = "gpt-5.4-nano-2026-03-17"
     RAG_RERANKER_TOP_N: int = 3
-    RAG_CROSS_ENCODER_RERANKER_ENABLED: bool = False
+    RAG_CROSS_ENCODER_RERANKER_ENABLED: bool = True
     RAG_CROSS_ENCODER_MODEL: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
     # LLM-based intent classifier for ambiguous RAG routing only.
-    ENABLE_LLM_INTENT_CLASSIFIER: bool = False
+    ENABLE_LLM_INTENT_CLASSIFIER: bool = True
     LLM_INTENT_MODEL: str = "gpt-5.4-nano-2026-03-17"
     LLM_INTENT_CONFIDENCE_THRESHOLD: float = 0.80
     LLM_INTENT_TIMEOUT_SECONDS: float = 3.0
