@@ -1,13 +1,12 @@
-"""LLM-based reranker for RAG hits.
+"""Reranker for RAG hits — cross-encoder first, LLM fallback.
 
-After vector search returns top-K chunks, this module calls a lightweight LLM
-(RAG_RERANKER_MODEL, default gpt-5.4-nano) to score each chunk's relevance to
-the query and returns them in ranked order, keeping only the top-N results.
+P1 #5: Prefers a local cross-encoder model (ms-marco-MiniLM-L-6-v2 or similar)
+for fast, cheap reranking (~50ms vs 500ms for LLM). Falls back to the
+LLM-based reranker if sentence-transformers/cross-encoder is not installed.
 
-The reranker prompt asks the model to return a JSON list of chunk indices
-(0-based) sorted from most to least relevant. This is cheaper than synthesis
-(no answer generation) and more accurate than cosine similarity alone for
-Vietnamese document questions where keyword overlap is weak.
+After vector search returns top-K chunks, this module scores each chunk's
+relevance to the query and returns them in ranked order, keeping only the
+top-N results.
 
 Disabled when RAG_RERANKER_ENABLED=false — callers receive the original
 vector-scored list unchanged.
@@ -17,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 
 from config import settings
 from llm import generate_text_sync
@@ -55,9 +55,12 @@ def _format_chunks(hits: list[dict]) -> str:
 
 
 def rerank(question: str, hits: list[dict], top_n: int | None = None) -> list[dict]:
-    """Return hits reranked by LLM relevance score.
+    """Return hits reranked by relevance score.
 
-    Falls back to original order on any error (LLM unavailable, parse failure).
+    Strategy:
+    1. Try cross-encoder reranking (fast, local, no API cost)
+    2. Fall back to LLM reranking if cross-encoder unavailable
+    3. Fall back to original order on any error
     """
     if not settings.RAG_RERANKER_ENABLED or len(hits) <= 1:
         return hits
@@ -66,6 +69,66 @@ def rerank(question: str, hits: list[dict], top_n: int | None = None) -> list[di
     if len(hits) <= n and len(hits) == 1:
         return hits
 
+    if getattr(settings, "RAG_CROSS_ENCODER_RERANKER_ENABLED", False) is True:
+        cross_result = _rerank_cross_encoder(question, hits, n)
+        if cross_result is not None:
+            return cross_result
+
+    # Fallback: LLM reranking
+    return _rerank_llm(question, hits, n)
+
+
+# ---------------------------------------------------------------------------
+# Cross-encoder reranker (P1 #5)
+# ---------------------------------------------------------------------------
+
+_cross_encoder_lock = threading.Lock()
+_cross_encoder_model = None
+_cross_encoder_attempted = False
+
+
+def _get_cross_encoder():
+    """Lazy-load cross-encoder model. Returns None if not available."""
+    global _cross_encoder_model, _cross_encoder_attempted
+    with _cross_encoder_lock:
+        if _cross_encoder_attempted:
+            return _cross_encoder_model
+        _cross_encoder_attempted = True
+        try:
+            from sentence_transformers import CrossEncoder
+            model_name = str(settings.RAG_CROSS_ENCODER_MODEL or "cross-encoder/ms-marco-MiniLM-L-6-v2")
+            _cross_encoder_model = CrossEncoder(model_name)
+            logger.info("Cross-encoder reranker loaded: %s", model_name)
+        except ImportError:
+            logger.info("sentence-transformers not available, using LLM reranker")
+        except Exception as exc:
+            logger.warning("Failed to load cross-encoder: %s", exc)
+        return _cross_encoder_model
+
+
+def _rerank_cross_encoder(question: str, hits: list[dict], top_n: int) -> list[dict] | None:
+    """Rerank using cross-encoder model. Returns None if unavailable."""
+    model = _get_cross_encoder()
+    if model is None:
+        return None
+
+    try:
+        pairs = [(question, str(h.get("content") or "")[:512]) for h in hits]
+        scores = model.predict(pairs)
+        scored_hits = list(zip(scores, hits))
+        scored_hits.sort(key=lambda x: x[0], reverse=True)
+        return [h for _, h in scored_hits[:top_n]]
+    except Exception as exc:
+        logger.warning("Cross-encoder rerank failed, falling back to LLM: %s", exc)
+        return None
+
+
+# ---------------------------------------------------------------------------
+# LLM reranker (fallback)
+# ---------------------------------------------------------------------------
+
+def _rerank_llm(question: str, hits: list[dict], top_n: int) -> list[dict]:
+    """LLM-based reranking fallback."""
     try:
         chunks_text = _format_chunks(hits)
         user_prompt = _RERANK_PROMPT.format(
@@ -97,8 +160,8 @@ def rerank(question: str, hits: list[dict], top_n: int | None = None) -> list[di
                 valid.append(i)
 
         reranked = [hits[i] for i in valid]
-        return reranked[:n] if n < len(reranked) else reranked
+        return reranked[:top_n] if top_n < len(reranked) else reranked
 
     except Exception as exc:
-        logger.warning("RAG reranker failed, using original order: %s", exc)
-        return hits[:n] if n < len(hits) else hits
+        logger.warning("RAG LLM reranker failed, using original order: %s", exc)
+        return hits[:top_n] if top_n < len(hits) else hits

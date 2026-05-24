@@ -1,9 +1,8 @@
-"""System + user prompts for RAG reranking (relevance scoring of retrieved chunks).
+"""System + user prompts for RAG retrieval post-processing.
 
-Consumed by ``backend.rag_reranker.rerank``. The user prompt is a template with
-placeholders ``{question}``, ``{chunks_text}``, ``{n}``.
+Consumed by ``backend.rag_reranker`` and ``backend.rag_synthesis``.
 
-Bump ``RAG_RERANK_PROMPT_VERSION`` whenever either string changes.
+Bump the relevant prompt version whenever its prompt strings change.
 """
 
 RAG_RERANK_PROMPT_VERSION = "rag-rerank-v2-extracted-prompts"
@@ -24,3 +23,25 @@ Trả về JSON array các index 0-based, xếp từ liên quan nhất đến í
 Ví dụ nếu có 3 đoạn: [2, 0, 1]
 
 JSON array:"""
+
+
+RAG_SYNTHESIS_PROMPT_VERSION = "rag-synthesis-v1"
+
+RAG_SYNTHESIS_SYSTEM_PROMPT = (
+    "Bạn là trợ lý phân tích tài liệu nội bộ doanh nghiệp. "
+    "Nhiệm vụ: trả lời câu hỏi của người dùng dựa HOÀN TOÀN vào các đoạn tài liệu được cung cấp. "
+    "Quy tắc:\n"
+    "1. Chỉ sử dụng thông tin có trong các đoạn tài liệu. KHÔNG bịa đặt.\n"
+    "2. Trích dẫn nguồn (tên tài liệu, trang hoặc mục) khi nhắc đến thông tin cụ thể.\n"
+    "3. Nếu các đoạn tài liệu không đủ thông tin để trả lời, nói rõ 'Tài liệu hiện có chưa đề cập đến nội dung này.'\n"
+    "4. Trả lời bằng tiếng Việt, ngắn gọn, chuyên nghiệp.\n"
+    "5. Nếu có số liệu (giá trị, đơn giá, số lượng), trích xuất chính xác từ tài liệu.\n"
+)
+
+RAG_SYNTHESIS_USER_PROMPT = """\
+Câu hỏi: {question}
+
+Các đoạn tài liệu liên quan (đã xếp hạng theo độ liên quan):
+{chunks_text}
+
+Trả lời câu hỏi dựa trên các đoạn tài liệu trên. Trích dẫn nguồn khi cần."""

@@ -84,6 +84,11 @@ class Settings(BaseSettings):
     RAG_DATABASE_URL: str = ""
     RAG_TOP_K: int = 12
     RAG_SIMILARITY_THRESHOLD: float = 0.15
+    RAG_CONFIDENCE_GATE: float = 0.40
+    RAG_SYNTHESIS_ENABLED: bool = False
+    RAG_SYNTHESIS_MODEL: str = "gpt-5.4-nano-2026-03-17"
+    RAG_SYNTHESIS_MAX_TOKENS: int = 512
+    RAG_SYNTHESIS_TIMEOUT_SECONDS: float = 8.0
     # Embedding backend for RAG. One of:
     #   - "local-hash-v1"           : 256-dim deterministic hash; offline, weak Vietnamese recall.
     #   - "text-embedding-3-small"  : 1536-dim OpenAI; strong recall, sends text to OpenAI.
@@ -93,6 +98,13 @@ class Settings(BaseSettings):
     RAG_RERANKER_ENABLED: bool = True
     RAG_RERANKER_MODEL: str = "gpt-5.4-nano-2026-03-17"
     RAG_RERANKER_TOP_N: int = 3
+    RAG_CROSS_ENCODER_RERANKER_ENABLED: bool = False
+    RAG_CROSS_ENCODER_MODEL: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    # LLM-based intent classifier for ambiguous RAG routing only.
+    ENABLE_LLM_INTENT_CLASSIFIER: bool = False
+    LLM_INTENT_MODEL: str = "gpt-5.4-nano-2026-03-17"
+    LLM_INTENT_CONFIDENCE_THRESHOLD: float = 0.80
+    LLM_INTENT_TIMEOUT_SECONDS: float = 3.0
     BILLING_TRIAL_DAYS: int = 14
     APP_BASE_URL: str = "http://localhost:5173"
     BILLING_SUCCESS_URL: str = ""
@@ -241,6 +253,18 @@ class Settings(BaseSettings):
 
         if self.RAG_TOP_K <= 0:
             raise ValueError("RAG_TOP_K must be greater than 0")
+        if not 0 <= self.RAG_SIMILARITY_THRESHOLD <= 1:
+            raise ValueError("RAG_SIMILARITY_THRESHOLD must be between 0 and 1")
+        if not 0 <= self.RAG_CONFIDENCE_GATE <= 1:
+            raise ValueError("RAG_CONFIDENCE_GATE must be between 0 and 1")
+        if self.RAG_SYNTHESIS_MAX_TOKENS <= 0:
+            raise ValueError("RAG_SYNTHESIS_MAX_TOKENS must be greater than 0")
+        if self.RAG_SYNTHESIS_TIMEOUT_SECONDS <= 0:
+            raise ValueError("RAG_SYNTHESIS_TIMEOUT_SECONDS must be greater than 0")
+        if not 0 <= self.LLM_INTENT_CONFIDENCE_THRESHOLD <= 1:
+            raise ValueError("LLM_INTENT_CONFIDENCE_THRESHOLD must be between 0 and 1")
+        if self.LLM_INTENT_TIMEOUT_SECONDS <= 0:
+            raise ValueError("LLM_INTENT_TIMEOUT_SECONDS must be greater than 0")
 
         if self.BILLING_TRIAL_DAYS <= 0:
             raise ValueError("BILLING_TRIAL_DAYS must be greater than 0")

@@ -55,6 +55,7 @@ DOCUMENT_LOOKUP_PATTERN = re.compile(
     r"kiem toan|bao cao kiem toan|audit report|" # audit
     r"tai lieu|van ban|huong dan|so tay|"        # document / handbook
     r"bao gia|bang bao gia|"                     # quotation / price quote
+    r"quy trinh|"                                # process / procedure
     r"theo quy dinh|theo dieu|theo khoan|theo phu luc"
     r")\b",
     flags=re.IGNORECASE,
@@ -77,6 +78,13 @@ DOCUMENT_LOOKUP_OVERRIDE_PATTERN = re.compile(
 MIXED_SQL_RAG_DOCUMENT_PATTERN = re.compile(
     r"\b(dieu\s*khoan|phu\s*luc|tieu\s*khoan|quy\s*che|quy\s*dinh|cong\s*van|"
     r"thong\s*tu|nghi\s*dinh|bao\s*cao\s*kiem\s*toan|theo\s+quy\s+dinh|theo\s+dieu|theo\s+khoan)\b",
+    flags=re.IGNORECASE,
+)
+
+STRONG_ANALYTICS_SIGNAL_PATTERN = re.compile(
+    r"\b(top|tong|sum|trung\s*binh|avg|so\s*sanh|xu\s*huong|trend|"
+    r"doanh\s*thu|loi\s*nhuan|chi\s*phi|margin|billing\s*gap|cong\s*no|"
+    r"cao\s*nhat|thap\s*nhat|lon\s*nhat|xep\s*hang|lo|lai)\b",
     flags=re.IGNORECASE,
 )
 
@@ -183,10 +191,76 @@ def _is_low_signal_question(normalized: str) -> bool:
     return False
 
 
+def _should_use_llm_intent_classifier(normalized: str) -> bool:
+    """Use LLM routing only where regex signals are genuinely ambiguous."""
+    if not settings.ENABLE_RAG or not settings.ENABLE_LLM_INTENT_CLASSIFIER:
+        return False
+    has_doc_signal = bool(DOCUMENT_LOOKUP_PATTERN.search(normalized) or MIXED_SQL_RAG_DOCUMENT_PATTERN.search(normalized))
+    has_strong_analytics_signal = bool(
+        DOCUMENT_LOOKUP_OVERRIDE_PATTERN.search(normalized)
+        or STRONG_ANALYTICS_SIGNAL_PATTERN.search(normalized)
+    )
+    if has_doc_signal and has_strong_analytics_signal:
+        return True
+    # Long in-domain-ish questions without known keywords are the other case
+    # where regex can be too brittle; short gibberish still goes to help.
+    return not has_doc_signal and not has_strong_analytics_signal and not _is_low_signal_question(normalized)
+
+
+def _decision_from_llm_intent(
+    question: str,
+    *,
+    template_slug: str | None,
+    suggested: list[str],
+) -> RequestIntentDecision | None:
+    try:
+        from intent_classifier import classify_intent_llm
+        llm_result = classify_intent_llm(question, template_slug=template_slug)
+    except Exception:
+        return None
+
+    if not llm_result:
+        return None
+    llm_conf = float(llm_result.get("confidence", 0.0) or 0.0)
+    if llm_conf < settings.LLM_INTENT_CONFIDENCE_THRESHOLD:
+        return None
+    llm_intent = str(llm_result.get("intent") or "").strip()
+    llm_reason = str(llm_result.get("reason") or "llm_classification").strip()
+    if llm_intent == "document_lookup":
+        return RequestIntentDecision(
+            request_intent="document_lookup",
+            confidence=llm_conf,
+            reason=f"llm:{llm_reason}",
+            blocked=False,
+            suggested_questions=suggested,
+            hybrid_mode=False,
+        )
+    if llm_intent == "hybrid":
+        return RequestIntentDecision(
+            request_intent="document_lookup",
+            confidence=llm_conf,
+            reason=f"llm:{llm_reason}",
+            blocked=False,
+            suggested_questions=suggested,
+            secondary_intent="analytics_query",
+            hybrid_mode=True,
+        )
+    if llm_intent in {"greeting_or_help", "out_of_scope"}:
+        return RequestIntentDecision(
+            request_intent=llm_intent,
+            confidence=llm_conf,
+            reason=f"llm:{llm_reason}",
+            blocked=True,
+            suggested_questions=suggested,
+        )
+    return None
+
+
 def classify_request_intent(question: str, template_slug: str | None = None) -> RequestIntentDecision:
     normalized = _normalize_text(question)
     suggested = default_suggested_questions(template_slug)
 
+    # Fast-path: obvious safety patterns (regex is authoritative for these)
     if (
         OUT_OF_SCOPE_PATTERN.search(normalized)
         or FINANCIAL_ADVICE_PATTERN.search(normalized)
@@ -209,6 +283,11 @@ def classify_request_intent(question: str, template_slug: str | None = None) -> 
             blocked=True,
             suggested_questions=suggested,
         )
+
+    if _should_use_llm_intent_classifier(normalized):
+        llm_decision = _decision_from_llm_intent(question, template_slug=template_slug, suggested=suggested)
+        if llm_decision:
+            return llm_decision
 
     # Document-lookup detection: route to RAG only when document keyword is
     # present AND the question lacks strong analytics signals. This keeps

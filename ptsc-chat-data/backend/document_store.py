@@ -136,12 +136,49 @@ def _read_pdf(path: Path) -> list[DocumentChunk]:
     except ImportError as exc:
         raise RuntimeError("PDF ingestion requires pypdf. Install backend requirements first.") from exc
     reader = PdfReader(str(path))
+    pdf_tables = _extract_pdf_tables_by_page(path)
     chunks: list[DocumentChunk] = []
     for index, page in enumerate(reader.pages, start=1):
         text = page.extract_text() or ""
-        if text.strip():
-            chunks.append(DocumentChunk(content=text, page=index, section=f"p.{index}"))
+        table_text = pdf_tables.get(index, "")
+        combined = text.strip()
+        if table_text:
+            combined = f"{combined}\n\n[BẢNG DỮ LIỆU]\n{table_text}" if combined else table_text
+        if combined:
+            chunks.append(DocumentChunk(content=combined, page=index, section=f"p.{index}"))
     return chunks
+
+
+def _format_pdf_table(table: list[list[Any]]) -> str:
+    rows = []
+    for row in table:
+        cells = [str(cell or "").strip() for cell in row]
+        if any(cells):
+            rows.append(" | ".join(cells))
+    return "\n".join(rows)
+
+
+def _extract_pdf_tables_by_page(path: Path) -> dict[int, str]:
+    """Extract PDF tables once per file using pdfplumber when available."""
+    try:
+        import pdfplumber
+    except ImportError:
+        return {}
+
+    try:
+        result: dict[int, str] = {}
+        with pdfplumber.open(str(path)) as pdf:
+            for page_index, page in enumerate(pdf.pages, start=1):
+                parts = [
+                    formatted
+                    for table in (page.extract_tables() or [])
+                    if table and (formatted := _format_pdf_table(table))
+                ]
+                if parts:
+                    result[page_index] = "\n\n".join(parts)
+        return result
+    except Exception:
+        return {}
 
 
 def _read_docx(path: Path) -> list[DocumentChunk]:
@@ -167,27 +204,87 @@ def read_document(path: str | Path) -> list[DocumentChunk]:
 
 
 def split_chunks(raw_chunks: list[DocumentChunk], *, max_chars: int = 1200, overlap: int = 150) -> list[DocumentChunk]:
+    """Split raw chunks into smaller pieces for embedding.
+
+    P3 #13: Uses semantic boundary detection — splits on section headers,
+    article markers (Điều X, Mục X), numbered lists, and paragraph breaks
+    before falling back to fixed-size splitting. This keeps logical units
+    (e.g., a contract article, a policy section) intact.
+    """
     output: list[DocumentChunk] = []
     for raw in raw_chunks:
         text = re.sub(r"\n{3,}", "\n\n", raw.content.strip())
         if not text:
             continue
-        paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+        sections = _split_by_semantic_boundaries(text)
         buffer = ""
-        for paragraph in paragraphs:
-            candidate = f"{buffer}\n\n{paragraph}".strip() if buffer else paragraph
+        for section_text in sections:
+            candidate = f"{buffer}\n\n{section_text}".strip() if buffer else section_text
             if len(candidate) <= max_chars:
                 buffer = candidate
                 continue
             if buffer:
                 output.append(DocumentChunk(content=buffer, page=raw.page, section=raw.section))
-                buffer = buffer[-overlap:] + "\n\n" + paragraph if overlap > 0 else paragraph
-            while len(buffer) > max_chars:
-                output.append(DocumentChunk(content=buffer[:max_chars], page=raw.page, section=raw.section))
-                buffer = buffer[max(0, max_chars - overlap):]
+            if len(section_text) > max_chars:
+                output.extend(
+                    DocumentChunk(content=part, page=raw.page, section=raw.section)
+                    for part in _split_large_text(section_text, max_chars=max_chars, overlap=overlap)
+                )
+                buffer = ""
+            else:
+                buffer = section_text
         if buffer:
             output.append(DocumentChunk(content=buffer, page=raw.page, section=raw.section))
     return output
+
+
+def _split_large_text(text: str, *, max_chars: int, overlap: int) -> list[str]:
+    parts: list[str] = []
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+    buffer = ""
+    for paragraph in paragraphs:
+        candidate = f"{buffer}\n\n{paragraph}".strip() if buffer else paragraph
+        if len(candidate) <= max_chars:
+            buffer = candidate
+            continue
+        if buffer:
+            parts.append(buffer)
+            buffer = ""
+        while len(paragraph) > max_chars:
+            parts.append(paragraph[:max_chars])
+            paragraph = paragraph[max(1, max_chars - overlap):]
+        buffer = paragraph
+    if buffer:
+        parts.append(buffer)
+    return parts
+
+
+# Vietnamese semantic boundary patterns for contract/policy documents
+_SEMANTIC_BOUNDARY_PATTERN = re.compile(
+    r"(?=(?:^|\n)\s*(?:"
+    r"(?:Điều|Dieu|ĐIỀU)\s+\d+|"                  # Điều 1, Điều 2 (articles)
+    r"(?:Mục|Muc|MỤC)\s+\d+|"                     # Mục 1 (sections)
+    r"(?:Chương|Chuong|CHƯƠNG)\s+[IVXLCDM\d]+|"   # Chương I, Chương 2
+    r"(?:Phụ lục|Phu luc|PHỤ LỤC)\s*[A-Z\d]|"    # Phụ lục A
+    r"\d+\.\s+[A-ZĐ]|"                            # 1. Heading (numbered sections)
+    r"[A-Z]{2,}[:\.]"                              # ALL CAPS HEADING: or HEADING.
+    r"))",
+    flags=re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _split_by_semantic_boundaries(text: str) -> list[str]:
+    """Split text on semantic boundaries (Vietnamese section markers).
+
+    Returns the text split at article/section/chapter headings while keeping
+    each heading with its content. Falls back to paragraph-level splitting if
+    no semantic markers are found.
+    """
+    splits = _SEMANTIC_BOUNDARY_PATTERN.split(text)
+    if len(splits) <= 1:
+        # No semantic markers found — split by double-newline paragraphs
+        return [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+    return [s.strip() for s in splits if s.strip()]
 
 
 class RagDocLimitError(RuntimeError):
@@ -399,14 +496,38 @@ def delete_sample_corpus_docs(tenant_id: str | None = None) -> int:
     return len(doc_ids)
 
 
+def _segment_vietnamese(text: str) -> list[str]:
+    """Segment Vietnamese text into compound words using underthesea if available.
+
+    Falls back to whitespace splitting if underthesea is not installed.
+    Vietnamese compound words like "báo giá", "hợp đồng", "doanh thu" are
+    preserved as single tokens for better BM25 matching.
+    """
+    try:
+        from underthesea import word_tokenize
+        segmented = word_tokenize(text, format="list")
+        return [w.replace(" ", "_") for w in segmented if w.strip()]
+    except ImportError:
+        return text.split()
+    except Exception:
+        return text.split()
+
+
 def _build_tsquery_or(query: str) -> str:
     """Convert a natural-language query to a tsquery OR expression.
 
     Uses OR instead of AND so partial keyword matches contribute BM25 signal.
     Vietnamese stop words and tokens < 3 chars are filtered out.
+    P2 #11: Uses Vietnamese word segmentation when underthesea is available,
+    generating both compound and individual tokens for broader recall.
     """
-    tokens = re.sub(r"[^\w\s]", " ", query.lower()).split()
-    meaningful = [t for t in tokens if len(t) >= 3 and t not in _VI_STOPWORDS]
+    cleaned = re.sub(r"[^\w\s]", " ", query.lower())
+    # Try Vietnamese segmentation for compound words
+    segmented = _segment_vietnamese(cleaned)
+    # Also include raw whitespace tokens for fallback matching
+    raw_tokens = cleaned.split()
+    all_tokens = list(dict.fromkeys(segmented + raw_tokens))  # dedupe, preserve order
+    meaningful = [t for t in all_tokens if len(t) >= 3 and t not in _VI_STOPWORDS]
     if not meaningful:
         return ""
     return " | ".join(meaningful)

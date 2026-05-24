@@ -41,14 +41,18 @@ def _mock_llm_text(ranked_indices: list[int]) -> str:
 def test_rerank_reorders_hits_by_llm_response():
     hits = _make_hits(4)
 
-    with patch("rag_reranker.settings") as mock_settings, patch(_PATCH, return_value=_mock_llm_text([2, 3, 0, 1])):
+    with patch("rag_reranker.settings") as mock_settings, \
+         patch("rag_reranker._get_cross_encoder") as mock_cross_encoder, \
+         patch(_PATCH, return_value=_mock_llm_text([2, 3, 0, 1])):
         mock_settings.RAG_RERANKER_ENABLED = True
         mock_settings.RAG_RERANKER_MODEL = "gpt-5.4-nano-2026-03-17"
         mock_settings.RAG_RERANKER_TOP_N = 3
+        mock_settings.RAG_CROSS_ENCODER_RERANKER_ENABLED = False
         mock_settings.OPENAI_API_KEY = "sk-test"
 
         result = rag_reranker.rerank("Điều khoản thanh toán là gì?", hits)
 
+    mock_cross_encoder.assert_not_called()
     assert len(result) == 3
     assert result[0]["chunk_id"] == "chunk_2"
     assert result[1]["chunk_id"] == "chunk_3"
@@ -60,6 +64,7 @@ def test_rerank_returns_original_when_disabled():
     with patch("rag_reranker.settings") as mock_settings:
         mock_settings.RAG_RERANKER_ENABLED = False
         mock_settings.RAG_RERANKER_TOP_N = 3
+        mock_settings.RAG_CROSS_ENCODER_RERANKER_ENABLED = False
 
         result = rag_reranker.rerank("câu hỏi", hits)
 
@@ -73,6 +78,7 @@ def test_rerank_returns_original_on_llm_failure():
         mock_settings.RAG_RERANKER_ENABLED = True
         mock_settings.RAG_RERANKER_MODEL = "gpt-5.4-nano-2026-03-17"
         mock_settings.RAG_RERANKER_TOP_N = 3
+        mock_settings.RAG_CROSS_ENCODER_RERANKER_ENABLED = False
         mock_settings.OPENAI_API_KEY = "sk-test"
 
         result = rag_reranker.rerank("câu hỏi", hits)
@@ -88,6 +94,7 @@ def test_rerank_handles_markdown_codeblock_response():
         mock_settings.RAG_RERANKER_ENABLED = True
         mock_settings.RAG_RERANKER_MODEL = "gpt-5.4-nano-2026-03-17"
         mock_settings.RAG_RERANKER_TOP_N = 3
+        mock_settings.RAG_CROSS_ENCODER_RERANKER_ENABLED = False
         mock_settings.OPENAI_API_KEY = "sk-test"
 
         result = rag_reranker.rerank("câu hỏi", hits)
@@ -104,6 +111,7 @@ def test_rerank_appends_omitted_indices():
         mock_settings.RAG_RERANKER_ENABLED = True
         mock_settings.RAG_RERANKER_MODEL = "gpt-5.4-nano-2026-03-17"
         mock_settings.RAG_RERANKER_TOP_N = 4
+        mock_settings.RAG_CROSS_ENCODER_RERANKER_ENABLED = False
         mock_settings.OPENAI_API_KEY = "sk-test"
 
         result = rag_reranker.rerank("câu hỏi", hits)
@@ -119,6 +127,7 @@ def test_rerank_single_hit_skips_llm():
     with patch("rag_reranker.settings") as mock_settings, patch(_PATCH) as mock_cls:
         mock_settings.RAG_RERANKER_ENABLED = True
         mock_settings.RAG_RERANKER_TOP_N = 3
+        mock_settings.RAG_CROSS_ENCODER_RERANKER_ENABLED = True
 
         result = rag_reranker.rerank("câu hỏi", hits)
 
@@ -134,6 +143,7 @@ def test_rerank_prompt_includes_doc_type_and_system_role():
         mock_settings.RAG_RERANKER_ENABLED = True
         mock_settings.RAG_RERANKER_MODEL = "gpt-5.4-nano-2026-03-17"
         mock_settings.RAG_RERANKER_TOP_N = 2
+        mock_settings.RAG_CROSS_ENCODER_RERANKER_ENABLED = False
         mock_settings.OPENAI_API_KEY = "sk-test"
 
         rag_reranker.rerank("Kiểm toán phát hiện gì?", hits)
@@ -144,6 +154,41 @@ def test_rerank_prompt_includes_doc_type_and_system_role():
     user_content = call_kwargs["user_prompt"]
     assert "Báo cáo kiểm toán" in user_content, "doc_type label must appear in user prompt"
     assert "[0]" in user_content and "[1]" in user_content
+
+
+def test_cross_encoder_reranker_is_opt_in():
+    hits = _make_hits(3)
+    with patch("rag_reranker.settings") as mock_settings, \
+         patch("rag_reranker._get_cross_encoder") as mock_cross_encoder, \
+         patch(_PATCH, return_value=_mock_llm_text([1, 0, 2])):
+        mock_settings.RAG_RERANKER_ENABLED = True
+        mock_settings.RAG_RERANKER_MODEL = "gpt-5.4-nano-2026-03-17"
+        mock_settings.RAG_RERANKER_TOP_N = 3
+        mock_settings.RAG_CROSS_ENCODER_RERANKER_ENABLED = False
+
+        rag_reranker.rerank("câu hỏi", hits)
+
+    mock_cross_encoder.assert_not_called()
+
+
+def test_cross_encoder_reranker_used_when_enabled():
+    class FakeCrossEncoder:
+        def predict(self, pairs):
+            assert len(pairs) == 3
+            return [0.1, 0.9, 0.2]
+
+    hits = _make_hits(3)
+    with patch("rag_reranker.settings") as mock_settings, \
+         patch("rag_reranker._get_cross_encoder", return_value=FakeCrossEncoder()), \
+         patch(_PATCH) as mock_llm:
+        mock_settings.RAG_RERANKER_ENABLED = True
+        mock_settings.RAG_RERANKER_TOP_N = 2
+        mock_settings.RAG_CROSS_ENCODER_RERANKER_ENABLED = True
+
+        result = rag_reranker.rerank("câu hỏi", hits)
+
+    mock_llm.assert_not_called()
+    assert [h["chunk_id"] for h in result] == ["chunk_1", "chunk_2"]
 
 
 def test_rerank_format_chunk_content_length():

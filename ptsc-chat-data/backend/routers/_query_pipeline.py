@@ -413,23 +413,24 @@ def _build_rag_query_response(
     latency_ms: int,
     query_id: str,
     access_context: dict[str, Any] | None = None,
+    synthesized_answer: str | None = None,
 ) -> QueryResponse:
-    """Build a `document_lookup` response that surfaces RAG hits as the answer.
+    """Build a `document_lookup` response with optional precomputed synthesis."""
+    hits = _filter_rag_hits_by_confidence(hits)
 
-    Phase 2 carve-out: this is *retrieval-only* — no LLM synthesis or hybrid
-    SQL+RAG fusion (T3.21 stays in Phase 3). Frontend renders citations from
-    `rag_hits` directly; `direct_response` carries the human summary.
-    """
     if hits:
-        head = hits[0]
-        title = head.get("title", "")
-        page = head.get("page")
-        section = head.get("section") or ""
-        loc = f"trang {page}" if page else section
-        message = (
-            f"Đã tìm thấy {len(hits)} đoạn tài liệu liên quan, dẫn đầu là "
-            f"'{title}' ({loc}). Bấm vào trích dẫn bên dưới để mở nguồn."
-        )
+        if synthesized_answer:
+            message = synthesized_answer
+        else:
+            head = hits[0]
+            title = head.get("title", "")
+            page = head.get("page")
+            section = head.get("section") or ""
+            loc = f"trang {page}" if page else section
+            message = (
+                f"Đã tìm thấy {len(hits)} đoạn tài liệu liên quan, dẫn đầu là "
+                f"'{title}' ({loc}). Bấm vào trích dẫn bên dưới để mở nguồn."
+            )
     else:
         message = (
             "Chưa tìm thấy đoạn tài liệu nào khớp trong kho RAG hiện tại. "
@@ -491,6 +492,26 @@ def _build_rag_query_response(
             cache_layer="skip",
         ),
     )
+
+
+def _filter_rag_hits_by_confidence(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Suppress low-confidence RAG hits after retrieval/rerank calibration gate."""
+    if not hits:
+        return []
+    if all(float(h.get("score") or 0.0) < settings.RAG_CONFIDENCE_GATE for h in hits):
+        return []
+    return hits
+
+
+def _synthesize_rag_answer(question: str, hits: list[dict[str, Any]]) -> str | None:
+    if not settings.RAG_SYNTHESIS_ENABLED or not hits:
+        return None
+    try:
+        from rag_synthesis import synthesize_answer
+        return synthesize_answer(question, hits)
+    except Exception:
+        logger.exception("RAG synthesis failed")
+        return None
 
 
 def _build_debug_metadata(followup_context: dict[str, Any] | None, sql: str) -> dict[str, Any]:
@@ -631,10 +652,20 @@ async def _handle_document_lookup(
 
     if hits:
         hits = await asyncio.to_thread(rag_rerank, req.question, hits)
+    hits = _filter_rag_hits_by_confidence(hits)
+    synthesized_answer = await asyncio.to_thread(_synthesize_rag_answer, req.question, hits)
 
     latency = int((time.time() - start) * 1000)
     observability = finalize_trace(trace_id, total_latency_ms=latency)
-    response = _build_rag_query_response(req, request_intent, hits, latency, query_id, access_context)
+    response = _build_rag_query_response(
+        req,
+        request_intent,
+        hits,
+        latency,
+        query_id,
+        access_context,
+        synthesized_answer=synthesized_answer,
+    )
     response.observability = ObservabilitySummary(**observability) if isinstance(observability, dict) else observability
 
     # Persist RAG context for follow-ups (CTO-compliant: store doc/chunk IDs only,
@@ -726,6 +757,7 @@ async def _handle_hybrid_query(
         )
         if hits:
             hits = await asyncio.to_thread(rag_rerank, _q, hits)
+        hits = _filter_rag_hits_by_confidence(hits)
         return {
             "hits": hits,
             "passages": [
@@ -748,7 +780,17 @@ async def _handle_hybrid_query(
     # Degrade: SQL failed → RAG-only
     if not fusion.sql_answer:
         rag_hits_raw = (fusion.rag_answer or {}).get("hits", [])
-        response = _build_rag_query_response(req, request_intent, rag_hits_raw, latency, query_id, access_context)
+        rag_hits_raw = _filter_rag_hits_by_confidence(rag_hits_raw)
+        synthesized_answer = await asyncio.to_thread(_synthesize_rag_answer, req.question, rag_hits_raw)
+        response = _build_rag_query_response(
+            req,
+            request_intent,
+            rag_hits_raw,
+            latency,
+            query_id,
+            access_context,
+            synthesized_answer=synthesized_answer,
+        )
         response.observability = ObservabilitySummary(**observability) if isinstance(observability, dict) else observability
         _append_query_log(req, [], latency, False, query_id=query_id, query_mode="hybrid_sql_rag_degraded",
                           observability=observability, request_intent=request_intent)

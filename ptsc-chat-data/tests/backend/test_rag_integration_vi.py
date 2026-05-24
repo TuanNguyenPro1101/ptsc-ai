@@ -13,6 +13,7 @@ a `RAG_DATABASE_URL` env var when the docker-compose stack is up.
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
@@ -109,6 +110,38 @@ def test_template_scoped_out_of_scope_response_drops_legacy_branding() -> None:
     assert "OEE" in response
 
 
+def test_llm_intent_classifier_is_not_called_for_clear_analytics(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "ENABLE_LLM_INTENT_CLASSIFIER", True)
+    with patch("intent_classifier.classify_intent_llm") as mock_classifier:
+        decision = classify_request_intent("top 5 dự án theo doanh thu")
+
+    mock_classifier.assert_not_called()
+    assert decision.request_intent == "analytics_query"
+
+
+def test_llm_intent_classifier_is_not_called_for_clear_document_lookup(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "ENABLE_LLM_INTENT_CLASSIFIER", True)
+    with patch("intent_classifier.classify_intent_llm") as mock_classifier:
+        decision = classify_request_intent("điều khoản thanh toán trong hợp đồng là gì")
+
+    mock_classifier.assert_not_called()
+    assert decision.request_intent == "document_lookup"
+
+
+def test_llm_intent_classifier_can_promote_ambiguous_query_to_hybrid(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "ENABLE_LLM_INTENT_CLASSIFIER", True)
+    monkeypatch.setattr(settings, "LLM_INTENT_CONFIDENCE_THRESHOLD", 0.80)
+    with patch(
+        "intent_classifier.classify_intent_llm",
+        return_value={"intent": "hybrid", "confidence": 0.91, "reason": "needs_sql_and_docs"},
+    ):
+        decision = classify_request_intent("hợp đồng PVN lỗ bao nhiêu và điều khoản phạt là gì")
+
+    assert decision.request_intent == "document_lookup"
+    assert decision.hybrid_mode is True
+    assert decision.secondary_intent == "analytics_query"
+
+
 # ---------------------------------------------------------------------------
 # Document type inference + chunk splitting against the real Vietnamese corpus
 # ---------------------------------------------------------------------------
@@ -139,6 +172,37 @@ def test_corpus_chunks_preserve_section_for_each_doc() -> None:
             assert isinstance(chunk, DocumentChunk)
             assert chunk.section, f"Chunk missing section for {path.name}"
             assert chunk.content.strip(), f"Empty chunk content in {path.name}"
+
+
+def test_semantic_chunking_keeps_vietnamese_article_boundaries() -> None:
+    raw = DocumentChunk(
+        content=(
+            "Điều 1. Phạm vi áp dụng\nNội dung điều một.\n\n"
+            "Điều 2. Thanh toán\nBên mua thanh toán trong 30 ngày.\n\n"
+            "Điều 3. Phạt chậm tiến độ\nMức phạt là 2%."
+        ),
+        section="contract",
+    )
+
+    chunks = split_chunks([raw], max_chars=80, overlap=0)
+
+    assert [c.content.splitlines()[0] for c in chunks] == [
+        "Điều 1. Phạm vi áp dụng",
+        "Điều 2. Thanh toán",
+        "Điều 3. Phạt chậm tiến độ",
+    ]
+
+
+def test_pdf_table_formatter_omits_empty_rows() -> None:
+    from document_store import _format_pdf_table
+
+    formatted = _format_pdf_table([
+        ["Hạng mục", "Đơn giá"],
+        ["Máy CNC", "12000000"],
+        [None, ""],
+    ])
+
+    assert formatted == "Hạng mục | Đơn giá\nMáy CNC | 12000000"
 
 
 # ---------------------------------------------------------------------------
@@ -234,3 +298,76 @@ def test_query_response_carries_rag_hits_and_response_type() -> None:
     assert serialized["response_type"] == "rag"
     assert len(serialized["rag_hits"]) == 1
     assert serialized["rag_hits"][0]["title"] == "Hợp đồng PVN Bình Minh"
+
+
+def test_rag_response_filters_low_confidence_hits(monkeypatch) -> None:
+    from routers._query_pipeline import _build_rag_query_response
+    from schemas import QueryRequest, RequestIntentDecision
+
+    monkeypatch.setattr(settings, "RAG_CONFIDENCE_GATE", 0.40)
+    req = QueryRequest(question="điều khoản thanh toán?", session_id="sess_gate")
+    decision = RequestIntentDecision(
+        request_intent="document_lookup",
+        confidence=0.85,
+        reason="document_lookup_keywords",
+        blocked=False,
+    )
+    response = _build_rag_query_response(
+        req,
+        decision,
+        [
+            {
+                "doc_id": "doc_low",
+                "chunk_id": "chunk_low",
+                "title": "Quy chế",
+                "doc_type": "policy",
+                "source_path": "/docs/policy.md",
+                "content": "Không liên quan lắm.",
+                "score": 0.22,
+                "text_score": 0.0,
+                "citation": "Quy chế",
+            }
+        ],
+        latency_ms=10,
+        query_id="q_low",
+    )
+
+    assert response.rag_hits == []
+    assert "Chưa tìm thấy" in (response.direct_response or "")
+
+
+def test_rag_response_uses_precomputed_synthesis(monkeypatch) -> None:
+    from routers._query_pipeline import _build_rag_query_response
+    from schemas import QueryRequest, RequestIntentDecision
+
+    monkeypatch.setattr(settings, "RAG_CONFIDENCE_GATE", 0.40)
+    req = QueryRequest(question="điều khoản thanh toán?", session_id="sess_synth")
+    decision = RequestIntentDecision(
+        request_intent="document_lookup",
+        confidence=0.85,
+        reason="document_lookup_keywords",
+        blocked=False,
+    )
+    hit = {
+        "doc_id": "doc_ok",
+        "chunk_id": "chunk_ok",
+        "title": "Hợp đồng A",
+        "doc_type": "contract",
+        "source_path": "/docs/contract.md",
+        "content": "Thanh toán trong 30 ngày.",
+        "score": 0.82,
+        "text_score": 0.1,
+        "citation": "Hợp đồng A",
+    }
+
+    response = _build_rag_query_response(
+        req,
+        decision,
+        [hit],
+        latency_ms=10,
+        query_id="q_synth",
+        synthesized_answer="Hợp đồng A quy định thanh toán trong 30 ngày.",
+    )
+
+    assert response.direct_response == "Hợp đồng A quy định thanh toán trong 30 ngày."
+    assert len(response.rag_hits) == 1
