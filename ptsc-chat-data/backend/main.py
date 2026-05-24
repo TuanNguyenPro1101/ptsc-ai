@@ -144,6 +144,7 @@ from routers import (
     feedback as _feedback_router,
     health as _health_router,
     internal as _internal_router,
+    invites as _invites_router,
     ops as _ops_router,
     orgs as _orgs_router,
     privacy as _privacy_router,
@@ -386,6 +387,7 @@ app.include_router(_auth_router.router)
 app.include_router(_billing_router.router)
 app.include_router(_briefings_router.router)
 app.include_router(_internal_router.router)
+app.include_router(_invites_router.router)
 app.include_router(_templates_router.router)
 app.include_router(_orgs_router.router)
 app.include_router(_privacy_router.router)

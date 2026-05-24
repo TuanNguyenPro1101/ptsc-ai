@@ -24,6 +24,8 @@ import {
   BillingCheckoutSessionResponse,
   BillingPortalSessionResponse,
   OrgActivationResponse,
+  PendingInviteAcceptResponse,
+  PendingInviteDetail,
 } from './types';
 import { PUBLIC_DEMO_MODE } from './publicDemo';
 
@@ -808,6 +810,31 @@ export async function inviteCurrentOrgMember(payload: {
   });
   if (!res.ok) throw new Error(await parseErrorMessage(res));
   return normalizeApiPayload(await res.json());
+}
+
+export async function getPendingInvites(): Promise<PendingInviteDetail[]> {
+  const res = await apiFetch('/invites/pending', { headers: pilotHeaders() });
+  if (!res.ok) return [];
+  return normalizeApiPayload(await res.json());
+}
+
+export async function acceptPendingInvite(orgId: string): Promise<PendingInviteAcceptResponse> {
+  const res = await apiFetch('/invites/pending/accept', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify({ org_id: orgId }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function declinePendingInvite(orgId: string): Promise<void> {
+  const res = await apiFetch('/invites/pending/decline', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify({ org_id: orgId }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
 }
 
 export async function previewCurrentOrgImport(file: File): Promise<DataImportPreviewResponse> {

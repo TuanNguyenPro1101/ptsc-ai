@@ -2,16 +2,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   askQuestion,
   askQuestionStream,
+  acceptPendingInvite,
   applyCurrentOrgTemplate,
   commitCurrentOrgImport,
   createCurrentOrgCheckoutSession,
   createCurrentOrgMember,
   createCurrentOrgPortalSession,
   createBriefing,
+  declinePendingInvite,
   getCurrentOrgReadiness,
   getCurrentOrgSetupState,
   getCurrentOrgUsage,
   getCurrentOrgDefinitions,
+  getPendingInvites,
   inviteCurrentOrgMember,
   listBriefings,
   listCurrentOrgMembers,
@@ -669,6 +672,67 @@ describe('api.askQuestion', () => {
       expect.objectContaining({
         method: 'POST',
         body: JSON.stringify({ email: 'invitee@alpha.com', role: 'viewer' }),
+      }),
+    );
+  });
+
+  it('reads and resolves pending cross-org invites', async () => {
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ([
+          {
+            org_id: 'paid-org',
+            org_name: 'Paid Org',
+            industry: 'heavy_industry',
+            plan: 'growth',
+            role_offered: 'viewer',
+            invited_by: 'admin@example.com',
+            invited_at: '2026-05-24T08:35:00Z',
+            expires_at: '2026-05-31T08:35:00Z',
+            members: [{ user_email: 'admin@example.com', role: 'admin' }],
+          },
+        ]),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          org_id: 'paid-org',
+          org_name: 'Paid Org',
+          role: 'viewer',
+          joined_at: '2026-05-24T09:00:00Z',
+        }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ ok: true }),
+      } as Response);
+
+    const invites = await getPendingInvites();
+    const accepted = await acceptPendingInvite('paid-org');
+    await declinePendingInvite('paid-org');
+
+    expect(invites[0].org_id).toBe('paid-org');
+    expect(accepted.role).toBe('viewer');
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      expect.stringMatching(/\/api\/invites\/pending$/),
+      expect.objectContaining({ headers: expect.any(Object) }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      expect.stringMatching(/\/api\/invites\/pending\/accept$/),
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ org_id: 'paid-org' }),
+      }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      expect.stringMatching(/\/api\/invites\/pending\/decline$/),
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ org_id: 'paid-org' }),
       }),
     );
   });

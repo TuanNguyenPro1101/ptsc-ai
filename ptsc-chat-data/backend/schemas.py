@@ -615,6 +615,38 @@ class OrgMemberInviteResponse(BaseModel):
     expires_at: str
 
 
+class PendingInviteMember(BaseModel):
+    user_email: str
+    role: str
+
+
+class PendingInviteDetail(BaseModel):
+    org_id: str
+    org_name: str
+    industry: str
+    plan: str
+    role_offered: str
+    invited_by: str
+    invited_at: str
+    expires_at: str
+    members: list[PendingInviteMember] = Field(default_factory=list)
+
+
+class PendingInviteAcceptRequest(BaseModel):
+    org_id: str = Field(..., min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class PendingInviteAcceptResponse(BaseModel):
+    org_id: str
+    org_name: str
+    role: str
+    joined_at: str
+
+
+class PendingInviteDeclineRequest(BaseModel):
+    org_id: str = Field(..., min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")
+
+
 class OrgDocumentRecord(BaseModel):
     doc_id: str
     title: str
