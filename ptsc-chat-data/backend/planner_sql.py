@@ -490,6 +490,8 @@ def build_business_unit_comparison_sql(
     """
     if not _is_heavy_industry():
         return None
+    from sql_dialect import year_bucket
+    year_bucket_expr = year_bucket("date")
     # Pre-aggregate billing per project to avoid fan-out when a project has multiple
     # contracts each with multiple installments (would inflate revenue and contract_value).
     sql = (
@@ -519,7 +521,7 @@ def build_business_unit_comparison_sql(
         "JOIN ("
         "SELECT project_id, SUM(revenue) AS revenue, SUM(cost) AS cost "
         "FROM fact_project_finance "
-        "WHERE strftime('%Y', date) = '2024' "
+        f"WHERE {year_bucket_expr} = '2024' "
         "GROUP BY project_id"
         ") f ON f.project_id = p.project_id "
         "LEFT JOIN proj_billing pb ON pb.project_id = p.project_id "
@@ -588,10 +590,8 @@ def build_project_ranking_sql(
         select_items.append(f"MAX({bucket}) AS period")
     else:
         # Always expose a period column so users can confirm which time window was applied
-        select_items.append(
-            "MAX(strftime('%Y', f.date)) || '-Q' || "
-            "MAX(CAST(((CAST(strftime('%m', f.date) AS INTEGER) - 1) / 3 + 1) AS TEXT)) AS period"
-        )
+        from sql_dialect import quarter_bucket
+        select_items.append(f"MAX({quarter_bucket('f.date')}) AS period")
 
     sql_prefix = (
         "WITH project_cv AS ("
@@ -1539,7 +1539,8 @@ def build_deterministic_sql(
         if finance_from is None:
             return None
         from_sql, dimension_expr = finance_from
-        elapsed_expr = "(julianday(MAX(f.date)) - julianday(MIN(f.date))) / 30.0"
+        from sql_dialect import date_diff_days
+        elapsed_expr = f"({date_diff_days('MAX(f.date)', 'MIN(f.date)')}) / 30.0"
         actual_total_expr = f"{elapsed_expr} / NULLIF(AVG(f.actual_progress), 0)"
         planned_total_expr = f"{elapsed_expr} / NULLIF(MAX(p.planned_progress), 0)"
 

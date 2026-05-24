@@ -1,0 +1,136 @@
+"""SQL dialect layer — generate dialect-native SQL expressions.
+
+ORCA supports two SQL dialects:
+- sqlite: local/demo/test (default)
+- postgres: paid pilot/production tenants
+
+Deterministic SQL builders should use these helpers instead of hardcoding
+SQLite-specific functions (strftime, julianday, GROUP_CONCAT, IFNULL, etc.).
+
+Usage:
+    from sql_dialect import dialect, month_bucket, year_bucket, coalesce
+
+    sql = f"SELECT {month_bucket('f.date')} AS period, ..."
+    # → SQLite: strftime('%Y-%m', f.date)
+    # → Postgres: to_char((f.date)::date, 'YYYY-MM')
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from config import settings
+
+SqlDialect = Literal["sqlite", "postgres"]
+
+
+def current_dialect() -> SqlDialect:
+    """Return the active SQL dialect based on DATA_CONNECTOR setting."""
+    connector = str(settings.DATA_CONNECTOR or "sqlite").strip().lower()
+    if connector == "postgres":
+        return "postgres"
+    return "sqlite"
+
+
+# ---------------------------------------------------------------------------
+# Date / time helpers
+# ---------------------------------------------------------------------------
+
+def month_bucket(column: str) -> str:
+    """Generate a month-bucket expression (YYYY-MM) for the given column."""
+    if current_dialect() == "postgres":
+        return f"to_char(({column})::date, 'YYYY-MM')"
+    return f"strftime('%Y-%m', {column})"
+
+
+def year_bucket(column: str) -> str:
+    """Generate a year-bucket expression (YYYY) for the given column."""
+    if current_dialect() == "postgres":
+        return f"to_char(({column})::date, 'YYYY')"
+    return f"strftime('%Y', {column})"
+
+
+def quarter_bucket(column: str) -> str:
+    """Generate a quarter-bucket expression (YYYY-QN) for the given column."""
+    if current_dialect() == "postgres":
+        return (
+            f"to_char(({column})::date, 'YYYY') || '-Q' || "
+            f"EXTRACT(QUARTER FROM ({column})::date)::text"
+        )
+    return (
+        f"strftime('%Y', {column}) || '-Q' || "
+        f"CAST(((CAST(strftime('%m', {column}) AS INTEGER) - 1) / 3 + 1) AS TEXT)"
+    )
+
+
+def date_cast(expr: str) -> str:
+    """Cast an expression to date type."""
+    if current_dialect() == "postgres":
+        return f"({expr})::date"
+    return f"date({expr})"
+
+
+def month_offset(column: str, months: int) -> str:
+    """Subtract N months from a date, returning start of that month.
+
+    E.g., month_offset('f.date', 3) → date 3 months ago, start of month.
+    """
+    if current_dialect() == "postgres":
+        return f"(date_trunc('month', ({column})::date) - interval '{months} months')::date"
+    return f"date({column}, 'start of month', '-{months} months')"
+
+
+def date_diff_days(later: str, earlier: str) -> str:
+    """Return the number of days between two date expressions."""
+    if current_dialect() == "postgres":
+        return f"(({later})::date - ({earlier})::date)"
+    return f"(julianday({later}) - julianday({earlier}))"
+
+
+# ---------------------------------------------------------------------------
+# Aggregation helpers
+# ---------------------------------------------------------------------------
+
+def string_agg(expr: str, separator: str = ", ", distinct: bool = False) -> str:
+    """Aggregate strings with a separator (GROUP_CONCAT / STRING_AGG)."""
+    if current_dialect() == "postgres":
+        distinct_kw = "DISTINCT " if distinct else ""
+        return f"STRING_AGG({distinct_kw}{expr}::text, '{separator}')"
+    distinct_kw = "DISTINCT " if distinct else ""
+    return f"GROUP_CONCAT({distinct_kw}{expr}, '{separator}')"
+
+
+# ---------------------------------------------------------------------------
+# Scalar function helpers
+# ---------------------------------------------------------------------------
+
+def coalesce(expr: str, default: str = "0") -> str:
+    """COALESCE / IFNULL — works the same in both dialects (use COALESCE always)."""
+    return f"COALESCE({expr}, {default})"
+
+
+def least(*exprs: str) -> str:
+    """Return the minimum of N expressions (scalar MIN in SQLite, LEAST in Postgres)."""
+    joined = ", ".join(exprs)
+    if current_dialect() == "postgres":
+        return f"LEAST({joined})"
+    # SQLite MIN() with multiple args acts as LEAST
+    return f"MIN({joined})"
+
+
+def greatest(*exprs: str) -> str:
+    """Return the maximum of N expressions (scalar MAX in SQLite, GREATEST in Postgres)."""
+    joined = ", ".join(exprs)
+    if current_dialect() == "postgres":
+        return f"GREATEST({joined})"
+    # SQLite MAX() with multiple args acts as GREATEST
+    return f"MAX({joined})"
+
+
+# ---------------------------------------------------------------------------
+# Null handling
+# ---------------------------------------------------------------------------
+
+def ifnull(expr: str, default: str) -> str:
+    """Null coalescing — always emits COALESCE (valid in both dialects)."""
+    return f"COALESCE({expr}, {default})"
