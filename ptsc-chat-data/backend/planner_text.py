@@ -56,13 +56,16 @@ def time_bucket(date_expr: str, grain: str) -> str:
     """SQL fragment that buckets ``date_expr`` to month / quarter / year.
 
     Returns an empty string for unknown grains so callers can guard with ``if``.
+    Uses the dialect layer to produce native SQL for both SQLite and Postgres.
     """
+    from sql_dialect import month_bucket, quarter_bucket, year_bucket
+
     if grain == "month":
-        return f"strftime('%Y-%m', {date_expr})"
+        return month_bucket(date_expr)
     if grain == "quarter":
-        return f"(strftime('%Y', {date_expr}) || '-Q' || ((cast(strftime('%m', {date_expr}) as integer) - 1) / 3 + 1))"
+        return quarter_bucket(date_expr)
     if grain == "year":
-        return f"strftime('%Y', {date_expr})"
+        return year_bucket(date_expr)
     return ""
 
 
