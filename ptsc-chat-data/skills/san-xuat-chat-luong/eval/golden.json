@@ -1,0 +1,12 @@
+[
+  {"question": "máy nào có downtime cao nhất", "expected_intent": "machine", "expected_kpi": "downtime_hours", "expected_mode": "ranking"},
+  {"question": "OEE trung bình theo dây chuyền", "expected_intent": "machine", "expected_kpi": "oee", "expected_mode": "breakdown"},
+  {"question": "tỷ lệ lỗi theo sản phẩm", "expected_intent": "product", "expected_kpi": "defect_rate", "expected_mode": "ranking"},
+  {"question": "sản lượng tháng này so với kế hoạch", "expected_intent": "product", "expected_kpi": "capacity_utilization", "expected_mode": "comparison"},
+  {"question": "doanh thu bán hàng top 5 khách hàng", "expected_intent": "customer", "expected_kpi": "revenue", "expected_mode": "ranking"},
+  {"question": "chi phí bảo trì theo máy", "expected_intent": "machine", "expected_kpi": "maintenance_cost", "expected_mode": "breakdown"},
+  {"question": "xu hướng sản lượng 6 tháng gần nhất", "expected_intent": "product", "expected_kpi": "production_output", "expected_mode": "trend"},
+  {"question": "khách hàng nào có công nợ lớn nhất", "expected_intent": "customer", "expected_kpi": "billing_gap", "expected_mode": "risk"},
+  {"question": "biên lợi nhuận theo dòng sản phẩm", "expected_intent": "product", "expected_kpi": "margin", "expected_mode": "breakdown"},
+  {"question": "máy nào cần bảo trì phòng ngừa sớm nhất", "expected_intent": "machine", "expected_kpi": "downtime_hours", "expected_mode": "risk"}
+]

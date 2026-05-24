@@ -1,0 +1,8 @@
+slug: ban-hang-ton-kho
+display_name: "Bán hàng & Tồn kho"
+description: "Phân tích doanh số theo SKU/kênh, tồn kho, biên lợi nhuận, tuyến giao hàng và hiệu suất tài xế"
+version: "1.0.0"
+category: operations
+templates: [commerce_logistics]
+tags: [sales, inventory, channel, delivery, margin, sku]
+depends_on: []

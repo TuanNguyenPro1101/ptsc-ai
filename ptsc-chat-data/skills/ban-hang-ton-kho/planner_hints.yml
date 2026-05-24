@@ -1,0 +1,67 @@
+hints:
+  - pattern: "top.*SKU|sản phẩm.*bán chạy|SKU.*doanh thu"
+    intent: product
+    kpi: revenue
+    strategy: deterministic
+    mode: ranking
+
+  - pattern: "tồn kho.*theo|hàng tồn|inventory"
+    intent: product
+    kpi: inventory_value
+    strategy: deterministic
+    mode: breakdown
+
+  - pattern: "kênh bán.*doanh thu|online.*offline|channel"
+    intent: channel
+    kpi: revenue
+    strategy: deterministic
+    mode: comparison
+
+  - pattern: "biên lợi nhuận.*sản phẩm|margin.*category"
+    intent: product
+    kpi: margin
+    strategy: deterministic
+    mode: ranking
+
+  - pattern: "tuyến.*giao|giao hàng.*chậm|delivery"
+    intent: route
+    kpi: delivery_on_time_rate
+    strategy: deterministic
+    mode: ranking
+
+  - pattern: "tài xế.*đơn|driver.*order"
+    intent: driver
+    kpi: order_count
+    strategy: deterministic
+    mode: ranking
+
+  - pattern: "đổi trả|return|hoàn hàng"
+    intent: product
+    kpi: return_rate
+    strategy: deterministic
+    mode: ranking
+
+  - pattern: "công nợ|chưa thanh toán|accounts receivable"
+    intent: customer
+    kpi: billing_gap
+    strategy: deterministic
+    mode: risk
+
+  - pattern: "xu hướng.*đơn hàng|trend.*order"
+    intent: product
+    kpi: order_count
+    strategy: deterministic
+    mode: trend
+
+  - pattern: "vòng quay.*tồn kho|turnover"
+    intent: product
+    kpi: inventory_turnover
+    strategy: deterministic
+    mode: ranking
+
+default_kpi_by_intent:
+  product: revenue
+  customer: revenue
+  channel: revenue
+  route: delivery_on_time_rate
+  driver: order_count

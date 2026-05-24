@@ -1,0 +1,12 @@
+[
+  {"question": "công suất phòng tháng này", "expected_intent": "unit", "expected_kpi": "occupancy_rate", "expected_mode": "breakdown"},
+  {"question": "top dự án theo doanh thu bán", "expected_intent": "project", "expected_kpi": "revenue", "expected_mode": "ranking"},
+  {"question": "RevPAR theo quý", "expected_intent": "unit", "expected_kpi": "revpar", "expected_mode": "trend"},
+  {"question": "agent nào có doanh số cao nhất", "expected_intent": "agent", "expected_kpi": "agent_sales", "expected_mode": "ranking"},
+  {"question": "hợp đồng thuê nào sắp hết hạn", "expected_intent": "unit", "expected_kpi": "lease_expiry_count", "expected_mode": "risk"},
+  {"question": "chi phí bảo trì theo tòa nhà", "expected_intent": "unit", "expected_kpi": "maintenance_cost", "expected_mode": "breakdown"},
+  {"question": "tỷ suất cho thuê trung bình", "expected_intent": "unit", "expected_kpi": "rental_yield", "expected_mode": "ranking"},
+  {"question": "phòng nào trống lâu nhất", "expected_intent": "unit", "expected_kpi": "vacancy_duration", "expected_mode": "ranking"},
+  {"question": "tỷ lệ thu tiền theo khách hàng", "expected_intent": "customer", "expected_kpi": "collection_rate", "expected_mode": "ranking"},
+  {"question": "so sánh doanh thu 2 dự án", "expected_intent": "project", "expected_kpi": "revenue", "expected_mode": "comparison"}
+]

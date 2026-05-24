@@ -1,0 +1,66 @@
+hints:
+  - pattern: "công suất.*phòng|occupancy|tỷ lệ lấp đầy"
+    intent: unit
+    kpi: occupancy_rate
+    strategy: deterministic
+    mode: breakdown
+
+  - pattern: "RevPAR|doanh thu.*phòng khả dụng"
+    intent: unit
+    kpi: revpar
+    strategy: deterministic
+    mode: trend
+
+  - pattern: "agent.*doanh số|hiệu suất.*agent|nhân viên.*bán"
+    intent: agent
+    kpi: agent_sales
+    strategy: deterministic
+    mode: ranking
+
+  - pattern: "căn.*bán|units sold|đã bán"
+    intent: project
+    kpi: units_sold
+    strategy: deterministic
+    mode: ranking
+
+  - pattern: "hết hạn.*thuê|lease expiry|sắp hết hạn"
+    intent: unit
+    kpi: lease_expiry_count
+    strategy: deterministic
+    mode: risk
+
+  - pattern: "bảo trì|maintenance|sửa chữa"
+    intent: unit
+    kpi: maintenance_cost
+    strategy: deterministic
+    mode: ranking
+
+  - pattern: "tỷ suất.*cho thuê|rental yield|lợi suất"
+    intent: unit
+    kpi: rental_yield
+    strategy: deterministic
+    mode: ranking
+
+  - pattern: "phòng.*trống|vacancy|thời gian trống"
+    intent: unit
+    kpi: vacancy_duration
+    strategy: deterministic
+    mode: ranking
+
+  - pattern: "thu tiền|collection rate|thanh toán"
+    intent: customer
+    kpi: collection_rate
+    strategy: deterministic
+    mode: ranking
+
+  - pattern: "doanh thu.*dự án|top.*dự án|project.*revenue"
+    intent: project
+    kpi: revenue
+    strategy: deterministic
+    mode: ranking
+
+default_kpi_by_intent:
+  project: revenue
+  unit: occupancy_rate
+  agent: agent_sales
+  customer: revenue

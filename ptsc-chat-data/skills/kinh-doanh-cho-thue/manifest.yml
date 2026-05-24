@@ -1,0 +1,8 @@
+slug: kinh-doanh-cho-thue
+display_name: "Kinh doanh & Cho thuê"
+description: "Phân tích doanh số bán/cho thuê, công suất phòng, hiệu suất agent, RevPAR và quản lý hợp đồng thuê"
+version: "1.0.0"
+category: operations
+templates: [real_estate_services]
+tags: [sales, leasing, occupancy, agent, revpar, unit]
+depends_on: []

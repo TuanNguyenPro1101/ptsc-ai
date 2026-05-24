@@ -1,0 +1,79 @@
+kpis:
+  revenue:
+    label: "Doanh thu"
+    aliases: ["doanh thu", "revenue", "doanh số bán hàng"]
+    formula: "SUM(so.revenue)"
+    source_table: fact_sales_order
+    unit: currency_vnd
+
+  production_output:
+    label: "Sản lượng"
+    aliases: ["sản lượng", "output", "số lượng sản xuất"]
+    formula: "SUM(pr.actual_qty)"
+    source_table: fact_production_run
+    unit: count
+
+  defect_rate:
+    label: "Tỷ lệ lỗi"
+    aliases: ["tỷ lệ lỗi", "defect rate", "phế phẩm", "NG rate"]
+    formula: "ROUND(SUM(pr.defect_qty) * 1.0 / NULLIF(SUM(pr.actual_qty), 0), 4)"
+    source_table: fact_production_run
+    unit: ratio
+
+  oee:
+    label: "Hiệu suất thiết bị tổng thể"
+    aliases: ["OEE", "hiệu suất thiết bị", "overall equipment effectiveness"]
+    status: planned
+    reason: "mechanical_manufacturing schema tracks output/downtime but not full OEE factors"
+    formula: "requires_oee_factor_schema"
+    unit: ratio
+
+  downtime_hours:
+    label: "Giờ dừng máy"
+    aliases: ["downtime", "dừng máy", "giờ dừng", "thời gian dừng"]
+    formula: "SUM(dt.duration_minutes) / 60.0"
+    source_table: fact_downtime
+    unit: hours
+
+  capacity_utilization:
+    label: "Sử dụng công suất"
+    aliases: ["công suất", "capacity", "utilization", "tỷ lệ sử dụng công suất"]
+    formula: "ROUND(SUM(pr.actual_qty) * 1.0 / NULLIF(SUM(pr.planned_qty), 0), 4)"
+    source_table: fact_production_run
+    unit: ratio
+
+  maintenance_cost:
+    label: "Chi phí bảo trì"
+    aliases: ["bảo trì", "maintenance cost", "chi phí sửa chữa"]
+    status: planned
+    reason: "mechanical_manufacturing schema has downtime events but no maintenance cost fact table"
+    formula: "requires_maintenance_cost_schema"
+    unit: currency_vnd
+
+  billing_gap:
+    label: "Công nợ"
+    aliases: ["công nợ", "billing gap", "chưa thanh toán"]
+    formula: "SUM(inv.net_amount - inv.paid_amount)"
+    source_table: fact_invoice
+    unit: currency_vnd
+
+  cost:
+    label: "Chi phí sản xuất"
+    aliases: ["chi phí", "cost", "giá vốn"]
+    formula: "SUM(so.cogs)"
+    source_table: fact_sales_order
+    unit: currency_vnd
+
+  profit:
+    label: "Lợi nhuận"
+    aliases: ["lợi nhuận", "profit", "lãi"]
+    formula: "SUM(so.revenue - so.cogs)"
+    source_table: fact_sales_order
+    unit: currency_vnd
+
+  margin:
+    label: "Biên lợi nhuận"
+    aliases: ["margin", "biên lãi", "biên lợi nhuận"]
+    formula: "ROUND(SUM(so.revenue - so.cogs) / NULLIF(SUM(so.revenue), 0), 4)"
+    source_table: fact_sales_order
+    unit: ratio

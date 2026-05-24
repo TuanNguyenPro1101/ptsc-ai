@@ -1,0 +1,66 @@
+hints:
+  - pattern: "máy.*downtime|dừng máy|downtime.*cao"
+    intent: machine
+    kpi: downtime_hours
+    strategy: deterministic
+    mode: ranking
+
+  - pattern: "OEE|hiệu suất.*thiết bị|overall equipment"
+    intent: machine
+    kpi: oee
+    strategy: deterministic
+    mode: ranking
+
+  - pattern: "tỷ lệ lỗi|defect|phế phẩm|NG"
+    intent: product
+    kpi: defect_rate
+    strategy: deterministic
+    mode: ranking
+
+  - pattern: "sản lượng|output|số lượng sản xuất"
+    intent: product
+    kpi: production_output
+    strategy: deterministic
+    mode: ranking
+
+  - pattern: "công suất.*sử dụng|capacity utilization"
+    intent: machine
+    kpi: capacity_utilization
+    strategy: deterministic
+    mode: breakdown
+
+  - pattern: "bảo trì|maintenance|sửa chữa.*chi phí"
+    intent: machine
+    kpi: maintenance_cost
+    strategy: deterministic
+    mode: ranking
+
+  - pattern: "doanh thu|revenue|doanh số"
+    intent: product
+    kpi: revenue
+    strategy: deterministic
+    mode: ranking
+
+  - pattern: "công nợ|chưa thanh toán|billing"
+    intent: customer
+    kpi: billing_gap
+    strategy: deterministic
+    mode: risk
+
+  - pattern: "chi phí.*sản xuất|cost.*production"
+    intent: product
+    kpi: cost
+    strategy: deterministic
+    mode: trend
+
+  - pattern: "lợi nhuận|profit|margin"
+    intent: product
+    kpi: profit
+    strategy: deterministic
+    mode: ranking
+
+default_kpi_by_intent:
+  machine: oee
+  product: revenue
+  customer: revenue
+  line: production_output

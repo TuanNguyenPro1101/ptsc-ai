@@ -7,6 +7,7 @@ pytest-tmp/
 .pytest_cache/
 tenant_overrides/
 tenant_datasets/
+eval/reports/*.json
 
 # Curated artifacts MUST be tracked (root .gitignore blocks *.jsonl globally).
 # Re-include the specific paths we want under version control.

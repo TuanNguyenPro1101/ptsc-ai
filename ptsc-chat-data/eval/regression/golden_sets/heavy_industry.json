@@ -1,0 +1,12 @@
+[
+  {"question": "top 5 dự án lợi nhuận cao nhất", "expected_intent": "analytics_query", "expected_kpis": ["profit"]},
+  {"question": "khách hàng nào có billing gap lớn nhất", "expected_intent": "analytics_query", "expected_kpis": ["billing_gap"]},
+  {"question": "so sánh doanh thu 3 đơn vị kinh doanh", "expected_intent": "analytics_query", "expected_kpis": ["revenue"]},
+  {"question": "dự án nào đang trễ tiến độ", "expected_intent": "analytics_query", "expected_kpis": ["project_progress"]},
+  {"question": "tổng doanh thu năm 2024", "expected_intent": "analytics_query", "expected_kpis": ["revenue"]},
+  {"question": "nhà thầu nào có giá trị PO lớn nhất", "expected_intent": "analytics_query", "expected_kpis": ["procurement_value"]},
+  {"question": "điều khoản bảo lãnh thực hiện", "expected_intent": "document_lookup", "expected_kpis": []},
+  {"question": "xu hướng chi phí theo quý", "expected_intent": "analytics_query", "expected_kpis": ["cost"]},
+  {"question": "tài sản nào có utilization thấp", "expected_intent": "analytics_query", "expected_kpis": ["asset_utilization_rate"]},
+  {"question": "tại sao doanh thu tháng 3 giảm so với tháng 2", "expected_intent": "analytics_query", "expected_kpis": ["revenue"]}
+]

@@ -1,0 +1,12 @@
+[
+  {"question": "top 5 dự án lợi nhuận cao nhất", "expected_intent": "project", "expected_kpi": "profit", "expected_mode": "ranking"},
+  {"question": "khách hàng nào có billing gap lớn nhất", "expected_intent": "customer", "expected_kpi": "billing_gap", "expected_mode": "risk"},
+  {"question": "so sánh doanh thu 3 đơn vị kinh doanh", "expected_intent": "business_unit", "expected_kpi": "revenue", "expected_mode": "comparison"},
+  {"question": "dự án nào đang trễ tiến độ nhưng billing vẫn cao", "expected_intent": "project", "expected_kpi": "project_progress", "expected_mode": "risk"},
+  {"question": "tổng doanh thu năm 2024", "expected_intent": "project", "expected_kpi": "revenue", "expected_mode": "ranking"},
+  {"question": "nhà thầu nào có giá trị PO lớn nhất", "expected_intent": "vendor", "expected_kpi": "procurement_value", "expected_mode": "ranking"},
+  {"question": "xu hướng chi phí theo quý", "expected_intent": "project", "expected_kpi": "cost", "expected_mode": "trend"},
+  {"question": "tài sản nào có utilization thấp nhất", "expected_intent": "asset", "expected_kpi": "asset_utilization_rate", "expected_mode": "ranking"},
+  {"question": "tại sao doanh thu tháng 3 giảm so với tháng 2", "expected_intent": "project", "expected_kpi": "revenue", "expected_mode": "comparison"},
+  {"question": "báo cáo tổng quan cho ban lãnh đạo", "expected_intent": "project", "expected_kpi": "revenue", "expected_mode": "breakdown"}
+]

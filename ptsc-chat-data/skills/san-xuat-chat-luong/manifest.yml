@@ -1,0 +1,8 @@
+slug: san-xuat-chat-luong
+display_name: "Sản xuất & Chất lượng"
+description: "Phân tích OEE, downtime, sản lượng vs capacity, tỷ lệ lỗi, bảo trì thiết bị và doanh thu bán hàng công nghiệp"
+version: "1.0.0"
+category: operations
+templates: [mechanical_manufacturing]
+tags: [production, quality, oee, downtime, defect, machine, maintenance]
+depends_on: []

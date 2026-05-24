@@ -1,0 +1,12 @@
+[
+  {"question": "top 10 SKU theo doanh thu", "expected_intent": "analytics_query", "expected_kpis": ["revenue"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "biên lợi nhuận theo danh mục sản phẩm", "expected_intent": "analytics_query", "expected_kpis": ["margin"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "sản phẩm nào có doanh thu cao nhất", "expected_intent": "analytics_query", "expected_kpis": ["revenue"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "so sánh doanh thu online vs offline", "expected_intent": "analytics_query", "expected_kpis": ["revenue"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "chính sách đổi trả hàng", "expected_intent": "document_lookup", "expected_kpis": []},
+  {"question": "điều khoản giao hàng trong hợp đồng vận chuyển", "expected_intent": "document_lookup", "expected_kpis": []},
+  {"question": "tổng doanh thu tháng này", "expected_intent": "analytics_query", "expected_kpis": ["revenue"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "xu hướng chi phí vận chuyển theo quý", "expected_intent": "analytics_query", "expected_kpis": ["cost"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "sản phẩm nào có lợi nhuận cao nhất", "expected_intent": "analytics_query", "expected_kpis": ["profit"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "quy định về bảo hành sản phẩm", "expected_intent": "document_lookup", "expected_kpis": []}
+]

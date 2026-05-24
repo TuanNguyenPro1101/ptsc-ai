@@ -1,0 +1,16 @@
+rules:
+  - rule_id: "realestate-viewer-no-commission"
+    policy_type: column_mask
+    role: "Finance Viewer"
+    action: mask
+    conditions:
+      columns: [agent_commission, rental_yield]
+    description: "Viewers cannot see commission details or yield calculations"
+
+  - rule_id: "realestate-admin-full"
+    policy_type: table_access
+    role: "admin"
+    action: allow
+    conditions:
+      tables: ["*"]
+    description: "Admin full access"

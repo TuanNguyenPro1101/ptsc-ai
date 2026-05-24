@@ -1,0 +1,87 @@
+# KPI definitions for Project & Contract P&L skill
+# Vietnamese aliases map to SQL formulas on the heavy_industry schema
+
+kpis:
+  revenue:
+    label: "Doanh thu"
+    aliases: ["doanh thu", "revenue", "thu nhập"]
+    formula: "SUM(f.revenue)"
+    source_table: fact_project_finance
+    unit: currency_vnd
+
+  cost:
+    label: "Chi phí"
+    aliases: ["chi phí", "cost", "giá vốn"]
+    formula: "SUM(f.cost)"
+    source_table: fact_project_finance
+    unit: currency_vnd
+
+  profit:
+    label: "Lợi nhuận"
+    aliases: ["lợi nhuận", "profit", "lãi", "lời"]
+    formula: "SUM(f.revenue - f.cost)"
+    source_table: fact_project_finance
+    unit: currency_vnd
+
+  margin:
+    label: "Biên lợi nhuận"
+    aliases: ["biên lợi nhuận", "margin", "biên lãi"]
+    formula: "ROUND(SUM(f.revenue - f.cost) / NULLIF(SUM(f.revenue), 0), 4)"
+    source_table: fact_project_finance
+    unit: ratio
+
+  project_progress:
+    label: "Tiến độ dự án"
+    aliases: ["tiến độ", "progress", "tiến độ thực tế"]
+    formula: "AVG(f.actual_progress)"
+    source_table: fact_project_finance
+    unit: ratio
+
+  billing_gap:
+    label: "Chênh lệch billing"
+    aliases: ["công nợ", "billing gap", "chênh lệch billing", "billing chậm"]
+    formula: "SUM(ct.contract_value) - SUM(b.billed_value)"
+    source_table: fact_contract_billing
+    unit: currency_vnd
+
+  project_value:
+    label: "Giá trị dự án"
+    aliases: ["giá trị dự án", "giá trị hợp đồng", "contract value"]
+    formula: "SUM(ct.contract_value)"
+    source_table: dim_contract
+    unit: currency_vnd
+
+  earned_value:
+    label: "Giá trị hoàn thành"
+    aliases: ["earned value", "EV", "giá trị hoàn thành"]
+    formula: "SUM(wp.earned_value)"
+    source_table: fact_work_progress
+    unit: currency_vnd
+
+  spi:
+    label: "Chỉ số hiệu suất tiến độ"
+    aliases: ["SPI", "schedule performance"]
+    formula: "ROUND(SUM(wp.earned_value) / NULLIF(SUM(wp.planned_value_to_date), 0), 4)"
+    source_table: fact_work_progress
+    unit: ratio
+
+  procurement_value:
+    label: "Giá trị mua sắm"
+    aliases: ["PO", "purchase order", "đơn mua hàng", "mua sắm"]
+    formula: "SUM(po.po_value)"
+    source_table: fact_purchase_order
+    unit: currency_vnd
+
+  duration_vs_plan:
+    label: "Thời gian so kế hoạch"
+    aliases: ["thời gian thực hiện", "duration", "so với kế hoạch"]
+    formula: "computed_heuristic"
+    source_table: fact_project_finance
+    unit: months
+
+  asset_utilization_rate:
+    label: "Hiệu suất sử dụng tài sản"
+    aliases: ["utilization", "hiệu suất tài sản", "tỷ lệ sử dụng"]
+    formula: "AVG(au.utilization_rate)"
+    source_table: fact_asset_utilization
+    unit: ratio

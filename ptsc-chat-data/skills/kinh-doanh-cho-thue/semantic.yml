@@ -1,0 +1,76 @@
+kpis:
+  revenue:
+    label: "Doanh thu"
+    aliases: ["doanh thu", "revenue", "doanh số bán"]
+    formula: "SUM(s.recognized_revenue)"
+    source_table: fact_sales
+    unit: currency_vnd
+
+  occupancy_rate:
+    label: "Công suất phòng"
+    aliases: ["công suất", "occupancy", "tỷ lệ lấp đầy"]
+    formula: "ROUND(SUM(o.occupied_rooms) * 1.0 / NULLIF(SUM(o.available_rooms), 0), 4)"
+    source_table: fact_occupancy
+    unit: ratio
+
+  revpar:
+    label: "Doanh thu trên phòng khả dụng"
+    aliases: ["RevPAR", "revenue per available room"]
+    formula: "ROUND(SUM(o.room_revenue) / NULLIF(SUM(o.available_rooms), 0), 2)"
+    source_table: fact_occupancy
+    unit: currency_vnd
+
+  agent_sales:
+    label: "Doanh số agent"
+    aliases: ["doanh số agent", "hiệu suất agent", "agent performance"]
+    formula: "SUM(s.sale_price)"
+    source_table: fact_sales
+    dimension: agent_name
+    unit: currency_vnd
+
+  units_sold:
+    label: "Số căn đã bán"
+    aliases: ["căn đã bán", "units sold", "số lượng bán"]
+    formula: "COUNT(DISTINCT s.unit_id)"
+    source_table: fact_sales
+    unit: count
+
+  lease_expiry_count:
+    label: "Hợp đồng sắp hết hạn"
+    aliases: ["hết hạn", "lease expiry", "sắp hết hạn thuê"]
+    status: planned
+    reason: "real_estate_services schema has no lease fact table yet"
+    formula: "requires_lease_schema"
+    unit: count
+
+  maintenance_cost:
+    label: "Chi phí bảo trì"
+    aliases: ["bảo trì", "maintenance", "chi phí sửa chữa"]
+    status: planned
+    reason: "real_estate_services schema has no maintenance cost fact table yet"
+    formula: "requires_maintenance_schema"
+    unit: currency_vnd
+
+  rental_yield:
+    label: "Tỷ suất cho thuê"
+    aliases: ["tỷ suất", "rental yield", "lợi suất cho thuê"]
+    status: planned
+    reason: "real_estate_services schema has revenue but no asset market-value base yet"
+    formula: "requires_asset_value_schema"
+    unit: ratio
+
+  vacancy_duration:
+    label: "Thời gian trống"
+    aliases: ["thời gian trống", "vacancy", "ngày trống"]
+    status: planned
+    reason: "dim_unit tracks current status but not vacancy start dates"
+    formula: "requires_vacancy_history_schema"
+    unit: days
+
+  collection_rate:
+    label: "Tỷ lệ thu tiền"
+    aliases: ["thu tiền", "collection", "tỷ lệ thanh toán"]
+    status: planned
+    reason: "real_estate_services schema has no payment fact table yet"
+    formula: "requires_payment_schema"
+    unit: ratio

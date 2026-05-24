@@ -1,0 +1,12 @@
+[
+  {"question": "top dự án theo doanh thu", "expected_intent": "analytics_query", "expected_kpis": ["revenue"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "so sánh doanh thu 2 dự án", "expected_intent": "analytics_query", "expected_kpis": ["revenue"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "khách hàng nào có doanh thu cao nhất", "expected_intent": "analytics_query", "expected_kpis": ["revenue"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "xu hướng chi phí theo tháng", "expected_intent": "analytics_query", "expected_kpis": ["cost"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "hợp đồng mua bán có điều khoản phạt gì", "expected_intent": "document_lookup", "expected_kpis": []},
+  {"question": "quy chế quản lý tòa nhà", "expected_intent": "document_lookup", "expected_kpis": []},
+  {"question": "tổng doanh thu năm 2024", "expected_intent": "analytics_query", "expected_kpis": ["revenue"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "chi phí bảo trì theo quý", "expected_intent": "analytics_query", "expected_kpis": ["cost"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "dịch vụ nào có doanh thu cao nhất", "expected_intent": "analytics_query", "expected_kpis": ["revenue"], "forbidden_tables": ["fact_project_finance"]},
+  {"question": "chính sách cho thuê căn hộ", "expected_intent": "document_lookup", "expected_kpis": []}
+]

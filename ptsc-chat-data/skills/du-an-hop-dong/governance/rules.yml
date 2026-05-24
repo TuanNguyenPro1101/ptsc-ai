@@ -1,0 +1,25 @@
+# RBAC rules for Project & Contract P&L skill
+rules:
+  - rule_id: "heavy-viewer-no-cost-detail"
+    policy_type: column_mask
+    role: "Finance Viewer"
+    action: mask
+    conditions:
+      columns: [cost, profit, margin]
+    description: "Viewers see revenue and progress but not detailed cost/profit breakdown"
+
+  - rule_id: "heavy-trial-limited-tables"
+    policy_type: table_access
+    role: "trial"
+    action: allow
+    conditions:
+      tables: [dim_project, dim_customer, dim_contract, fact_project_finance, fact_contract_billing]
+    description: "Trial users can query core project tables only"
+
+  - rule_id: "heavy-admin-full-access"
+    policy_type: table_access
+    role: "admin"
+    action: allow
+    conditions:
+      tables: ["*"]
+    description: "Admin has full access to all tables"

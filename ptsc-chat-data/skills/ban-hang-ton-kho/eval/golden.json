@@ -1,0 +1,12 @@
+[
+  {"question": "top 10 SKU theo doanh thu", "expected_intent": "product", "expected_kpi": "revenue", "expected_mode": "ranking"},
+  {"question": "biên lợi nhuận theo danh mục sản phẩm", "expected_intent": "product", "expected_kpi": "margin", "expected_mode": "breakdown"},
+  {"question": "so sánh doanh thu kênh online và offline", "expected_intent": "channel", "expected_kpi": "revenue", "expected_mode": "comparison"},
+  {"question": "tuyến giao hàng nào chậm nhất", "expected_intent": "route", "expected_kpi": "delivery_on_time_rate", "expected_mode": "ranking"},
+  {"question": "tồn kho theo kho hàng", "expected_intent": "product", "expected_kpi": "inventory_value", "expected_mode": "breakdown"},
+  {"question": "khách hàng nào có công nợ cao nhất", "expected_intent": "customer", "expected_kpi": "billing_gap", "expected_mode": "risk"},
+  {"question": "xu hướng đơn hàng theo tháng", "expected_intent": "product", "expected_kpi": "order_count", "expected_mode": "trend"},
+  {"question": "sản phẩm nào có tỷ lệ đổi trả cao", "expected_intent": "product", "expected_kpi": "return_rate", "expected_mode": "ranking"},
+  {"question": "vòng quay tồn kho theo danh mục", "expected_intent": "product", "expected_kpi": "inventory_turnover", "expected_mode": "breakdown"},
+  {"question": "tài xế nào giao nhiều đơn nhất tháng này", "expected_intent": "driver", "expected_kpi": "order_count", "expected_mode": "ranking"}
+]

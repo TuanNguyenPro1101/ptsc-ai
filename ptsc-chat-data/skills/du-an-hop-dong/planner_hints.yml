@@ -1,0 +1,87 @@
+# Planner hints for Project & Contract P&L
+# Maps Vietnamese question patterns → intent + KPI + strategy
+
+hints:
+  - pattern: "dự án.*lợi nhuận|lợi nhuận.*dự án|project.*profit"
+    intent: project
+    kpi: profit
+    strategy: deterministic
+    mode: ranking
+
+  - pattern: "dự án.*doanh thu|doanh thu.*dự án|top.*dự án"
+    intent: project
+    kpi: revenue
+    strategy: deterministic
+    mode: ranking
+
+  - pattern: "billing.*chậm|công nợ|billing gap|chênh lệch"
+    intent: contract
+    kpi: billing_gap
+    strategy: deterministic
+    mode: risk
+
+  - pattern: "tiến độ.*trễ|trễ tiến độ|delay|chậm tiến độ"
+    intent: project
+    kpi: project_progress
+    strategy: deterministic
+    mode: risk
+
+  - pattern: "so sánh.*đơn vị|đơn vị kinh doanh|business unit"
+    intent: business_unit
+    kpi: revenue
+    strategy: deterministic
+    mode: comparison
+
+  - pattern: "nhà thầu.*PO|purchase order|mua sắm.*lớn"
+    intent: vendor
+    kpi: procurement_value
+    strategy: deterministic
+    mode: ranking
+
+  - pattern: "tài sản.*utilization|hiệu suất.*tài sản|downtime"
+    intent: asset
+    kpi: asset_utilization_rate
+    strategy: deterministic
+    mode: ranking
+
+  - pattern: "chi phí.*tăng|nguyên nhân.*chi phí|tại sao.*cost"
+    intent: project
+    kpi: cost
+    strategy: llm
+    mode: comparison
+    complexity: hard
+
+  - pattern: "báo cáo.*điều hành|tổng quan|board report"
+    intent: project
+    kpi: revenue
+    strategy: llm
+    mode: breakdown
+    complexity: hard
+
+  - pattern: "earned value|EV|SPI|giá trị hoàn thành"
+    intent: work_package
+    kpi: earned_value
+    strategy: deterministic
+    mode: ranking
+
+  - pattern: "thời gian.*kế hoạch|duration|kéo dài"
+    intent: project
+    kpi: duration_vs_plan
+    strategy: deterministic
+    mode: ranking
+
+  - pattern: "rủi ro.*dự án|project risk|dự án.*nguy cơ"
+    intent: project
+    kpi: project_progress
+    strategy: deterministic
+    mode: risk
+
+default_kpi_by_intent:
+  project: revenue
+  customer: revenue
+  contract: billing_gap
+  vendor: procurement_value
+  asset: asset_utilization_rate
+  work_package: earned_value
+  business_unit: revenue
+  employee: total_man_days

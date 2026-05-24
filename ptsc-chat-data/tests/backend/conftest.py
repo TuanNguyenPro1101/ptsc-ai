@@ -1,9 +1,10 @@
 """conftest.py for tests/backend.
 
-Forces OPERATIONS_STORE + LEARNING_STORE to "sqlite" at session start because
-.env in dev/prod sets them to "postgres" and BaseSettings auto-loads .env. Tests
-that read audit_log / semantic cache via SQLite directly would otherwise see
-empty tables because writes routed to Postgres.
+Forces stateful stores to local fallbacks because .env in dev/prod sets live
+Postgres/Redis values and BaseSettings auto-loads .env. Tests that read audit_log
+/ semantic cache via SQLite directly would otherwise see empty tables because
+writes routed to Postgres, and Stripe idempotency tests would leak duplicate
+event IDs through Redis across test runs.
 
 Tests that need Postgres for these stores should explicitly opt-in by overriding
 main.settings.OPERATIONS_STORE / LEARNING_STORE inside the test body.
@@ -40,12 +41,26 @@ def _default_stores_to_sqlite():
     original_operations_store = settings.OPERATIONS_STORE
     original_learning_store = settings.LEARNING_STORE
     original_data_connector = settings.DATA_CONNECTOR
+    original_redis_url = settings.REDIS_URL
     settings.OPERATIONS_STORE = "sqlite"
     settings.LEARNING_STORE = "sqlite"
     settings.DATA_CONNECTOR = "sqlite"
+    settings.REDIS_URL = ""
+    import billing_webhooks
+    import rate_limit
+
+    rate_limit._redis_client = None
+    rate_limit._redis_init_attempted = False
+    rate_limit._fallback_buckets.clear()
+    billing_webhooks._processed_event_ids.clear()
     try:
         yield
     finally:
         settings.OPERATIONS_STORE = original_operations_store
         settings.LEARNING_STORE = original_learning_store
         settings.DATA_CONNECTOR = original_data_connector
+        settings.REDIS_URL = original_redis_url
+        rate_limit._redis_client = None
+        rate_limit._redis_init_attempted = False
+        rate_limit._fallback_buckets.clear()
+        billing_webhooks._processed_event_ids.clear()

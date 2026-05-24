@@ -1,0 +1,71 @@
+kpis:
+  revenue:
+    label: "Doanh thu"
+    aliases: ["doanh thu", "revenue", "doanh số"]
+    formula: "SUM(s.revenue)"
+    source_table: fact_sales
+    unit: currency_vnd
+
+  profit:
+    label: "Lợi nhuận"
+    aliases: ["lợi nhuận", "profit", "lãi gộp"]
+    formula: "SUM(s.revenue - s.cogs)"
+    source_table: fact_sales
+    unit: currency_vnd
+
+  margin:
+    label: "Biên lợi nhuận"
+    aliases: ["margin", "biên lãi", "biên lợi nhuận"]
+    formula: "ROUND(SUM(s.revenue - s.cogs) / NULLIF(SUM(s.revenue), 0), 4)"
+    source_table: fact_sales
+    unit: ratio
+
+  order_count:
+    label: "Số đơn hàng"
+    aliases: ["số đơn", "đơn hàng", "order count"]
+    formula: "COUNT(DISTINCT s.order_id)"
+    source_table: fact_sales
+    unit: count
+
+  avg_order_value:
+    label: "Giá trị đơn trung bình"
+    aliases: ["giá trị trung bình", "AOV", "average order"]
+    formula: "ROUND(SUM(s.revenue) / NULLIF(COUNT(DISTINCT s.order_id), 0), 2)"
+    source_table: fact_sales
+    unit: currency_vnd
+
+  inventory_value:
+    label: "Giá trị tồn kho"
+    aliases: ["tồn kho", "inventory", "hàng tồn"]
+    formula: "SUM(inv.qty_on_hand * p.unit_cost)"
+    source_table: fact_inventory
+    unit: currency_vnd
+
+  inventory_turnover:
+    label: "Vòng quay tồn kho"
+    aliases: ["vòng quay", "turnover", "inventory turnover"]
+    formula: "ROUND(SUM(s.cogs) / NULLIF(AVG(inv.qty_on_hand * p.unit_cost), 0), 2)"
+    source_table: fact_inventory
+    unit: ratio
+
+  delivery_on_time_rate:
+    label: "Tỷ lệ giao đúng hạn"
+    aliases: ["giao đúng hạn", "on-time delivery", "OTD"]
+    formula: "ROUND(SUM(CASE WHEN d.is_on_time = 1 THEN 1 ELSE 0 END) * 1.0 / COUNT(*), 4)"
+    source_table: fact_delivery
+    unit: ratio
+
+  return_rate:
+    label: "Tỷ lệ đổi trả"
+    aliases: ["đổi trả", "return rate", "hoàn hàng"]
+    formula: "ROUND(SUM(CASE WHEN s.is_returned = 1 THEN 1 ELSE 0 END) * 1.0 / COUNT(*), 4)"
+    source_table: fact_sales
+    unit: ratio
+
+  billing_gap:
+    label: "Công nợ"
+    aliases: ["công nợ", "chưa thanh toán", "accounts receivable"]
+    status: planned
+    reason: "commerce_logistics schema has no invoice/payment fact table yet"
+    formula: "requires_invoice_payment_schema"
+    unit: currency_vnd

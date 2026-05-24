@@ -1,0 +1,8 @@
+slug: du-an-hop-dong
+display_name: "Quản lý Dự án & Hợp đồng"
+description: "Phân tích lợi nhuận dự án, tiến độ billing, công nợ, và rủi ro hợp đồng cho doanh nghiệp xây dựng/công nghiệp nặng"
+version: "1.0.0"
+category: financial
+templates: [heavy_industry]
+tags: [project, contract, billing, profit, progress, risk]
+depends_on: []
