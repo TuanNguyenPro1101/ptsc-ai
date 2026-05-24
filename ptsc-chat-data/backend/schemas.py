@@ -441,6 +441,11 @@ class QueryRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=500)
     session_id: str = Field(..., min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")
     persona_id: Optional[str] = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    clarification_entity_set_id: Optional[str] = Field(
+        default=None,
+        max_length=128,
+        pattern=r"^[A-Za-z0-9_.:-]+$",
+    )
 
 
 class PersonaItem(BaseModel):

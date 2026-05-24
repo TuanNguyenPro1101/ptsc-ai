@@ -110,6 +110,20 @@ def _classify_request_intent_for_workspace(main_module: Any, question: str, temp
         return main_module.classify_request_intent(question)
 
 
+def _resolve_followup_context(
+    session_store: Any,
+    session_id: str,
+    question: str,
+    clarification_entity_set_id: str | None,
+) -> dict[str, Any] | None:
+    selected_scope_id = str(clarification_entity_set_id or "").strip()
+    if selected_scope_id and hasattr(session_store, "resolve_clarification_context"):
+        structured_context = session_store.resolve_clarification_context(session_id, question, selected_scope_id)
+        if structured_context:
+            return structured_context
+    return session_store.get_followup_context(session_id, question)
+
+
 @router.post("/api/rag/search", response_model=RagSearchResponse)
 async def rag_search(req: RagSearchRequest, request: Request):
     if not settings.ENABLE_RAG:
@@ -149,7 +163,12 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
     try:
         template_slug = _resolve_workspace_template_slug(access_context)
         request_intent = _classify_request_intent_for_workspace(_main, req.question, template_slug)
-        followup_context = _main.session_context_store.get_followup_context(req.session_id, req.question)
+        followup_context = _resolve_followup_context(
+            _main.session_context_store,
+            req.session_id,
+            req.question,
+            req.clarification_entity_set_id,
+        )
 
         # C5.2: Hybrid mode — run SQL + RAG in parallel when intent straddles both
         if request_intent.hybrid_mode and request_intent.request_intent in {"analytics_query", "document_lookup"}:
@@ -362,7 +381,12 @@ async def query_stream(req: QueryRequest, request: Request):
                     )
                 },
             )
-            followup_context = _main.session_context_store.get_followup_context(req.session_id, req.question)
+            followup_context = _resolve_followup_context(
+                _main.session_context_store,
+                req.session_id,
+                req.question,
+                req.clarification_entity_set_id,
+            )
 
             # C5.2: Hybrid mode — parallel SQL+RAG via SSE done envelope
             if request_intent.hybrid_mode and request_intent.request_intent in {"analytics_query", "document_lookup"}:

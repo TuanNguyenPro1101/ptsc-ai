@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { ChatSessionSummary, InsightResponse, Message, QueryResponse, QueryStreamEvent } from '../types';
+import { ChatSessionSummary, ClarifyOption, InsightResponse, Message, QueryResponse, QueryStreamEvent } from '../types';
 import {
   askQuestion,
   askQuestionStream,
@@ -495,7 +495,7 @@ export function useChat(options: UseChatOptions = {}) {
     return base;
   };
 
-  const sendMessage = async (text: string) => {
+  const sendMessage = async (text: string, opts?: { clarificationEntitySetId?: string }) => {
     if (!text.trim()) return;
     if (ENABLE_REQUEST_DEDUP && isRequestInFlightRef.current) return;
     if (ENABLE_REQUEST_DEDUP) {
@@ -523,7 +523,7 @@ export function useChat(options: UseChatOptions = {}) {
     setIsAwaitingFirstResponse(true);
 
     let currentData = buildSeedResponse(text.trim());
-    let pendingClarifyOptions: Array<{ id: string; label: string; entity_type?: string }> | undefined;
+    let pendingClarifyOptions: ClarifyOption[] | undefined;
     let hasShownFirstResponse = false;
 
     const markFirstResponseVisible = () => {
@@ -563,7 +563,7 @@ export function useChat(options: UseChatOptions = {}) {
             : m
         ));
         markFirstResponseVisible();
-      }, personaId);
+      }, personaId, opts?.clarificationEntitySetId);
 
       const normalizedFinal = normalizeCompletedResponse(streamedFinal);
       let messagesToPersist = updateMessageSnapshot(assistMsgId, message => ({
@@ -575,7 +575,9 @@ export function useChat(options: UseChatOptions = {}) {
       markFirstResponseVisible();
 
       if (!streamed) {
-        const fallback = normalizeCompletedResponse(await askQuestion(text, sessionId, personaId));
+        const fallback = normalizeCompletedResponse(
+          await askQuestion(text, sessionId, personaId, opts?.clarificationEntitySetId)
+        );
         messagesToPersist = updateMessageSnapshot(assistMsgId, message => ({
           ...message,
           isLoading: false,
@@ -703,12 +705,18 @@ export function useChat(options: UseChatOptions = {}) {
   };
 
   const clarifyMessage = useCallback(
-    (messageId: string, option: string) => {
+    (messageId: string, option: ClarifyOption | string) => {
       const target = messagesRef.current.find(m => m.id === messageId && m.requestText);
       if (!target?.requestText) return;
-      // Resend original question prefixed with the chosen scope so the backend
-      // has a natural-language signal to resolve the reference unambiguously.
-      const clarified = `${option}: ${target.requestText}`;
+      const selected = typeof option === 'string'
+        ? target.clarifyOptions?.find(o => o.label === option)
+        : option;
+      if (selected?.id) {
+        sendMessage(target.requestText, { clarificationEntitySetId: selected.id }).catch(console.error);
+        return;
+      }
+      const label = typeof option === 'string' ? option : option.label;
+      const clarified = `${label}: ${target.requestText}`;
       sendMessage(clarified).catch(console.error);
     },
     [],

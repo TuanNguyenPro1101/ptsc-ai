@@ -302,6 +302,7 @@ export interface ClarifyOption {
   id: string;
   label: string;
   entity_type?: string;
+  preview?: string[];
 }
 
 export interface Message {

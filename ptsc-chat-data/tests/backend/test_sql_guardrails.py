@@ -782,6 +782,52 @@ def test_session_context_store_marks_ambiguous_generic_reference_for_clarificati
     assert ambiguity.get("is_ambiguous") is True
     assert ambiguity.get("requires_clarification") is True
     assert len(ambiguity.get("candidates") or []) >= 2
+    assert any(candidate.get("preview") for candidate in ambiguity.get("candidates") or [])
+
+
+def test_session_context_store_resolves_structured_clarification_scope() -> None:
+    store = SessionContextStore()
+    session_id = "session_structured_clarify"
+    store.record_turn(
+        session_id=session_id,
+        question="top dự án",
+        sql="SELECT project_id, project_name FROM dim_project LIMIT 2",
+        columns=["project_id", "project_name"],
+        rows=[
+            {"project_id": "P001", "project_name": "Project A"},
+            {"project_id": "P002", "project_name": "Project B"},
+        ],
+        planner={"intent": "project", "dimensions": ["project_name"]},
+    )
+    store.record_turn(
+        session_id=session_id,
+        question="top khách hàng",
+        sql="SELECT customer_id, customer_name FROM dim_customer LIMIT 2",
+        columns=["customer_id", "customer_name"],
+        rows=[
+            {"customer_id": "C001", "customer_name": "Customer X"},
+            {"customer_id": "C002", "customer_name": "Customer Y"},
+        ],
+        planner={"intent": "customer", "dimensions": ["customer_name"]},
+    )
+
+    ambiguous = store.get_followup_context(session_id, "các cái này đang tốt hơn theo doanh thu?")
+    candidates = ((ambiguous or {}).get("ambiguity") or {}).get("candidates") or []
+    project_candidate = next(candidate for candidate in candidates if candidate.get("entity_type") == "project")
+
+    context = store.resolve_clarification_context(
+        session_id,
+        "doanh thu năm nay thế nào?",
+        project_candidate["entity_set_id"],
+    )
+
+    assert context is not None
+    assert context["ambiguity"]["requires_clarification"] is False
+    assert context["focus_dimension"] == "project_id"
+    assert context["focus_values"] == ["P001", "P002"]
+    assert context["preview_focus_values"] == ["P001", "P002"]
+    assert context["resolved_reference"]["source_entity_set_id"] == project_candidate["entity_set_id"]
+    assert context["resolved_reference"]["source_entity_type"] == "project"
 
 
 def test_session_context_store_clarifies_when_confidence_gap_is_too_small() -> None:

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   askQuestion,
+  askQuestionStream,
   applyCurrentOrgTemplate,
   commitCurrentOrgImport,
   createCurrentOrgCheckoutSession,
@@ -96,6 +97,49 @@ describe('api.askQuestion', () => {
       question: 'Doanh thu?',
       session_id: 'session_1',
       persona_id: 'ceo',
+    });
+  });
+
+  it('sends structured clarification entity_set_id on non-stream requests', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => baseResponse,
+    } as Response);
+
+    await askQuestion('Doanh thu?', 'session_1', 'ceo', 'turn_1.project');
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      question: 'Doanh thu?',
+      session_id: 'session_1',
+      persona_id: 'ceo',
+      clarification_entity_set_id: 'turn_1.project',
+    });
+  });
+
+  it('sends structured clarification entity_set_id on stream requests', async () => {
+    const streamPayload = `data: ${JSON.stringify({
+      event: 'done',
+      data: { response: baseResponse },
+    })}\n\n`;
+    fetchMock.mockResolvedValue({
+      ok: true,
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(streamPayload));
+          controller.close();
+        },
+      }),
+    } as Response);
+
+    await askQuestionStream('Doanh thu?', 'session_1', vi.fn(), 'ceo', 'turn_1.project');
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      question: 'Doanh thu?',
+      session_id: 'session_1',
+      persona_id: 'ceo',
+      clarification_entity_set_id: 'turn_1.project',
     });
   });
 

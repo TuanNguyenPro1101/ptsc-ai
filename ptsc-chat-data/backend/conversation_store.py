@@ -12,6 +12,14 @@ class ConversationStateStore(Protocol):
     def get_followup_context(self, session_id: str, question: str) -> dict[str, Any] | None:
         ...
 
+    def resolve_clarification_context(
+        self,
+        session_id: str,
+        question: str,
+        entity_set_id: str,
+    ) -> dict[str, Any] | None:
+        ...
+
     def record_turn(
         self,
         session_id: str,
@@ -164,6 +172,19 @@ class RedisConversationStateStore:
             return None
         self._load_session(session_id)
         context = self._store.get_followup_context(session_id, question)
+        self._save_session(session_id)
+        return context
+
+    def resolve_clarification_context(
+        self,
+        session_id: str,
+        question: str,
+        entity_set_id: str,
+    ) -> dict[str, Any] | None:
+        if not session_id:
+            return None
+        self._load_session(session_id)
+        context = self._store.resolve_clarification_context(session_id, question, entity_set_id)
         self._save_session(session_id)
         return context
 

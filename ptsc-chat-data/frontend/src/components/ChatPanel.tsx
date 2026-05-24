@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Message, ChatSessionSummary } from '../types';
+import { Message, ChatSessionSummary, ClarifyOption } from '../types';
 import { MessageBubble } from './MessageBubble';
 import { InputBar } from './InputBar';
 import { SuggestionChips } from './SuggestionChips';
@@ -11,7 +11,7 @@ interface Props {
   suggestions: string[];
   onSendMessage: (text: string) => void;
   onRetryMessage: (messageId: string) => void;
-  onClarifyMessage?: (messageId: string, option: string) => void;
+  onClarifyMessage?: (messageId: string, option: ClarifyOption | string) => void;
   sessionTitle: string;
   sessions: ChatSessionSummary[];
   currentSessionId: string;

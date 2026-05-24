@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Message, FeedbackRating } from '../types';
+import { Message, FeedbackRating, ClarifyOption } from '../types';
 import { AlertCircle, CheckCircle2, Loader2, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { submitFeedback } from '../api';
 
@@ -78,9 +78,9 @@ function LoadingStepper({ stage }: { stage: StreamStage }) {
   );
 }
 
-function clarificationOptions(message: Message): string[] {
+function clarificationOptions(message: Message): ClarifyOption[] {
   if (Array.isArray(message.clarifyOptions) && message.clarifyOptions.length > 0) {
-    return message.clarifyOptions.map((o) => o.label).filter(Boolean).slice(0, 3);
+    return message.clarifyOptions.filter((o) => o.label).slice(0, 3);
   }
   // Fallback: parse Vietnamese entity labels from error string (legacy path).
   const text = String(message.error || '');
@@ -91,7 +91,8 @@ function clarificationOptions(message: Message): string[] {
     .split(',')
     .map((item) => item.trim().replace(/\?$/, ''))
     .filter(Boolean)
-    .slice(0, 3);
+    .slice(0, 3)
+    .map((label) => ({ id: '', label }));
 }
 
 export function MessageBubble({
@@ -101,7 +102,7 @@ export function MessageBubble({
 }: {
   message: Message;
   onRetry?: (id: string) => void;
-  onClarify?: (messageId: string, option: string) => void;
+  onClarify?: (messageId: string, option: ClarifyOption | string) => void;
 }) {
   const isUser = message.role === 'user';
   const [feedback, setFeedback] = useState<FeedbackRating | null>(null);
@@ -198,12 +199,12 @@ export function MessageBubble({
                 <div className="flex flex-wrap gap-1.5">
                   {clarifyOptions.map((option) => (
                     <button
-                      key={option}
+                      key={option.id || option.label}
                       type="button"
                       onClick={() => onClarify(message.id, option)}
                       className="rounded border border-cyan-200 bg-cyan-50 px-2 py-1 text-xs font-medium text-cyan-800 hover:bg-cyan-100"
                     >
-                      {option}
+                      {option.label}
                     </button>
                   ))}
                 </div>

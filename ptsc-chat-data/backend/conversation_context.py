@@ -485,12 +485,88 @@ class SessionContextStore:
                     "entity_type": str(candidate.get("entity_type", "")),
                     "entity_set_id": str(candidate.get("entity_set_id", "")),
                     "confidence": round(confidence, 3),
+                    "preview": [
+                        str(value)
+                        for value in (candidate.get("values") or candidate.get("ids") or [])[: self._max_values]
+                    ],
                 }
                 for confidence, candidate in scored[:3]
             ],
         }
 
         return top_candidate, ambiguity_info
+
+    def resolve_clarification_context(
+        self,
+        session_id: str,
+        question: str,
+        entity_set_id: str,
+    ) -> dict[str, Any] | None:
+        if not session_id or not entity_set_id:
+            return None
+        self._prepare_session_access(session_id)
+
+        history = self._history.get(session_id)
+        if not history:
+            return None
+
+        source_set = self._find_entity_set_by_id(history, entity_set_id)
+        if not source_set:
+            return None
+
+        target_entity_type = self._detect_target_entity_type(question)
+        resolved_reference = self._build_resolved_reference_from_source_set(
+            session_id=session_id,
+            history=history,
+            question=question,
+            source_set=source_set,
+            target_entity_type=target_entity_type,
+        )
+        if not resolved_reference:
+            return None
+
+        source_scope = resolved_reference.get("source_scope") or self._scope_from_entity_set(source_set)
+        source_values = source_scope.get("scope_ids") or source_scope.get("scope_values") or []
+        if not isinstance(source_values, list) or not source_values:
+            return None
+
+        root_anchor = self._resolve_session_scope(session_id, history, self._root_anchor.get(session_id))
+        anchor_scope = resolved_reference.get("anchor_scope") or root_anchor
+        anchor_values = []
+        if isinstance(anchor_scope, dict):
+            anchor_values = anchor_scope.get("scope_ids") or anchor_scope.get("scope_values") or []
+
+        previous = history[-1]
+        return {
+            "previous_question": previous.get("question", ""),
+            "previous_sql": previous.get("sql", ""),
+            "previous_columns": list(previous.get("columns", []) or []),
+            "previous_planner": previous.get("planner") or {},
+            "focus_dimension": str(source_scope.get("key_field", "")).strip().lower()
+            or str(resolved_reference.get("source_key_field", "")).strip().lower(),
+            "focus_values": source_values,
+            "preview_focus_values": source_scope.get("preview")
+            or resolved_reference.get("preview_source_values", [])
+            or source_values[: self._max_values],
+            "scope_size": len(source_values),
+            "anchor_dimension": str((anchor_scope or {}).get("key_field", "")).strip().lower()
+            if isinstance(anchor_scope, dict)
+            else "",
+            "anchor_values": anchor_values if isinstance(anchor_values, list) else [],
+            "resolved_reference": resolved_reference,
+            "enforce_scope": True,
+            "ambiguity": {
+                "is_ambiguous": False,
+                "requires_clarification": False,
+                "confidence": 1.0,
+                "reason": "structured_clarification",
+                "candidates": [],
+            },
+            "current_focus": dict(source_scope),
+            "root_anchor": root_anchor,
+            "scope_stack": list(self._scope_stack.get(session_id, [])),
+            "active_focus_stack": list(self._active_focus_stack.get(session_id, [])),
+        }
 
     def _detect_source_entity_type(self, question: str) -> str | None:
         return REGISTRY.detect_source_entity_type(question)

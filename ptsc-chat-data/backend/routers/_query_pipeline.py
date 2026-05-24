@@ -140,9 +140,20 @@ def _entity_vi_label(entity_type: str) -> str:
 
 def _clarification_prompt_from_ambiguity(ambiguity: dict[str, Any]) -> str:
     candidates = ambiguity.get("candidates") or []
-    labels = [_entity_vi_label(str(item.get("entity_type", "")).strip()) for item in candidates[:3] if item.get("entity_type")]
-    if labels:
-        joined = ", ".join(labels)
+    parts: list[str] = []
+    for item in candidates[:3]:
+        entity_type = str(item.get("entity_type", "")).strip()
+        if not entity_type:
+            continue
+        label = _entity_vi_label(entity_type)
+        preview = item.get("preview") or []
+        if isinstance(preview, list) and preview:
+            preview_text = ", ".join(str(value) for value in preview[:3])
+            parts.append(f"{label} ({preview_text})")
+        else:
+            parts.append(label)
+    if parts:
+        joined = ", ".join(parts)
         return f"Câu hỏi chưa đủ rõ — hệ thống tìm thấy nhiều nhóm liên quan. Bạn muốn phân tích theo: {joined}?"
     return "Câu hỏi chưa đủ rõ. Bạn muốn xem theo nhóm dự án, khách hàng hay hợp đồng?"
 
@@ -152,12 +163,18 @@ def _clarification_detail_from_ambiguity(ambiguity: dict[str, Any]) -> dict[str,
     for idx, item in enumerate((ambiguity.get("candidates") or [])[:3]):
         entity_type = str(item.get("entity_type", "")).strip()
         vi_label = _entity_vi_label(entity_type) if entity_type else f"Lựa chọn {idx + 1}"
+        preview = item.get("preview") or []
+        display_label = vi_label
+        if isinstance(preview, list) and preview:
+            preview_text = ", ".join(str(value) for value in preview[:3])
+            display_label = f"{vi_label} ({preview_text})"
         options.append(
             {
                 "id": str(item.get("entity_set_id") or entity_type or idx + 1),
-                "label": vi_label,
+                "label": display_label,
                 "entity_type": entity_type or None,
                 "confidence": float(item.get("confidence", 0.0) or 0.0),
+                "preview": [str(value) for value in preview[:5]] if isinstance(preview, list) else [],
             }
         )
     return {"detail": _clarification_prompt_from_ambiguity(ambiguity), "options": options}
