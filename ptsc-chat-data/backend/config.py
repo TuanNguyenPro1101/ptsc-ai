@@ -84,7 +84,7 @@ class Settings(BaseSettings):
     RAG_DATABASE_URL: str = ""
     RAG_TOP_K: int = 12
     RAG_SIMILARITY_THRESHOLD: float = 0.15
-    RAG_CONFIDENCE_GATE: float = 0.40
+    RAG_CONFIDENCE_GATE: float = 0.0
     RAG_SYNTHESIS_ENABLED: bool = True
     RAG_SYNTHESIS_MODEL: str = "gpt-5.4-nano-2026-03-17"
     RAG_SYNTHESIS_MAX_TOKENS: int = 512
