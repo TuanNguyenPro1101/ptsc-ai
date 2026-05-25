@@ -1479,6 +1479,29 @@ async def run_pipeline(
             sql = _apply_compiler_temporal_filter(question, planner, sql)
             sql = validate_sql_or_raise(sql)
 
+    # Query Decomposition: detect multi-hop questions and route to composition engine.
+    # Runs AFTER deterministic SQL attempt (if deterministic succeeded, skip decomposition).
+    # Runs BEFORE LLM SQL generation (decomposition replaces the LLM single-shot path).
+    if not sql and settings.ENABLE_QUERY_DECOMPOSITION and not conversation_context:
+        try:
+            from decomposer import decompose
+            from metric_registry import get_current_org_template as _get_template
+            _decomp_plan = await decompose(question, _get_template(), conversation_context)
+            if _decomp_plan.is_multi_hop and not _decomp_plan.fallback_to_single_hop:
+                from composition_engine import execute_decomposed_query
+                composed_result = await execute_decomposed_query(
+                    plan=_decomp_plan,
+                    question=question,
+                    db_path=db_path,
+                    access_context=access_context,
+                    conversation_context=conversation_context,
+                )
+                if use_cache and composed_result:
+                    set_query_cache(question, composed_result, cache_meta=cache_meta)
+                return composed_result
+        except Exception as decomp_err:
+            logger.warning("Decomposition failed, continuing with single-hop: %s", decomp_err)
+
     required_columns = _required_columns_for_plan(planner)
     required_tables = _required_tables_for_plan(planner)
     few_shot_examples = _retrieve_few_shot_examples(db_path, question, required_tables)

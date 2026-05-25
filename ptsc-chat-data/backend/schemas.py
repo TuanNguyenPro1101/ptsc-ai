@@ -192,6 +192,7 @@ class QueryPlan(BaseModel):
     limit: int = 20
     hard_reasoning: bool = False
     rationale: str = ""
+    decomposition: Optional["DecompositionPlan"] = None
 
 
 class StageMetric(BaseModel):
@@ -1056,3 +1057,56 @@ class SemanticOverrideSaveRequest(BaseModel):
     override_yaml: str = Field(..., description="YAML string matching metrics.yml partial override format")
     template: str = Field(default="heavy_industry")
     updated_by: str = Field(default="")
+
+
+# ---------------------------------------------------------------------------
+# Query Decomposition (multi-hop reasoning)
+# ---------------------------------------------------------------------------
+
+
+class SubQueryStep(BaseModel):
+    """A single atomic step in a decomposition plan."""
+    step_id: str                                    # "step_1", "step_2", ...
+    description: str                                # Vietnamese: what this step computes
+    question_rewrite: str                           # Atomic Vietnamese question for this step
+    target_entity_type: str = "generic"             # "project", "customer", etc.
+    target_tables: list[str] = Field(default_factory=list)
+    depends_on: list[str] = Field(default_factory=list)  # step_ids this depends on
+    join_key: Optional[str] = None                  # Field to join with dependent results
+    expected_columns: list[str] = Field(default_factory=list)
+
+
+class DecompositionPlan(BaseModel):
+    """The full multi-hop execution plan."""
+    is_multi_hop: bool = False
+    confidence: float = 0.0
+    hop_count: int = 1
+    rationale: str = ""
+    steps: list[SubQueryStep] = Field(default_factory=list)
+    composition_strategy: Literal["join", "union", "enrich", "filter_chain"] = "join"
+    fallback_to_single_hop: bool = False
+    fallback_reason: Optional[str] = None
+
+
+class SubQueryResult(BaseModel):
+    """Result from executing one sub-query step."""
+    step_id: str
+    status: Literal["success", "failed", "timeout", "skipped"] = "skipped"
+    columns: list[str] = Field(default_factory=list)
+    rows: list[dict[str, Any]] = Field(default_factory=list)
+    sql: Optional[str] = None
+    error: Optional[str] = None
+    latency_ms: int = 0
+    tables_used: list[str] = Field(default_factory=list)
+
+
+class DecompositionMetrics(BaseModel):
+    """Observability metrics for decomposition."""
+    is_multi_hop: bool = False
+    hop_count: int = 1
+    decomposition_confidence: float = 0.0
+    decomposition_latency_ms: int = 0
+    step_latencies_ms: dict[str, int] = Field(default_factory=dict)
+    composition_strategy: str = ""
+    fallback_used: bool = False
+    fallback_reason: str = ""
