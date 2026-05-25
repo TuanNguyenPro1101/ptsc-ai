@@ -1029,6 +1029,15 @@ def build_deterministic_sql(
         if bu_sql is not None:
             return bu_sql
 
+    # Non-heavy deterministic builders — try before heavy-only paths.
+    # These cover top query patterns for commerce_logistics, mechanical_manufacturing,
+    # and real_estate_services without needing the LLM.
+    if not _is_heavy_industry():
+        from planner_sql_nonheavy import build_nonheavy_deterministic_sql
+        nonheavy_sql = build_nonheavy_deterministic_sql(plan, conversation_context)
+        if nonheavy_sql:
+            return nonheavy_sql
+
     if (
         plan.intent == "contract"
         and dimension == "contract_type"
