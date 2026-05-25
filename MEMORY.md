@@ -16,7 +16,7 @@ Prune stale entries; append durable learnings to §10.
 
 ## 2. Critical Constraints (agents forget these)
 - **Demo DB frozen:** never reseed `ptsc-chat-data/ptsc_demo.db` without approval (demo scripts depend on seed values).
-- **Bump `CACHE_KEY_VERSION`** (`backend/cache.py`) on ANY planner/SQL/metric/prompt semantic change, else cached answers hide the change. Current: `sql-v27-heavy-gate-deterministic`.
+- **Bump `CACHE_KEY_VERSION`** (`backend/cache.py`) on ANY planner/SQL/metric/prompt semantic change, else cached answers hide the change. Current: `sql-v33-rag-complete-detail`.
 - **`templates/*/schema.sql` is source of truth.** `semantic.py` `ALLOWED_TABLES` + `SCHEMA_DDL` must stay in sync → run `scripts/check_schema_sync.py` (only compares heavy_industry's 16 tables).
 - **Pre-aggregate billing per project/contract** before joining `fact_contract_billing` → `dim_contract` (direct join fans out installments and inflates `contract_value`/revenue).
 - **Personas = narrative tone only.** Never affect SQL or numbers.
@@ -39,6 +39,7 @@ Prune stale entries; append durable learnings to §10.
   - RAG is **off** unless `ENABLE_RAG=true` (prod sets it; **local default is false** → RAG branches silently skipped). Repros of intent/RAG routing MUST set `ENABLE_RAG=true` or you get false negatives.
   - Document questions route via `request_intent.py` `DOCUMENT_LOOKUP_PATTERN` (matches on diacritic-stripped text, e.g. `bao gia`). Mixed analytics+doc → hybrid (`fusion.py detect_hybrid_intent` → `_handle_hybrid_query`).
   - Retrieval (`document_store.search_documents`) is tenant-scoped by `tenant_id`. `_connect()` resolves the tenant schema from request-context org_id.
+- **Feedback path:** SQL/RAG/Fusion assistant bubbles all submit feedback through `/api/feedback` using `query_id`. Prod feedback must use the hydrated access context (Supabase/JWT), not legacy pilot API key only. Dislike rows include optional reason + email/role/query_mode/answer preview; negative feedback is exported best-effort to Google Sheets via Apps Script webhook env vars, with DB as source of truth.
 - **Auth modes differ:** prod = Supabase JWT (role hydrated from DB membership); local/tests = header mode (`X-PTSC-Role`/`X-PTSC-Org-Id`, role = header value, NO DB hydration). A "trial RBAC regression" in header-mode tests is usually a false positive.
 - **Orphaned UI:** `frontend/src/components/WorkspaceSetupPanel.tsx` is NOT mounted; the live onboarding is `SetupWizard.tsx` (route `/dashboard/setup`). Don't assume a built component is reachable — grep for its mount.
 
@@ -58,11 +59,13 @@ Prune stale entries; append durable learnings to §10.
   - `cd frontend && npm run test:run && npx tsc --noEmit`
   - pg-gated tests: `PTSC_TEST_POSTGRES_URL=postgresql://ptsc:ptsc@localhost:5432/ptsc_ai` (Docker: `docker compose up -d postgres redis`).
 - **Prod investigation (read-only):** `railway run -- ./.venv/bin/python -c "...psycopg SELECT..."` injects prod env; scope queries to the tenant schema. Redact secrets in output. Never write to prod without explicit user confirmation.
+- **Vercel CLI:** global `vercel` binary may not be on PATH in this workspace; use `npx vercel ...` from `ptsc-chat-data/frontend/`. Vercel auth is already available; `npx vercel ls` resolves project `tuannguyenpro1101s-projects/orca-ai`.
 - **CTO/dev split:** dev executes; the human + CTO-agent decide on cascade points. Briefs to dev contain locked decisions + execution + AC only. Trust-but-verify dev reports: re-run gates, repro the actual reported symptom (don't trust "fixed" claims — patches have shipped with wrong root-cause claims).
 
 ## 6. Current System State
-- Branch: **`v7-fast-track`**. Prod: Railway service `orca-ai` (api.orca.thegeng.com), auto-deploys on push to this branch; `ENABLE_RAG=true`, `DATA_CONNECTOR=postgres`.
-- Active focus: paid self-serve flow (activation → tier limits → Excel onboarding → RAG), template correctness across all 4 templates.
+- Branch: **`v7-fast-track`**. Prod: Railway service `orca-ai` (api.orca.thegeng.com), auto-deploys on push to this branch; frontend Vercel project `orca-ai` serves `https://orca.thegeng.com`; `ENABLE_RAG=true`, `DATA_CONNECTOR=postgres`.
+- Latest deployed prod state (2026-05-25): feedback/dislike reason flow is live in commit `b90f801`; Railway deployment `140897ef-7842-489d-8be7-273f149c6bf0` is Online; Vercel latest production deployment is Ready; `/api/health` returns `{"status":"ok"}`.
+- Active focus: paid self-serve flow (activation → tier limits → Excel onboarding → RAG), RAG/Fusion answer UX, feedback learning loop, template correctness across all 4 templates.
 - Deferred: Next.js migration, advanced docs site, full i18n, Stripe live E2E.
 
 ## 7. Technical Debt (don't worsen)
@@ -93,3 +96,4 @@ Prune stale entries; append durable learnings to §10.
 - 2026-05: Local repros of RAG/intent routing gave false results because `ENABLE_RAG` defaults to false locally; always set it true to mirror prod.
 - 2026-05: A dev patch claimed a fallback was "template-aware" when it wasn't — verify such claims by reading the actual fallback code, not the report.
 - 2026-05: `get_current_org_template()` reads `orgs.industry`; the SetupWizard sets `industry` via `applyCurrentOrgTemplate` (mode keep). If a workspace shows the wrong template's schema, check that `industry` (not just `setup_template`) is set.
+- 2026-05: Feedback/dislike UX incident: buttons rendered for RAG but backend rejected with "Invalid or missing pilot API key" because `/api/feedback` still used legacy app-key auth. Fix: use `_build_access_context`, keep feedback rate limit, store dislike reason/email/role/query_mode/answer preview, export negative rows best-effort to Google Sheets through Apps Script env vars. Never put the Apps Script secret in repo or MEMORY.
