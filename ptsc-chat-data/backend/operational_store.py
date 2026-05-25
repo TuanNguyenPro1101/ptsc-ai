@@ -86,6 +86,10 @@ class OperationalStore:
                     rating TEXT NOT NULL CHECK (rating IN ('up', 'down')),
                     reason TEXT,
                     user_id TEXT NOT NULL DEFAULT 'anonymous',
+                    user_email TEXT,
+                    user_role TEXT,
+                    query_mode TEXT,
+                    answer_preview TEXT,
                     created_at TEXT NOT NULL
                 )
                 """
@@ -93,6 +97,15 @@ class OperationalStore:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_query_id ON feedback(query_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_created_at ON feedback(created_at)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_tenant_created ON feedback(tenant_id, created_at)")
+            feedback_columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(feedback)").fetchall()}
+            for column_name, ddl in {
+                "user_email": "TEXT",
+                "user_role": "TEXT",
+                "query_mode": "TEXT",
+                "answer_preview": "TEXT",
+            }.items():
+                if column_name not in feedback_columns:
+                    conn.execute(f"ALTER TABLE feedback ADD COLUMN {column_name} {ddl}")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS pilot_user_policy (
@@ -182,6 +195,10 @@ class OperationalStore:
                     rating TEXT NOT NULL CHECK (rating IN ('up', 'down')),
                     reason TEXT,
                     user_id TEXT NOT NULL DEFAULT 'anonymous',
+                    user_email TEXT,
+                    user_role TEXT,
+                    query_mode TEXT,
+                    answer_preview TEXT,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
                 )
                 """
@@ -189,6 +206,10 @@ class OperationalStore:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_query_id ON feedback(query_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_created_at ON feedback(created_at)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_tenant_created ON feedback(tenant_id, created_at)")
+            conn.execute("ALTER TABLE feedback ADD COLUMN IF NOT EXISTS user_email TEXT")
+            conn.execute("ALTER TABLE feedback ADD COLUMN IF NOT EXISTS user_role TEXT")
+            conn.execute("ALTER TABLE feedback ADD COLUMN IF NOT EXISTS query_mode TEXT")
+            conn.execute("ALTER TABLE feedback ADD COLUMN IF NOT EXISTS answer_preview TEXT")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS pilot_user_policy (
@@ -447,6 +468,10 @@ class OperationalStore:
             "rating": row.get("rating", ""),
             "reason": row.get("reason"),
             "user_id": row.get("user_id", "anonymous"),
+            "user_email": row.get("user_email"),
+            "user_role": row.get("user_role"),
+            "query_mode": row.get("query_mode"),
+            "answer_preview": row.get("answer_preview"),
             "created_at": row.get("created_at") or utcnow_iso(),
         }
         values = tuple(payload.values())

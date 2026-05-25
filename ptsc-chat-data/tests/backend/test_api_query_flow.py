@@ -11,6 +11,7 @@ if str(BACKEND_DIR) not in sys.path:
 import main
 import rate_limit
 import sql_engine
+from auth import AuthPrincipal
 from conversation_context import SessionContextStore
 
 
@@ -24,9 +25,13 @@ def reset_demo_runtime_settings():
     original_feedback_rate_limit_enabled = main.settings.FEEDBACK_RATE_LIMIT_ENABLED
     original_feedback_rate_limit_window = main.settings.FEEDBACK_RATE_LIMIT_WINDOW_SECONDS
     original_feedback_rate_limit_max = main.settings.FEEDBACK_RATE_LIMIT_MAX_REQUESTS
+    original_feedback_sheet_url = main.settings.FEEDBACK_SHEET_WEBHOOK_URL
+    original_feedback_sheet_secret = main.settings.FEEDBACK_SHEET_WEBHOOK_SECRET
 
     main.settings.PUBLIC_DEMO_MODE = False
     main.settings.PUBLIC_DEMO_BLOCK_ADMIN_ENDPOINTS = True
+    main.settings.FEEDBACK_SHEET_WEBHOOK_URL = ""
+    main.settings.FEEDBACK_SHEET_WEBHOOK_SECRET = ""
     main._RATE_LIMIT_EVENTS.clear()
     rate_limit._fallback_buckets.clear()
 
@@ -41,6 +46,8 @@ def reset_demo_runtime_settings():
         main.settings.FEEDBACK_RATE_LIMIT_ENABLED = original_feedback_rate_limit_enabled
         main.settings.FEEDBACK_RATE_LIMIT_WINDOW_SECONDS = original_feedback_rate_limit_window
         main.settings.FEEDBACK_RATE_LIMIT_MAX_REQUESTS = original_feedback_rate_limit_max
+        main.settings.FEEDBACK_SHEET_WEBHOOK_URL = original_feedback_sheet_url
+        main.settings.FEEDBACK_SHEET_WEBHOOK_SECRET = original_feedback_sheet_secret
         main._RATE_LIMIT_EVENTS.clear()
         rate_limit._fallback_buckets.clear()
 
@@ -594,6 +601,76 @@ def test_feedback_rate_limit_blocks_excess_submissions(tmp_path: Path) -> None:
         main.settings.FEEDBACK_RATE_LIMIT_WINDOW_SECONDS = original_window
         main.settings.FEEDBACK_RATE_LIMIT_MAX_REQUESTS = original_max
         main._RATE_LIMIT_EVENTS.clear()
+
+
+def test_feedback_accepts_supabase_principal_without_app_key_and_stores_reason(tmp_path: Path) -> None:
+    original_db_path = main.DB_PATH
+    original_ops_store = main.settings.OPERATIONS_STORE
+    original_data_connector = main.settings.DATA_CONNECTOR
+    original_app_key = main.settings.APP_API_KEY
+    original_openai_key = main.settings.OPENAI_API_KEY
+    original_resolve = main.resolve_request_principal
+    original_hydrate = main.hydrate_principal_membership
+
+    principal = AuthPrincipal(
+        user_id="user_feedback",
+        email="pilot@example.com",
+        role="admin",
+        department="",
+        org_id="org_feedback",
+        source="jwt",
+    )
+    main.DB_PATH = str(tmp_path / "feedback_supabase.db")
+    main.settings.OPERATIONS_STORE = "sqlite"
+    main.settings.DATA_CONNECTOR = "sqlite"
+    main.settings.APP_API_KEY = "server-only-key"
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.resolve_request_principal = lambda _request: principal
+    main.hydrate_principal_membership = lambda p: p
+
+    try:
+        with TestClient(main.app) as client:
+            response = client.post(
+                "/api/feedback",
+                json={
+                    "query_id": "q_feedback",
+                    "rating": "down",
+                    "reason": "Sai số liệu",
+                    "query_mode": "document_lookup",
+                    "answer_preview": "Câu trả lời chưa đúng.",
+                },
+            )
+            assert response.status_code == 200
+            assert response.json()["ok"] is True
+
+        conn = main.sqlite3.connect(main.DB_PATH)
+        try:
+            row = conn.execute(
+                """
+                SELECT tenant_id, rating, reason, user_id, user_email, user_role, query_mode, answer_preview
+                FROM feedback WHERE query_id = ?
+                """,
+                ("q_feedback",),
+            ).fetchone()
+            assert row is not None
+            assert row[0] == "org_feedback"
+            assert row[1] == "down"
+            assert row[2] == "Sai số liệu"
+            assert row[3] == "user_feedback"
+            assert row[4] == "pilot@example.com"
+            assert row[5] == "admin"
+            assert row[6] == "document_lookup"
+            assert row[7] == "Câu trả lời chưa đúng."
+        finally:
+            conn.close()
+    finally:
+        main.DB_PATH = original_db_path
+        main.settings.OPERATIONS_STORE = original_ops_store
+        main.settings.DATA_CONNECTOR = original_data_connector
+        main.settings.APP_API_KEY = original_app_key
+        main.settings.OPENAI_API_KEY = original_openai_key
+        main.resolve_request_principal = original_resolve
+        main.hydrate_principal_membership = original_hydrate
 
 
 def test_api_query_falls_back_when_generated_insight_is_blank(tmp_path: Path) -> None:

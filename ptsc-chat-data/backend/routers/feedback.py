@@ -5,19 +5,22 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 
 from config import settings
+from feedback_exporter import export_negative_feedback
 from learning_store import promote_feedback_example, promote_feedback_example_postgres
 from observability import utcnow_iso
+from org_store import get_org
 from routers._audit import _find_query_log_entry
 from routers._deps import (
+    _build_access_context,
     _check_feedback_rate_limit,
     _connect_app_db,
     _ensure_feedback_tables,
     _ops_store,
-    _verify_api_key,
 )
 from schemas import FeedbackRequest, FeedbackResponse
 
@@ -25,28 +28,35 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
-def _save_feedback_sync(req: FeedbackRequest, request: Request) -> FeedbackResponse:
+def _save_feedback_sync(req: FeedbackRequest, access_context: dict[str, Any]) -> tuple[FeedbackResponse, dict[str, Any]]:
     query_id = req.query_id.strip()
     log_item = _find_query_log_entry(query_id)
     session_hash = str(log_item.get("session_hash") or "")
-    user_id = str(request.headers.get(settings.AUTH_USER_HEADER) or settings.DEFAULT_USER_ID).strip() or "anonymous"
-    _ops_store().save_feedback(
-        {
-            "tenant_id": str(request.headers.get(settings.AUTH_ORG_HEADER) or "default").strip() or "default",
-            "query_id": query_id,
-            "session_id": session_hash,
-            "question": str(log_item.get("question") or ""),
-            "sql": str(log_item.get("sql") or ""),
-            "rating": req.rating,
-            "reason": req.reason,
-            "user_id": user_id,
-            "created_at": utcnow_iso(),
-        }
-    )
+    tenant_id = str(access_context.get("org_id") or "default").strip() or "default"
+    user_id = str(access_context.get("user_id") or settings.DEFAULT_USER_ID).strip() or "anonymous"
+    org = get_org(tenant_id) or {}
+    feedback_row = {
+        "tenant_id": tenant_id,
+        "org_name": str(org.get("org_name") or ""),
+        "industry": str(org.get("industry") or ""),
+        "query_id": query_id,
+        "session_id": session_hash,
+        "question": str(log_item.get("question") or ""),
+        "sql": str(log_item.get("sql") or ""),
+        "rating": req.rating,
+        "reason": req.reason,
+        "user_id": user_id,
+        "user_email": str(access_context.get("email") or ""),
+        "user_role": str(access_context.get("role") or ""),
+        "query_mode": str(req.query_mode or log_item.get("query_mode") or ""),
+        "answer_preview": str(req.answer_preview or ""),
+        "created_at": utcnow_iso(),
+    }
+    _ops_store().save_feedback(feedback_row)
     if req.rating == "up" and settings.ENABLE_FEWSHOT_RETRIEVAL:
         if str(settings.LEARNING_STORE or "").strip().lower() == "postgres":
             promote_feedback_example_postgres(
-                tenant_id=str(request.headers.get(settings.AUTH_ORG_HEADER) or "default").strip() or "default",
+                tenant_id=tenant_id,
                 query_id=query_id,
                 question=str(log_item.get("question") or ""),
                 sql=str(log_item.get("sql") or ""),
@@ -58,7 +68,7 @@ def _save_feedback_sync(req: FeedbackRequest, request: Request) -> FeedbackRespo
             try:
                 promote_feedback_example(
                     conn,
-                    tenant_id=str(request.headers.get(settings.AUTH_ORG_HEADER) or "default").strip() or "default",
+                    tenant_id=tenant_id,
                     query_id=query_id,
                     question=str(log_item.get("question") or ""),
                     sql=str(log_item.get("sql") or ""),
@@ -68,16 +78,19 @@ def _save_feedback_sync(req: FeedbackRequest, request: Request) -> FeedbackRespo
                 conn.commit()
             finally:
                 conn.close()
-    return FeedbackResponse(ok=True, query_id=query_id, rating=req.rating)
+    return FeedbackResponse(ok=True, query_id=query_id, rating=req.rating), feedback_row
 
 
 @router.post("/api/feedback", response_model=FeedbackResponse)
 async def submit_feedback(req: FeedbackRequest, request: Request):
     try:
-        _verify_api_key(request)
+        access_context = await _build_access_context(request)
         _check_feedback_rate_limit(request)
         await asyncio.to_thread(_ensure_feedback_tables)
-        return await asyncio.to_thread(_save_feedback_sync, req, request)
+        response, feedback_row = await asyncio.to_thread(_save_feedback_sync, req, access_context)
+        if req.rating == "down":
+            asyncio.create_task(asyncio.to_thread(export_negative_feedback, feedback_row))
+        return response
     except HTTPException:
         raise
     except Exception:

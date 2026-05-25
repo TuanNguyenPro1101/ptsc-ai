@@ -592,6 +592,14 @@ def _m022_onboarding_setup_state(conn: sqlite3.Connection) -> None:
     _add_column_if_missing(conn, "orgs", "setup_updated_at", "TEXT")
 
 
+def _m023_feedback_review_fields(conn: sqlite3.Connection) -> None:
+    """Add feedback review fields used by dislike triage exports."""
+    _add_column_if_missing(conn, "feedback", "user_email", "TEXT")
+    _add_column_if_missing(conn, "feedback", "user_role", "TEXT")
+    _add_column_if_missing(conn, "feedback", "query_mode", "TEXT")
+    _add_column_if_missing(conn, "feedback", "answer_preview", "TEXT")
+
+
 _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_tenant_id", _m001_tenant_id),
     ("002_org_identity", _m002_org_identity),
@@ -615,6 +623,7 @@ _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("020_trial_role", _m020_trial_role),
     ("021_email_briefing", _m021_email_briefing),
     ("022_onboarding_setup_state", _m022_onboarding_setup_state),
+    ("023_feedback_review_fields", _m023_feedback_review_fields),
 ]
 
 

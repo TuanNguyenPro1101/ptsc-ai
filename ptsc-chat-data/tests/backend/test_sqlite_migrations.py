@@ -48,6 +48,8 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         "021_email_briefing",
         # Excel onboarding wizard state
         "022_onboarding_setup_state",
+        # Feedback triage export fields
+        "023_feedback_review_fields",
     ]
     assert run_migrations(db_path) == _ALL
     assert run_migrations(db_path) == []

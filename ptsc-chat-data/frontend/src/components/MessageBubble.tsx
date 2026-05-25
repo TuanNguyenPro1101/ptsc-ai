@@ -12,6 +12,15 @@ const STAGES: { key: StreamStage; label: string }[] = [
   { key: 'charts', label: 'Biểu đồ' },
 ];
 
+const DISLIKE_REASONS = [
+  'Sai số liệu',
+  'Không đúng ý',
+  'Thiếu nguồn/dữ liệu',
+  'Format khó đọc',
+  'Trả lời quá dài/ngắn',
+  'Khác',
+];
+
 function detectStage(content: string, isLoading: boolean): StreamStage {
   if (!isLoading) return 'done';
   if (content.includes('biểu đồ') || content.includes('hoàn thiện')) return 'charts';
@@ -108,6 +117,8 @@ export function MessageBubble({
   const [feedback, setFeedback] = useState<FeedbackRating | null>(null);
   const [feedbackError, setFeedbackError] = useState('');
   const [submittingFeedback, setSubmittingFeedback] = useState(false);
+  const [dislikeOpen, setDislikeOpen] = useState(false);
+  const [dislikeReason, setDislikeReason] = useState('');
 
   const stage = useMemo(() => {
     if (isUser || !message.isLoading) return 'done' as StreamStage;
@@ -149,19 +160,34 @@ export function MessageBubble({
     return new Date(ts).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
   }, [message.createdAt]);
 
-  const onFeedback = async (rating: FeedbackRating) => {
+  const submitRating = async (rating: FeedbackRating, reason?: string) => {
     const queryId = message.data?.query_id;
     if (!queryId || submittingFeedback) return;
     setSubmittingFeedback(true);
     setFeedbackError('');
     try {
-      await submitFeedback(queryId, rating);
+      await submitFeedback(queryId, rating, {
+        reason,
+        queryMode: message.data?.query_mode,
+        answerPreview: message.content,
+      });
       setFeedback(rating);
+      setDislikeOpen(false);
+      setDislikeReason('');
     } catch (error) {
       setFeedbackError(error instanceof Error ? error.message : 'Khong luu duoc feedback.');
     } finally {
       setSubmittingFeedback(false);
     }
+  };
+
+  const onFeedback = async (rating: FeedbackRating) => {
+    if (rating === 'down') {
+      setFeedbackError('');
+      setDislikeOpen(true);
+      return;
+    }
+    await submitRating('up');
   };
 
   const showFeedback = !isUser && !message.isLoading && !message.error && Boolean(message.data?.query_id);
@@ -273,6 +299,64 @@ export function MessageBubble({
                 {feedbackError && <span className="text-[10px] text-red-600">{feedbackError}</span>}
               </div>
             )}
+          </div>
+        )}
+        {showFeedback && dislikeOpen && (
+          <div className="mt-2 w-[min(360px,85vw)] rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-700 shadow-lg">
+            <p className="font-semibold text-slate-800">Vì sao câu trả lời chưa tốt?</p>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {DISLIKE_REASONS.map((reason) => (
+                <button
+                  key={reason}
+                  type="button"
+                  onClick={() => setDislikeReason(reason)}
+                  className={`rounded-full border px-2 py-1 text-[11px] transition-colors ${
+                    dislikeReason === reason
+                      ? 'border-red-200 bg-red-50 text-red-700'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {reason}
+                </button>
+              ))}
+            </div>
+            <textarea
+              value={dislikeReason}
+              onChange={(event) => setDislikeReason(event.target.value)}
+              rows={3}
+              maxLength={1000}
+              placeholder="Anh/chị có thể nói rõ hơn để ORCA sửa tốt hơn..."
+              className="mt-2 w-full resize-none rounded-md border border-slate-200 px-2 py-1.5 text-xs outline-none focus:border-cyan-400 focus:ring-2 focus:ring-cyan-100"
+            />
+            <div className="mt-2 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setDislikeOpen(false);
+                  setDislikeReason('');
+                }}
+                disabled={submittingFeedback}
+                className="rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:bg-slate-50"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                onClick={() => submitRating('down')}
+                disabled={submittingFeedback}
+                className="rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+              >
+                Bỏ qua lý do
+              </button>
+              <button
+                type="button"
+                onClick={() => submitRating('down', dislikeReason)}
+                disabled={submittingFeedback}
+                className="rounded-md bg-rail px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+              >
+                Gửi góp ý
+              </button>
+            </div>
           </div>
         )}
       </div>

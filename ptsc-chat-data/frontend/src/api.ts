@@ -465,11 +465,22 @@ export async function getSuggestions(): Promise<string[]> {
   }
 }
 
-export async function submitFeedback(queryId: string, rating: FeedbackRating, reason?: string): Promise<void> {
+export async function submitFeedback(
+  queryId: string,
+  rating: FeedbackRating,
+  detail?: { reason?: string; queryMode?: string; answerPreview?: string }
+): Promise<void> {
+  const reason = detail?.reason?.trim();
   const res = await apiFetch('/feedback', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
-    body: JSON.stringify({ query_id: queryId, rating, reason }),
+    body: JSON.stringify({
+      query_id: queryId,
+      rating,
+      reason: reason || undefined,
+      query_mode: detail?.queryMode || undefined,
+      answer_preview: detail?.answerPreview || undefined,
+    }),
   });
   if (!res.ok) {
     throw new Error(await parseErrorMessage(res));

@@ -465,6 +465,8 @@ class FeedbackRequest(BaseModel):
     query_id: str = Field(..., min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")
     rating: Literal["up", "down"]
     reason: Optional[str] = Field(default=None, max_length=1000)
+    query_mode: Optional[str] = Field(default=None, max_length=100)
+    answer_preview: Optional[str] = Field(default=None, max_length=2000)
 
 
 class FeedbackResponse(BaseModel):
