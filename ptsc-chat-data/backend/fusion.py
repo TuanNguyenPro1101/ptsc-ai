@@ -142,13 +142,13 @@ Kết quả SQL:
 {rag_passages}
 
 Yêu cầu:
-- Trả lời mạch lạc bằng tiếng Việt.
+- Trả lời mạch lạc bằng tiếng Việt, ngắn như insight SQL: tối đa 4 dòng hoặc 1 bảng nhỏ.
 - Trích dẫn số liệu cụ thể từ kết quả SQL (ví dụ: "doanh thu Q1 là 4,2 tỷ đồng").
 - Trích dẫn nguồn tài liệu khi nhắc đến điều khoản/quy định (ví dụ: "theo HĐ Bình Minh §3.2, ...").
 - Nếu tài liệu không liên quan đến câu hỏi, chỉ dùng kết quả SQL.
 - Không bịa số liệu ngoài kết quả SQL đã cung cấp.
-- KHÔNG dùng markdown bold (**text**) hay italic (*text*). Dùng văn bản thuần.
-- Cấu trúc: tóm tắt SQL → bằng chứng tài liệu → kết luận tổng hợp.
+- Được dùng markdown nhẹ: **bold** cho số liệu/điều khoản quan trọng, bảng markdown khi so sánh nhiều đối tượng.
+- Không chép raw data dài. Ưu tiên: kết luận trực tiếp → 1-2 bằng chứng → hành động/ý nghĩa nếu cần.
 """
 
 
@@ -156,7 +156,7 @@ def fuse_responses(
     question: str,
     result: FusionResult,
     *,
-    max_tokens: int = 512,
+    max_tokens: int = 320,
 ) -> FusionResult:
     """Generate a narrative answer from SQL + RAG results.
 
@@ -216,7 +216,7 @@ def _summarise_sql(sql_answer: dict[str, Any]) -> str:
     if not rows:
         return "(không có kết quả)"
     lines = []
-    for i, row in enumerate(rows[:10], 1):
+    for i, row in enumerate(rows[:5], 1):
         if isinstance(row, dict):
             lines.append(f"{i}. " + ", ".join(f"{k}: {v}" for k, v in row.items()))
         else:
@@ -234,7 +234,7 @@ def _summarise_rag(rag_answer: dict[str, Any]) -> str:
     for p in passages[:3]:
         if isinstance(p, dict):
             src = str(p.get("source") or p.get("doc_id") or "")
-            text = str(p.get("text") or p.get("content") or "").strip()[:300]
+            text = str(p.get("text") or p.get("content") or "").strip()[:180]
             lines.append(f"[{src}] {text}" if src else text)
         else:
             lines.append(str(p)[:300])

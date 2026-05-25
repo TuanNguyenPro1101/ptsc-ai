@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { FileText, ChevronDown, ChevronRight, Quote } from 'lucide-react';
 import type { RagSearchHit } from '../types';
+import { MarkdownLite } from './MarkdownLite';
 
 interface RagAnswerCardProps {
   /** Original question — kept for future highlighting use. */
@@ -120,9 +121,7 @@ export function RagAnswerCard({ hits, summary }: RagAnswerCardProps) {
             <FileText className="h-4 w-4 text-blue-500" />
             <span className="text-sm font-semibold">Câu trả lời</span>
           </div>
-          <div className="text-sm text-slate-700 leading-relaxed whitespace-pre-line">
-            {summary}
-          </div>
+          <MarkdownLite text={summary} className="text-sm text-slate-700 leading-relaxed" />
         </div>
       )}
 

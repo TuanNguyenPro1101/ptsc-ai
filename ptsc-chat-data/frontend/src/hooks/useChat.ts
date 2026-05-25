@@ -32,8 +32,9 @@ function createSessionId(): string {
   return crypto.randomUUID().replace(/-/g, '').slice(0, 24);
 }
 
-function detectIntent(question: string): 'customer' | 'project' | 'contract' | 'margin' | 'progress' | 'generic' {
+function detectIntent(question: string): 'customer' | 'project' | 'contract' | 'document' | 'margin' | 'progress' | 'generic' {
   const q = question.toLowerCase();
+  if (/(tài\s*liệu|tai\s*lieu|báo\s*giá|bao\s*gia|quotation|quote|điều\s*khoản|dieu\s*khoan|moq|nguồn|source|hồ\s*sơ|ho\s*so)/i.test(q)) return 'document';
   if (/(khách\s*hàng|khach\s*hang|customer)/i.test(q)) return 'customer';
   if (/(dự\s*án|du\s*an|project)/i.test(q)) return 'project';
   if (/(hợp\s*đồng|hop\s*dong|contract)/i.test(q)) return 'contract';
@@ -74,11 +75,12 @@ function contextLabel(intent: ReturnType<typeof detectIntent>): string {
   if (intent === 'customer') return 'nhóm khách hàng này';
   if (intent === 'project') return 'nhóm dự án này';
   if (intent === 'contract') return 'nhóm hợp đồng này';
+  if (intent === 'document') return 'các tài liệu vừa tìm thấy';
   return 'nhóm đang phân tích';
 }
 
 const NOISY_SUGGESTION_PATTERN = /^(ok|oke|yes|no|uh|um|hi|hello|xin\s*chào|chào|test|123+|\.{2,}|[-_ ]+)$/i;
-const MEANINGFUL_SUGGESTION_PATTERN = /\b(top|doanh\s*thu|lợi\s*nhuận|chi\s*phí|biên\s*lợi\s*nhuận|dự\s*án|hợp\s*đồng|khách\s*hàng|billing|tiến\s*độ|công\s*nợ|so\s*sánh|xu\s*hướng|rủi\s*ro|phân\s*rã|theo\s*tháng|theo\s*quý|theo\s*năm)\b/i;
+const MEANINGFUL_SUGGESTION_PATTERN = /\b(top|doanh\s*thu|lợi\s*nhuận|chi\s*phí|biên\s*lợi\s*nhuận|dự\s*án|hợp\s*đồng|khách\s*hàng|billing|tiến\s*độ|công\s*nợ|so\s*sánh|xu\s*hướng|rủi\s*ro|phân\s*rã|theo\s*tháng|theo\s*quý|theo\s*năm|tài\s*liệu|báo\s*giá|điều\s*khoản|moq|nguồn|quotation)\b/i;
 
 function normalizeSuggestion(text: string): string {
   return String(text || '').trim().replace(/\s+/g, ' ');
@@ -138,6 +140,17 @@ export function buildContextualSuggestions(question: string, baseSuggestions: st
   const alternateMetric = metric === 'doanh thu' ? 'lợi nhuận' : 'doanh thu';
   const timeFrame = inferTimeFrame(trimmedQuestion);
   const scope = contextLabel(intent);
+
+  if (intent === 'document') {
+    return uniqueSuggestions(
+      [
+        'So sánh các báo giá vừa tìm thấy theo giá, MOQ và thời gian giao hàng',
+        'Điều khoản hoặc ghi chú quan trọng nhất trong các tài liệu này là gì?',
+        'Tóm tắt nguồn chính và điểm khác biệt giữa các tài liệu vừa tìm thấy',
+      ],
+      fallbackBase,
+    );
+  }
 
   if (mode === 'ranking') {
     return uniqueSuggestions(

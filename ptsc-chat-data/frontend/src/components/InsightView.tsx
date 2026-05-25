@@ -1,5 +1,6 @@
 import { InsightResponse } from '../types';
 import { HelpCircle } from 'lucide-react';
+import { MarkdownLite } from './MarkdownLite';
 
 function ConfidenceBadge({ confidence }: { confidence: number }) {
   const pct = Math.round(confidence * 100);
@@ -40,9 +41,7 @@ export function InsightView({ insight }: { insight: InsightResponse }) {
 
       <div className="space-y-4 text-sm">
         <div className="p-3 bg-indigo-50 border-l-4 border-indigo-500 rounded-r">
-          <p className="text-indigo-900 font-medium leading-relaxed">
-            {insight.summary}
-          </p>
+          <MarkdownLite text={insight.summary} className="text-indigo-900 font-medium leading-relaxed" />
         </div>
 
         {causesToShow.length > 0 && (

@@ -87,24 +87,25 @@ def test_select_rag_hits_soft_gate_preserves_minimum_sources():
     assert [h["title"] for h in result] == ["Weak A", "Weak B", "Weak C"]
 
 
-def test_strip_markdown_artifacts():
+def test_strip_markdown_artifacts_preserves_answer_highlights():
     from routers._query_pipeline import _strip_markdown_artifacts
 
-    text = "Theo **hợp đồng ABC**, giá trị là *120 tỷ* đồng."
+    text = "```markdown\nTheo **hợp đồng ABC**, giá trị là **120 tỷ** đồng.\n```"
     result = _strip_markdown_artifacts(text)
-    assert "**" not in result
-    assert "*" not in result
+    assert "```" not in result
+    assert "**hợp đồng ABC**" in result
+    assert "**120 tỷ**" in result
     assert "hợp đồng ABC" in result
     assert "120 tỷ" in result
 
 
-def test_strip_markdown_handles_underscore_bold():
+def test_strip_markdown_removes_heading_wrappers_only():
     from routers._query_pipeline import _strip_markdown_artifacts
 
-    text = "Giá trị __hợp đồng__ là 50 tỷ."
+    text = "### Kết luận\nGiá trị **hợp đồng** là 50 tỷ."
     result = _strip_markdown_artifacts(text)
-    assert "__" not in result
-    assert "hợp đồng" in result
+    assert "###" not in result
+    assert "**hợp đồng**" in result
 
 
 def test_reranker_deterministic_when_llm_disabled():
@@ -166,18 +167,18 @@ def test_synthesis_cache_key_includes_org_and_prompt_version():
     assert key["sources"][0]["chunk_id"] == "c1"
     assert "content_hash" in key["sources"][0]
     assert "prompt_version" in key
-    assert key["prompt_version"] == "rag-synthesis-v2-structured"
+    assert key["prompt_version"] == "rag-synthesis-v3-concise-markdown"
 
 
 def test_rag_response_includes_citations_in_synthesis():
     """RAG synthesis prompt instructs citations [1], [2] format."""
     from prompts.rag import RAG_SYNTHESIS_USER_PROMPT
 
-    assert "[số]" in RAG_SYNTHESIS_USER_PROMPT or "Nguồn" in RAG_SYNTHESIS_USER_PROMPT
+    assert "citation [1]" in RAG_SYNTHESIS_USER_PROMPT or "citation" in RAG_SYNTHESIS_USER_PROMPT
 
 
 def test_cache_key_version_bumped():
     from cache import CACHE_KEY_VERSION
 
-    assert "v30" in CACHE_KEY_VERSION
-    assert "perf-rag-ux" in CACHE_KEY_VERSION
+    assert "v31" in CACHE_KEY_VERSION
+    assert "rag-concise-markdown" in CACHE_KEY_VERSION

@@ -34,6 +34,19 @@ describe('buildContextualSuggestions', () => {
     expect(result.join(' ').toLowerCase()).toContain('doanh thu');
   });
 
+  it('generates document-focused follow-up suggestions for RAG questions', () => {
+    const result = buildContextualSuggestions('So sánh báo giá merch Thy và Ms Hue', ['A', 'B', 'C']);
+    expect(result).toHaveLength(3);
+    expect(result.join(' ').toLowerCase()).toContain('báo giá');
+    expect(result.join(' ').toLowerCase()).toContain('moq');
+    expect(result.join(' ').toLowerCase()).not.toContain('doanh thu');
+  });
+
+  it('treats document suggestions as meaningful chips', () => {
+    expect(isMeaningfulSuggestion('Điều khoản quan trọng nhất trong tài liệu này là gì?')).toBe(true);
+    expect(isMeaningfulSuggestion('So sánh các báo giá theo giá và MOQ')).toBe(true);
+  });
+
   it('keeps suggestions unique and complete', () => {
     const result = buildContextualSuggestions('So sánh doanh thu theo tháng của nhóm khách hàng đang nhắc tới', ['A', 'B', 'C']);
     expect(result).toHaveLength(3);

@@ -43,6 +43,21 @@ describe('RagAnswerCard', () => {
     expect(screen.queryByText(/Bảo lãnh thực hiện hợp đồng giá trị bằng 8%/)).not.toBeInTheDocument();
   });
 
+  it('renders markdown highlights and compact tables in the answer', () => {
+    render(
+      <RagAnswerCard
+        question="so sánh báo giá"
+        hits={[sampleHit]}
+        summary={`| Mục | Giá |
+|---|---|
+| Mug | **119,000 VND** |`}
+      />
+    );
+
+    expect(screen.getByRole('table')).toBeInTheDocument();
+    expect(screen.getByText('119,000 VND')).toHaveClass('font-semibold');
+  });
+
   it('does not expose source path or roadmap note in the card', () => {
     render(<RagAnswerCard question="x" hits={[sampleHit]} />);
     expect(screen.queryByText(/Phase 3/)).not.toBeInTheDocument();

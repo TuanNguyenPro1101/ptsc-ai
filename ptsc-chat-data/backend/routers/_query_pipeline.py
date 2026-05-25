@@ -568,14 +568,12 @@ def _select_rag_hits_for_answer(hits: list[dict[str, Any]]) -> list[dict[str, An
 
 
 def _strip_markdown_artifacts(text: str) -> str:
-    """Remove markdown bold/italic artifacts from synthesized text."""
+    """Remove wrapper artifacts while preserving lightweight answer markup."""
     if not text:
         return text
-    # Remove **bold** and *italic* markers
-    result = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
-    result = re.sub(r"\*(.+?)\*", r"\1", result)
-    # Remove __ bold __ markers
-    result = re.sub(r"__(.+?)__", r"\1", result)
+    result = re.sub(r"```(?:markdown|md)?\s*", "", text, flags=re.IGNORECASE)
+    result = result.replace("```", "")
+    result = re.sub(r"^\s{0,3}#{1,6}\s+", "", result, flags=re.MULTILINE)
     return result
 
 
