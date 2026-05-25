@@ -28,7 +28,7 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
-def _save_feedback_sync(req: FeedbackRequest, access_context: dict[str, Any]) -> tuple[FeedbackResponse, dict[str, Any]]:
+def _save_feedback_sync(req: FeedbackRequest, access_context: dict[str, Any]) -> tuple[FeedbackResponse, dict[str, Any], bool]:
     query_id = req.query_id.strip()
     log_item = _find_query_log_entry(query_id)
     session_hash = str(log_item.get("session_hash") or "")
@@ -52,7 +52,7 @@ def _save_feedback_sync(req: FeedbackRequest, access_context: dict[str, Any]) ->
         "answer_preview": str(req.answer_preview or ""),
         "created_at": utcnow_iso(),
     }
-    _ops_store().save_feedback(feedback_row)
+    inserted = _ops_store().save_feedback(feedback_row)
     if req.rating == "up" and settings.ENABLE_FEWSHOT_RETRIEVAL:
         if str(settings.LEARNING_STORE or "").strip().lower() == "postgres":
             promote_feedback_example_postgres(
@@ -78,7 +78,7 @@ def _save_feedback_sync(req: FeedbackRequest, access_context: dict[str, Any]) ->
                 conn.commit()
             finally:
                 conn.close()
-    return FeedbackResponse(ok=True, query_id=query_id, rating=req.rating), feedback_row
+    return FeedbackResponse(ok=True, query_id=query_id, rating=req.rating), feedback_row, inserted
 
 
 @router.post("/api/feedback", response_model=FeedbackResponse)
@@ -87,8 +87,8 @@ async def submit_feedback(req: FeedbackRequest, request: Request):
         access_context = await _build_access_context(request)
         _check_feedback_rate_limit(request)
         await asyncio.to_thread(_ensure_feedback_tables)
-        response, feedback_row = await asyncio.to_thread(_save_feedback_sync, req, access_context)
-        if req.rating == "down":
+        response, feedback_row, inserted = await asyncio.to_thread(_save_feedback_sync, req, access_context)
+        if req.rating == "down" and inserted:
             asyncio.create_task(asyncio.to_thread(export_negative_feedback, feedback_row))
         return response
     except HTTPException:

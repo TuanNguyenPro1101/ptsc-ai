@@ -51,6 +51,52 @@ def test_sqlite_operational_store_round_trip(tmp_path, monkeypatch) -> None:
     assert store.recent_positive_feedback(limit=5)[0]["query_id"] == "q1"
 
 
+def test_sqlite_feedback_save_is_idempotent_per_query_user_rating(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "OPERATIONS_STORE", "sqlite")
+    store = OperationalStore(str(tmp_path / "ops_feedback.db"))
+    store.ensure_tables()
+
+    first_inserted = store.save_feedback(
+        {
+            "tenant_id": "org_a",
+            "query_id": "q_dislike",
+            "session_id": "s1",
+            "question": "chi tiết báo giá",
+            "rating": "down",
+            "reason": "",
+            "user_id": "user_a",
+        }
+    )
+    second_inserted = store.save_feedback(
+        {
+            "tenant_id": "org_a",
+            "query_id": "q_dislike",
+            "session_id": "s1",
+            "question": "chi tiết báo giá",
+            "rating": "down",
+            "reason": "Format khó đọc",
+            "user_id": "user_a",
+            "query_mode": "document_lookup",
+        }
+    )
+
+    assert first_inserted is True
+    assert second_inserted is False
+
+    import sqlite3
+
+    conn = sqlite3.connect(str(tmp_path / "ops_feedback.db"))
+    try:
+        row = conn.execute(
+            "SELECT reason, query_mode, COUNT(*) OVER () FROM feedback WHERE tenant_id = ? AND query_id = ?",
+            ("org_a", "q_dislike"),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    assert row == ("Format khó đọc", "document_lookup", 1)
+
+
 def test_postgres_operational_store_smoke(monkeypatch) -> None:
     database_url = os.environ.get("PTSC_TEST_POSTGRES_URL")
     if not database_url:

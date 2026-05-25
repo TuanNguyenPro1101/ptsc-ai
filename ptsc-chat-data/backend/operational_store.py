@@ -458,7 +458,7 @@ class OperationalStore:
                 conn.close()
         return row is not None
 
-    def save_feedback(self, row: dict[str, Any]) -> None:
+    def save_feedback(self, row: dict[str, Any]) -> bool:
         payload = {
             "tenant_id": row.get("tenant_id", _current_tenant_id()),
             "query_id": row.get("query_id", ""),
@@ -474,18 +474,71 @@ class OperationalStore:
             "answer_preview": row.get("answer_preview"),
             "created_at": row.get("created_at") or utcnow_iso(),
         }
+        identity_values = (
+            payload["tenant_id"],
+            payload["query_id"],
+            payload["user_id"],
+            payload["rating"],
+        )
+        update_values = (
+            payload["session_id"],
+            payload["question"],
+            payload["sql"],
+            payload["reason"],
+            payload["user_email"],
+            payload["user_role"],
+            payload["query_mode"],
+            payload["answer_preview"],
+        ) + identity_values
         values = tuple(payload.values())
         columns = ", ".join(payload.keys())
         if self.is_postgres:
             placeholders = ", ".join(["%s"] * len(payload))
             with _postgres_connect() as conn:
+                updated = conn.execute(
+                    """
+                    UPDATE feedback
+                    SET session_id = %s,
+                        question = %s,
+                        sql = %s,
+                        reason = COALESCE(NULLIF(%s, ''), reason),
+                        user_email = %s,
+                        user_role = %s,
+                        query_mode = COALESCE(NULLIF(%s, ''), query_mode),
+                        answer_preview = COALESCE(NULLIF(%s, ''), answer_preview)
+                    WHERE tenant_id = %s AND query_id = %s AND user_id = %s AND rating = %s
+                    """,
+                    update_values,
+                )
+                if getattr(updated, "rowcount", 0):
+                    return False
                 conn.execute(f"INSERT INTO feedback ({columns}) VALUES ({placeholders})", values)
+                return True
         else:
             placeholders = ", ".join(["?"] * len(payload))
             conn = _sqlite_connect(self.db_path)
             try:
+                updated = conn.execute(
+                    """
+                    UPDATE feedback
+                    SET session_id = ?,
+                        question = ?,
+                        sql = ?,
+                        reason = COALESCE(NULLIF(?, ''), reason),
+                        user_email = ?,
+                        user_role = ?,
+                        query_mode = COALESCE(NULLIF(?, ''), query_mode),
+                        answer_preview = COALESCE(NULLIF(?, ''), answer_preview)
+                    WHERE tenant_id = ? AND query_id = ? AND user_id = ? AND rating = ?
+                    """,
+                    update_values,
+                )
+                if updated.rowcount:
+                    conn.commit()
+                    return False
                 conn.execute(f"INSERT INTO feedback ({columns}) VALUES ({placeholders})", values)
                 conn.commit()
+                return True
             finally:
                 conn.close()
 

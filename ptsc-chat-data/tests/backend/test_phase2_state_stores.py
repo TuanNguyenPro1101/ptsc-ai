@@ -116,6 +116,34 @@ def test_redis_conversation_state_store_resolves_structured_clarification() -> N
     assert context["focus_values"] == ["P001", "P002"]
 
 
+def test_redis_conversation_state_store_persists_rag_turns() -> None:
+    fake = FakeRedisClient()
+    store = build_conversation_state_store(
+        store_type="redis",
+        redis_url="redis://unused-local",
+        session_ttl_seconds=3600,
+        redis_client=fake,
+    )
+
+    session_id = "phase2_rag_state"
+    store.record_rag_turn(
+        session_id=session_id,
+        question="chi tiết báo giá",
+        doc_ids=["doc_a", "doc_b", "doc_a"],
+        chunk_ids=["chunk_1", "chunk_2", "chunk_1"],
+    )
+
+    store_rehydrated = build_conversation_state_store(
+        store_type="redis",
+        redis_url="redis://unused-local",
+        session_ttl_seconds=3600,
+        redis_client=fake,
+    )
+
+    assert store_rehydrated.get_last_rag_doc_ids(session_id) == ["doc_a", "doc_b"]
+    assert store_rehydrated.get_last_rag_chunk_ids(session_id) == ["chunk_1", "chunk_2"]
+
+
 def test_redis_conversation_state_store_clear_session() -> None:
     fake = FakeRedisClient()
     store = build_conversation_state_store(

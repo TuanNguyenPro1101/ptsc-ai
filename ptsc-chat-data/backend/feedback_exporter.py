@@ -56,10 +56,13 @@ def export_negative_feedback(row: dict[str, Any]) -> None:
         method="POST",
     )
     try:
-        timeout = max(float(settings.FEEDBACK_SHEET_TIMEOUT_SECONDS or 3.0), 0.5)
+        timeout = max(float(settings.FEEDBACK_SHEET_TIMEOUT_SECONDS or 8.0), 0.5)
         with urllib.request.urlopen(request, timeout=timeout) as response:
             status = int(getattr(response, "status", 200) or 200)
             if status >= 400:
                 logger.warning("Feedback sheet webhook returned status=%s", status)
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
-        logger.exception("Failed to export negative feedback to sheet")
+        logger.warning(
+            "Feedback sheet export skipped after webhook failure; query_id=%s",
+            payload.get("query_id"),
+        )

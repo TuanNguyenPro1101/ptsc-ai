@@ -32,6 +32,22 @@ class ConversationStateStore(Protocol):
     ) -> None:
         ...
 
+    def record_rag_turn(
+        self,
+        *,
+        session_id: str,
+        question: str,
+        doc_ids: list[str],
+        chunk_ids: list[str],
+    ) -> None:
+        ...
+
+    def get_last_rag_doc_ids(self, session_id: str) -> list[str]:
+        ...
+
+    def get_last_rag_chunk_ids(self, session_id: str) -> list[str]:
+        ...
+
     def clear_session(self, session_id: str) -> None:
         ...
 
@@ -116,6 +132,7 @@ class RedisConversationStateStore:
             "scope_stack": list(self._store._scope_stack.get(session_id, [])),
             "root_anchor": dict(self._store._root_anchor.get(session_id, {})),
             "current_focus": dict(self._store._current_focus.get(session_id, {})),
+            "rag_state": dict(self._store._rag_state.get(session_id, {})),
             "last_access": float(self._store._last_access.get(session_id, time.time())),
         }
         return payload
@@ -139,8 +156,10 @@ class RedisConversationStateStore:
 
         root_anchor = payload.get("root_anchor") or {}
         current_focus = payload.get("current_focus") or {}
+        rag_state = payload.get("rag_state") or {}
         self._store._root_anchor[session_id] = dict(root_anchor) if isinstance(root_anchor, dict) else {}
         self._store._current_focus[session_id] = dict(current_focus) if isinstance(current_focus, dict) else {}
+        self._store._rag_state[session_id] = dict(rag_state) if isinstance(rag_state, dict) else {}
 
         self._store._last_access[session_id] = float(payload.get("last_access", time.time()) or time.time())
 
@@ -211,6 +230,41 @@ class RedisConversationStateStore:
             planner=planner,
         )
         self._save_session(session_id)
+
+    def record_rag_turn(
+        self,
+        *,
+        session_id: str,
+        question: str,
+        doc_ids: list[str],
+        chunk_ids: list[str],
+    ) -> None:
+        if not session_id:
+            return
+        self._load_session(session_id)
+        self._store.record_rag_turn(
+            session_id=session_id,
+            question=question,
+            doc_ids=doc_ids,
+            chunk_ids=chunk_ids,
+        )
+        self._save_session(session_id)
+
+    def get_last_rag_doc_ids(self, session_id: str) -> list[str]:
+        if not session_id:
+            return []
+        self._load_session(session_id)
+        values = self._store.get_last_rag_doc_ids(session_id)
+        self._save_session(session_id)
+        return values
+
+    def get_last_rag_chunk_ids(self, session_id: str) -> list[str]:
+        if not session_id:
+            return []
+        self._load_session(session_id)
+        values = self._store.get_last_rag_chunk_ids(session_id)
+        self._save_session(session_id)
+        return values
 
     def clear_session(self, session_id: str) -> None:
         if not session_id:
