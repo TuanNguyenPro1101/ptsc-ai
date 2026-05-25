@@ -147,6 +147,8 @@ Yêu cầu:
 - Trích dẫn nguồn tài liệu khi nhắc đến điều khoản/quy định (ví dụ: "theo HĐ Bình Minh §3.2, ...").
 - Nếu tài liệu không liên quan đến câu hỏi, chỉ dùng kết quả SQL.
 - Không bịa số liệu ngoài kết quả SQL đã cung cấp.
+- KHÔNG dùng markdown bold (**text**) hay italic (*text*). Dùng văn bản thuần.
+- Cấu trúc: tóm tắt SQL → bằng chứng tài liệu → kết luận tổng hợp.
 """
 
 
@@ -241,8 +243,14 @@ def _summarise_rag(rag_answer: dict[str, Any]) -> str:
 
 def _format_single_pipeline(result: FusionResult) -> str:
     """Narrative when only one pipeline returned a result."""
-    if result.sql_answer:
-        return _summarise_sql(result.sql_answer)
-    if result.rag_answer:
-        return _summarise_rag(result.rag_answer)
+    if result.sql_answer and not result.rag_answer:
+        sql_text = _summarise_sql(result.sql_answer)
+        if result.rag_error:
+            return f"{sql_text}\n\n(Không tìm thấy tài liệu liên quan đủ mạnh.)"
+        return sql_text
+    if result.rag_answer and not result.sql_answer:
+        rag_text = _summarise_rag(result.rag_answer)
+        if result.sql_error:
+            return f"{rag_text}\n\n(Dữ liệu bảng tính chưa đủ để phân tích định lượng cho câu hỏi này.)"
+        return rag_text
     return ""

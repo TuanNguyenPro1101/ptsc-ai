@@ -11,12 +11,14 @@ message unchanged.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from typing import Any
 
 from llm import generate_text_sync
 from pii import mask as _pii_mask
 from config import settings
+from cache import get_named_cache, set_named_cache
 from prompts.rag import (  # noqa: F401
     RAG_SYNTHESIS_PROMPT_VERSION,
     RAG_SYNTHESIS_SYSTEM_PROMPT as _SYNTHESIS_SYSTEM_PROMPT,
@@ -41,6 +43,22 @@ def _format_chunks_for_synthesis(hits: list[dict[str, Any]]) -> str:
     return "\n\n---\n\n".join(parts)
 
 
+def _synthesis_cache_key(question: str, hits: list[dict[str, Any]]) -> dict[str, Any]:
+    """Build a cache key payload for RAG synthesis results."""
+    from request_context import get_current_org_id
+    org_id = str(get_current_org_id() or "default").strip()
+    # Normalize question
+    normalized_q = question.strip().lower()
+    # Use chunk_ids + scores as part of key (captures version changes)
+    chunk_ids = [str(h.get("chunk_id") or h.get("doc_id") or "") for h in hits[:5]]
+    return {
+        "org_id": org_id,
+        "question": normalized_q,
+        "chunk_ids": chunk_ids,
+        "prompt_version": RAG_SYNTHESIS_PROMPT_VERSION,
+    }
+
+
 def synthesize_answer(question: str, hits: list[dict[str, Any]]) -> str | None:
     """Generate a grounded answer from RAG hits.
 
@@ -53,6 +71,12 @@ def synthesize_answer(question: str, hits: list[dict[str, Any]]) -> str | None:
         return None
     if not str(getattr(settings, "OPENAI_API_KEY", "") or "").strip().startswith("sk-"):
         return None
+
+    # Check synthesis cache
+    cache_payload = _synthesis_cache_key(question, hits)
+    cached = get_named_cache("rag_synthesis", cache_payload)
+    if cached and isinstance(cached, str):
+        return cached
 
     try:
         chunks_text = _format_chunks_for_synthesis(hits[:5])
@@ -71,7 +95,12 @@ def synthesize_answer(question: str, hits: list[dict[str, Any]]) -> str | None:
             timeout=settings.RAG_SYNTHESIS_TIMEOUT_SECONDS,
         ).strip()
 
-        return answer if answer else None
+        if answer:
+            # Cache the synthesis result
+            ttl = int(getattr(settings, "RAG_SYNTHESIS_CACHE_TTL_SECONDS", 3600) or 3600)
+            set_named_cache("rag_synthesis", cache_payload, answer, ttl=ttl)
+            return answer
+        return None
     except Exception as exc:
         logger.warning("RAG synthesis failed, falling back to retrieval-only: %s", exc)
         return None

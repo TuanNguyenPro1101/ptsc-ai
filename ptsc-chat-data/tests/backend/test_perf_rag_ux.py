@@ -1,0 +1,153 @@
+"""Targeted tests for fix/v7-performance-rag-ux changes.
+
+Covers:
+- RAG deduplication
+- RAG display score gate
+- Markdown artifact stripping
+- Synthesis caching
+- Reranker deterministic fallback
+- Fusion degradation messages
+"""
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+
+def test_deduplicate_rag_hits_removes_near_duplicates():
+    from routers._query_pipeline import _deduplicate_rag_hits
+
+    hits = [
+        {"doc_id": "doc_1", "content": "Hợp đồng ABC điều khoản thanh toán rõ ràng.", "score": 0.9},
+        {"doc_id": "doc_1", "content": "Hợp đồng ABC điều khoản thanh toán rõ ràng.", "score": 0.85},
+        {"doc_id": "doc_2", "content": "Quy chế nội bộ về tiến độ dự án.", "score": 0.7},
+    ]
+    result = _deduplicate_rag_hits(hits)
+    assert len(result) == 2
+    assert result[0]["doc_id"] == "doc_1"
+    assert result[1]["doc_id"] == "doc_2"
+
+
+def test_deduplicate_keeps_distinct_content_same_doc():
+    from routers._query_pipeline import _deduplicate_rag_hits
+
+    hits = [
+        {"doc_id": "doc_1", "content": "Điều 1: Phạm vi hợp đồng bao gồm toàn bộ dự án.", "score": 0.9},
+        {"doc_id": "doc_1", "content": "Điều 5: Thanh toán theo tiến độ nghiệm thu.", "score": 0.85},
+        {"doc_id": "doc_2", "content": "Quy chế nội bộ về tiến độ dự án.", "score": 0.7},
+    ]
+    result = _deduplicate_rag_hits(hits)
+    assert len(result) == 3  # All distinct content kept
+
+
+def test_apply_display_score_gate_filters_low_scores():
+    from routers._query_pipeline import _apply_display_score_gate
+
+    hits = [
+        {"score": 0.8, "title": "High"},
+        {"score": 0.3, "title": "Medium"},
+        {"score": 0.1, "title": "Low"},
+    ]
+    with patch("routers._query_pipeline.settings") as mock_settings:
+        mock_settings.RAG_DISPLAY_SCORE_GATE = 0.25
+        result = _apply_display_score_gate(hits)
+    assert len(result) == 2
+    assert result[0]["title"] == "High"
+    assert result[1]["title"] == "Medium"
+
+
+def test_strip_markdown_artifacts():
+    from routers._query_pipeline import _strip_markdown_artifacts
+
+    text = "Theo **hợp đồng ABC**, giá trị là *120 tỷ* đồng."
+    result = _strip_markdown_artifacts(text)
+    assert "**" not in result
+    assert "*" not in result
+    assert "hợp đồng ABC" in result
+    assert "120 tỷ" in result
+
+
+def test_strip_markdown_handles_underscore_bold():
+    from routers._query_pipeline import _strip_markdown_artifacts
+
+    text = "Giá trị __hợp đồng__ là 50 tỷ."
+    result = _strip_markdown_artifacts(text)
+    assert "__" not in result
+    assert "hợp đồng" in result
+
+
+def test_reranker_deterministic_when_llm_disabled():
+    import rag_reranker
+
+    hits = [
+        {"chunk_id": f"c{i}", "content": f"Content {i}", "score": 0.9 - i * 0.1}
+        for i in range(5)
+    ]
+
+    with patch("rag_reranker.settings") as mock_settings:
+        mock_settings.RAG_RERANKER_ENABLED = True
+        mock_settings.RAG_RERANKER_TOP_N = 3
+        mock_settings.RAG_CROSS_ENCODER_RERANKER_ENABLED = False
+        mock_settings.RAG_LLM_RERANKER_ENABLED = False
+
+        result = rag_reranker.rerank("test question", hits)
+
+    # Should return top 3 in original order (no LLM call)
+    assert len(result) == 3
+    assert result[0]["chunk_id"] == "c0"
+    assert result[1]["chunk_id"] == "c1"
+    assert result[2]["chunk_id"] == "c2"
+
+
+def test_fusion_degradation_sql_only():
+    from fusion import FusionResult, _format_single_pipeline
+
+    result = FusionResult(
+        sql_answer={"rows": [{"revenue": 100}]},
+        rag_answer=None,
+        rag_error="rag_timeout",
+        has_result=True,
+    )
+    narrative = _format_single_pipeline(result)
+    assert "tài liệu" in narrative.lower()  # Contains degradation note
+
+
+def test_fusion_degradation_rag_only():
+    from fusion import FusionResult, _format_single_pipeline
+
+    result = FusionResult(
+        sql_answer=None,
+        rag_answer={"answer": "Theo quy chế, mức phạt là 5%."},
+        sql_error="sql_timeout",
+        has_result=True,
+    )
+    narrative = _format_single_pipeline(result)
+    assert "bảng tính" in narrative.lower() or "định lượng" in narrative.lower()
+
+
+def test_synthesis_cache_key_includes_org_and_prompt_version():
+    from rag_synthesis import _synthesis_cache_key
+
+    with patch("request_context.get_current_org_id", return_value="org_123"):
+        key = _synthesis_cache_key("Test question", [{"chunk_id": "c1", "doc_id": "d1"}])
+
+    assert key["org_id"] == "org_123"
+    assert "prompt_version" in key
+    assert key["prompt_version"] == "rag-synthesis-v2-structured"
+
+
+def test_rag_response_includes_citations_in_synthesis():
+    """RAG synthesis prompt instructs citations [1], [2] format."""
+    from prompts.rag import RAG_SYNTHESIS_USER_PROMPT
+
+    assert "[số]" in RAG_SYNTHESIS_USER_PROMPT or "Nguồn" in RAG_SYNTHESIS_USER_PROMPT
+
+
+def test_cache_key_version_bumped():
+    from cache import CACHE_KEY_VERSION
+
+    assert "v30" in CACHE_KEY_VERSION
+    assert "perf-rag-ux" in CACHE_KEY_VERSION

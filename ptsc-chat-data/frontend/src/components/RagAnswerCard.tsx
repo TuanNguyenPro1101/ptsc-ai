@@ -1,10 +1,9 @@
-import { FileText, Quote } from 'lucide-react';
+import { useState } from 'react';
+import { FileText, ChevronDown, ChevronRight } from 'lucide-react';
 import type { RagSearchHit } from '../types';
 
 interface RagAnswerCardProps {
-  /** Original question — currently unused in render but kept on the props
-   * surface so future iterations (e.g., highlighting query terms inside
-   * snippets) don't have to thread it again. */
+  /** Original question — kept for future highlighting use. */
   question?: string;
   hits: RagSearchHit[];
   summary?: string;
@@ -19,27 +18,31 @@ const DOC_TYPE_LABEL: Record<string, string> = {
   document: 'Tài liệu',
 };
 
-function ScoreBadge({ score }: { score: number }) {
-  const pct = Math.round(Math.max(0, Math.min(1, score)) * 100);
-  const color =
-    pct >= 80
-      ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
-      : pct >= 50
-        ? 'text-slate-700 bg-slate-100 border-slate-200'
-        : 'text-amber-700 bg-amber-50 border-amber-200';
+/** Maximum sources shown by default before "Xem thêm" */
+const MAX_DEFAULT_SOURCES = 3;
+
+function SourceLabel({ isPrimary }: { isPrimary: boolean }) {
+  if (isPrimary) {
+    return (
+      <span className="text-[10px] font-semibold px-1.5 py-0.5 border rounded text-emerald-700 bg-emerald-50 border-emerald-200">
+        Nguồn chính
+      </span>
+    );
+  }
   return (
-    <span className={`text-[10px] font-semibold px-1.5 py-0.5 border rounded ${color}`}>
-      {pct}% khớp
+    <span className="text-[10px] font-semibold px-1.5 py-0.5 border rounded text-slate-600 bg-slate-50 border-slate-200">
+      Nguồn tham khảo
     </span>
   );
 }
 
-function HitItem({ hit, index }: { hit: RagSearchHit; index: number }) {
+function SourceItem({ hit, index }: { hit: RagSearchHit; index: number }) {
   const docTypeLabel = DOC_TYPE_LABEL[hit.doc_type] || 'Tài liệu';
   const locationParts: string[] = [];
   if (hit.page) locationParts.push(`trang ${hit.page}`);
   if (hit.section) locationParts.push(hit.section);
   const location = locationParts.join(' · ');
+  const isPrimary = index === 0;
 
   return (
     <li className="border border-slate-200 rounded-lg p-3 bg-white shadow-sm">
@@ -62,17 +65,15 @@ function HitItem({ hit, index }: { hit: RagSearchHit; index: number }) {
             )}
           </div>
         </div>
-        <ScoreBadge score={hit.score} />
+        <SourceLabel isPrimary={isPrimary} />
       </div>
-      <blockquote className="mt-2 pl-3 border-l-2 border-slate-200 text-sm text-slate-700 leading-relaxed">
-        <Quote className="inline h-3 w-3 text-slate-400 mr-1 -mt-0.5" />
-        {hit.content.length > 380 ? `${hit.content.slice(0, 380)}…` : hit.content}
-      </blockquote>
     </li>
   );
 }
 
 export function RagAnswerCard({ hits, summary }: RagAnswerCardProps) {
+  const [showAllSources, setShowAllSources] = useState(false);
+
   if (!hits || hits.length === 0) {
     return (
       <div className="border border-slate-200 rounded-lg p-4 bg-slate-50">
@@ -88,22 +89,57 @@ export function RagAnswerCard({ hits, summary }: RagAnswerCardProps) {
     );
   }
 
+  const visibleSources = showAllSources ? hits : hits.slice(0, MAX_DEFAULT_SOURCES);
+  const hasMoreSources = hits.length > MAX_DEFAULT_SOURCES;
+
   return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-2 text-slate-700">
-        <FileText className="h-4 w-4" />
-        <span className="text-sm font-semibold">
-          Tìm thấy {hits.length} đoạn tài liệu liên quan
-        </span>
-      </div>
+    <div className="space-y-4">
+      {/* Câu trả lời section */}
       {summary && (
-        <p className="text-sm text-slate-600 leading-relaxed">{summary}</p>
+        <div className="border border-slate-200 rounded-lg p-4 bg-white shadow-sm">
+          <div className="flex items-center gap-2 text-slate-700 mb-2">
+            <FileText className="h-4 w-4 text-blue-500" />
+            <span className="text-sm font-semibold">Câu trả lời</span>
+          </div>
+          <div className="text-sm text-slate-700 leading-relaxed whitespace-pre-line">
+            {summary}
+          </div>
+        </div>
       )}
-      <ul className="space-y-2">
-        {hits.map((hit, index) => (
-          <HitItem key={hit.citation || `${hit.title}-${index}`} hit={hit} index={index} />
-        ))}
-      </ul>
+
+      {/* Nguồn tham khảo section */}
+      <div className="space-y-2">
+        <div className="flex items-center gap-2 text-slate-600">
+          <span className="text-xs font-semibold uppercase tracking-wide">
+            Nguồn tham khảo ({hits.length})
+          </span>
+        </div>
+        <ul className="space-y-2">
+          {visibleSources.map((hit, index) => (
+            <SourceItem key={hit.citation || `${hit.title}-${index}`} hit={hit} index={index} />
+          ))}
+        </ul>
+        {hasMoreSources && !showAllSources && (
+          <button
+            type="button"
+            onClick={() => setShowAllSources(true)}
+            className="flex items-center gap-1 text-xs text-blue-600 hover:text-blue-700 font-medium mt-1"
+          >
+            <ChevronDown className="h-3 w-3" />
+            Xem thêm {hits.length - MAX_DEFAULT_SOURCES} nguồn
+          </button>
+        )}
+        {showAllSources && hasMoreSources && (
+          <button
+            type="button"
+            onClick={() => setShowAllSources(false)}
+            className="flex items-center gap-1 text-xs text-blue-600 hover:text-blue-700 font-medium mt-1"
+          >
+            <ChevronRight className="h-3 w-3" />
+            Thu gọn
+          </button>
+        )}
+      </div>
     </div>
   );
 }

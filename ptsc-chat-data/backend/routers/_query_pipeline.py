@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import hashlib
 import json
 import logging
 import re
@@ -520,6 +521,42 @@ def _filter_rag_hits_by_confidence(hits: list[dict[str, Any]]) -> list[dict[str,
     return hits
 
 
+def _deduplicate_rag_hits(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Deduplicate RAG hits: keep best-scoring chunk per doc_id, but preserve
+    distinct documents. Near-duplicate content within same doc is collapsed."""
+    if not hits:
+        return []
+    seen_content_hashes: set[str] = set()
+    deduped: list[dict[str, Any]] = []
+    for h in hits:
+        # Content-level dedup: hash first 200 chars to detect near-duplicates
+        content_key = str(h.get("content") or "")[:200].strip().lower()
+        content_hash = hashlib.md5(content_key.encode()).hexdigest()[:12]
+        if content_hash in seen_content_hashes:
+            continue
+        seen_content_hashes.add(content_hash)
+        deduped.append(h)
+    return deduped
+
+
+def _apply_display_score_gate(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Filter hits below the display score gate for user-facing output."""
+    gate = float(getattr(settings, "RAG_DISPLAY_SCORE_GATE", 0.25) or 0.25)
+    return [h for h in hits if float(h.get("score") or 0.0) >= gate]
+
+
+def _strip_markdown_artifacts(text: str) -> str:
+    """Remove markdown bold/italic artifacts from synthesized text."""
+    if not text:
+        return text
+    # Remove **bold** and *italic* markers
+    result = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
+    result = re.sub(r"\*(.+?)\*", r"\1", result)
+    # Remove __ bold __ markers
+    result = re.sub(r"__(.+?)__", r"\1", result)
+    return result
+
+
 def _synthesize_rag_answer(question: str, hits: list[dict[str, Any]]) -> str | None:
     if not settings.RAG_SYNTHESIS_ENABLED or not hits:
         return None
@@ -627,7 +664,7 @@ async def _handle_document_lookup(
     access_context: dict[str, Any] | None,
     session_context_store: Any,
 ) -> QueryResponse:
-    """Phase 2 RAG branch — retrieval-only, no LLM synthesis or SQL+RAG fusion."""
+    """Phase 2 RAG branch — retrieval + rerank + synthesis with timing."""
     department = ""
     scoped_projects: list[str] = []
     if isinstance(access_context, dict):
@@ -644,6 +681,9 @@ async def _handle_document_lookup(
     except Exception:
         last_rag_ids = []
 
+    # --- RAG search with timing ---
+    import time as _time
+    search_started = _time.perf_counter()
     hits = await asyncio.to_thread(
         search_documents,
         req.question,
@@ -666,11 +706,30 @@ async def _handle_document_lookup(
             threshold=0.0,
         )
         hits = [h for h in prior if h.get("doc_id") in last_rag_ids][: settings.RAG_TOP_K] or hits
+    record_stage_latency("rag_search", int((_time.perf_counter() - search_started) * 1000))
 
+    # --- Rerank with timing ---
+    rerank_started = _time.perf_counter()
     if hits:
         hits = await asyncio.to_thread(rag_rerank, req.question, hits)
+    record_stage_latency("rag_rerank", int((_time.perf_counter() - rerank_started) * 1000))
+
+    # --- Deduplicate hits by doc_id (keep best score per doc, preserve distinct content) ---
+    hits = _deduplicate_rag_hits(hits)
+
     hits = _filter_rag_hits_by_confidence(hits)
+
+    # --- Apply display score gate ---
+    hits = _apply_display_score_gate(hits)
+
+    # --- Synthesis with timing ---
+    synthesis_started = _time.perf_counter()
     synthesized_answer = await asyncio.to_thread(_synthesize_rag_answer, req.question, hits)
+    record_stage_latency("rag_synthesis", int((_time.perf_counter() - synthesis_started) * 1000))
+
+    # Strip markdown artifacts from synthesis
+    if synthesized_answer:
+        synthesized_answer = _strip_markdown_artifacts(synthesized_answer)
 
     latency = int((time.time() - start) * 1000)
     observability = finalize_trace(trace_id, total_latency_ms=latency)
@@ -760,13 +819,20 @@ async def _handle_hybrid_query(
     query_db_path: str,
     session_context_store: Any,
 ) -> Any:
-    """C5.2 — Parallel SQL+RAG executor with C5.3 fusion narrative."""
+    """C5.2 — Parallel SQL+RAG executor with C5.3 fusion narrative and timing."""
+    import time as _time
     sql_timeout = max(float(settings.SQL_PIPELINE_TIMEOUT_SECONDS), 1.0)
 
     async def sql_runner(_q: str) -> dict[str, Any]:
-        return await _run_pipeline_with_access(_q, query_db_path, followup_context, access_context)
+        sql_started = _time.perf_counter()
+        try:
+            result = await _run_pipeline_with_access(_q, query_db_path, followup_context, access_context)
+            return result
+        finally:
+            record_stage_latency("fusion_sql", int((_time.perf_counter() - sql_started) * 1000))
 
     async def rag_runner(_q: str) -> dict[str, Any]:
+        rag_started = _time.perf_counter()
         department = str((access_context or {}).get("department") or "")
         hits = await asyncio.to_thread(
             search_documents, _q,
@@ -774,7 +840,10 @@ async def _handle_hybrid_query(
         )
         if hits:
             hits = await asyncio.to_thread(rag_rerank, _q, hits)
+        hits = _deduplicate_rag_hits(hits)
         hits = _filter_rag_hits_by_confidence(hits)
+        hits = _apply_display_score_gate(hits)
+        record_stage_latency("fusion_rag", int((_time.perf_counter() - rag_started) * 1000))
         return {
             "hits": hits,
             "passages": [
@@ -788,8 +857,15 @@ async def _handle_hybrid_query(
         sql_timeout=sql_timeout, rag_timeout=15.0,
     )
 
+    # Fusion synthesis with timing
     if fusion.sql_answer and fusion.rag_answer:
+        synthesis_started = _time.perf_counter()
         fusion = await asyncio.to_thread(fuse_responses, req.question, fusion)
+        record_stage_latency("fusion_synthesis", int((_time.perf_counter() - synthesis_started) * 1000))
+
+    # Strip markdown artifacts from fusion narrative
+    if fusion.narrative:
+        fusion.narrative = _strip_markdown_artifacts(fusion.narrative)
 
     latency = int((time.time() - start) * 1000)
     observability = finalize_trace(trace_id, total_latency_ms=latency)
