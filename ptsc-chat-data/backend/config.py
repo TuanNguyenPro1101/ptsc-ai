@@ -98,8 +98,12 @@ class Settings(BaseSettings):
     RAG_RERANKER_ENABLED: bool = True
     RAG_RERANKER_MODEL: str = "gpt-5.4-nano-2026-03-17"
     RAG_RERANKER_TOP_N: int = 3
-    RAG_CROSS_ENCODER_RERANKER_ENABLED: bool = True
+    RAG_CROSS_ENCODER_RERANKER_ENABLED: bool = False
     RAG_CROSS_ENCODER_MODEL: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    RAG_DISPLAY_SCORE_GATE: float = 0.25
+    RAG_SYNTHESIS_CACHE_TTL_SECONDS: int = 3600
+    RAG_MAX_DISPLAY_SOURCES: int = 3
+    RAG_LLM_RERANKER_ENABLED: bool = False
     # LLM-based intent classifier for ambiguous RAG routing only.
     ENABLE_LLM_INTENT_CLASSIFIER: bool = True
     LLM_INTENT_MODEL: str = "gpt-5.4-nano-2026-03-17"

@@ -58,9 +58,9 @@ def rerank(question: str, hits: list[dict], top_n: int | None = None) -> list[di
     """Return hits reranked by relevance score.
 
     Strategy:
-    1. Try cross-encoder reranking (fast, local, no API cost)
-    2. Fall back to LLM reranking if cross-encoder unavailable
-    3. Fall back to original order on any error
+    1. Try cross-encoder reranking (fast, local, no API cost) if enabled
+    2. Try LLM reranking if RAG_LLM_RERANKER_ENABLED=true
+    3. Fall back to deterministic score-based sort (no extra LLM call)
     """
     if not settings.RAG_RERANKER_ENABLED or len(hits) <= 1:
         return hits
@@ -73,9 +73,18 @@ def rerank(question: str, hits: list[dict], top_n: int | None = None) -> list[di
         cross_result = _rerank_cross_encoder(question, hits, n)
         if cross_result is not None:
             return cross_result
+        # Cross-encoder enabled but failed — try LLM if enabled, else deterministic
+        if getattr(settings, "RAG_LLM_RERANKER_ENABLED", False):
+            return _rerank_llm(question, hits, n)
+        return hits[:n] if n < len(hits) else hits
 
-    # Fallback: LLM reranking
-    return _rerank_llm(question, hits, n)
+    # No cross-encoder — use LLM reranker only if explicitly enabled
+    if getattr(settings, "RAG_LLM_RERANKER_ENABLED", False):
+        return _rerank_llm(question, hits, n)
+
+    # Default production path: deterministic score sort (no extra LLM call)
+    # Hits are already sorted by hybrid_score from search_documents, just trim
+    return hits[:n] if n < len(hits) else hits
 
 
 # ---------------------------------------------------------------------------

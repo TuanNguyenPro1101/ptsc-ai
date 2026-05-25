@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { RagAnswerCard } from './RagAnswerCard';
 import type { RagSearchHit } from '../types';
 
@@ -18,16 +18,29 @@ const sampleHit: RagSearchHit = {
   citation: 'Hợp đồng PVN Bình Minh, Điều 4. Bảo lãnh thực hiện hợp đồng',
 };
 
-describe('RagAnswerCard', () => {
-  it('renders hit list with citation, score and Vietnamese doc-type label', () => {
-    render(<RagAnswerCard question="bảo lãnh hợp đồng PVN" hits={[sampleHit]} />);
+afterEach(() => {
+  cleanup();
+});
 
-    expect(screen.getByText(/Tìm thấy 1 đoạn tài liệu liên quan/)).toBeInTheDocument();
+describe('RagAnswerCard', () => {
+  it('renders synthesized-answer layout with compact source labels', () => {
+    render(
+      <RagAnswerCard
+        question="bảo lãnh hợp đồng PVN"
+        hits={[sampleHit]}
+        summary="Bảo lãnh thực hiện hợp đồng là 8% tổng giá trị hợp đồng [1]."
+      />
+    );
+
+    expect(screen.getByText('Câu trả lời')).toBeInTheDocument();
+    expect(screen.getByText(/Bảo lãnh thực hiện hợp đồng là 8%/)).toBeInTheDocument();
+    expect(screen.getByText('Nguồn tham khảo (1)')).toBeInTheDocument();
     expect(screen.getByText('Hợp đồng PVN Bình Minh')).toBeInTheDocument();
     expect(screen.getByText('Hợp đồng')).toBeInTheDocument(); // Vietnamese doc_type label
     expect(screen.getByText('Điều 4. Bảo lãnh thực hiện hợp đồng')).toBeInTheDocument();
-    expect(screen.getByText('91% khớp')).toBeInTheDocument();
-    expect(screen.getByText(/Bảo lãnh thực hiện hợp đồng giá trị bằng 8%/)).toBeInTheDocument();
+    expect(screen.getByText('Nguồn chính')).toBeInTheDocument();
+    expect(screen.queryByText('91% khớp')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Bảo lãnh thực hiện hợp đồng giá trị bằng 8%/)).not.toBeInTheDocument();
   });
 
   it('does not expose source path or roadmap note in the card', () => {
@@ -42,12 +55,15 @@ describe('RagAnswerCard', () => {
     expect(screen.getByText(/từ khóa cụ thể hơn/)).toBeInTheDocument();
   });
 
-  it('truncates very long chunk content with ellipsis', () => {
+  it('shows and truncates chunk content only after expanding a source', () => {
     const longHit: RagSearchHit = {
       ...sampleHit,
       content: 'A'.repeat(500),
     };
     render(<RagAnswerCard question="x" hits={[longHit]} />);
+    expect(screen.queryByText((_, node) => Boolean(node?.textContent?.endsWith('…')))).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Xem đoạn trích/ }));
     const blockquotes = screen.getAllByText((_, node) =>
       Boolean(node?.textContent?.endsWith('…'))
     );

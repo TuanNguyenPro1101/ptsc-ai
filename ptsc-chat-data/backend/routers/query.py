@@ -162,7 +162,9 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
     persona_token = set_current_persona_id(req.persona_id or "")
     try:
         template_slug = _resolve_workspace_template_slug(access_context)
+        intent_started = time.perf_counter()
         request_intent = _classify_request_intent_for_workspace(_main, req.question, template_slug)
+        record_stage_latency("intent", int((time.perf_counter() - intent_started) * 1000))
         followup_context = _resolve_followup_context(
             _main.session_context_store,
             req.session_id,
@@ -369,7 +371,9 @@ async def query_stream(req: QueryRequest, request: Request):
         persona_token = set_current_persona_id(req.persona_id or "")
         try:
             template_slug = _resolve_workspace_template_slug(access_context)
+            intent_started = time.perf_counter()
             request_intent = _classify_request_intent_for_workspace(_main, req.question, template_slug)
+            record_stage_latency("intent", int((time.perf_counter() - intent_started) * 1000))
             sanitized_request_intent = _sanitize_public_request_intent(request_intent)
             yield _sse_envelope(
                 "request_intent",

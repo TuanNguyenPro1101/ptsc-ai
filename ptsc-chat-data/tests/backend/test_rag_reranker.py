@@ -48,6 +48,7 @@ def test_rerank_reorders_hits_by_llm_response():
         mock_settings.RAG_RERANKER_MODEL = "gpt-5.4-nano-2026-03-17"
         mock_settings.RAG_RERANKER_TOP_N = 3
         mock_settings.RAG_CROSS_ENCODER_RERANKER_ENABLED = False
+        mock_settings.RAG_LLM_RERANKER_ENABLED = True
         mock_settings.OPENAI_API_KEY = "sk-test"
 
         result = rag_reranker.rerank("Điều khoản thanh toán là gì?", hits)
@@ -79,6 +80,7 @@ def test_rerank_returns_original_on_llm_failure():
         mock_settings.RAG_RERANKER_MODEL = "gpt-5.4-nano-2026-03-17"
         mock_settings.RAG_RERANKER_TOP_N = 3
         mock_settings.RAG_CROSS_ENCODER_RERANKER_ENABLED = False
+        mock_settings.RAG_LLM_RERANKER_ENABLED = True
         mock_settings.OPENAI_API_KEY = "sk-test"
 
         result = rag_reranker.rerank("câu hỏi", hits)
@@ -95,6 +97,7 @@ def test_rerank_handles_markdown_codeblock_response():
         mock_settings.RAG_RERANKER_MODEL = "gpt-5.4-nano-2026-03-17"
         mock_settings.RAG_RERANKER_TOP_N = 3
         mock_settings.RAG_CROSS_ENCODER_RERANKER_ENABLED = False
+        mock_settings.RAG_LLM_RERANKER_ENABLED = True
         mock_settings.OPENAI_API_KEY = "sk-test"
 
         result = rag_reranker.rerank("câu hỏi", hits)
@@ -112,6 +115,7 @@ def test_rerank_appends_omitted_indices():
         mock_settings.RAG_RERANKER_MODEL = "gpt-5.4-nano-2026-03-17"
         mock_settings.RAG_RERANKER_TOP_N = 4
         mock_settings.RAG_CROSS_ENCODER_RERANKER_ENABLED = False
+        mock_settings.RAG_LLM_RERANKER_ENABLED = True
         mock_settings.OPENAI_API_KEY = "sk-test"
 
         result = rag_reranker.rerank("câu hỏi", hits)
@@ -144,6 +148,7 @@ def test_rerank_prompt_includes_doc_type_and_system_role():
         mock_settings.RAG_RERANKER_MODEL = "gpt-5.4-nano-2026-03-17"
         mock_settings.RAG_RERANKER_TOP_N = 2
         mock_settings.RAG_CROSS_ENCODER_RERANKER_ENABLED = False
+        mock_settings.RAG_LLM_RERANKER_ENABLED = True
         mock_settings.OPENAI_API_KEY = "sk-test"
 
         rag_reranker.rerank("Kiểm toán phát hiện gì?", hits)
@@ -160,15 +165,19 @@ def test_cross_encoder_reranker_is_opt_in():
     hits = _make_hits(3)
     with patch("rag_reranker.settings") as mock_settings, \
          patch("rag_reranker._get_cross_encoder") as mock_cross_encoder, \
-         patch(_PATCH, return_value=_mock_llm_text([1, 0, 2])):
+         patch(_PATCH, return_value=_mock_llm_text([1, 0, 2])) as mock_llm:
         mock_settings.RAG_RERANKER_ENABLED = True
         mock_settings.RAG_RERANKER_MODEL = "gpt-5.4-nano-2026-03-17"
         mock_settings.RAG_RERANKER_TOP_N = 3
         mock_settings.RAG_CROSS_ENCODER_RERANKER_ENABLED = False
+        mock_settings.RAG_LLM_RERANKER_ENABLED = False
 
-        rag_reranker.rerank("câu hỏi", hits)
+        result = rag_reranker.rerank("câu hỏi", hits)
 
     mock_cross_encoder.assert_not_called()
+    mock_llm.assert_not_called()
+    # With both disabled, deterministic sort returns top N in original order
+    assert [h["chunk_id"] for h in result] == ["chunk_0", "chunk_1", "chunk_2"]
 
 
 def test_cross_encoder_reranker_used_when_enabled():

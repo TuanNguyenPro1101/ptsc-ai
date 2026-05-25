@@ -33,7 +33,9 @@ def test_synthesis_uses_prompt_package_and_timeout(monkeypatch):
     monkeypatch.setattr(rag_synthesis.settings, "RAG_SYNTHESIS_MAX_TOKENS", 256)
     monkeypatch.setattr(rag_synthesis.settings, "RAG_SYNTHESIS_TIMEOUT_SECONDS", 4.5)
 
-    with patch("rag_synthesis.generate_text_sync", return_value="Theo Hợp đồng A, thanh toán trong 30 ngày.") as mock_generate:
+    with patch("rag_synthesis.get_named_cache", return_value=None), \
+         patch("rag_synthesis.set_named_cache"), \
+         patch("rag_synthesis.generate_text_sync", return_value="Theo Hợp đồng A, thanh toán trong 30 ngày.") as mock_generate:
         answer = rag_synthesis.synthesize_answer("thanh toán thế nào?", [_hit()])
 
     assert answer == "Theo Hợp đồng A, thanh toán trong 30 ngày."

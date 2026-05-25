@@ -11,12 +11,14 @@ message unchanged.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from typing import Any
 
 from llm import generate_text_sync
 from pii import mask as _pii_mask
 from config import settings
+from cache import get_named_cache, set_named_cache
 from prompts.rag import (  # noqa: F401
     RAG_SYNTHESIS_PROMPT_VERSION,
     RAG_SYNTHESIS_SYSTEM_PROMPT as _SYNTHESIS_SYSTEM_PROMPT,
@@ -24,6 +26,7 @@ from prompts.rag import (  # noqa: F401
 )
 
 logger = logging.getLogger(__name__)
+
 
 def _format_chunks_for_synthesis(hits: list[dict[str, Any]]) -> str:
     """Format retrieved chunks into a numbered text block for the LLM."""
@@ -41,6 +44,30 @@ def _format_chunks_for_synthesis(hits: list[dict[str, Any]]) -> str:
     return "\n\n---\n\n".join(parts)
 
 
+def _synthesis_cache_key(question: str, hits: list[dict[str, Any]]) -> dict[str, Any]:
+    """Build a cache key payload for RAG synthesis results."""
+    from request_context import get_current_org_id
+    org_id = str(get_current_org_id() or "default").strip()
+    normalized_q = question.strip().lower()
+    source_fingerprints: list[dict[str, str]] = []
+    for h in hits[:5]:
+        content_hash = hashlib.sha1(str(h.get("content") or "").encode("utf-8")).hexdigest()[:16]
+        source_fingerprints.append(
+            {
+                "chunk_id": str(h.get("chunk_id") or ""),
+                "doc_id": str(h.get("doc_id") or ""),
+                "page": str(h.get("page") or ""),
+                "content_hash": content_hash,
+            }
+        )
+    return {
+        "org_id": org_id,
+        "question": normalized_q,
+        "sources": source_fingerprints,
+        "prompt_version": RAG_SYNTHESIS_PROMPT_VERSION,
+    }
+
+
 def synthesize_answer(question: str, hits: list[dict[str, Any]]) -> str | None:
     """Generate a grounded answer from RAG hits.
 
@@ -53,6 +80,11 @@ def synthesize_answer(question: str, hits: list[dict[str, Any]]) -> str | None:
         return None
     if not str(getattr(settings, "OPENAI_API_KEY", "") or "").strip().startswith("sk-"):
         return None
+
+    cache_payload = _synthesis_cache_key(question, hits)
+    cached = get_named_cache("rag_synthesis", cache_payload)
+    if cached and isinstance(cached, str):
+        return cached
 
     try:
         chunks_text = _format_chunks_for_synthesis(hits[:5])
@@ -71,7 +103,11 @@ def synthesize_answer(question: str, hits: list[dict[str, Any]]) -> str | None:
             timeout=settings.RAG_SYNTHESIS_TIMEOUT_SECONDS,
         ).strip()
 
-        return answer if answer else None
+        if answer:
+            ttl = int(getattr(settings, "RAG_SYNTHESIS_CACHE_TTL_SECONDS", 3600) or 3600)
+            set_named_cache("rag_synthesis", cache_payload, answer, ttl=ttl)
+            return answer
+        return None
     except Exception as exc:
         logger.warning("RAG synthesis failed, falling back to retrieval-only: %s", exc)
         return None
