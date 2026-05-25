@@ -8,9 +8,10 @@ import { BriefingsPanel } from './components/BriefingsPanel';
 import { TrialBanner } from './components/TrialBanner';
 import { UpgradeBanner } from './components/UpgradeBanner';
 import { ActivateKeyModal } from './components/ActivateKeyModal';
-import { getCurrentOrg, getCurrentOrgReadiness, getCurrentOrgUsage, getStoredWorkspaceOrgId, listTemplates } from './api';
+import { InviteAcceptModal } from './components/InviteAcceptModal';
+import { getCurrentOrg, getCurrentOrgReadiness, getCurrentOrgUsage, getPendingInvites, getStoredWorkspaceOrgId, listTemplates } from './api';
 import { supabase } from './lib/supabase';
-import type { OrgReadinessResponse, OrgSummaryResponse, OrgUsageResponse } from './types';
+import type { OrgReadinessResponse, OrgSummaryResponse, OrgUsageResponse, PendingInviteDetail } from './types';
 import { Activity, Database, Loader2, MessageSquare, Sparkles, X } from 'lucide-react';
 import { useBackendStatus } from './hooks/useBackendStatus';
 import { useOfflineCache } from './hooks/useOfflineCache';
@@ -76,6 +77,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const [workspaceError, setWorkspaceError] = useState('');
   const [showActivateModal, setShowActivateModal] = useState(false);
   const [activatedTier, setActivatedTier] = useState<string | null>(null);
+  const [pendingInvite, setPendingInvite] = useState<PendingInviteDetail | null>(null);
   const [selectedSampleIdx, setSelectedSampleIdx] = useState<number | null>(null);
   const [starterCards, setStarterCards] = useState<StarterCard[]>(DEFAULT_STARTER_CARDS);
   const personaStorageKey = buildPersonaStorageKey(workspaceOrg?.org_id, workspaceOrg?.industry);
@@ -209,6 +211,19 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
 
   useEffect(() => {
     if (!hasWorkspaceContext) return;
+    let active = true;
+    getPendingInvites()
+      .then((invites) => {
+        if (active) setPendingInvite(invites[0] || null);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [hasWorkspaceContext]);
+
+  useEffect(() => {
+    if (!hasWorkspaceContext) return;
     const timer = window.setInterval(() => {
       loadWorkspaceState().catch(() => undefined);
     }, 60_000);
@@ -259,6 +274,17 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
 
   return (
     <div className="app-shell flex w-full h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] font-sans overflow-hidden print:h-auto print:overflow-visible print:bg-white flex-col">
+      {pendingInvite && (
+        <InviteAcceptModal
+          invite={pendingInvite}
+          onAccepted={() => {
+            setPendingInvite(null);
+            window.location.replace('/workspace');
+          }}
+          onDeclined={() => setPendingInvite(null)}
+          onClose={() => setPendingInvite(null)}
+        />
+      )}
       {/* Activation key modal — shown when trial user clicks "Nhập key" or trial expired */}
       {showActivateModal && (
         <ActivateKeyModal

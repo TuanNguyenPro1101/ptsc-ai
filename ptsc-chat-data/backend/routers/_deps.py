@@ -125,6 +125,7 @@ async def _build_access_context(request: Request) -> dict[str, Any]:
         policy = await asyncio.to_thread(_get_user_policy_sync, principal.user_id, principal.role)
         return {
             "user_id": principal.user_id,
+            "email": principal.email,
             "role": principal.role,
             "department": principal.department,
             "org_id": principal.org_id,
@@ -144,6 +145,7 @@ async def _build_access_context(request: Request) -> dict[str, Any]:
     policy = await asyncio.to_thread(_get_user_policy_sync, user["user_id"], user["role"])
     return {
         "user_id": user["user_id"],
+        "email": user["user_id"] if "@" in str(user["user_id"]) else "",
         "role": user["role"],
         "department": user.get("department", ""),
         "org_id": user.get("org_id", "default"),

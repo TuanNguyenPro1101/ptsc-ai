@@ -24,6 +24,8 @@ import {
   BillingCheckoutSessionResponse,
   BillingPortalSessionResponse,
   OrgActivationResponse,
+  PendingInviteAcceptResponse,
+  PendingInviteDetail,
 } from './types';
 import { PUBLIC_DEMO_MODE } from './publicDemo';
 
@@ -318,13 +320,22 @@ export async function askQuestion(
   question: string,
   sessionId: string,
   personaId?: string,
+  clarificationEntitySetId?: string,
 ): Promise<QueryResponse> {
   let res: Response;
   try {
+    const body: Record<string, unknown> = {
+      question,
+      session_id: sessionId,
+      persona_id: personaId || undefined,
+    };
+    if (clarificationEntitySetId) {
+      body.clarification_entity_set_id = clarificationEntitySetId;
+    }
     res = await apiFetch('/query', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
-      body: JSON.stringify({ question, session_id: sessionId, persona_id: personaId || undefined })
+      body: JSON.stringify(body)
     });
   } catch (error) {
     throw error instanceof Error ? error : connectionError(error);
@@ -342,6 +353,7 @@ export async function askQuestionStream(
   sessionId: string,
   onEvent: (event: QueryStreamEvent) => void,
   personaId?: string,
+  clarificationEntitySetId?: string,
 ): Promise<QueryResponse> {
   const controller = new AbortController();
   const timeoutMs = getStreamTimeoutMs();
@@ -356,10 +368,18 @@ export async function askQuestionStream(
 
   let res: Response;
   try {
+    const body: Record<string, unknown> = {
+      question,
+      session_id: sessionId,
+      persona_id: personaId || undefined,
+    };
+    if (clarificationEntitySetId) {
+      body.clarification_entity_set_id = clarificationEntitySetId;
+    }
     res = await apiFetch('/query/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
-      body: JSON.stringify({ question, session_id: sessionId, persona_id: personaId || undefined }),
+      body: JSON.stringify(body),
       signal: controller.signal,
     });
   } catch (error) {
@@ -790,6 +810,31 @@ export async function inviteCurrentOrgMember(payload: {
   });
   if (!res.ok) throw new Error(await parseErrorMessage(res));
   return normalizeApiPayload(await res.json());
+}
+
+export async function getPendingInvites(): Promise<PendingInviteDetail[]> {
+  const res = await apiFetch('/invites/pending', { headers: pilotHeaders() });
+  if (!res.ok) return [];
+  return normalizeApiPayload(await res.json());
+}
+
+export async function acceptPendingInvite(orgId: string): Promise<PendingInviteAcceptResponse> {
+  const res = await apiFetch('/invites/pending/accept', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify({ org_id: orgId }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function declinePendingInvite(orgId: string): Promise<void> {
+  const res = await apiFetch('/invites/pending/decline', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify({ org_id: orgId }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
 }
 
 export async function previewCurrentOrgImport(file: File): Promise<DataImportPreviewResponse> {

@@ -82,6 +82,40 @@ def test_redis_conversation_state_store_roundtrip_with_fake_adapter() -> None:
     assert context.get("focus_values")
 
 
+def test_redis_conversation_state_store_resolves_structured_clarification() -> None:
+    fake = FakeRedisClient()
+    store = build_conversation_state_store(
+        store_type="redis",
+        redis_url="redis://unused-local",
+        session_ttl_seconds=3600,
+        redis_client=fake,
+    )
+
+    session_id = "phase2_structured_clarify"
+    store.record_turn(
+        session_id=session_id,
+        question="top 2 dự án",
+        sql="SELECT project_id, project_name FROM dim_project LIMIT 2",
+        columns=["project_id", "project_name"],
+        rows=[
+            {"project_id": "P001", "project_name": "Project A"},
+            {"project_id": "P002", "project_name": "Project B"},
+        ],
+        planner={"intent": "project", "dimensions": ["project_name"]},
+    )
+
+    context = store.resolve_clarification_context(
+        session_id,
+        "doanh thu năm nay thế nào?",
+        "turn_1.project",
+    )
+
+    assert context is not None
+    assert context["ambiguity"]["requires_clarification"] is False
+    assert context["focus_dimension"] == "project_id"
+    assert context["focus_values"] == ["P001", "P002"]
+
+
 def test_redis_conversation_state_store_clear_session() -> None:
     fake = FakeRedisClient()
     store = build_conversation_state_store(

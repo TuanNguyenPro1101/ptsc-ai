@@ -73,6 +73,24 @@ def _audit_actions(db_path: str) -> list[tuple[str, str, str]]:
         conn.close()
 
 
+def _member_rows(db_path: str, email_or_user_id: str) -> list[dict]:
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            """
+            SELECT org_id, user_id, user_email, role, invite_token
+            FROM org_members
+            WHERE user_id = ? OR user_email = ?
+            ORDER BY org_id
+            """,
+            (email_or_user_id, email_or_user_id),
+        ).fetchall()
+        return [dict(row) for row in rows]
+    finally:
+        conn.close()
+
+
 def test_invite_endpoint_precreates_member_and_post_signup_claims_it(tmp_path, monkeypatch) -> None:
     original_db_path = main.DB_PATH
     original_settings_db_path = main.settings.DB_PATH
@@ -349,3 +367,129 @@ def test_invite_endpoint_blocks_cross_org_membership(tmp_path, monkeypatch) -> N
         main.settings.OPENAI_API_KEY = original_api_key
         main.settings.APP_API_KEY = original_ptsc_key
         main.settings.DATA_CONNECTOR = original_connector
+
+
+def test_existing_trial_user_can_accept_cross_org_invite_by_email(tmp_path, monkeypatch) -> None:
+    original_db_path = main.DB_PATH
+    original_settings_db_path = main.settings.DB_PATH
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_ptsc_key = main.settings.APP_API_KEY
+    original_connector = main.settings.DATA_CONNECTOR
+    original_operations_store = main.settings.OPERATIONS_STORE
+    original_learning_store = main.settings.LEARNING_STORE
+    original_auth_mode = main.settings.AUTH_MODE
+    original_auth_enabled = main.settings.AUTH_ENABLED
+    original_secret = main.settings.AUTH_JWT_SECRET
+    original_issuer = main.settings.AUTH_JWT_ISSUER
+    original_audience = main.settings.AUTH_JWT_AUDIENCE
+    original_supabase_url = main.settings.SUPABASE_URL
+    original_service_role_key = main.settings.SUPABASE_SERVICE_ROLE_KEY
+
+    monkeypatch.setattr("routers.orgs._send_supabase_email_invite", lambda **_kwargs: None)
+
+    main.DB_PATH = str(tmp_path / "member_invites_cross_org_accept.db")
+    main.settings.DB_PATH = main.DB_PATH
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.APP_API_KEY = "local-secret"
+    main.settings.DATA_CONNECTOR = "sqlite"
+    main.settings.OPERATIONS_STORE = "sqlite"
+    main.settings.LEARNING_STORE = "sqlite"
+    main.settings.AUTH_MODE = "hybrid"
+    main.settings.AUTH_ENABLED = False
+    main.settings.AUTH_JWT_SECRET = "super-secret"
+    main.settings.AUTH_JWT_ISSUER = "https://example.supabase.co/auth/v1"
+    main.settings.AUTH_JWT_AUDIENCE = "authenticated"
+    main.settings.SUPABASE_URL = ""
+    main.settings.SUPABASE_SERVICE_ROLE_KEY = ""
+
+    try:
+        with TestClient(main.app) as client:
+            trial_org = client.post(
+                "/api/auth/post-signup",
+                headers={"X-App-Key": "local-secret"},
+                json={
+                    "user_id": "trial-user-uuid",
+                    "email": "shared@example.com",
+                    "org_name": "Trial Org",
+                    "org_id": "trial-org",
+                    "industry": "heavy_industry",
+                    "role": "trial",
+                    "plan": "trial",
+                },
+            )
+            assert trial_org.status_code == 200
+            paid_org = client.post(
+                "/api/auth/post-signup",
+                headers={"X-App-Key": "local-secret"},
+                json={
+                    "user_id": "admin@example.com",
+                    "email": "admin@example.com",
+                    "org_name": "Paid Org",
+                    "org_id": "paid-org",
+                    "industry": "heavy_industry",
+                    "role": "admin",
+                    "plan": "growth",
+                },
+            )
+            assert paid_org.status_code == 200
+
+            invite_res = client.post(
+                "/api/orgs/current/members/invite",
+                headers={
+                    "X-App-Key": "local-secret",
+                    "X-PTSC-Org-Id": "paid-org",
+                    "X-PTSC-Role": "Admin",
+                    "X-PTSC-User": "admin@example.com",
+                },
+                json={"email": "shared@example.com", "role": "viewer"},
+            )
+            assert invite_res.status_code == 200
+
+            auth_headers = _principal_headers(
+                secret="super-secret",
+                email="shared@example.com",
+                org_id="trial-org",
+                role="trial",
+            )
+            token = auth_headers["Authorization"].split(" ", 1)[1]
+            token_payload = token.split(".")[1]
+            decoded = json.loads(base64.urlsafe_b64decode(token_payload + "=" * (-len(token_payload) % 4)))
+            decoded["sub"] = "trial-user-uuid"
+            auth_headers = {"Authorization": f"Bearer {_hs256_token('super-secret', decoded)}"}
+
+            pending_res = client.get("/api/invites/pending", headers=auth_headers)
+            assert pending_res.status_code == 200
+            pending = pending_res.json()
+            assert [item["org_id"] for item in pending] == ["paid-org"]
+
+            accept_res = client.post("/api/invites/pending/accept", headers=auth_headers, json={"org_id": "paid-org"})
+            assert accept_res.status_code == 200
+            assert accept_res.json()["org_id"] == "paid-org"
+            assert accept_res.json()["role"] == "viewer"
+
+            rows = _member_rows(main.DB_PATH, "shared@example.com") + _member_rows(main.DB_PATH, "trial-user-uuid")
+            assert not any(row["org_id"] == "trial-org" for row in rows)
+            paid_rows = [row for row in rows if row["org_id"] == "paid-org"]
+            assert len(paid_rows) == 1
+            assert paid_rows[0]["user_id"] == "shared@example.com"
+            assert paid_rows[0]["user_email"] == "shared@example.com"
+            assert paid_rows[0]["invite_token"] is None
+
+            current_org = client.get("/api/orgs/current", headers=auth_headers)
+            assert current_org.status_code == 200
+            assert current_org.json()["org_id"] == "paid-org"
+    finally:
+        main.DB_PATH = original_db_path
+        main.settings.DB_PATH = original_settings_db_path
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.APP_API_KEY = original_ptsc_key
+        main.settings.DATA_CONNECTOR = original_connector
+        main.settings.OPERATIONS_STORE = original_operations_store
+        main.settings.LEARNING_STORE = original_learning_store
+        main.settings.AUTH_MODE = original_auth_mode
+        main.settings.AUTH_ENABLED = original_auth_enabled
+        main.settings.AUTH_JWT_SECRET = original_secret
+        main.settings.AUTH_JWT_ISSUER = original_issuer
+        main.settings.AUTH_JWT_AUDIENCE = original_audience
+        main.settings.SUPABASE_URL = original_supabase_url
+        main.settings.SUPABASE_SERVICE_ROLE_KEY = original_service_role_key

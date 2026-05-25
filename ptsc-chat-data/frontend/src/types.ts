@@ -302,6 +302,7 @@ export interface ClarifyOption {
   id: string;
   label: string;
   entity_type?: string;
+  preview?: string[];
 }
 
 export interface Message {
@@ -472,6 +473,30 @@ export interface OrgMemberInviteResponse {
   invite_id: string;
   invited_at: string;
   expires_at: string;
+}
+
+export interface PendingInviteMember {
+  user_email: string;
+  role: string;
+}
+
+export interface PendingInviteDetail {
+  org_id: string;
+  org_name: string;
+  industry: string;
+  plan: string;
+  role_offered: string;
+  invited_by: string;
+  invited_at: string;
+  expires_at: string;
+  members: PendingInviteMember[];
+}
+
+export interface PendingInviteAcceptResponse {
+  org_id: string;
+  org_name: string;
+  role: string;
+  joined_at: string;
 }
 
 export interface BriefingSchedule {

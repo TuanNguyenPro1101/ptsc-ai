@@ -578,8 +578,10 @@ def invite_org_member(
 
     existing_membership = get_org_membership_by_user(normalized_email)
     if existing_membership and str(existing_membership.get("org_id") or "") != org_id:
-        raise ValueError("User already belongs to another organization")
-    if existing_membership and not existing_membership.get("invite_token"):
+        existing_role = str(existing_membership.get("role") or "").strip().lower()
+        if existing_membership.get("invite_token") or existing_role != "trial":
+            raise ValueError("User already belongs to another organization")
+    if existing_membership and str(existing_membership.get("org_id") or "") == org_id and not existing_membership.get("invite_token"):
         raise ValueError("Member already exists in this organization")
 
     invited_at = utcnow_iso()
@@ -633,6 +635,268 @@ def invite_org_member(
         "invited_at": invited_at,
         "joined_at": invited_at,
     }
+
+
+def _user_lookup_values(user_id: str = "", user_email: str = "") -> list[str]:
+    values: list[str] = []
+    for raw in (user_id, user_email):
+        normalized = _normalize_email(raw) or str(raw or "").strip().lower()
+        if normalized and normalized not in values:
+            values.append(normalized)
+    return values
+
+
+def get_pending_invites_for_user(user_id: str = "", user_email: str = "") -> list[dict[str, Any]]:
+    """Return non-claimed pending invite rows that match the user's id or email."""
+    identifiers = _user_lookup_values(user_id, user_email)
+    if not identifiers:
+        return []
+
+    ensure_org_tables()
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        placeholders = ", ".join(["%s"] * len(identifiers))
+        with _postgres_connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT org_id, user_id, user_email, role, invited_by, invite_token, invited_at, joined_at, welcome_email_sent_at
+                FROM public.org_members
+                WHERE (
+                    LOWER(COALESCE(user_id, '')) IN ({placeholders})
+                    OR LOWER(COALESCE(user_email, '')) IN ({placeholders})
+                )
+                  AND invite_token IS NOT NULL AND invite_token <> ''
+                ORDER BY invited_at DESC
+                """,
+                tuple(identifiers + identifiers),
+            ).fetchall()
+            return [_normalize_record_values(dict(row)) for row in rows]
+
+    conn = _sqlite_connect()
+    try:
+        placeholders = ", ".join(["?"] * len(identifiers))
+        rows = conn.execute(
+            f"""
+            SELECT org_id, user_id, user_email, role, invited_by, invite_token, invited_at, joined_at, welcome_email_sent_at
+            FROM org_members
+            WHERE (
+                LOWER(COALESCE(user_id, '')) IN ({placeholders})
+                OR LOWER(COALESCE(user_email, '')) IN ({placeholders})
+            )
+              AND invite_token IS NOT NULL AND invite_token <> ''
+            ORDER BY invited_at DESC
+            """,
+            tuple(identifiers + identifiers),
+        ).fetchall()
+        return [_normalize_record_values(dict(row)) for row in rows]
+    finally:
+        conn.close()
+
+
+def accept_org_invite(*, user_id: str, user_email: str = "", target_org_id: str) -> dict[str, Any]:
+    """Accept a cross-org invite for an existing trial user or a pending-only user."""
+    identifiers = _user_lookup_values(user_id, user_email)
+    if not identifiers:
+        raise ValueError("Authentication required")
+
+    resolved_user_id = str(user_id or "").strip() or identifiers[0]
+    resolved_email = _normalize_email(user_email) or next((item for item in identifiers if "@" in item), "")
+    joined_at = utcnow_iso()
+
+    ensure_org_tables()
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        placeholders = ", ".join(["%s"] * len(identifiers))
+        with _postgres_connect() as conn:
+            with conn.transaction():
+                invite = conn.execute(
+                    f"""
+                    SELECT org_id, user_id, user_email, role, invited_by, invite_token, invited_at, joined_at, welcome_email_sent_at
+                    FROM public.org_members
+                    WHERE org_id = %s
+                      AND (
+                        LOWER(COALESCE(user_id, '')) IN ({placeholders})
+                        OR LOWER(COALESCE(user_email, '')) IN ({placeholders})
+                      )
+                      AND invite_token IS NOT NULL AND invite_token <> ''
+                    ORDER BY invited_at DESC
+                    LIMIT 1
+                    """,
+                    tuple([target_org_id] + identifiers + identifiers),
+                ).fetchone()
+                if not invite:
+                    raise ValueError("No pending invite found for this organization")
+                invite = _normalize_record_values(dict(invite))
+                if is_invite_expired(str(invite.get("invited_at") or "")):
+                    raise ValueError("Invite expired, ask admin to resend")
+
+                current = conn.execute(
+                    f"""
+                    SELECT org_id, user_id, user_email, role, invited_by, invite_token, invited_at, joined_at, welcome_email_sent_at
+                    FROM public.org_members
+                    WHERE org_id <> %s
+                      AND (
+                        LOWER(COALESCE(user_id, '')) IN ({placeholders})
+                        OR LOWER(COALESCE(user_email, '')) IN ({placeholders})
+                      )
+                      AND (invite_token IS NULL OR invite_token = '')
+                    ORDER BY joined_at ASC
+                    LIMIT 1
+                    """,
+                    tuple([target_org_id] + identifiers + identifiers),
+                ).fetchone()
+                if current:
+                    current = _normalize_record_values(dict(current))
+                    if str(current.get("role") or "").strip().lower() != "trial":
+                        raise ValueError("User already belongs to another organization")
+
+                invite_user_id = str(invite.get("user_id") or "").strip()
+                conn.execute(
+                    """
+                    UPDATE public.org_members
+                    SET user_id = %s,
+                        user_email = %s,
+                        invite_token = NULL,
+                        joined_at = %s
+                    WHERE org_id = %s AND user_id = %s
+                    """,
+                    (resolved_user_id, resolved_email or None, joined_at, target_org_id, invite_user_id),
+                )
+                if current:
+                    conn.execute(
+                        "DELETE FROM public.org_members WHERE org_id = %s AND user_id = %s",
+                        (str(current.get("org_id") or ""), str(current.get("user_id") or "")),
+                    )
+        return get_org_member(org_id=target_org_id, user_id=resolved_user_id) or {
+            "org_id": target_org_id,
+            "user_id": resolved_user_id,
+            "user_email": resolved_email,
+            "role": "viewer",
+            "joined_at": joined_at,
+        }
+
+    conn = _sqlite_connect()
+    try:
+        placeholders = ", ".join(["?"] * len(identifiers))
+        conn.execute("BEGIN")
+        invite = conn.execute(
+            f"""
+            SELECT org_id, user_id, user_email, role, invited_by, invite_token, invited_at, joined_at, welcome_email_sent_at
+            FROM org_members
+            WHERE org_id = ?
+              AND (
+                LOWER(COALESCE(user_id, '')) IN ({placeholders})
+                OR LOWER(COALESCE(user_email, '')) IN ({placeholders})
+              )
+              AND invite_token IS NOT NULL AND invite_token <> ''
+            ORDER BY invited_at DESC
+            LIMIT 1
+            """,
+            tuple([target_org_id] + identifiers + identifiers),
+        ).fetchone()
+        if not invite:
+            raise ValueError("No pending invite found for this organization")
+        invite = _normalize_record_values(dict(invite))
+        if is_invite_expired(str(invite.get("invited_at") or "")):
+            raise ValueError("Invite expired, ask admin to resend")
+
+        current = conn.execute(
+            f"""
+            SELECT org_id, user_id, user_email, role, invited_by, invite_token, invited_at, joined_at, welcome_email_sent_at
+            FROM org_members
+            WHERE org_id <> ?
+              AND (
+                LOWER(COALESCE(user_id, '')) IN ({placeholders})
+                OR LOWER(COALESCE(user_email, '')) IN ({placeholders})
+              )
+              AND (invite_token IS NULL OR invite_token = '')
+            ORDER BY joined_at ASC
+            LIMIT 1
+            """,
+            tuple([target_org_id] + identifiers + identifiers),
+        ).fetchone()
+        if current:
+            current = _normalize_record_values(dict(current))
+            if str(current.get("role") or "").strip().lower() != "trial":
+                raise ValueError("User already belongs to another organization")
+
+        invite_user_id = str(invite.get("user_id") or "").strip()
+        conn.execute(
+            """
+            UPDATE org_members
+            SET user_id = ?,
+                user_email = ?,
+                invite_token = NULL,
+                joined_at = ?
+            WHERE org_id = ? AND user_id = ?
+            """,
+            (resolved_user_id, resolved_email or None, joined_at, target_org_id, invite_user_id),
+        )
+        if current:
+            conn.execute(
+                "DELETE FROM org_members WHERE org_id = ? AND user_id = ?",
+                (str(current.get("org_id") or ""), str(current.get("user_id") or "")),
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+    return get_org_member(org_id=target_org_id, user_id=resolved_user_id) or {
+        "org_id": target_org_id,
+        "user_id": resolved_user_id,
+        "user_email": resolved_email,
+        "role": "viewer",
+        "joined_at": joined_at,
+    }
+
+
+def decline_org_invite(*, user_id: str, user_email: str = "", target_org_id: str) -> bool:
+    identifiers = _user_lookup_values(user_id, user_email)
+    if not identifiers:
+        raise ValueError("Authentication required")
+
+    ensure_org_tables()
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        placeholders = ", ".join(["%s"] * len(identifiers))
+        with _postgres_connect() as conn:
+            cursor = conn.execute(
+                f"""
+                DELETE FROM public.org_members
+                WHERE org_id = %s
+                  AND (
+                    LOWER(COALESCE(user_id, '')) IN ({placeholders})
+                    OR LOWER(COALESCE(user_email, '')) IN ({placeholders})
+                  )
+                  AND invite_token IS NOT NULL AND invite_token <> ''
+                """,
+                tuple([target_org_id] + identifiers + identifiers),
+            )
+            if int(cursor.rowcount or 0) <= 0:
+                raise ValueError("No pending invite found for this organization")
+            return True
+
+    conn = _sqlite_connect()
+    try:
+        placeholders = ", ".join(["?"] * len(identifiers))
+        cursor = conn.execute(
+            f"""
+            DELETE FROM org_members
+            WHERE org_id = ?
+              AND (
+                LOWER(COALESCE(user_id, '')) IN ({placeholders})
+                OR LOWER(COALESCE(user_email, '')) IN ({placeholders})
+              )
+              AND invite_token IS NOT NULL AND invite_token <> ''
+            """,
+            tuple([target_org_id] + identifiers + identifiers),
+        )
+        conn.commit()
+        if int(cursor.rowcount or 0) <= 0:
+            raise ValueError("No pending invite found for this organization")
+        return True
+    finally:
+        conn.close()
 
 
 def claim_org_invite(*, user_id: str, user_email: str = "") -> tuple[dict[str, Any] | None, bool]:
