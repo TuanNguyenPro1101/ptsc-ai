@@ -144,6 +144,60 @@ def test_redis_conversation_state_store_persists_rag_turns() -> None:
     assert store_rehydrated.get_last_rag_chunk_ids(session_id) == ["chunk_1", "chunk_2"]
 
 
+def test_redis_conversation_state_store_exposes_all_session_public_methods() -> None:
+    from conversation_context import SessionContextStore
+    from conversation_store import RedisConversationStateStore
+    import inspect
+
+    session_methods = {
+        name
+        for name, value in inspect.getmembers(SessionContextStore, predicate=inspect.isfunction)
+        if not name.startswith("_")
+    }
+    redis_methods = {
+        name
+        for name, value in inspect.getmembers(RedisConversationStateStore, predicate=inspect.isfunction)
+        if not name.startswith("_")
+    }
+
+    assert session_methods <= redis_methods
+
+
+def test_redis_conversation_state_store_pop_scope_roundtrip() -> None:
+    fake = FakeRedisClient()
+    store = build_conversation_state_store(
+        store_type="redis",
+        redis_url="redis://unused-local",
+        session_ttl_seconds=3600,
+        redis_client=fake,
+    )
+
+    session_id = "phase2_pop_scope"
+    store.record_turn(
+        session_id=session_id,
+        question="top 2 dự án",
+        sql="SELECT project_id, project_name FROM dim_project LIMIT 2",
+        columns=["project_id", "project_name"],
+        rows=[
+            {"project_id": "P001", "project_name": "Project A"},
+            {"project_id": "P002", "project_name": "Project B"},
+        ],
+        planner={"intent": "project", "dimensions": ["project_name"]},
+    )
+
+    store_rehydrated = build_conversation_state_store(
+        store_type="redis",
+        redis_url="redis://unused-local",
+        session_ttl_seconds=3600,
+        redis_client=fake,
+    )
+
+    scope = store_rehydrated.pop_scope(session_id, "project")
+    assert scope is not None
+    assert scope["entity_type"] == "project"
+    assert scope["scope_ids"] == ["P001", "P002"]
+
+
 def test_redis_conversation_state_store_clear_session() -> None:
     fake = FakeRedisClient()
     store = build_conversation_state_store(

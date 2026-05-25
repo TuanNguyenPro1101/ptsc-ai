@@ -20,6 +20,9 @@ class ConversationStateStore(Protocol):
     ) -> dict[str, Any] | None:
         ...
 
+    def pop_scope(self, session_id: str, entity_type: str | None = None) -> dict[str, Any] | None:
+        ...
+
     def record_turn(
         self,
         session_id: str,
@@ -206,6 +209,14 @@ class RedisConversationStateStore:
         context = self._store.resolve_clarification_context(session_id, question, entity_set_id)
         self._save_session(session_id)
         return context
+
+    def pop_scope(self, session_id: str, entity_type: str | None = None) -> dict[str, Any] | None:
+        if not session_id:
+            return None
+        self._load_session(session_id)
+        scope = self._store.pop_scope(session_id, entity_type)
+        self._save_session(session_id)
+        return scope
 
     def record_turn(
         self,
