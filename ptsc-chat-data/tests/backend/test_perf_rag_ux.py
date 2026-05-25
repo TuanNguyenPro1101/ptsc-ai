@@ -167,7 +167,7 @@ def test_synthesis_cache_key_includes_org_and_prompt_version():
     assert key["sources"][0]["chunk_id"] == "c1"
     assert "content_hash" in key["sources"][0]
     assert "prompt_version" in key
-    assert key["prompt_version"] == "rag-synthesis-v4-balanced-markdown"
+    assert key["prompt_version"] == "rag-synthesis-v5-complete-detail"
 
 
 def test_rag_response_includes_citations_in_synthesis():
@@ -180,5 +180,12 @@ def test_rag_response_includes_citations_in_synthesis():
 def test_cache_key_version_bumped():
     from cache import CACHE_KEY_VERSION
 
-    assert "v32" in CACHE_KEY_VERSION
-    assert "rag-balanced-chat-compact" in CACHE_KEY_VERSION
+    assert "v33" in CACHE_KEY_VERSION
+    assert "rag-complete-detail" in CACHE_KEY_VERSION
+
+
+def test_rag_synthesis_budget_allows_detailed_document_answers():
+    from config import settings
+
+    assert settings.RAG_SYNTHESIS_MAX_TOKENS >= 1000
+    assert settings.RAG_SYNTHESIS_TIMEOUT_SECONDS >= 10

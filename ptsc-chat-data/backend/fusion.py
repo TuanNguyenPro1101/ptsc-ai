@@ -156,7 +156,7 @@ def fuse_responses(
     question: str,
     result: FusionResult,
     *,
-    max_tokens: int = 512,
+    max_tokens: int = 900,
 ) -> FusionResult:
     """Generate a narrative answer from SQL + RAG results.
 
