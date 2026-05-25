@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { QueryResponse } from '../types';
-import { buildContextualSuggestions, isMeaningfulSuggestion, normalizeCompletedResponse, sanitizeSuggestionList } from './useChat';
+import { buildAssistantBubbleContent, buildContextualSuggestions, isMeaningfulSuggestion, normalizeCompletedResponse, sanitizeSuggestionList } from './useChat';
 
 describe('buildContextualSuggestions', () => {
   it('returns exactly 3 base suggestions when no question context', () => {
@@ -96,5 +96,100 @@ describe('buildContextualSuggestions', () => {
 
     expect(normalized.insight.summary).toContain('chưa hoàn tất');
     expect(normalized.insight.summary).not.toBe('Đang phân tích dữ liệu...');
+  });
+
+  it('keeps RAG detail out of the chat bubble', () => {
+    const response: QueryResponse = {
+      question: 'chi tiết báo giá',
+      sql: '',
+      columns: [],
+      rows: [],
+      charts: [],
+      chart_config: undefined,
+      insight: {
+        summary: '**Các báo giá đã lưu** gồm 2 file...',
+        trends: [],
+        anomalies: [],
+        causes: [],
+        actions: [],
+        confidence: 0.9,
+        data_sources: [],
+      },
+      direct_response: '**Các báo giá đã lưu** gồm 2 file rất dài...',
+      rag_hits: [
+        {
+          doc_id: 'd1',
+          chunk_id: 'c1',
+          title: 'Báo giá merch Thy v2',
+          doc_type: 'document',
+          source_path: '',
+          page: 1,
+          content: 'Mug 119,000',
+          score: 0.8,
+          citation: 'Báo giá merch Thy v2',
+        },
+      ],
+      entity_resolutions: [],
+      cached: false,
+      latency_ms: 10,
+      response_type: 'rag',
+    };
+
+    expect(buildAssistantBubbleContent(response)).toBe(
+      'Đã tìm thấy 1 nguồn tài liệu liên quan. Xem câu trả lời chi tiết ở khung kết quả.'
+    );
+  });
+
+  it('keeps fusion detail out of the chat bubble', () => {
+    const response: QueryResponse = {
+      question: 'kết hợp dữ liệu và báo giá',
+      sql: 'SELECT 1',
+      columns: ['value'],
+      rows: [{ value: 1 }],
+      charts: [],
+      chart_config: undefined,
+      insight: {
+        summary: 'Phân tích fusion chi tiết',
+        trends: [],
+        anomalies: [],
+        causes: [],
+        actions: [],
+        confidence: 0.9,
+        data_sources: [],
+      },
+      rag_hits: [
+        {
+          doc_id: 'd1',
+          chunk_id: 'c1',
+          title: 'Báo giá',
+          doc_type: 'document',
+          source_path: '',
+          page: 1,
+          content: 'Nội dung',
+          score: 0.8,
+          citation: 'Báo giá',
+        },
+        {
+          doc_id: 'd2',
+          chunk_id: 'c2',
+          title: 'Hợp đồng',
+          doc_type: 'contract',
+          source_path: '',
+          page: 2,
+          content: 'Nội dung',
+          score: 0.7,
+          citation: 'Hợp đồng',
+        },
+      ],
+      entity_resolutions: [],
+      cached: false,
+      latency_ms: 10,
+      query_mode: 'hybrid_sql_rag',
+      response_type: 'analytics',
+    };
+
+    expect(buildAssistantBubbleContent(response)).toBe(
+      'Đã kết hợp dữ liệu bảng và 2 nguồn tài liệu. Xem phân tích chi tiết ở khung kết quả.'
+    );
   });
 });

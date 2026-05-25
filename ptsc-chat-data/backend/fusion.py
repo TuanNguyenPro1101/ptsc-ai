@@ -142,13 +142,13 @@ Kết quả SQL:
 {rag_passages}
 
 Yêu cầu:
-- Trả lời mạch lạc bằng tiếng Việt, ngắn như insight SQL: tối đa 4 dòng hoặc 1 bảng nhỏ.
+- Trả lời mạch lạc bằng tiếng Việt, chính xác và có insight; độ dài theo mức phức tạp của câu hỏi.
 - Trích dẫn số liệu cụ thể từ kết quả SQL (ví dụ: "doanh thu Q1 là 4,2 tỷ đồng").
 - Trích dẫn nguồn tài liệu khi nhắc đến điều khoản/quy định (ví dụ: "theo HĐ Bình Minh §3.2, ...").
 - Nếu tài liệu không liên quan đến câu hỏi, chỉ dùng kết quả SQL.
 - Không bịa số liệu ngoài kết quả SQL đã cung cấp.
 - Được dùng markdown nhẹ: **bold** cho số liệu/điều khoản quan trọng, bảng markdown khi so sánh nhiều đối tượng.
-- Không chép raw data dài. Ưu tiên: kết luận trực tiếp → 1-2 bằng chứng → hành động/ý nghĩa nếu cần.
+- Không chép raw data dài. Ưu tiên: kết luận trực tiếp → bằng chứng SQL + tài liệu → ý nghĩa/hành động nếu cần.
 """
 
 
@@ -156,7 +156,7 @@ def fuse_responses(
     question: str,
     result: FusionResult,
     *,
-    max_tokens: int = 320,
+    max_tokens: int = 512,
 ) -> FusionResult:
     """Generate a narrative answer from SQL + RAG results.
 

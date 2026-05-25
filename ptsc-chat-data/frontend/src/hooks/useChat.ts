@@ -308,6 +308,25 @@ export function normalizeCompletedResponse(data: QueryResponse): QueryResponse {
   };
 }
 
+export function buildAssistantBubbleContent(data: QueryResponse): string {
+  const sourceCount = data.rag_hits?.length || 0;
+  if (data.response_type === 'rag') {
+    if (sourceCount > 0) {
+      return `Đã tìm thấy ${sourceCount} nguồn tài liệu liên quan. Xem câu trả lời chi tiết ở khung kết quả.`;
+    }
+    return 'Chưa tìm thấy tài liệu phù hợp. Xem chi tiết ở khung kết quả.';
+  }
+
+  if (data.query_mode === 'hybrid_sql_rag') {
+    if (sourceCount > 0) {
+      return `Đã kết hợp dữ liệu bảng và ${sourceCount} nguồn tài liệu. Xem phân tích chi tiết ở khung kết quả.`;
+    }
+    return 'Đã phân tích dữ liệu bảng; phần tài liệu chưa có nguồn đủ phù hợp.';
+  }
+
+  return data.direct_response || 'Đã phân tích xong dữ liệu.';
+}
+
 interface UseChatOptions {
   personaStorageKey?: string;
   seedSuggestions?: string[];
@@ -567,7 +586,7 @@ export function useChat(options: UseChatOptions = {}) {
               : event.event === 'charts'
                 ? 'Đang hoàn thiện kết quả...'
                 : event.event === 'message'
-                  ? event.data.message
+                  ? buildAssistantBubbleContent(currentData)
                 : 'Đã phân tích xong dữ liệu.';
 
         setMessages(prev => prev.map(m =>
@@ -583,7 +602,7 @@ export function useChat(options: UseChatOptions = {}) {
         ...message,
         isLoading: false,
         data: normalizedFinal,
-        content: normalizedFinal.direct_response || 'Đã phân tích xong dữ liệu.',
+        content: buildAssistantBubbleContent(normalizedFinal),
       }));
       markFirstResponseVisible();
 
@@ -595,7 +614,7 @@ export function useChat(options: UseChatOptions = {}) {
           ...message,
           isLoading: false,
           data: fallback,
-          content: fallback.direct_response || 'Đã phân tích xong dữ liệu.',
+          content: buildAssistantBubbleContent(fallback),
         }));
         markFirstResponseVisible();
       }
@@ -674,7 +693,7 @@ export function useChat(options: UseChatOptions = {}) {
         ...message,
         isLoading: false,
         data: normalizedFinal,
-        content: normalizedFinal.direct_response || 'Đã phân tích xong dữ liệu.',
+        content: buildAssistantBubbleContent(normalizedFinal),
       }));
       markFirstResponseVisible();
       await persistSession(undefined, messagesToPersist);
@@ -698,7 +717,7 @@ export function useChat(options: UseChatOptions = {}) {
           ...message,
           isLoading: false,
           data,
-          content: data.direct_response || 'Đã phân tích xong dữ liệu.',
+          content: buildAssistantBubbleContent(data),
         }));
         markFirstResponseVisible();
         await persistSession(undefined, messagesToPersist);

@@ -25,7 +25,7 @@ Ví dụ nếu có 3 đoạn: [2, 0, 1]
 JSON array:"""
 
 
-RAG_SYNTHESIS_PROMPT_VERSION = "rag-synthesis-v3-concise-markdown"
+RAG_SYNTHESIS_PROMPT_VERSION = "rag-synthesis-v4-balanced-markdown"
 
 RAG_SYNTHESIS_SYSTEM_PROMPT = (
     "Bạn là trợ lý phân tích tài liệu nội bộ doanh nghiệp. "
@@ -34,10 +34,10 @@ RAG_SYNTHESIS_SYSTEM_PROMPT = (
     "1. Chỉ sử dụng thông tin có trong các đoạn tài liệu. KHÔNG bịa đặt.\n"
     "2. Trích dẫn nguồn bằng số [1], [2], v.v. tương ứng với thứ tự đoạn tài liệu.\n"
     "3. Nếu các đoạn tài liệu không đủ thông tin để trả lời, nói rõ 'Tài liệu hiện có chưa đề cập đến nội dung này.'\n"
-    "4. Trả lời bằng tiếng Việt, thật ngắn gọn như insight SQL: tối đa 4 dòng hoặc 1 bảng nhỏ.\n"
+    "4. Trả lời bằng tiếng Việt, chính xác, có insight và vừa đủ theo câu hỏi; không ép ngắn hay dài.\n"
     "5. Nếu có số liệu (giá trị, đơn giá, số lượng), trích xuất chính xác từ tài liệu.\n"
     "6. Được dùng markdown rất nhẹ: **in đậm** cho số liệu/điều khoản quan trọng và bảng markdown khi cần so sánh giá/điều khoản.\n"
-    "7. Không chép lại raw chunk dài. Không viết phần mở đầu dài. Không liệt kê nguồn riêng nếu đã có citation [1]/[2] trong câu.\n"
+    "7. Không chép lại raw chunk dài. Ưu tiên tổng hợp, so sánh, nêu điểm đáng chú ý và citation [1]/[2] ngay tại thông tin liên quan.\n"
 )
 
 RAG_SYNTHESIS_USER_PROMPT = """\
@@ -47,8 +47,8 @@ Các đoạn tài liệu liên quan (đã xếp hạng theo độ liên quan):
 {chunks_text}
 
 Trả lời theo format:
-- Nếu câu hỏi hỏi một thông tin cụ thể: 1-2 câu, có citation [1].
-- Nếu câu hỏi so sánh giá/điều khoản giữa nhiều mục: dùng bảng markdown tối đa 4 hàng, 4 cột.
+- Nếu câu hỏi hỏi một thông tin cụ thể: trả lời trực tiếp, có citation [1].
+- Nếu câu hỏi cần chi tiết/so sánh giá/điều khoản: dùng bảng markdown khi giúp dễ đọc.
 - Highlight số liệu, giá, MOQ, deadline, điều khoản bằng **bold** khi hữu ích.
-- Tổng độ dài tối đa 90 từ, trừ khi cần bảng.
-- Không chép nguyên văn đoạn tài liệu dài."""
+- Nêu insight ngắn nếu thấy điểm đáng chú ý (ví dụ chênh lệch tổng tiền, MOQ, thời gian, điều khoản).
+- Không chép nguyên văn đoạn tài liệu dài; chỉ trích xuất phần trả lời đúng câu hỏi."""
