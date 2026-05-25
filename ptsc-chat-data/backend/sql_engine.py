@@ -654,6 +654,17 @@ def validate_sql_or_raise(sql: str) -> str:
 
     _validate_sql_column_references(sql_no_trailing)
 
+    # AST validation (shadow mode by default — logs but doesn't block)
+    try:
+        from sql_ast_validator import ast_validate_or_warn
+        ast_error = ast_validate_or_warn(sql_no_trailing)
+        if ast_error:
+            raise ValueError(ast_error)
+    except ImportError:
+        pass  # sqlglot not installed — skip gracefully
+    except ValueError:
+        raise  # re-raise validation errors from enforce mode
+
     limit_match = re.search(r"\blimit\s+(\d+)\b", sql_no_trailing, flags=re.IGNORECASE)
     if limit_match:
         requested_limit = int(limit_match.group(1))
@@ -669,7 +680,8 @@ def validate_sql_or_raise(sql: str) -> str:
             )
         return sql_no_trailing
 
-    return f"{sql_no_trailing} LIMIT {settings.MAX_RESULT_ROWS}"
+    final_sql = f"{sql_no_trailing} LIMIT {settings.MAX_RESULT_ROWS}"
+    return final_sql
 
 def normalize_text(value: str) -> str:
     cleaned = re.sub(r"[^\w\s]", " ", value.lower(), flags=re.UNICODE)
@@ -1473,9 +1485,51 @@ async def run_pipeline(
     decision = _decision_metadata(planner, question) if settings.ENABLE_DECISION_LAYER else None
     semantic_sql_cache_hit: dict[str, Any] | None = None
 
-    if not sql and conversation_context is None and not bool((access_context or {}).get("rbac_enabled")):
+    # Confidence-based abort: if the planner is very uncertain AND there's no
+    # deterministic SQL AND no semantic cache hit, return a clarification response
+    # instead of generating likely-wrong SQL. This avoids wasting LLM tokens on
+    # questions the system can't confidently answer.
+    if (
+        decision
+        and decision.get("mode") == "clarification"
+        and not sql
+        and not conversation_context  # don't abort follow-ups
+    ):
+        # Check semantic cache first — might have a prior good answer
         semantic_sql_cache_hit = _lookup_semantic_sql(db_path, question, required_tables)
-        if semantic_sql_cache_hit:
+        if not semantic_sql_cache_hit:
+            # Abort: return clarification response without generating SQL
+            return _json_safe({
+                "question": question,
+                "sql": None,
+                "columns": [],
+                "column_labels": {},
+                "rows": [],
+                "query_mode": "clarification",
+                "planner": planner.model_dump(),
+                "planner_profile": planner_profile,
+                "plan_violations": [],
+                "data_gap": None,
+                "correction_attempted": False,
+                "correction_attempts": 0,
+                "correction_reasons": ["confidence_abort"],
+                "sql_generation_attempts": 0,
+                "entity_resolutions": [e.model_dump() for e in entities],
+                "rbac_filters_applied": [],
+                "decision": decision,
+                "few_shot_examples_used": few_shot_examples,
+                "semantic_sql_cache_hit": None,
+                "cached": False,
+                "tables_used": [],
+                "clarification_message": decision.get("explanation", "Câu hỏi chưa đủ rõ để phân tích."),
+            })
+        else:
+            sql = validate_sql_or_raise(str(semantic_sql_cache_hit.get("sql") or ""))
+
+    if not sql and conversation_context is None and not bool((access_context or {}).get("rbac_enabled")):
+        if semantic_sql_cache_hit is None:
+            semantic_sql_cache_hit = _lookup_semantic_sql(db_path, question, required_tables)
+        if semantic_sql_cache_hit and not sql:
             sql = validate_sql_or_raise(str(semantic_sql_cache_hit.get("sql") or ""))
 
     user_payload = {

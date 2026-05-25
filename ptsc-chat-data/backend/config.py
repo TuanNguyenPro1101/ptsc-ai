@@ -74,7 +74,7 @@ class Settings(BaseSettings):
     ENABLE_DECISION_LAYER: bool = True
     DECISION_AUTO_CONFIDENCE: float = 0.8
     DECISION_CLARIFY_CONFIDENCE: float = 0.5
-    ENABLE_FEWSHOT_RETRIEVAL: bool = False
+    ENABLE_FEWSHOT_RETRIEVAL: bool = True
     FEWSHOT_TOP_K: int = 3
     # Phase 2 — VAS overlay (dim_account + dim_date + per-template journal views).
     # Toggle if a tenant prefers to disable VAS-aligned reporting for any reason.
@@ -153,6 +153,14 @@ class Settings(BaseSettings):
     IMPORT_AI_SUMMARY_ENABLED: bool = False
     AMBIGUITY_CLARIFY_CONFIDENCE_THRESHOLD: float = 0.92
     AMBIGUITY_CONFIDENCE_GAP_THRESHOLD: float = 0.18
+    # v8-SQL-hardening: Query Decomposition (disabled for pilot — variance + latency)
+    ENABLE_QUERY_DECOMPOSITION: bool = False
+    DECOMPOSITION_CONFIDENCE_THRESHOLD: float = 0.7
+    DECOMPOSITION_MAX_HOPS: int = 5
+    DECOMPOSITION_TIMEOUT_SECONDS: float = 30.0
+    DECOMPOSITION_LLM_TIMEOUT_SECONDS: float = 5.0
+    # v8-SQL-hardening: AST validation mode (shadow = log only, enforce = reject)
+    SQL_AST_MODE: str = "shadow"
 
     @property
     def cors_origins_list(self) -> list[str]:
