@@ -169,13 +169,22 @@ def test_deterministic_builder_gated_to_heavy(monkeypatch) -> None:
 
 
 def test_query_compiler_is_heavy_only(monkeypatch) -> None:
-    """QUERY_COMPILER only knows heavy metrics; it emits fact_project_finance for
-    'revenue' regardless of template — which is why sql_engine gates it to heavy.
-    Non-heavy metric names (sales_revenue) are unknown -> None."""
+    """QUERY_COMPILER is now guarded to only emit SQL for heavy_industry.
+    For non-heavy templates, it returns None so the caller falls to the LLM path.
+    This prevents emission of SQL against fact_project_finance for templates
+    that don't have that table."""
     from metadata_registry import QUERY_COMPILER
 
     _set_template(monkeypatch, "mechanical_manufacturing")
-    heavy_sql, _ = QUERY_COMPILER.compile_metric_query(metric="revenue", dimension_field="", limit=10, conversation_context=None)
-    assert heavy_sql and "fact_project_finance" in heavy_sql
+    # Non-heavy: compile_metric_query returns None (guarded)
+    mech_revenue_sql, debug = QUERY_COMPILER.compile_metric_query(metric="revenue", dimension_field="", limit=10, conversation_context=None)
+    assert not mech_revenue_sql
+    assert debug.get("reason") == "query_compiler_heavy_only"
+    # Non-heavy metric names are also None (unknown metric)
     mech_sql, _ = QUERY_COMPILER.compile_metric_query(metric="sales_revenue", dimension_field="", limit=10, conversation_context=None)
     assert not mech_sql
+
+    # Heavy_industry: compile_metric_query works normally
+    _set_template(monkeypatch, "heavy_industry")
+    heavy_sql, _ = QUERY_COMPILER.compile_metric_query(metric="revenue", dimension_field="", limit=10, conversation_context=None)
+    assert heavy_sql and "fact_project_finance" in heavy_sql

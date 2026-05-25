@@ -352,12 +352,33 @@ def build_followup_where_clause(
     if not conversation_context:
         return None
 
+    def _validate_scope_value(value: str) -> bool:
+        """Reject values that look like SQL injection attempts."""
+        # Allow Vietnamese text, digits, standard punctuation used in names
+        # Reject: semicolons, SQL comments, unbalanced quotes, UNION/DROP etc.
+        lowered = value.lower()
+        # Block SQL keywords that shouldn't appear in entity names
+        injection_patterns = (
+            ";", "--", "/*", "*/", "' or ", "' and ",
+            " union ", " select ", " insert ", " update ",
+            " delete ", " drop ", " alter ", " exec ",
+        )
+        for pattern in injection_patterns:
+            if pattern in lowered:
+                return False
+        # Block excessively long values (entity names shouldn't exceed 200 chars)
+        if len(value) > 200:
+            return False
+        return True
+
     def _normalize_values(values: list[Any]) -> list[str]:
         deduped: list[str] = []
         seen: set[str] = set()
         for value in values[:MAX_FOLLOWUP_SCOPE_VALUES]:
             cleaned = str(value).strip()
             if not cleaned:
+                continue
+            if not _validate_scope_value(cleaned):
                 continue
             lowered = cleaned.lower()
             if lowered in seen:
@@ -623,19 +644,24 @@ def build_project_ranking_sql(
 
 def build_cost_spike_sql(limit: int) -> str:
     """Q4: Projects with >20% month-over-month cost spike in the latest rolling 6 months."""
+    from sql_dialect import date_cast, month_bucket, month_offset
+    mb = month_bucket("f.date")
+    # Rolling 6 months: date >= start of month 5 months ago from latest record
+    mo = month_offset("lm.max_date", 5)
+    dc = date_cast("f.date")
     return (
         "WITH latest_month AS ("
         "SELECT MAX(date) AS max_date FROM fact_project_finance"
         "), "
         "monthly_cost AS ("
         "SELECT p.project_name AS project_name, "
-        "strftime('%Y-%m', f.date) AS period, "
+        f"{mb} AS period, "
         "ROUND(SUM(f.cost), 2) AS cost "
         "FROM fact_project_finance f "
         "JOIN dim_project p ON p.project_id = f.project_id "
         "JOIN latest_month lm ON 1=1 "
-        "WHERE date(f.date) >= date(lm.max_date, 'start of month', '-5 months') "
-        "GROUP BY p.project_id, p.project_name, strftime('%Y-%m', f.date)"
+        f"WHERE {dc} >= {mo} "
+        f"GROUP BY p.project_id, p.project_name, {mb}"
         "), "
         "with_lag AS ("
         "SELECT project_name, period, cost, "
@@ -654,14 +680,27 @@ def build_cost_spike_sql(limit: int) -> str:
 
 
 def build_q6_causal_month_compare_sql() -> str:
+    from sql_dialect import current_dialect, month_bucket, year_bucket
+    mb = month_bucket("f.date")
+    yb = year_bucket("f.date")
+    if current_dialect() == "postgres":
+        month_extract = "to_char((f.date)::date, 'MM')"
+        month_filter_feb = "to_char((f.date)::date, 'MM') = '02'"
+        month_filter_mar = "to_char((f.date)::date, 'MM') = '03'"
+        year_expr = "to_char((f.date)::date, 'YYYY')"
+    else:
+        month_extract = "strftime('%m', f.date)"
+        month_filter_feb = "strftime('%m', f.date) = '02'"
+        month_filter_mar = "strftime('%m', f.date) = '03'"
+        year_expr = "strftime('%Y', f.date)"
     return (
         "WITH month_kpis AS ("
-        "SELECT strftime('%Y', f.date) AS y, strftime('%m', f.date) AS m, strftime('%Y-%m', f.date) AS period, "
+        f"SELECT {yb} AS y, {month_extract} AS m, {mb} AS period, "
         "ROUND(SUM(f.revenue), 2) AS revenue, "
         "COUNT(DISTINCT c.contract_id) AS active_contracts "
         "FROM fact_project_finance f "
         "LEFT JOIN dim_contract c ON c.project_id = f.project_id "
-        "GROUP BY strftime('%Y', f.date), strftime('%m', f.date), strftime('%Y-%m', f.date)"
+        f"GROUP BY {yb}, {month_extract}, {mb}"
         "), "
         "pair AS ("
         "SELECT feb.y AS y, feb.period AS period_feb, mar.period AS period_mar, "
@@ -676,12 +715,12 @@ def build_q6_causal_month_compare_sql() -> str:
         "), "
         "project_change AS ("
         "SELECT pr.y AS y, p.project_name AS project_name, "
-        "ROUND(SUM(CASE WHEN strftime('%m', f.date) = '02' AND strftime('%Y', f.date) = pr.y THEN f.revenue ELSE 0 END), 2) AS revenue_feb, "
+        f"ROUND(SUM(CASE WHEN {month_filter_feb} AND {year_expr} = pr.y THEN f.revenue ELSE 0 END), 2) AS revenue_feb, "
         "ROUND(CASE "
-        "WHEN SUM(CASE WHEN strftime('%m', f.date) = '03' AND strftime('%Y', f.date) = pr.y THEN f.revenue ELSE 0 END) "
-        "< SUM(CASE WHEN strftime('%m', f.date) = '02' AND strftime('%Y', f.date) = pr.y THEN f.revenue ELSE 0 END) * 0.92 "
-        "THEN SUM(CASE WHEN strftime('%m', f.date) = '03' AND strftime('%Y', f.date) = pr.y THEN f.revenue ELSE 0 END) "
-        "ELSE SUM(CASE WHEN strftime('%m', f.date) = '02' AND strftime('%Y', f.date) = pr.y THEN f.revenue ELSE 0 END) * 0.92 "
+        f"WHEN SUM(CASE WHEN {month_filter_mar} AND {year_expr} = pr.y THEN f.revenue ELSE 0 END) "
+        f"< SUM(CASE WHEN {month_filter_feb} AND {year_expr} = pr.y THEN f.revenue ELSE 0 END) * 0.92 "
+        f"THEN SUM(CASE WHEN {month_filter_mar} AND {year_expr} = pr.y THEN f.revenue ELSE 0 END) "
+        f"ELSE SUM(CASE WHEN {month_filter_feb} AND {year_expr} = pr.y THEN f.revenue ELSE 0 END) * 0.92 "
         "END, 2) AS revenue_mar "
         "FROM pair pr "
         "JOIN fact_project_finance f ON 1=1 "
@@ -710,16 +749,19 @@ def build_q6_causal_month_compare_sql() -> str:
 
 
 def build_q8_board_report_sql() -> str:
+    from sql_dialect import month_bucket
+    mb = month_bucket("date")
+    mb_f = month_bucket("f.date")
     return (
         "WITH latest_month AS ("
-        "SELECT strftime('%Y-%m', MAX(date)) AS period FROM fact_project_finance"
+        f"SELECT {mb} AS period FROM fact_project_finance ORDER BY date DESC LIMIT 1"
         "), "
         "month_finance AS ("
         "SELECT ROUND(SUM(f.revenue), 2) AS revenue, "
         "ROUND(SUM(f.cost), 2) AS cost, "
         "ROUND(SUM(f.revenue - f.cost), 2) AS profit "
         "FROM fact_project_finance f "
-        "JOIN latest_month lm ON strftime('%Y-%m', f.date) = lm.period"
+        f"JOIN latest_month lm ON {mb_f} = lm.period"
         "), "
         "top3 AS ("
         "SELECT p.project_name AS project_name, "
@@ -765,9 +807,11 @@ def build_q8_board_report_sql() -> str:
 
 
 def build_q9_meta_oracle_sql() -> str:
+    from sql_dialect import month_bucket
+    mb = month_bucket("date")
     return (
         "WITH latest_month AS ("
-        "SELECT strftime('%Y-%m', MAX(date)) AS period FROM fact_project_finance"
+        f"SELECT {mb} AS period FROM fact_project_finance ORDER BY date DESC LIMIT 1"
         "), "
         "core AS ("
         "SELECT "
@@ -823,10 +867,12 @@ def build_q2_customer_share_sql(
     conversation_context: dict[str, Any] | None,
     limit: int,
 ) -> str:
+    from sql_dialect import string_agg
+    project_names_agg = string_agg("p.project_name", ", ", distinct=True)
     sql = (
         "WITH customer_finance AS ("
         "SELECT cu.customer_id AS customer_id, cu.customer_name AS customer_name, "
-        "GROUP_CONCAT(DISTINCT p.project_name) AS project_name, "
+        f"{project_names_agg} AS project_name, "
         "ROUND(SUM(fp.revenue), 2) AS revenue, "
         "ROUND(SUM(fp.revenue - fp.cost), 2) AS profit, "
         "ROUND(SUM(fp.revenue - fp.cost) / NULLIF(SUM(fp.revenue), 0), 4) AS margin "

@@ -414,10 +414,27 @@ def _is_temporal_refinement_followup(question: str) -> bool:
 
 
 def _build_temporal_sql_clause(date_expr: str, hint: dict[str, int]) -> str | None:
+    from sql_dialect import current_dialect, year_bucket
     year = hint.get("year")
     quarter = hint.get("quarter")
     month = hint.get("month")
 
+    if current_dialect() == "postgres":
+        if year and quarter:
+            return (
+                f"to_char(({date_expr})::date, 'YYYY') = '{year:04d}' "
+                f"AND EXTRACT(QUARTER FROM ({date_expr})::date)::int = {quarter}"
+            )
+        if year and month:
+            return (
+                f"to_char(({date_expr})::date, 'YYYY') = '{year:04d}' "
+                f"AND EXTRACT(MONTH FROM ({date_expr})::date)::int = {month}"
+            )
+        if year:
+            return f"to_char(({date_expr})::date, 'YYYY') = '{year:04d}'"
+        return None
+
+    # SQLite path
     if year and quarter:
         return (
             f"strftime('%Y', {date_expr}) = '{year:04d}' "
@@ -639,8 +656,17 @@ def validate_sql_or_raise(sql: str) -> str:
 
     limit_match = re.search(r"\blimit\s+(\d+)\b", sql_no_trailing, flags=re.IGNORECASE)
     if limit_match:
-        if int(limit_match.group(1)) > settings.MAX_RESULT_ROWS:
-            raise ValueError(f"LIMIT exceeds maximum allowed rows ({settings.MAX_RESULT_ROWS})")
+        requested_limit = int(limit_match.group(1))
+        if requested_limit > settings.MAX_RESULT_ROWS:
+            # Hard cap: clamp to MAX_RESULT_ROWS instead of rejecting outright.
+            # This prevents DoS from LLM-generated SQL with absurd LIMIT values
+            # while still producing valid results.
+            clamped = str(settings.MAX_RESULT_ROWS)
+            sql_no_trailing = (
+                sql_no_trailing[: limit_match.start()]
+                + f"LIMIT {clamped}"
+                + sql_no_trailing[limit_match.end():]
+            )
         return sql_no_trailing
 
     return f"{sql_no_trailing} LIMIT {settings.MAX_RESULT_ROWS}"

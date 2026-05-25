@@ -134,3 +134,35 @@ def greatest(*exprs: str) -> str:
 def ifnull(expr: str, default: str) -> str:
     """Null coalescing — always emits COALESCE (valid in both dialects)."""
     return f"COALESCE({expr}, {default})"
+
+
+# ---------------------------------------------------------------------------
+# Individual date part extraction
+# ---------------------------------------------------------------------------
+
+def extract_year(column: str) -> str:
+    """Extract the year as a 4-digit string from a date column."""
+    if current_dialect() == "postgres":
+        return f"to_char(({column})::date, 'YYYY')"
+    return f"strftime('%Y', {column})"
+
+
+def extract_month(column: str) -> str:
+    """Extract the month as a 2-digit string (01-12) from a date column."""
+    if current_dialect() == "postgres":
+        return f"to_char(({column})::date, 'MM')"
+    return f"strftime('%m', {column})"
+
+
+def extract_month_int(column: str) -> str:
+    """Extract the month as an integer (1-12) from a date column."""
+    if current_dialect() == "postgres":
+        return f"EXTRACT(MONTH FROM ({column})::date)::int"
+    return f"cast(strftime('%m', {column}) as integer)"
+
+
+def extract_quarter_int(column: str) -> str:
+    """Extract the quarter as an integer (1-4) from a date column."""
+    if current_dialect() == "postgres":
+        return f"EXTRACT(QUARTER FROM ({column})::date)::int"
+    return f"((cast(strftime('%m', {column}) as integer) - 1) / 3 + 1)"

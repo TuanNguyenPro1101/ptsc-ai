@@ -456,11 +456,23 @@ class ScopeCompiler:
     def _normalize_values(values: list[Any], max_values: int = 200) -> list[str]:
         out: list[str] = []
         seen: set[str] = set()
+        # Injection patterns to reject from scope values
+        _INJECTION_PATTERNS = (
+            ";", "--", "/*", "*/", "' or ", "' and ",
+            " union ", " select ", " insert ", " update ",
+            " delete ", " drop ", " alter ", " exec ",
+        )
         for value in values[:max_values]:
             cleaned = str(value).strip()
             if not cleaned:
                 continue
+            # Reject excessively long values (entity names shouldn't exceed 200 chars)
+            if len(cleaned) > 200:
+                continue
+            # Reject values containing SQL injection patterns
             lowered = cleaned.lower()
+            if any(pattern in lowered for pattern in _INJECTION_PATTERNS):
+                continue
             if lowered in seen:
                 continue
             seen.add(lowered)
@@ -884,6 +896,17 @@ class QueryCompiler:
         conversation_context: dict[str, Any] | None = None,
         order_metric: str | None = None,
     ) -> tuple[str | None, dict[str, Any]]:
+        # Guard: QUERY_COMPILER only knows heavy_industry metrics. For non-heavy
+        # templates, return None so the caller falls through to the template-aware
+        # LLM path. This prevents silent emission of SQL against tables that don't
+        # exist in other templates (e.g. fact_project_finance for commerce_logistics).
+        try:
+            from metric_registry import get_current_org_template
+            if get_current_org_template() != "heavy_industry":
+                return None, {"reason": "query_compiler_heavy_only", "template": get_current_org_template()}
+        except Exception:
+            pass  # If import fails (e.g. in tests), allow through
+
         metric_names_raw = [metric] if isinstance(metric, str) else list(metric or [])
         metric_names: list[str] = []
         for name in metric_names_raw:
