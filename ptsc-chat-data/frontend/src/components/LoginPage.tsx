@@ -132,13 +132,7 @@ export function LoginPage() {
 
         <div className="mt-6 text-center space-y-1.5">
           <p className="text-[11px] text-slate-400">ORCA Intelligence © 2026 · The Geng Co., Ltd.</p>
-          <div className="flex items-center justify-center gap-3 text-[11px]">
-            <a href="/privacy" className="text-slate-400 hover:text-cyan-600 transition-colors">Privacy Policy</a>
-            <span className="text-slate-300">·</span>
-            <a href="/terms" className="text-slate-400 hover:text-cyan-600 transition-colors">Terms of Service</a>
-            <span className="text-slate-300">·</span>
-            <a href="/legal/dpa" className="text-slate-400 hover:text-cyan-600 transition-colors">DPA</a>
-          </div>
+          <a href="/legal" className="text-[11px] text-slate-400 hover:text-cyan-600 transition-colors">Pháp lý · Legal</a>
         </div>
       </div>
     </div>

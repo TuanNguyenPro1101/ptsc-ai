@@ -23,7 +23,7 @@ export default function TopNav({ lang, setLang, onCta, transparent }: TopNavProp
     { href: sectionHref('#industries'), label: lang === 'vi' ? 'Ngành' : 'Industries' },
     { href: sectionHref('#trust'), label: lang === 'vi' ? 'Minh bạch' : 'Trust' },
     { href: `${publicPrefix}/pricing`, label: lang === 'vi' ? 'Giá' : 'Pricing' },
-    { href: `${publicPrefix}/security`, label: lang === 'vi' ? 'Bảo mật' : 'Security' },
+    { href: `${publicPrefix}/legal`, label: lang === 'vi' ? 'Pháp lý' : 'Legal' },
   ];
 
   const navBg = transparent
@@ -58,8 +58,8 @@ export default function TopNav({ lang, setLang, onCta, transparent }: TopNavProp
           <a href={`${publicPrefix}/pricing`} className="text-sm text-slate-600 transition hover:text-ink">
             {lang === 'vi' ? 'Giá' : 'Pricing'}
           </a>
-          <a href={`${publicPrefix}/security`} className="text-sm text-slate-600 transition hover:text-ink">
-            {lang === 'vi' ? 'Bảo mật' : 'Security'}
+          <a href={`${publicPrefix}/legal`} className="text-sm text-slate-600 transition hover:text-ink">
+            {lang === 'vi' ? 'Pháp lý' : 'Legal'}
           </a>
         </div>
 

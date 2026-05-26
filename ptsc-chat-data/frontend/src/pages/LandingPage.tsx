@@ -12,26 +12,20 @@ interface Props {
   initialSection?: 'pricing';
 }
 
-const PLACEHOLDER_LOGOS = [
-  'Customer logo · coming soon',
-  'Customer logo · coming soon',
-  'Customer logo · coming soon',
-  'Customer logo · coming soon',
-  'Customer logo · coming soon',
-];
+const SHOW_PLACEHOLDER_LOGOS = false;
 
 const CAP_STEPS = [
   { num: '01 / Plan', icon: '⌘', titleVi: 'Hiểu ý định', titleEn: 'Read intent', bodyVi: 'Phân loại analytics / tra cứu tài liệu / hybrid; định danh entity (dự án, khách hàng, kỳ).', bodyEn: 'Classifies analytics / document lookup / hybrid; resolves entities (project, customer, period).' },
   { num: '02 / Query', icon: '∑', titleVi: 'Sinh SQL có kiểm soát', titleEn: 'Generate guarded SQL', bodyVi: 'SQL phải pass allowlist schema và validator semantic trước khi chạy — chặn ~80% lỗi LLM.', bodyEn: 'SQL must pass schema allowlist + semantic validator before execution — blocks ~80% of LLM errors.' },
   { num: '03 / Cite', icon: '¶', titleVi: 'Trích dẫn tài liệu', titleEn: 'Cite documents', bodyVi: 'Hybrid BM25 + vector retrieval trên corpus nội bộ — mọi câu trả lời có nguồn rõ ràng.', bodyEn: 'Hybrid BM25 + vector retrieval across your internal corpus — every claim is sourced.' },
-  { num: '04 / Insight', icon: '⟂', titleVi: 'Diễn giải kết quả', titleEn: 'Narrate the result', bodyVi: 'Tóm tắt hành văn, KPI cards, biểu đồ phù hợp loại câu hỏi, và hành động gợi ý.', bodyEn: 'Executive summary, KPI cards, charts that fit the question, and suggested next actions.' },
+  { num: '04 / Brief', icon: '✦', titleVi: 'Đóng gói thành briefing', titleEn: 'Turn it into a briefing', bodyVi: 'Chốt điểm chính, KPI lệch chuẩn, nguồn chứng minh và next step để gửi sẵn cho lãnh đạo mỗi sáng.', bodyEn: 'Package the headline, KPI deltas, evidence, and next steps into a scheduled executive briefing.' },
 ];
 
 const INDUSTRIES = [
   { slug: 'heavy_industry', icon: '🏗', colorClass: 'bg-rail', nameVi: 'Công nghiệp nặng & EPC', nameEn: 'Heavy Industry & EPC', kpi: 15, docs: 8, q: 24, qVi: 'Top 5 dự án doanh thu tháng này?', qEn: 'Top 5 projects by revenue this month?' },
   { slug: 'commerce_logistics', icon: '📦', colorClass: 'bg-emerald-700', nameVi: 'Thương mại & Vận tải', nameEn: 'Commerce & Logistics', kpi: 12, docs: 6, q: 20, qVi: 'SKU nào sắp hết hàng 7 ngày tới?', qEn: 'Which SKUs run out in 7 days?' },
   { slug: 'real_estate_services', icon: '🏢', colorClass: 'bg-violet-700', nameVi: 'Bất động sản & Dịch vụ', nameEn: 'Real Estate & Services', kpi: 10, docs: 7, q: 18, qVi: 'Occupancy khách sạn tuần qua vs cùng kỳ?', qEn: 'Hotel occupancy last week vs YoY?' },
-  { slug: 'financial_services', icon: '🏦', colorClass: 'bg-amber-700', nameVi: 'Tài chính & Ngân hàng', nameEn: 'Financial Services', kpi: 14, docs: 9, q: 22, qVi: 'NPL ratio theo chi nhánh quý này?', qEn: 'NPL ratio by branch this quarter?', regulated: true },
+  { slug: 'mechanical_manufacturing', icon: '⚙️', colorClass: 'bg-amber-700', nameVi: 'Cơ khí chế tạo', nameEn: 'Mechanical Manufacturing', kpi: 12, docs: 6, q: 19, qVi: 'Line nào có OEE thấp nhất và backlog tăng nhanh nhất?', qEn: 'Which line has the lowest OEE and the fastest-growing backlog?' },
 ];
 
 const SQL_SNIPPET = `-- ORCA generated · validated · executed
@@ -104,7 +98,7 @@ export default function LandingPage({ onCta, initialLang = 'vi', initialSection 
   }, [initialLang]);
 
   useEffect(() => {
-    const mq = window.matchMedia('(max-width: 639px), (prefers-reduced-motion: reduce)');
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
     setPrefersStatic(mq.matches);
     const handler = (e: MediaQueryListEvent) => setPrefersStatic(e.matches);
     mq.addEventListener('change', handler);
@@ -161,8 +155,8 @@ export default function LandingPage({ onCta, initialLang = 'vi', initialSection 
           </h1>
           <p className="mx-auto mt-5 max-w-xl text-base leading-relaxed text-slate-600 lg:mx-0 lg:text-lg">
             {lang === 'vi'
-              ? 'Trả lời sẵn sàng cho phòng họp HĐQT. ORCA hiểu KPI riêng của ngành bạn, schema dữ liệu, và toàn bộ tài liệu nội bộ — không có hallucination ẩn.'
-              : 'Boardroom-ready answers in seconds. ORCA understands your industry KPIs, your data schema, and every internal document — no hidden hallucinations.'}
+              ? 'Từ câu hỏi ad-hoc đến briefing sẵn sàng cho lãnh đạo. ORCA bám theo KPI ngành, schema dữ liệu thực tế và tài liệu nội bộ của bạn để trả lời có số, có nguồn, có thể kiểm tra lại.'
+              : 'From ad-hoc questions to executive-ready briefings. ORCA grounds every answer in your industry KPIs, real schema, and internal documents so every claim stays inspectable.'}
           </p>
           <div className="mx-auto mt-8 grid w-full max-w-sm gap-3 sm:flex sm:max-w-none sm:flex-wrap sm:items-center sm:justify-center lg:mx-0 lg:justify-start">
             <button
@@ -191,20 +185,22 @@ export default function LandingPage({ onCta, initialLang = 'vi', initialSection 
       </section>
 
       {/* ── LOGO STRIP (UI-3: all placeholder) ── */}
+      {SHOW_PLACEHOLDER_LOGOS && (
       <div className="border-y border-slate-100 bg-white py-6">
         <div className="mx-auto max-w-7xl px-5">
           <p className="mb-4 text-center text-[11px] font-semibold uppercase tracking-widest text-slate-400">
             {lang === 'vi' ? 'Được thiết kế cho các team ra quyết định bằng dữ liệu' : 'Built for teams that make decisions with data'}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-6">
-            {PLACEHOLDER_LOGOS.map((label, i) => (
+            {Array.from({ length: 5 }).map((_, i) => (
               <div key={i} className="flex h-10 w-36 items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50 text-[10px] text-slate-400">
-                {label}
+                Customer logo · coming soon
               </div>
             ))}
           </div>
         </div>
       </div>
+      )}
 
       {/* ── HOW IT WORKS ── */}
       <section className="mx-auto max-w-7xl px-5 py-20" id="product">
@@ -216,8 +212,8 @@ export default function LandingPage({ onCta, initialLang = 'vi', initialSection 
         </h2>
         <p className="mx-auto mt-3 max-w-2xl text-center text-base text-slate-600">
           {lang === 'vi'
-            ? 'Mỗi truy vấn đi qua pipeline 4 stage. Không phải hộp đen — bạn có thể mở từng bước.'
-            : 'Every question runs through a 4-stage pipeline. Not a black box — you can inspect every step.'}
+            ? 'Mỗi truy vấn đi qua pipeline 4 stage, rồi có thể đóng gói tiếp thành briefing cho team điều hành. Không phải hộp đen — bạn mở được từng bước.'
+            : 'Every question runs through a 4-stage pipeline and can roll forward into an executive briefing. Not a black box — you can inspect every step.'}
         </p>
         <div className="mt-12 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
           {CAP_STEPS.map((step, index) => {
@@ -253,21 +249,16 @@ export default function LandingPage({ onCta, initialLang = 'vi', initialSection 
             {lang === 'vi' ? 'TEMPLATE NGÀNH' : 'INDUSTRY TEMPLATES'}
           </p>
           <h2 className="mt-2 text-center text-3xl font-bold text-ink sm:text-4xl">
-            {lang === 'vi' ? 'Bắt đầu với một template — chạy được trong 30 phút.' : 'Start with a template — running in 30 minutes.'}
+            {lang === 'vi' ? '4 template sẵn sàng, hoặc custom theo data model của bạn.' : 'Start from 4 ready templates, or customize to your data model.'}
           </h2>
           <p className="mx-auto mt-3 max-w-2xl text-center text-base text-slate-600">
             {lang === 'vi'
-              ? 'Mỗi template đến kèm schema, 10–15 KPI mặc định, 6–8 tài liệu mẫu, và bộ câu hỏi gợi ý.'
-              : 'Each template ships with schema, 10–15 default KPIs, 6–8 sample documents, and starter questions.'}
+              ? 'Mỗi template đi kèm schema, KPI mặc định, tài liệu mẫu và starter questions. Nếu data model của bạn khác chuẩn, ORCA vẫn custom semantic layer và briefing flow theo thực tế vận hành.'
+              : 'Each template ships with schema, default KPIs, sample documents, and starter questions. If your data model is unique, ORCA can still customize the semantic layer and briefing flow.'}
           </p>
           <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
             {INDUSTRIES.map((ind) => (
               <div key={ind.slug} className="relative rounded-2xl border border-slate-200 bg-canvas p-5">
-                {ind.regulated && (
-                  <div className="absolute right-3 top-3 rounded-full border border-amber-300 bg-amber-100 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-700">
-                    ⚠ Regulated
-                  </div>
-                )}
                 <div className={`flex h-12 w-12 items-center justify-center rounded-xl ${ind.colorClass} text-2xl`}>
                   {ind.icon}
                 </div>
@@ -280,17 +271,15 @@ export default function LandingPage({ onCta, initialLang = 'vi', initialSection 
                 <p className="mt-3 rounded-lg bg-white px-2.5 py-2 text-[12px] italic text-slate-500">
                   "{lang === 'vi' ? ind.qVi : ind.qEn}"
                 </p>
-                {ind.regulated && (
-                  <button
-                    type="button"
-                    onClick={handleEnterpriseContact}
-                    className="mt-2 text-left text-[11px] font-semibold text-amber-700 underline underline-offset-2"
-                  >
-                    {lang === 'vi' ? '⚠ Regulated — Liên hệ sales để triển khai production' : '⚠ Regulated — Contact sales for production use'}
-                  </button>
-                )}
               </div>
             ))}
+          </div>
+          <div className="mt-5 rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-5 py-4 text-center text-sm text-slate-600">
+            {lang === 'vi' ? (
+              <>Chưa khớp hoàn toàn với 4 template trên? <button type="button" onClick={handleEnterpriseContact} className="font-semibold text-ink underline underline-offset-2">Team ORCA có thể customize KPI, entity map và briefing theo mô hình dữ liệu của bạn.</button></>
+            ) : (
+              <>Need a different setup from these 4 templates? <button type="button" onClick={handleEnterpriseContact} className="font-semibold text-ink underline underline-offset-2">The ORCA team can customize KPIs, entity mapping, and briefings around your data model.</button></>
+            )}
           </div>
         </div>
       </section>
@@ -387,8 +376,8 @@ export default function LandingPage({ onCta, initialLang = 'vi', initialSection 
             ))}
           </div>
           <p className="mt-4 text-center text-xs text-slate-500">
-            <a href={`${publicPrefix}/security`} className="underline hover:text-ink">
-              {lang === 'vi' ? 'Xem chi tiết bảo mật →' : 'Full security details →'}
+            <a href={`${publicPrefix}/legal#security`} className="underline hover:text-ink">
+              {lang === 'vi' ? 'Xem chi tiết bảo mật & pháp lý →' : 'Open legal and security details →'}
             </a>
           </p>
         </div>
@@ -487,9 +476,9 @@ export default function LandingPage({ onCta, initialLang = 'vi', initialSection 
             </div>
           </div>
           <div className="flex flex-col gap-5 lg:w-64">
-            {[
+              {[
               { k: lang === 'vi' ? 'Dùng thử self-serve' : 'Self-serve trial', v: '14', s: lang === 'vi' ? 'ngày' : 'days' },
-              { k: lang === 'vi' ? 'Template sẵn sàng' : 'Ready templates', v: '3', s: lang === 'vi' ? 'ngành' : 'industries' },
+              { k: lang === 'vi' ? 'Template sẵn sàng' : 'Ready templates', v: '4', s: lang === 'vi' ? 'ngành + custom' : 'industries + custom' },
               { k: lang === 'vi' ? 'Đến câu hỏi đầu tiên' : 'To first question', v: '30', s: lang === 'vi' ? 'phút' : 'min' },
             ].map((stat) => (
               <div key={stat.k} className="rounded-xl border border-white/10 bg-white/5 px-4 py-3">
@@ -521,9 +510,9 @@ export default function LandingPage({ onCta, initialLang = 'vi', initialSection 
             </p>
           </div>
           {[
-            { title: { vi: 'Sản phẩm', en: 'Product' }, links: [{ vi: 'Tính năng', en: 'Features', href: '#product' }, { vi: 'Template ngành', en: 'Industry templates', href: '#industries' }, { vi: 'Giá', en: 'Pricing', href: `${publicPrefix}/pricing` }, { vi: 'Bảo mật', en: 'Security', href: `${publicPrefix}/security` }] },
+            { title: { vi: 'Sản phẩm', en: 'Product' }, links: [{ vi: 'Tính năng', en: 'Features', href: '#product' }, { vi: 'Template ngành', en: 'Industry templates', href: '#industries' }, { vi: 'Giá', en: 'Pricing', href: `${publicPrefix}/pricing` }, { vi: 'Pháp lý', en: 'Legal', href: `${publicPrefix}/legal` }] },
             { title: { vi: 'Triển khai', en: 'Deploy' }, links: [{ vi: 'Dùng thử 14 ngày', en: '14-day trial', href: `${publicPrefix}/signup` }, { vi: 'Tài chính regulated', en: 'Regulated finance', href: '#industries' }, { vi: 'Demo pipeline', en: 'Pipeline demo', href: '#trust' }, { vi: 'Liên hệ Enterprise', en: 'Contact Enterprise', href: 'mailto:brian.nguyen@thegeng.com' }] },
-            { title: { vi: 'Pháp lý', en: 'Legal' }, links: [{ vi: 'Điều khoản', en: 'Terms', href: `${publicPrefix}/terms` }, { vi: 'Quyền riêng tư', en: 'Privacy', href: `${publicPrefix}/privacy` }, { vi: 'DPA', en: 'DPA', href: '/legal/dpa' }, { vi: 'Bảo mật', en: 'Security', href: `${publicPrefix}/security` }] },
+            { title: { vi: 'Pháp lý', en: 'Legal' }, links: [{ vi: 'Điều khoản', en: 'Terms', href: `${publicPrefix}/legal#terms` }, { vi: 'Quyền riêng tư', en: 'Privacy', href: `${publicPrefix}/legal#privacy` }, { vi: 'DPA', en: 'DPA', href: `${publicPrefix}/legal#dpa` }, { vi: 'Bảo mật', en: 'Security', href: `${publicPrefix}/legal#security` }] },
           ].map((col) => (
             <div key={col.title.en}>
               <h5 className="mb-3 text-xs font-bold uppercase tracking-widest text-slate-400">

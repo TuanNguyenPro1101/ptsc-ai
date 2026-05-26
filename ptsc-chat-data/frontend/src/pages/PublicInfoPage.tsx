@@ -1,173 +1,341 @@
+import { useEffect, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import { Loader2 } from 'lucide-react';
 import TopNav from '../components/marketing/TopNav';
-import { useEffect } from 'react';
 import { syncPublicSeo } from '../lib/seo';
 
 type Lang = 'vi' | 'en';
-type PageKey = 'security' | 'privacy' | 'terms';
+type LegalSectionKey = 'security' | 'privacy' | 'terms' | 'dpa';
 
 interface Props {
-  page: PageKey;
   lang: Lang;
+  initialSection?: LegalSectionKey;
   onCta?: () => void;
   onSignIn?: () => void;
 }
 
-const COPY: Record<PageKey, Record<Lang, {
-  eyebrow: string;
-  title: string;
-  intro: string;
-  sections: Array<{ heading: string; body: string }>;
-}>> = {
+const DOC_FILES: Record<'privacy' | 'terms' | 'dpa', string> = {
+  privacy: '/legal/privacy-policy.md',
+  terms: '/legal/terms-of-service.md',
+  dpa: '/legal/dpa.md',
+};
+
+const SECTION_META: Record<LegalSectionKey, Record<Lang, { eyebrow: string; title: string; summary: string }>> = {
   security: {
     vi: {
       eyebrow: 'Security',
-      title: 'Bảo mật và vận hành dữ liệu',
-      intro: 'ORCA được thiết kế để trả lời dữ liệu doanh nghiệp với guardrail rõ ràng, audit trail, và tenant isolation làm mặc định.',
-      sections: [
-        {
-          heading: 'Kiểm soát truy cập',
-          body: 'Mỗi request được gắn theo tổ chức, người dùng, vai trò và phạm vi truy cập. Các lớp ứng dụng và dữ liệu cùng dùng tenant context để tránh lẫn dữ liệu giữa workspace.',
-        },
-        {
-          heading: 'Minh bạch truy vấn',
-          body: 'Các truy vấn analytics đi qua semantic validator và được ghi lại trong audit log. Quyết định query mode, trace và connector đều có thể được theo dõi lại.',
-        },
-        {
-          heading: 'Lưu trữ và residency',
-          body: 'Triển khai production có thể cấu hình hạ tầng và chính sách lưu trữ phù hợp với yêu cầu residency, retention và kiểm soát nội bộ của từng khách hàng.',
-        },
-      ],
+      title: 'Bảo mật & vận hành dữ liệu',
+      summary: 'Tenant isolation, audit trail, query guardrails và data residency được thiết kế như baseline của ORCA.',
     },
     en: {
       eyebrow: 'Security',
-      title: 'Security and data operations',
-      intro: 'ORCA is built for enterprise analytics with explicit guardrails, auditability, and tenant isolation as first principles.',
-      sections: [
-        {
-          heading: 'Access control',
-          body: 'Each request carries organization, user, role, and scope context. Application and data layers share the same tenant context to prevent workspace bleed-through.',
-        },
-        {
-          heading: 'Query transparency',
-          body: 'Analytics queries pass semantic validation and are written to an audit trail. Query mode, trace metadata, and connector decisions remain inspectable.',
-        },
-        {
-          heading: 'Storage and residency',
-          body: 'Production deployments can be configured to match customer requirements for residency, retention, and internal control policies.',
-        },
-      ],
-    },
-  },
-  privacy: {
-    vi: {
-      eyebrow: 'Privacy',
-      title: 'Quyền riêng tư dữ liệu',
-      intro: 'ORCA xử lý dữ liệu nghiệp vụ theo phạm vi tenant và ưu tiên giảm lộ lọt thông tin nhạy cảm trong quá trình hỏi đáp và vận hành.',
-      sections: [
-        {
-          heading: 'Phân tách dữ liệu',
-          body: 'Dữ liệu nhập vào, tài liệu RAG, semantic override và log vận hành được gắn tenant rõ ràng để không dùng chéo giữa các tổ chức.',
-        },
-        {
-          heading: 'Dữ liệu nhạy cảm',
-          body: 'Hệ thống hỗ trợ masking PII và các guardrail đầu ra để giảm rủi ro lộ email, số điện thoại và thông tin định danh trong kết quả trả lời.',
-        },
-        {
-          heading: 'Xóa và xuất dữ liệu',
-          body: 'Workspace có thể xuất dữ liệu theo tenant và thực hiện quy trình xóa dữ liệu theo tổ chức khi được yêu cầu bởi quản trị viên phù hợp.',
-        },
-      ],
-    },
-    en: {
-      eyebrow: 'Privacy',
-      title: 'Data privacy',
-      intro: 'ORCA processes business data within tenant scope and prioritizes limiting exposure of sensitive information during both Q&A and operations.',
-      sections: [
-        {
-          heading: 'Data separation',
-          body: 'Imported datasets, RAG documents, semantic overrides, and operational logs are all scoped per tenant and are not shared across organizations.',
-        },
-        {
-          heading: 'Sensitive data',
-          body: 'The system supports PII masking and output guardrails to reduce accidental exposure of emails, phone numbers, and identity data in answers.',
-        },
-        {
-          heading: 'Export and deletion',
-          body: 'A workspace can export tenant-scoped data and execute organization-level deletion workflows when requested by an authorized administrator.',
-        },
-      ],
+      title: 'Security & data operations',
+      summary: 'Tenant isolation, auditability, query guardrails, and residency controls are part of ORCA by design.',
     },
   },
   terms: {
     vi: {
       eyebrow: 'Terms',
       title: 'Điều khoản sử dụng',
-      intro: 'Trang này tóm tắt các nguyên tắc vận hành ở mức sản phẩm cho Fast Track. Bản điều khoản đầy đủ có sẵn tại mục DPA và tài liệu pháp lý của ORCA.',
-      sections: [
-        {
-          heading: 'Phạm vi sử dụng',
-          body: 'Người dùng chịu trách nhiệm về dữ liệu được tải lên và quyền sử dụng dữ liệu đó. ORCA là công cụ hỗ trợ phân tích, không thay thế phê duyệt nghiệp vụ nội bộ.',
-        },
-        {
-          heading: 'Vận hành dịch vụ',
-          body: 'Các giới hạn gói, retention, và tính năng enterprise có thể khác nhau theo hợp đồng hoặc môi trường triển khai.',
-        },
-        {
-          heading: 'Tài liệu đầy đủ',
-          body: 'Các điều khoản chi tiết, chính sách quyền riêng tư và DPA được cung cấp để khách hàng rà soát trước khi dùng production hoặc ký hợp đồng Enterprise.',
-        },
-      ],
+      summary: 'Tóm tắt nguyên tắc dùng sản phẩm, phạm vi trách nhiệm và điều kiện vận hành production.',
     },
     en: {
       eyebrow: 'Terms',
       title: 'Terms of use',
-      intro: 'This page summarizes product-level operating principles for Fast Track. Full legal documents are available through ORCA legal pages and the DPA.',
-      sections: [
-        {
-          heading: 'Permitted use',
-          body: 'Customers remain responsible for the data they upload and their rights to use it. ORCA supports analysis and does not replace internal business approval processes.',
-        },
-        {
-          heading: 'Service operations',
-          body: 'Plan limits, retention windows, and enterprise features may vary by contract and deployment environment.',
-        },
-        {
-          heading: 'Full documents',
-          body: 'Detailed terms, privacy policy, and DPA are available for customers to review before production use or Enterprise contracting.',
-        },
-      ],
+      summary: 'Product-level usage principles, responsibilities, and production operating conditions.',
+    },
+  },
+  privacy: {
+    vi: {
+      eyebrow: 'Privacy',
+      title: 'Quyền riêng tư',
+      summary: 'Cách ORCA phân tách tenant, giảm lộ lọt thông tin nhạy cảm và hỗ trợ quy trình export/delete.',
+    },
+    en: {
+      eyebrow: 'Privacy',
+      title: 'Privacy',
+      summary: 'How ORCA scopes tenant data, reduces sensitive exposure, and supports export/delete workflows.',
+    },
+  },
+  dpa: {
+    vi: {
+      eyebrow: 'DPA',
+      title: 'Data Processing Agreement',
+      summary: 'Tài liệu xử lý dữ liệu cho khách hàng production hoặc triển khai enterprise.',
+    },
+    en: {
+      eyebrow: 'DPA',
+      title: 'Data Processing Agreement',
+      summary: 'The processing agreement for production customers and enterprise deployments.',
     },
   },
 };
 
-export default function PublicInfoPage({ page, lang, onCta }: Props) {
-  const content = COPY[page][lang];
+const SECURITY_BLOCKS: Record<Lang, Array<{ heading: string; body: string }>> = {
+  vi: [
+    {
+      heading: 'Kiểm soát truy cập',
+      body: 'Mỗi request được gắn theo tổ chức, người dùng, vai trò và phạm vi truy cập. Các lớp ứng dụng và dữ liệu cùng dùng tenant context để tránh lẫn dữ liệu giữa workspace.',
+    },
+    {
+      heading: 'Minh bạch truy vấn',
+      body: 'Các truy vấn analytics đi qua semantic validator và được ghi lại trong audit log. Query mode, trace metadata và quyết định connector đều có thể theo dõi lại.',
+    },
+    {
+      heading: 'Lưu trữ và residency',
+      body: 'Triển khai production có thể cấu hình hạ tầng và chính sách lưu trữ phù hợp với yêu cầu residency, retention và kiểm soát nội bộ của từng khách hàng.',
+    },
+  ],
+  en: [
+    {
+      heading: 'Access control',
+      body: 'Each request carries organization, user, role, and scope context. Application and data layers share the same tenant context to prevent workspace bleed-through.',
+    },
+    {
+      heading: 'Query transparency',
+      body: 'Analytics queries pass semantic validation and are written to an audit trail. Query mode, trace metadata, and connector decisions remain inspectable.',
+    },
+    {
+      heading: 'Storage and residency',
+      body: 'Production deployments can be configured to match customer requirements for residency, retention, and internal control policies.',
+    },
+  ],
+};
+
+function normalizeDocHref(href: string | undefined, publicPrefix: string): string | undefined {
+  if (!href) return href;
+  if (href.endsWith('terms-of-service.md')) return `${publicPrefix}/legal#terms`;
+  if (href.endsWith('privacy-policy.md')) return `${publicPrefix}/legal#privacy`;
+  if (href.endsWith('dpa.md')) return `${publicPrefix}/legal#dpa`;
+  return href;
+}
+
+function MarkdownDoc({ content, publicPrefix }: { content: string; publicPrefix: string }) {
+  return (
+    <ReactMarkdown
+      components={{
+        h1: ({ children }) => (
+          <h3 className="mt-0 mb-3 text-2xl font-extrabold tracking-tight text-slate-900">{children}</h3>
+        ),
+        h2: ({ children }) => (
+          <h4 className="mt-10 mb-3 border-b border-slate-100 pb-2 text-lg font-bold text-slate-900">{children}</h4>
+        ),
+        h3: ({ children }) => (
+          <h5 className="mt-6 mb-2 text-base font-bold text-slate-800">{children}</h5>
+        ),
+        p: ({ children }) => (
+          <p className="my-3 text-sm leading-7 text-slate-600">{children}</p>
+        ),
+        ul: ({ children }) => (
+          <ul className="my-3 list-disc space-y-1 pl-5 text-sm text-slate-600">{children}</ul>
+        ),
+        ol: ({ children }) => (
+          <ol className="my-3 list-decimal space-y-1 pl-5 text-sm text-slate-600">{children}</ol>
+        ),
+        li: ({ children }) => <li className="leading-6">{children}</li>,
+        a: ({ href, children }) => {
+          const resolvedHref = normalizeDocHref(href, publicPrefix);
+          const isExternal = Boolean(resolvedHref && /^(https?:|mailto:)/.test(resolvedHref));
+          return (
+            <a
+              href={resolvedHref}
+              className="text-cyan-600 hover:underline"
+              target={isExternal ? '_blank' : undefined}
+              rel={isExternal ? 'noopener noreferrer' : undefined}
+            >
+              {children}
+            </a>
+          );
+        },
+        strong: ({ children }) => <strong className="font-semibold text-slate-800">{children}</strong>,
+        blockquote: ({ children }) => (
+          <blockquote className="my-4 border-l-4 border-cyan-200 pl-4 text-sm italic text-slate-500">
+            {children}
+          </blockquote>
+        ),
+        hr: () => <hr className="my-8 border-slate-200" />,
+        table: ({ children }) => (
+          <div className="my-4 overflow-x-auto rounded-lg border border-slate-200">
+            <table className="w-full text-sm">{children}</table>
+          </div>
+        ),
+        thead: ({ children }) => <thead className="bg-slate-50">{children}</thead>,
+        tbody: ({ children }) => <tbody className="divide-y divide-slate-100">{children}</tbody>,
+        tr: ({ children }) => <tr>{children}</tr>,
+        th: ({ children }) => (
+          <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+            {children}
+          </th>
+        ),
+        td: ({ children }) => (
+          <td className="px-4 py-2.5 align-top text-sm text-slate-600">{children}</td>
+        ),
+        code: ({ children }) => (
+          <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs font-mono text-slate-700">{children}</code>
+        ),
+      }}
+    >
+      {content}
+    </ReactMarkdown>
+  );
+}
+
+export default function PublicInfoPage({ lang, initialSection, onCta }: Props) {
+  const [docs, setDocs] = useState<Record<'privacy' | 'terms' | 'dpa', string>>({
+    privacy: '',
+    terms: '',
+    dpa: '',
+  });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const publicPrefix = lang === 'en' ? '/en' : '';
+  const sectionFromHash = typeof window !== 'undefined' ? window.location.hash.replace('#', '') as LegalSectionKey | '' : '';
+  const targetSection = sectionFromHash || initialSection;
   const handleLangChange = (nextLang: Lang) => {
     const prefix = nextLang === 'en' ? '/en' : '';
-    window.location.href = `${prefix}/${page}`;
+    const hash = targetSection ? `#${targetSection}` : '';
+    window.location.href = `${prefix}/legal${hash}`;
   };
 
   useEffect(() => {
-    syncPublicSeo(page, lang);
-  }, [page, lang]);
+    syncPublicSeo('legal', lang);
+  }, [lang]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(false);
+
+    Promise.all([
+      fetch(DOC_FILES.terms).then((response) => {
+        if (!response.ok) throw new Error('terms');
+        return response.text();
+      }),
+      fetch(DOC_FILES.privacy).then((response) => {
+        if (!response.ok) throw new Error('privacy');
+        return response.text();
+      }),
+      fetch(DOC_FILES.dpa).then((response) => {
+        if (!response.ok) throw new Error('dpa');
+        return response.text();
+      }),
+    ])
+      .then(([terms, privacy, dpa]) => {
+        if (cancelled) return;
+        setDocs({ terms, privacy, dpa });
+        setLoading(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setError(true);
+        setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!targetSection) return;
+    const frame = window.requestAnimationFrame(() => {
+      const target = document.getElementById(targetSection);
+      if (!target) return;
+      const navOffset = 72;
+      const top = target.getBoundingClientRect().top + window.scrollY - navOffset;
+      window.scrollTo({ top: Math.max(0, top), behavior: 'instant' as ScrollBehavior });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [targetSection, loading]);
 
   return (
     <div className="min-h-screen bg-canvas text-ink">
       <TopNav lang={lang} setLang={handleLangChange} onCta={onCta ?? (() => {})} />
-      <main className="mx-auto max-w-5xl px-5 py-16">
+      <main className="mx-auto max-w-6xl px-5 py-16">
         <div className="max-w-3xl">
-          <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-400">{content.eyebrow}</p>
-          <h1 className="mt-3 text-4xl font-extrabold tracking-tight text-ink sm:text-5xl">{content.title}</h1>
-          <p className="mt-5 text-base leading-relaxed text-slate-600">{content.intro}</p>
+          <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-400">
+            {lang === 'vi' ? 'PHÁP LÝ ORCA' : 'ORCA LEGAL'}
+          </p>
+          <h1 className="mt-3 text-4xl font-extrabold tracking-tight text-ink sm:text-5xl">
+            {lang === 'vi' ? 'Bảo mật, quyền riêng tư và điều khoản trên một trang.' : 'Security, privacy, and terms in one place.'}
+          </h1>
+          <p className="mt-5 text-base leading-relaxed text-slate-600">
+            {lang === 'vi'
+              ? 'Trang này gom toàn bộ tài liệu pháp lý và bảo mật của ORCA để team dữ liệu, IT và procurement có thể review nhanh trước khi kickoff hoặc triển khai production.'
+              : 'This page brings ORCA legal and security material into one review flow for data, IT, and procurement teams before kickoff or production deployment.'}
+          </p>
         </div>
-        <div className="mt-12 grid gap-5 md:grid-cols-3">
-          {content.sections.map((section) => (
-            <section key={section.heading} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-              <h2 className="text-lg font-bold text-slate-900">{section.heading}</h2>
-              <p className="mt-3 text-sm leading-7 text-slate-600">{section.body}</p>
+
+        <div className="mt-10 grid gap-5 md:grid-cols-2 xl:grid-cols-4">
+          {(['security', 'terms', 'privacy', 'dpa'] as LegalSectionKey[]).map((key) => {
+            const copy = SECTION_META[key][lang];
+            return (
+              <a
+                key={key}
+                href={`${publicPrefix}/legal#${key}`}
+                className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm transition hover:-translate-y-0.5 hover:border-slate-300"
+              >
+                <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-400">{copy.eyebrow}</p>
+                <h2 className="mt-2 text-lg font-bold text-slate-900">{copy.title}</h2>
+                <p className="mt-3 text-sm leading-7 text-slate-600">{copy.summary}</p>
+              </a>
+            );
+          })}
+        </div>
+
+        <section id="security" className="mt-14 scroll-mt-24">
+          <div className="max-w-3xl">
+            <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-400">{SECTION_META.security[lang].eyebrow}</p>
+            <h2 className="mt-2 text-3xl font-bold text-ink">{SECTION_META.security[lang].title}</h2>
+            <p className="mt-3 text-base leading-relaxed text-slate-600">{SECTION_META.security[lang].summary}</p>
+          </div>
+          <div className="mt-8 grid gap-5 md:grid-cols-3">
+            {SECURITY_BLOCKS[lang].map((section) => (
+              <section key={section.heading} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                <h3 className="text-lg font-bold text-slate-900">{section.heading}</h3>
+                <p className="mt-3 text-sm leading-7 text-slate-600">{section.body}</p>
+              </section>
+            ))}
+          </div>
+        </section>
+
+        {loading && (
+          <div className="flex items-center justify-center py-20">
+            <Loader2 className="h-6 w-6 animate-spin text-cyan-500" />
+          </div>
+        )}
+
+        {error && (
+          <div className="mt-10 rounded-xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-700">
+            Unable to load legal documents right now. Please try again or contact{' '}
+            <a href="mailto:brian.nguyen@thegeng.com" className="underline">brian.nguyen@thegeng.com</a>.
+          </div>
+        )}
+
+        {!loading && !error && (
+          <div className="mt-14 space-y-8">
+            <section id="terms" className="scroll-mt-24 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-400">{SECTION_META.terms[lang].eyebrow}</p>
+              <div className="mt-3">
+                <MarkdownDoc content={docs.terms} publicPrefix={publicPrefix} />
+              </div>
             </section>
-          ))}
-        </div>
+
+            <section id="privacy" className="scroll-mt-24 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-400">{SECTION_META.privacy[lang].eyebrow}</p>
+              <div className="mt-3">
+                <MarkdownDoc content={docs.privacy} publicPrefix={publicPrefix} />
+              </div>
+            </section>
+
+            <section id="dpa" className="scroll-mt-24 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-400">{SECTION_META.dpa[lang].eyebrow}</p>
+              <div className="mt-3">
+                <MarkdownDoc content={docs.dpa} publicPrefix={publicPrefix} />
+              </div>
+            </section>
+          </div>
+        )}
       </main>
     </div>
   );

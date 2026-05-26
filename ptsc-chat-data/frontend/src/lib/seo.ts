@@ -1,5 +1,5 @@
 type Lang = 'vi' | 'en';
-type PublicPage = 'home' | 'pricing' | 'security' | 'privacy' | 'terms';
+type PublicPage = 'home' | 'pricing' | 'legal' | 'security' | 'privacy' | 'terms';
 
 const OG_IMAGE_PATH = '/assets/orca-og.png';
 const SITE_ORIGIN = 'https://orca.thegeng.com';
@@ -7,6 +7,7 @@ const SITE_ORIGIN = 'https://orca.thegeng.com';
 const PATHS: Record<PublicPage, Record<Lang, string>> = {
   home: { vi: '/', en: '/en/' },
   pricing: { vi: '/pricing', en: '/en/pricing' },
+  legal: { vi: '/legal', en: '/en/legal' },
   security: { vi: '/security', en: '/en/security' },
   privacy: { vi: '/privacy', en: '/en/privacy' },
   terms: { vi: '/terms', en: '/en/terms' },
@@ -31,6 +32,16 @@ const META: Record<PublicPage, Record<Lang, { title: string; description: string
     en: {
       title: 'ORCA AI Pricing',
       description: 'Starter, Growth, and Business plans for self-serve analytics, with a 14-day trial and transparent overage.',
+    },
+  },
+  legal: {
+    vi: {
+      title: 'Pháp lý ORCA AI',
+      description: 'Tổng hợp bảo mật, quyền riêng tư, điều khoản và DPA của ORCA trên một trang để khách hàng rà soát nhanh.',
+    },
+    en: {
+      title: 'ORCA AI Legal',
+      description: 'One place for ORCA security, privacy, terms, and DPA details for customer review.',
     },
   },
   security: {

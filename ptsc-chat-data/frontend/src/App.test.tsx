@@ -186,8 +186,8 @@ describe('App responsive shell', () => {
     expect(screen.queryByTestId('landing-page')).not.toBeInTheDocument();
   });
 
-  it('renders public info content on /security', async () => {
-    window.history.pushState({}, '', '/security');
+  it('renders public info content on /legal', async () => {
+    window.history.pushState({}, '', '/legal');
 
     render(<App />);
 

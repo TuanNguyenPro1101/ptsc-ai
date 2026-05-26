@@ -2,6 +2,8 @@ interface Props {
   lang: 'vi' | 'en';
 }
 
+const DEMO_URL_LABEL = 'orca.thegeng.com/dashboard — Q2 review';
+
 export default function HeroStatic({ lang }: Props) {
   return (
     <div className="relative w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-paper shadow-xl">
@@ -11,7 +13,7 @@ export default function HeroStatic({ lang }: Props) {
           <span className="h-3 w-3 rounded-full bg-yellow-400" />
           <span className="h-3 w-3 rounded-full bg-green-400" />
         </div>
-        <span className="flex-1 text-center text-[11px] text-slate-400">orca.ai/workspace — Q2 review</span>
+        <span className="flex-1 text-center text-[11px] text-slate-400">{DEMO_URL_LABEL}</span>
         <span className="text-[11px] text-emerald-500">● live</span>
       </div>
       <img

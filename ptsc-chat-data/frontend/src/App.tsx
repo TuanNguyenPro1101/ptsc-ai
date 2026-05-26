@@ -8,7 +8,6 @@ import { Loader2 } from 'lucide-react';
 const AppShell = lazy(() => import('./AppShell'));
 const LandingPage = lazy(() => import('./pages/LandingPage'));
 const PublicInfoPage = lazy(() => import('./pages/PublicInfoPage'));
-const LegalDocPage = lazy(() => import('./pages/LegalDocPage'));
 const LoginPage = lazy(async () => {
   const mod = await import('./components/LoginPage');
   return { default: mod.LoginPage };
@@ -37,17 +36,19 @@ export default function App() {
   const isMarketingRoute = pathname === '/' || pathname === '/pricing' || pathname === '/en' || pathname === '/en/pricing';
   const landingSection = pathname === '/pricing' || pathname === '/en/pricing' ? 'pricing' : undefined;
   const publicInfoPage = (
-    pathname === '/security' || pathname === '/en/security' ? 'security'
-    : pathname === '/privacy' || pathname === '/en/privacy' ? 'privacy'
-    : pathname === '/terms' || pathname === '/en/terms' ? 'terms'
-    : null
+    pathname === '/legal' || pathname === '/en/legal' ||
+    pathname === '/security' || pathname === '/en/security' ||
+    pathname === '/privacy' || pathname === '/en/privacy' ||
+    pathname === '/terms' || pathname === '/en/terms' ||
+    pathname === '/legal/privacy' || pathname === '/legal/terms' || pathname === '/legal/dpa'
   );
-  const legalDocPage = (
-    pathname === '/legal/privacy' ? 'privacy'
-    : pathname === '/legal/terms' ? 'terms'
+  const publicInfoSection = (
+    pathname === '/security' || pathname === '/en/security' ? 'security'
+    : pathname === '/privacy' || pathname === '/en/privacy' || pathname === '/legal/privacy' ? 'privacy'
+    : pathname === '/terms' || pathname === '/en/terms' || pathname === '/legal/terms' ? 'terms'
     : pathname === '/legal/dpa' ? 'dpa'
-    : null
-  ) as 'privacy' | 'terms' | 'dpa' | null;
+    : undefined
+  ) as 'security' | 'privacy' | 'terms' | 'dpa' | undefined;
   const cookieBanner = consent === null ? <CookieConsentBanner onAccept={acceptCookies} /> : null;
 
   useEffect(() => {
@@ -104,14 +105,6 @@ export default function App() {
     return <PageFallback />;
   }
 
-  if (legalDocPage) {
-    return (
-      <Suspense fallback={<PageFallback />}>
-        <LegalDocPage doc={legalDocPage} />
-      </Suspense>
-    );
-  }
-
   if (isSignupRoute) {
     // Already authenticated — send straight to the app
     if (AUTH_ENABLED && isSupabaseConfigured && !authLoading && !postSignupLoading && user && !postSignupError) {
@@ -161,8 +154,8 @@ export default function App() {
             <LoginPage />
           ) : (
             <PublicInfoPage
-              page={publicInfoPage}
               lang={isEnglishRoute ? 'en' : 'vi'}
+              initialSection={publicInfoSection}
               onCta={() => { window.location.href = isEnglishRoute ? '/en/signup' : '/signup'; }}
               onSignIn={() => setShowLogin(true)}
             />
