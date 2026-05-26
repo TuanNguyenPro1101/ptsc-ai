@@ -133,7 +133,7 @@ def _commerce_delivery_performance(
     dimension = plan.dimensions[0] if plan.dimensions else ""
     metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
 
-    if metric == "on_time_delivery_pct" or (metric == "" and "giao" in str(plan.rationale or "").lower()):
+    if metric in ("on_time_delivery_pct", "driver_otd", "") or (metric == "" and "giao" in str(plan.rationale or "").lower()):
         if dimension in ("driver_name", ""):
             sql = (
                 "SELECT d.driver_name AS driver_name, "
@@ -242,7 +242,7 @@ def _mechanical_production_ranking(
     metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
 
     # OEE / production output by machine
-    if dimension in ("machine_name", "") and metric in ("oee", "production_output", "yield_rate", ""):
+    if dimension in ("machine_name", "") and metric in ("oee", "production_output", "yield_rate", "production_yield", "defect_rate", ""):
         sql = (
             "SELECT m.machine_name AS machine_name, "
             "m.production_line AS production_line, "
@@ -263,7 +263,7 @@ def _mechanical_production_ranking(
         return f"{sql} GROUP BY m.machine_name, m.production_line ORDER BY actual_qty DESC LIMIT {limit}"
 
     # Sales revenue by product
-    if dimension == "product_name" and metric in ("sales_revenue", "revenue", ""):
+    if dimension == "product_name" and metric in ("sales_revenue", "revenue", "gross_margin_by_sku", ""):
         sql = (
             "SELECT p.product_name AS product_name, "
             "p.category AS category, "
@@ -292,7 +292,7 @@ def _mechanical_downtime(
     """Downtime analysis by machine or reason."""
     metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
 
-    if metric in ("downtime", "downtime_hours", "mtbf", ""):
+    if metric in ("downtime", "downtime_hours", "downtime_hours_by_reason", "mtbf", ""):
         sql = (
             "SELECT m.machine_name AS machine_name, "
             "m.production_line AS production_line, "
@@ -328,7 +328,7 @@ def _real_estate_revenue(
     metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
 
     # Revenue by property
-    if dimension in ("property_name", "") and metric in ("revenue", "booking_revenue", ""):
+    if dimension in ("property_name", "") and metric in ("revenue", "booking_revenue", "recognized_revenue_pct_completion", ""):
         sql = (
             "SELECT prop.property_name AS property_name, "
             "prop.property_type AS property_type, "
@@ -348,7 +348,7 @@ def _real_estate_revenue(
         return f"{sql} GROUP BY prop.property_name, prop.property_type, prop.city ORDER BY revenue DESC LIMIT {limit}"
 
     # Commission by agent
-    if dimension == "agent_name" and metric in ("commission", "total_commission", ""):
+    if dimension == "agent_name" and metric in ("commission", "total_commission", "commission_payout", "agent_productivity", ""):
         sql = (
             "SELECT a.agent_name AS agent_name, "
             "a.team AS team, "

@@ -139,15 +139,16 @@ def run_eval(template: str, verbose: bool = False) -> dict[str, Any]:
     """Run eval for a single template. Returns summary."""
     examples = load_examples(template)
     if not examples:
-        return {"template": template, "total": 0, "pass": 0, "fail": 0, "skipped": 0, "rate": 0.0}
+        return {"template": template, "total": 0, "pass": 0, "fail": 0, "skipped": 0, "rate": 0.0, "deterministic_count": 0, "deterministic_rate": 0.0}
 
     results: list[dict[str, Any]] = []
     for example in examples:
         r = eval_example(example, template)
         results.append(r)
         if verbose:
+            source_tag = f" [{r.get('source', '?')}]"
             status_icon = {"pass": "✓", "partial": "◐", "fail": "✗", "crash": "💥", "skipped": "⊘"}.get(r["status"], "?")
-            print(f"  {status_icon} {r['id']}: {r['status']} {r.get('issue') or r.get('error') or ''}")
+            print(f"  {status_icon} {r['id']}{source_tag}: {r['status']} {r.get('issue') or r.get('error') or ''}")
 
     total = len(results)
     skipped = sum(1 for r in results if r["status"] == "skipped")
@@ -155,6 +156,10 @@ def run_eval(template: str, verbose: bool = False) -> dict[str, Any]:
     failed = sum(1 for r in results if r["status"] in ("fail", "crash"))
     scorable = total - skipped
     rate = passed / scorable if scorable > 0 else 0.0
+
+    # Deterministic coverage: only count examples where builder actually fired
+    deterministic_count = sum(1 for r in results if r.get("source") == "deterministic" and r["status"] in ("pass", "partial"))
+    deterministic_rate = deterministic_count / scorable if scorable > 0 else 0.0
 
     return {
         "template": template,
@@ -165,6 +170,8 @@ def run_eval(template: str, verbose: bool = False) -> dict[str, Any]:
         "crash": sum(1 for r in results if r["status"] == "crash"),
         "skipped": skipped,
         "rate": round(rate, 3),
+        "deterministic_count": deterministic_count,
+        "deterministic_rate": round(deterministic_rate, 3),
         "results": results,
     }
 
@@ -198,6 +205,8 @@ def main():
 
         print(f"  {icon} {summary['pass']}/{summary['scorable']} pass "
               f"(rate: {summary['rate']:.0%}, threshold: {threshold:.0%})")
+        print(f"  ⚡ deterministic: {summary['deterministic_count']}/{summary['scorable']} "
+              f"({summary['deterministic_rate']:.0%})")
         if summary["crash"] > 0:
             print(f"  ⚠ {summary['crash']} crash(es) — unhandled exceptions")
         if summary["skipped"] > 0:

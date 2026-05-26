@@ -93,6 +93,17 @@ from schemas import QueryPlan
 from prompts.planner import PLANNER_PROMPT_VERSION, PLANNER_SYSTEM_PROMPT  # noqa: F401
 
 VALID_DIMENSIONS = set(REGISTRY.dimension_to_entity_type.keys())
+# Non-heavy template dimensions not in REGISTRY (which is heavy-only).
+# These are the dimension fields that non-heavy deterministic builders key on.
+_NONHEAVY_DIMENSIONS = {
+    # commerce_logistics
+    "product_name", "channel", "customer_name", "driver_name", "route_name", "warehouse_name",
+    # mechanical_manufacturing
+    "machine_name",
+    # real_estate_services
+    "property_name", "agent_name",
+}
+VALID_DIMENSIONS = VALID_DIMENSIONS | _NONHEAVY_DIMENSIONS
 # Heuristic KPIs (`duration_vs_plan`, `project_value`) live outside the metric
 # registry — they are realized by special-case deterministic SQL builders
 # rather than the metric compiler. Union them in so `_sanitize_plan` does not
@@ -165,7 +176,14 @@ def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
         coverage_profile = build_coverage_profile(intent, detail_level, kpis)
 
     if get_current_org_template() != "heavy_industry" and not preserve_explicit_profile:
-        strategy = "llm"
+        # Non-heavy: keep deterministic only if KPIs/dimensions match a builder pattern.
+        # If no KPI detected or KPI is a heavy-only legacy, fall to LLM.
+        from planner_intent import TEMPLATE_KPI_KEYWORDS
+        _current_template = get_current_org_template()
+        _known_template_kpis = {name for name, _ in TEMPLATE_KPI_KEYWORDS.get(_current_template, [])}
+        _has_template_kpi = bool(kpis and any(k in _known_template_kpis for k in kpis))
+        if not _has_template_kpi:
+            strategy = "llm"
 
     if strategy == "deterministic":
         profile_metric = kpis[0] if kpis else fallback_metric
@@ -384,6 +402,43 @@ def _apply_metric_followup_to_fallback(
         updated.coverage_profile = requested
     updated.rationale = f"{previous_plan.rationale}|metric-followup" if previous_plan.rationale else "metric-followup"
     return _sanitize_plan(updated)
+
+
+def _detect_nonheavy_dimensions(question: str, template: str) -> list[str]:
+    """Detect dimension fields for non-heavy templates from Vietnamese keywords.
+
+    Returns a list with the detected dimension (e.g., ['product_name']) or []
+    if no match. Used to populate QueryPlan.dimensions for non-heavy so that
+    build_nonheavy_deterministic_sql can match the dimension.
+    """
+    from planner_text import normalize_text
+    text = normalize_text(question)
+
+    if template == "commerce_logistics":
+        if re.search(r"(san\s*pham|sku|product|sp\b)", text):
+            return ["product_name"]
+        if re.search(r"(kenh|channel|online|offline|marketplace)", text):
+            return ["channel"]
+        if re.search(r"(tai\s*xe|driver)", text):
+            return ["driver_name"]
+        if re.search(r"(tuyen|route|lo\s*trinh)", text):
+            return ["route_name"]
+        if re.search(r"(khach\s*hang|customer|kh\b)", text):
+            return ["customer_name"]
+        if re.search(r"(kho|warehouse)", text):
+            return ["warehouse_name"]
+    elif template == "mechanical_manufacturing":
+        if re.search(r"(may|machine|cnc|thiet\s*bi)", text):
+            return ["machine_name"]
+        if re.search(r"(san\s*pham|product|sku)", text):
+            return ["product_name"]
+    elif template == "real_estate_services":
+        if re.search(r"(bat\s*dong\s*san|property|du\s*an|can\s*ho|bds)", text):
+            return ["property_name"]
+        if re.search(r"(moi\s*gioi|agent|nhan\s*vien\s*kinh\s*doanh|nvkd)", text):
+            return ["agent_name"]
+
+    return []
 
 
 def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPlan:
@@ -644,6 +699,13 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
         coverage_profile = requested_fields
         ranking_metric = "billing_gap"
 
+    # Non-heavy dimension detection: detect entity/dimension from Vietnamese keywords
+    # when intent is 'generic' (heavy entities not matched).
+    _nonheavy_dimensions: list[str] = []
+    _current_tpl = get_current_org_template()
+    if _current_tpl != "heavy_industry" and intent == "generic":
+        _nonheavy_dimensions = _detect_nonheavy_dimensions(question, _current_tpl)
+
     return _sanitize_plan(
         QueryPlan(
             intent=intent,
@@ -651,7 +713,7 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
             strategy=strategy,
             complexity=complexity,
             detail_level=detail_level,
-            dimensions=dimension_for_intent(intent),
+            dimensions=_nonheavy_dimensions or dimension_for_intent(intent),
             kpis=kpis,
             ranking_metric=ranking_metric,
             requested_fields=requested_fields,
