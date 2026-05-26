@@ -40,6 +40,7 @@ Prune stale entries; append durable learnings to §10.
   - Document questions route via `request_intent.py` `DOCUMENT_LOOKUP_PATTERN` (matches on diacritic-stripped text, e.g. `bao gia`). Mixed analytics+doc → hybrid (`fusion.py detect_hybrid_intent` → `_handle_hybrid_query`).
   - Retrieval (`document_store.search_documents`) is tenant-scoped by `tenant_id`. `_connect()` resolves the tenant schema from request-context org_id.
 - **Feedback path:** SQL/RAG/Fusion assistant bubbles all submit feedback through `/api/feedback` using `query_id`. Prod feedback must use the hydrated access context (Supabase/JWT), not legacy pilot API key only. Dislike rows include optional reason + email/role/query_mode/answer preview; negative feedback is exported best-effort to Google Sheets via Apps Script webhook env vars, with DB as source of truth.
+- **Prelaunch security hardening:** public browser code must NOT call ops/log/eval routes. `/api/logs`, `/api/ops/summary`, `/api/evals/run`, and briefing replay are internal-only (`/api/internal/...`) and require `X-Cron-Secret`; frontend `adminApi`/`LogsView` were intentionally removed. Prod disables `/docs` + `/openapi.json`, requires JWT auth, rejects `MCP_GATEWAY_ENABLED=true`, and unauthenticated `/api/sessions` must return 401. Chat sessions are scoped by `(org_id, user_id, id)`; migration 024 intentionally resets legacy unowned session rows (prelaunch/test accounts only, owner-approved).
 - **Auth modes differ:** prod = Supabase JWT (role hydrated from DB membership); local/tests = header mode (`X-PTSC-Role`/`X-PTSC-Org-Id`, role = header value, NO DB hydration). A "trial RBAC regression" in header-mode tests is usually a false positive.
 - **Orphaned UI:** `frontend/src/components/WorkspaceSetupPanel.tsx` is NOT mounted; the live onboarding is `SetupWizard.tsx` (route `/dashboard/setup`). Don't assume a built component is reachable — grep for its mount.
 
@@ -53,10 +54,10 @@ Prune stale entries; append durable learnings to §10.
 ## 5. Engineering Workflow
 - **Before coding:** read the existing impl + its tests + relevant ADR. State assumptions; surface trade-offs; don't pick silently on cascade points.
 - **Verify gates (must be green before "done"):**
-  - `REDIS_URL= .venv/bin/pytest tests/backend -q` (baseline ~982 pass)
+  - `REDIS_URL= .venv/bin/pytest tests/backend -q` (latest baseline: 1135 pass / 31 skip on 2026-05-26)
   - `python scripts/verify_demo_9q_local.py` → 9/9 (heavy regression guard) — then `git restore` the `docs/demo-9q-local-verify*.json` artifacts (they get dirtied; do NOT commit them).
   - `python scripts/check_schema_sync.py`
-  - `cd frontend && npm run test:run && npx tsc --noEmit`
+  - `cd frontend && npm run test:run && npm run build` (latest frontend: 109 pass on 2026-05-26)
   - pg-gated tests: `PTSC_TEST_POSTGRES_URL=postgresql://ptsc:ptsc@localhost:5432/ptsc_ai` (Docker: `docker compose up -d postgres redis`).
 - **Prod investigation (read-only):** `railway run -- ./.venv/bin/python -c "...psycopg SELECT..."` injects prod env; scope queries to the tenant schema. Redact secrets in output. Never write to prod without explicit user confirmation.
 - **Vercel CLI:** global `vercel` binary may not be on PATH in this workspace; use `npx vercel ...` from `ptsc-chat-data/frontend/`. Vercel auth is already available; `npx vercel ls` resolves project `tuannguyenpro1101s-projects/orca-ai`.
@@ -64,7 +65,8 @@ Prune stale entries; append durable learnings to §10.
 
 ## 6. Current System State
 - Branch: **`v7-fast-track`**. Prod: Railway service `orca-ai` (api.orca.thegeng.com), auto-deploys on push to this branch; frontend Vercel project `orca-ai` serves `https://orca.thegeng.com`; `ENABLE_RAG=true`, `DATA_CONNECTOR=postgres`.
-- Latest deployed prod state (2026-05-25): feedback/dislike reason flow is live in commit `b90f801`; Railway deployment `140897ef-7842-489d-8be7-273f149c6bf0` is Online; Vercel latest production deployment is Ready; `/api/health` returns `{"status":"ok"}`.
+- Latest deployed prod state (2026-05-26): feedback/dislike flow + Redis RAG memory fixes + prelaunch security hardening are live through commits `b90f801`, `9c8e557`, `860c3fd`, `41d93ce`, `5758e2c`; branch also includes `81a323d` landing/legal hub refresh. Railway service is Online; Vercel latest production deployment is Ready; `/api/health` returns `{"status":"ok"}`.
+- Security smoke after hardening (2026-05-26): `/docs` 404, `/openapi.json` 404, `/api/logs` 404, `/api/internal/logs` 403 without secret, `/api/sessions` 401 without auth. `INTERNAL_CRON_SECRET` is set in prod; `MCP_GATEWAY_ENABLED=false`.
 - Active focus: paid self-serve flow (activation → tier limits → Excel onboarding → RAG), RAG/Fusion answer UX, feedback learning loop, template correctness across all 4 templates.
 - Deferred: Next.js migration, advanced docs site, full i18n, Stripe live E2E.
 
@@ -98,3 +100,4 @@ Prune stale entries; append durable learnings to §10.
 - 2026-05: `get_current_org_template()` reads `orgs.industry`; the SetupWizard sets `industry` via `applyCurrentOrgTemplate` (mode keep). If a workspace shows the wrong template's schema, check that `industry` (not just `setup_template`) is set.
 - 2026-05: Feedback/dislike UX incident: buttons rendered for RAG but backend rejected with "Invalid or missing pilot API key" because `/api/feedback` still used legacy app-key auth. Fix: use `_build_access_context`, keep feedback rate limit, store dislike reason/email/role/query_mode/answer preview, export negative rows best-effort to Google Sheets through Apps Script env vars. Never put the Apps Script secret in repo or MEMORY.
 - 2026-05: Redis conversation store must mirror new `SessionContextStore` methods. RAG follow-up state (`record_rag_turn`, `get_last_rag_*`) originally existed only in in-memory store, causing prod Redis `AttributeError`; add Redis round-trip tests whenever SessionContextStore grows.
+- 2026-05: Security hardening lesson: moving ops/log/eval endpoints server-side is not enough if stale frontend clients remain. Remove dead browser entrypoints (`adminApi`, `LogsView`, public-demo aliases) so future work cannot accidentally re-expose internal routes. Internal observability/evals should be accessed by server/tooling with `X-Cron-Secret`, not from the app UI.
