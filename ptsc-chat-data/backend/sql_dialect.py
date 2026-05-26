@@ -96,8 +96,12 @@ def string_agg(expr: str, separator: str = ", ", distinct: bool = False) -> str:
     if current_dialect() == "postgres":
         distinct_kw = "DISTINCT " if distinct else ""
         return f"STRING_AGG({distinct_kw}{expr}::text, '{separator}')"
-    distinct_kw = "DISTINCT " if distinct else ""
-    return f"GROUP_CONCAT({distinct_kw}{expr}, '{separator}')"
+    # SQLite forbids a custom separator when DISTINCT is used
+    # ("DISTINCT aggregates must have exactly one argument"), so emit the
+    # single-argument form (default ',' separator) in that case.
+    if distinct:
+        return f"GROUP_CONCAT(DISTINCT {expr})"
+    return f"GROUP_CONCAT({expr}, '{separator}')"
 
 
 # ---------------------------------------------------------------------------

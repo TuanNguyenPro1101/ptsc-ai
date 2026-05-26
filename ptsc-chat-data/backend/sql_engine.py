@@ -14,7 +14,7 @@ from learning_store import (
 )
 from llm import generate_sql
 from metric_registry import effective_metric_names, get_current_org_template, metric_prompt_catalog
-from semantic import SCHEMA_DDL, SCHEMA_COLUMNS, ALLOWED_TABLES, field_labels, load_current_schema_ddl
+from semantic import SCHEMA_DDL, SCHEMA_COLUMNS, ALLOWED_TABLES, field_labels, load_current_schema_ddl, load_template_schema_ddl
 from planner import build_query_plan, build_deterministic_sql, heuristic_plan
 from config import settings
 import aiosqlite
@@ -25,6 +25,7 @@ import os
 import time
 from datetime import date, datetime
 from decimal import Decimal
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -105,6 +106,37 @@ class SchemaParser:
 
 
 SCHEMA_PARSER = SchemaParser(SCHEMA_DDL)
+
+
+@lru_cache(maxsize=8)
+def _template_validation_sets(template: str) -> tuple[dict[str, frozenset[str]], frozenset[str]]:
+    """Column map + known field names scoped to ``template``.
+
+    The heavy baseline (SCHEMA_COLUMNS / KNOWN_FIELD_NAMES, incl. app-tier and
+    entity/metric names) is unioned with the template's own schema.sql columns
+    so non-heavy *bare* column references (e.g. ``SELECT product_id``) validate
+    correctly instead of being false-rejected by the heavy-only validator.
+    Heavy_industry is unchanged (its DDL == the heavy baseline).
+    """
+    try:
+        ddl = load_template_schema_ddl(template) if template else SCHEMA_DDL
+    except Exception:
+        ddl = SCHEMA_DDL
+    tmpl_tables = SchemaParser(ddl).tables
+    cols_by_table: dict[str, set[str]] = {t: set(c) for t, c in SCHEMA_COLUMNS.items()}
+    for table, cols in tmpl_tables.items():
+        cols_by_table.setdefault(table, set()).update(cols)
+    known: set[str] = set(KNOWN_FIELD_NAMES)
+    for cols in tmpl_tables.values():
+        known.update(col.lower() for col in cols)
+    return {t: frozenset(c) for t, c in cols_by_table.items()}, frozenset(known)
+
+
+def _current_validation_sets() -> tuple[dict[str, frozenset[str]], frozenset[str]]:
+    try:
+        return _template_validation_sets(get_current_org_template())
+    except Exception:
+        return _template_validation_sets("heavy_industry")
 
 
 def _json_safe(value: Any) -> Any:
@@ -556,6 +588,7 @@ def _extract_select_clause(sql: str) -> str:
 def _validate_sql_column_references(sql: str) -> None:
     aliases = _extract_table_aliases(sql)
     subquery_aliases = _extract_subquery_aliases(sql)
+    schema_columns, known_field_names = _current_validation_sets()
 
     for alias_name, column_name in re.findall(r"\b([a-zA-Z_][a-zA-Z0-9_]*)\.([a-zA-Z_][a-zA-Z0-9_]*)\b", sql):
         alias = alias_name.lower()
@@ -566,12 +599,12 @@ def _validate_sql_column_references(sql: str) -> None:
 
         resolved_table = aliases.get(alias)
         if not resolved_table:
-            if alias in SCHEMA_COLUMNS:
+            if alias in schema_columns:
                 resolved_table = alias
             else:
                 continue
 
-        table_columns = SCHEMA_PARSER.tables.get(resolved_table, SCHEMA_COLUMNS.get(resolved_table, set()))
+        table_columns = schema_columns.get(resolved_table, frozenset())
         if table_columns and column not in table_columns:
             raise ValueError(f"Unknown column reference: {alias_name}.{column_name}")
 
@@ -579,7 +612,7 @@ def _validate_sql_column_references(sql: str) -> None:
     if not select_clause:
         return
 
-    referenced_tables = {table for table in aliases.values() if table in SCHEMA_COLUMNS}
+    referenced_tables = {table for table in aliases.values() if table in schema_columns}
     for item in _split_select_items(select_clause):
         raw = item.strip()
         if not raw or raw == "*" or "." in raw:
@@ -593,10 +626,10 @@ def _validate_sql_column_references(sql: str) -> None:
         if col in SQL_RESERVED_KEYWORDS:
             continue
 
-        if col not in KNOWN_FIELD_NAMES and not re.search(rf"\bas\s+{re.escape(candidate)}\b", sql, flags=re.IGNORECASE):
+        if col not in known_field_names and not re.search(rf"\bas\s+{re.escape(candidate)}\b", sql, flags=re.IGNORECASE):
             raise ValueError(f"Unknown selected column: {candidate}")
 
-        if referenced_tables and any(col in SCHEMA_COLUMNS.get(table, set()) for table in referenced_tables):
+        if referenced_tables and any(col in schema_columns.get(table, frozenset()) for table in referenced_tables):
             continue
 
         # Allow aggregate aliases or computed labels projected as bare identifiers.

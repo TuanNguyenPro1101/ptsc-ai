@@ -127,6 +127,13 @@ async def run(args: argparse.Namespace) -> dict:
             raise SystemExit("--connector postgres requires --database-url or DATABASE_URL env")
         conn_or_pg = build_data_connector(settings.DATABASE_URL, connector_type="postgres")
     else:
+        # NOTE: backend modules import `from config import settings` (bare),
+        # which is a DIFFERENT instance from `backend.config.settings`. The
+        # dialect layer (sql_dialect.py) reads the bare one, so force the
+        # dialect to sqlite there — otherwise a global DATA_CONNECTOR=postgres
+        # (.env) makes it emit Postgres syntax (::date / to_char) on SQLite.
+        import config as _runtime_config
+        _runtime_config.settings.DATA_CONNECTOR = "sqlite"
         conn_or_pg = sqlite3.connect(args.db_path or "ptsc_demo.db")
         conn_or_pg.row_factory = sqlite3.Row
 
