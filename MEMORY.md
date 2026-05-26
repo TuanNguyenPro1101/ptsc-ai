@@ -16,7 +16,7 @@ Prune stale entries; append durable learnings to §10.
 
 ## 2. Critical Constraints (agents forget these)
 - **Demo DB frozen:** never reseed `ptsc-chat-data/ptsc_demo.db` without approval (demo scripts depend on seed values).
-- **Bump `CACHE_KEY_VERSION`** (`backend/cache.py`) on ANY planner/SQL/metric/prompt semantic change, else cached answers hide the change. Current: `sql-v33-rag-complete-detail`.
+- **Bump `CACHE_KEY_VERSION`** (`backend/cache.py`) on ANY planner/SQL/metric/prompt semantic change, else cached answers hide the change. Current: `sql-v34-pilot-merge`.
 - **`templates/*/schema.sql` is source of truth.** `semantic.py` `ALLOWED_TABLES` + `SCHEMA_DDL` must stay in sync → run `scripts/check_schema_sync.py` (only compares heavy_industry's 16 tables).
 - **Pre-aggregate billing per project/contract** before joining `fact_contract_billing` → `dim_contract` (direct join fans out installments and inflates `contract_value`/revenue).
 - **Personas = narrative tone only.** Never affect SQL or numbers.
@@ -101,3 +101,8 @@ Prune stale entries; append durable learnings to §10.
 - 2026-05: Feedback/dislike UX incident: buttons rendered for RAG but backend rejected with "Invalid or missing pilot API key" because `/api/feedback` still used legacy app-key auth. Fix: use `_build_access_context`, keep feedback rate limit, store dislike reason/email/role/query_mode/answer preview, export negative rows best-effort to Google Sheets through Apps Script env vars. Never put the Apps Script secret in repo or MEMORY.
 - 2026-05: Redis conversation store must mirror new `SessionContextStore` methods. RAG follow-up state (`record_rag_turn`, `get_last_rag_*`) originally existed only in in-memory store, causing prod Redis `AttributeError`; add Redis round-trip tests whenever SessionContextStore grows.
 - 2026-05: Security hardening lesson: moving ops/log/eval endpoints server-side is not enough if stale frontend clients remain. Remove dead browser entrypoints (`adminApi`, `LogsView`, public-demo aliases) so future work cannot accidentally re-expose internal routes. Internal observability/evals should be accessed by server/tooling with `X-Cron-Secret`, not from the app UI.
+- 2026-05 (v8-pilot): `QUERY_COMPILER.compile_metric_query` now guards at method level for non-heavy — all callers protected. The `sql_engine.py` gate remains as defense-in-depth.
+- 2026-05 (v8-pilot): Deterministic builders migrated from raw `strftime()`/`GROUP_CONCAT`/`julianday` to `sql_dialect.py` helpers. `data_connector.py` regex adapter remains as safety net.
+- 2026-05 (v8-pilot): `validate_sql_or_raise` clamps over-limit SQL (LIMIT > 100 → cap) instead of rejecting. Prevents LLM output from causing user-visible errors.
+- 2026-05 (v8-pilot): `build_followup_where_clause` + `ScopeCompiler._normalize_values` reject values containing SQL injection patterns. Belt-and-suspenders with `sql_safe()`.
+- 2026-05 (v8-pilot): Query decomposition + semantic SQL cache disabled for pilot (`ENABLE_QUERY_DECOMPOSITION=False`, `ENABLE_SEMANTIC_SQL_CACHE=False`) due to variance/accuracy risk with local-hash-v1. Re-enable after pilot with proper embedding model + eval coverage.
