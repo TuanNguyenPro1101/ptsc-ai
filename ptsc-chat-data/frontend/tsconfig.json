@@ -20,7 +20,6 @@
     "baseUrl": ".",
     "paths": {
       "@/*": ["src/*"],
-      "@logs-view-entry": ["src/components/LogsViewEntry.tsx"],
       "@task-card-entry": ["src/components/TaskCardEntry.tsx"]
     }
   },

@@ -88,42 +88,6 @@ export interface ObservabilitySummary {
   stage_metrics: StageMetric[];
 }
 
-export interface EvalCaseResult {
-  question: string;
-  passed: boolean;
-  score: number;
-  checks: Record<string, boolean>;
-  detail?: string;
-  latency_ms: number;
-}
-
-export interface EvalSuiteResult {
-  name: string;
-  total: number;
-  passed: number;
-  pass_rate: number;
-  cases: EvalCaseResult[];
-}
-
-export interface EvalRunResult {
-  ts: string;
-  overall_pass_rate: number;
-  golden: EvalSuiteResult;
-  sql_correctness: EvalSuiteResult;
-}
-
-export interface QueryLogEntry {
-  ts: string;
-  question: string;
-  question_hash: string;
-  session_hash: string;
-  tables_used: string[];
-  latency_ms: number;
-  cached: boolean;
-  query_mode?: string;
-  observability?: ObservabilitySummary;
-}
-
 export interface ScopeDebug {
   source_entity_type?: string;
   source_entity_set_id?: string;
@@ -183,41 +147,11 @@ export interface QueryDebugMetadata {
   ambiguity?: AmbiguityDebug;
 }
 
-export interface LogsSummary {
-  total_queries: number;
-  avg_latency_ms: number;
-  p50_latency_ms?: number;
-  p95_latency_ms?: number;
-  avg_tokens: number;
-  avg_cost_usd: number;
-  cache_hit_ratio: number;
-  llm_query_ratio?: number;
-  top_failure_patterns?: Array<{ pattern: string; count: number }>;
-  feedback_total?: number;
-  feedback_positive?: number;
-  feedback_negative?: number;
-  feedback_positive_rate?: number;
-  // P1/D2 cost rollup (sourced from audit_log, served by the internal logs API).
-  cost_total_usd_today?: number;
-  cost_total_usd_7d?: number;
-  cost_per_query_today?: number;
-  cost_by_tier_today?: Record<string, number>;
-  cost_by_tier_7d?: Record<string, number>;
-  decision_mode_counts?: Record<string, number>;
-  cache_layer_counts?: Record<string, number>;
-}
-
 export interface DecisionLayerMetadata {
   mode: "auto" | "auto_with_explain" | "clarification";
   confidence: number;
   explanation: string;
   options: string[];
-}
-
-export interface LogsResponse {
-  items: QueryLogEntry[];
-  summary: LogsSummary;
-  latest_eval?: EvalRunResult;
 }
 
 export interface EvidenceSource {

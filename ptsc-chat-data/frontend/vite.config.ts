@@ -34,10 +34,6 @@ export default defineConfig({
       { find: '@', replacement: path.resolve(__dirname, 'src') },
       ...(publicDemoBuild ? [
         {
-          find: /^\.\/LogsViewEntry$/,
-          replacement: path.resolve(__dirname, 'src/components/LogsViewEntry.public.tsx'),
-        },
-        {
           find: /^\.\/TaskCardEntry$/,
           replacement: path.resolve(__dirname, 'src/components/TaskCardEntry.public.tsx'),
         },
