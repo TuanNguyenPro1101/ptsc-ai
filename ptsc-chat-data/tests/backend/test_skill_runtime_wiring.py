@@ -51,7 +51,10 @@ def test_skill_aliases_map_to_template_metrics(template: str, question: str, exp
         plan = heuristic_plan(question)
         assert expected_kpi in plan.kpis
         assert plan.ranking_metric == expected_kpi
-        assert plan.strategy == "llm"
+        # v8.1: non-heavy questions whose KPI matches a template metric now route
+        # deterministic-first (build_deterministic_sql tries a non-heavy builder,
+        # falling back to LLM if none matches). Previously they were forced to LLM.
+        assert plan.strategy == "deterministic"
 
 
 def test_insight_prompt_includes_template_skill_context(monkeypatch) -> None:

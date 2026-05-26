@@ -1,0 +1,107 @@
+"""Deterministic-coverage gate for non-heavy "common SMB questions".
+
+Designed by role-playing a real SMB user (retail/3PL, manufacturer, hospitality
+/developer) — varied phrasing, time windows, ranking/comparison framings — NOT
+cherry-picked to questions known to fire. Each must resolve through a
+deterministic builder (build_deterministic_sql) whose SQL also validates, so
+answers are reproducible, cheap and auditable.
+
+Excluded on purpose:
+  * Questions whose DATA the template does not model (e.g. mechanical on-time
+    delivery / production-order status — there is no delivery or order-status
+    table). Those route to the guarded LLM path and cannot be deterministic.
+  * Rare / advanced analytics (CLV, IFRS-15 % completion, same-store sales,
+    RevPAR trends, food-cost %, causal "tại sao/nguyên nhân" questions) —
+    handled in parallel during pilot on the guarded LLM path.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
+
+import pytest
+
+from request_context import RequestContext, request_context_scope
+from planner import heuristic_plan
+from planner_sql import build_deterministic_sql
+from sql_engine import validate_sql_or_raise
+
+# Role-played common questions per template (data-answerable subset).
+CORE_QUESTIONS: dict[str, list[str]] = {
+    "commerce_logistics": [
+        "Doanh thu tháng này bao nhiêu",
+        "Doanh thu tháng này so với tháng trước",
+        "Sản phẩm nào bán chạy nhất",
+        "Top 10 SKU doanh thu cao nhất tuần qua",
+        "Doanh thu theo kênh online và offline",
+        "Kênh nào tăng trưởng tốt nhất",
+        "Khách hàng nào mua nhiều nhất",
+        "Doanh thu nhóm khách B2B so với B2C",
+        "Tỷ lệ giao hàng đúng hạn tháng này",
+        "Tài xế nào giao trễ nhiều nhất",
+        "Tuyến nào chi phí giao hàng cao nhất",
+        "Chi phí giao hàng trung bình mỗi đơn",
+        "Tồn kho hiện tại còn bao nhiêu",
+        "Sản phẩm nào sắp hết hàng",
+        "Vòng quay tồn kho thế nào",
+        "Biên lợi nhuận theo sản phẩm",
+        "Có bao nhiêu đơn hàng tháng này",
+        "Giá trị đơn trung bình",
+        "Tỷ lệ trả hàng tháng này",
+        "Doanh thu theo thành phố",
+    ],
+    "mechanical_manufacturing": [
+        "Sản lượng tháng này bao nhiêu",
+        "Máy nào chạy nhiều nhất",
+        "OEE nhà máy tháng này",
+        "Máy nào có OEE thấp nhất",
+        "Tỷ lệ lỗi sản phẩm tháng này",
+        "Máy nào downtime nhiều nhất",
+        "Tổng giờ dừng máy tháng này",
+        "Doanh thu bán hàng tháng này",
+        "Sản phẩm nào bán chạy nhất",
+        "Khách hàng nào mua nhiều nhất",
+        "Công nợ phải thu hiện tại",
+        # Excluded (data-absent → guarded LLM): "Tỷ lệ giao hàng đúng hạn"
+        # (no delivery table), "Có bao nhiêu đơn đang sản xuất" (no order status).
+    ],
+    "real_estate_services": [
+        "Doanh thu tháng này bao nhiêu",
+        "Dự án nào doanh thu cao nhất",
+        "Công suất phòng tháng này",
+        "Giá phòng trung bình",
+        "Doanh thu theo loại hình dịch vụ",
+        "Hoa hồng môi giới tháng này",
+        "Agent nào bán tốt nhất",
+        "Số căn đã bán tháng này",
+        "Tỷ lệ lấp đầy phòng",
+        "Có bao nhiêu khách mới tháng này",  # currently routes to LLM (queued builder)
+    ],
+}
+
+MIN_CORE_COVERAGE = 0.90
+
+
+def _fires_deterministic(question: str) -> bool:
+    plan = heuristic_plan(question)
+    sql = build_deterministic_sql(plan, None)
+    if not sql:
+        return False
+    validate_sql_or_raise(sql)  # builder output must pass the template-aware validator
+    return True
+
+
+@pytest.mark.parametrize("template", sorted(CORE_QUESTIONS))
+def test_core_questions_route_deterministic(template: str) -> None:
+    questions = CORE_QUESTIONS[template]
+    with request_context_scope(RequestContext(org_id=template)):
+        fired = [q for q in questions if _fires_deterministic(q)]
+    rate = len(fired) / len(questions)
+    missed = [q for q in questions if q not in fired]
+    assert rate >= MIN_CORE_COVERAGE, (
+        f"{template}: deterministic core coverage {rate:.0%} "
+        f"< {MIN_CORE_COVERAGE:.0%}; missed={missed}"
+    )
