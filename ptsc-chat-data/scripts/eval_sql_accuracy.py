@@ -45,11 +45,15 @@ os.environ.setdefault("DB_PATH", str(PROJECT_ROOT / "ptsc_demo.db"))
 
 ALL_TEMPLATES = ["heavy_industry", "commerce_logistics", "real_estate_services", "mechanical_manufacturing"]
 
+# Ratchet thresholds: all four templates currently score 100% deterministic
+# coverage (after the template-aware column validator fix). Set just below
+# 100% to catch regressions while tolerating a couple of new golden examples
+# whose patterns lack a deterministic builder yet.
 PASS_THRESHOLDS = {
-    "heavy_industry": 0.80,
-    "commerce_logistics": 0.60,
-    "real_estate_services": 0.60,
-    "mechanical_manufacturing": 0.60,
+    "heavy_industry": 0.90,
+    "commerce_logistics": 0.80,
+    "real_estate_services": 0.80,
+    "mechanical_manufacturing": 0.80,
 }
 
 

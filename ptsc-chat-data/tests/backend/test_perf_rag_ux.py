@@ -178,10 +178,14 @@ def test_rag_response_includes_citations_in_synthesis():
 
 
 def test_cache_key_version_bumped():
+    import re
+
     from cache import CACHE_KEY_VERSION
 
-    assert "v33" in CACHE_KEY_VERSION
-    assert "rag-complete-detail" in CACHE_KEY_VERSION
+    # Monotonic guard: the cache version must stay at/above the baseline that
+    # shipped the RAG perf/UX work (v33). Avoids re-breaking on every bump.
+    match = re.search(r"v(\d+)", CACHE_KEY_VERSION)
+    assert match and int(match.group(1)) >= 33
 
 
 def test_rag_synthesis_budget_allows_detailed_document_answers():
