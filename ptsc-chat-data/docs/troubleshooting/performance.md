@@ -34,7 +34,7 @@ Cache key is `CACHE_KEY_VERSION + question + cache_meta`. Two reasons for low hi
 1. `CACHE_KEY_VERSION` was bumped in [backend/cache.py](../../backend/cache.py) (current: `sql-v8-demo9-locked`)
 2. Question text varies between calls — cache key uses `query.strip().lower()` only, not semantic equivalence
 
-`/api/logs` `LogsSummary.cache_hit_ratio` gives the rolling number.
+`/api/internal/logs` `LogsSummary.cache_hit_ratio` gives the rolling number. Call it with `X-Cron-Secret` from internal tooling only.
 
 ## Frontend bundle size warning
 

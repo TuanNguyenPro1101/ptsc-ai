@@ -20,7 +20,7 @@ from briefing_store import BriefingStore
 from config import settings
 from observability import utcnow_iso
 from org_store import get_org, get_org_member
-from routers._deps import _build_access_context
+from routers._deps import _build_access_context, _verify_internal_secret
 
 router = APIRouter()
 
@@ -205,8 +205,9 @@ async def send_test_briefing(schedule_id: int, request: Request):
     return {"ok": True, **result}
 
 
-@router.post("/api/briefings/internal/replay")
-async def replay_briefings_internal():
+@router.post("/api/internal/briefings/replay")
+async def replay_briefings_internal(request: Request):
     _briefing_disabled()
+    _verify_internal_secret(request)
     results = await run_daily_briefings_impl(dry_run=True)
     return {"results": results}

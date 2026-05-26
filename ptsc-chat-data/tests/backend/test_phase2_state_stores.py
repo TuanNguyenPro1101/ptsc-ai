@@ -272,3 +272,22 @@ def test_settings_validate_runtime_fails_fast_for_redis_without_url() -> None:
         assert False, "expected ValueError when CONVERSATION_STORE=redis and REDIS_URL is empty"
     except ValueError as exc:
         assert "REDIS_URL" in str(exc)
+
+
+def test_settings_validate_runtime_blocks_mcp_gateway_in_production() -> None:
+    cfg = Settings(
+        PRODUCTION_MODE=True,
+        OPENAI_API_KEY="sk-test-key",
+        CONVERSATION_STORE="redis",
+        REDIS_URL="redis://localhost:6379/0",
+        TRACE_STORE="jsonl",
+        AUTH_MODE="jwt",
+        CORS_ORIGINS="https://orca.example.com",
+        DB_PATH="/tmp/orca.db",
+        MCP_GATEWAY_ENABLED=True,
+    )
+    try:
+        cfg.validate_runtime_settings()
+        assert False, "expected ValueError when MCP_GATEWAY_ENABLED=true in production"
+    except ValueError as exc:
+        assert "MCP_GATEWAY_ENABLED=false" in str(exc)

@@ -19,6 +19,7 @@ from conversation_context import SessionContextStore
 def reset_demo_runtime_settings():
     original_public_demo_mode = main.settings.PUBLIC_DEMO_MODE
     original_block_admin = main.settings.PUBLIC_DEMO_BLOCK_ADMIN_ENDPOINTS
+    original_internal_secret = main.settings.INTERNAL_CRON_SECRET
     original_rate_limit_enabled = main.settings.RATE_LIMIT_ENABLED
     original_rate_limit_window = main.settings.RATE_LIMIT_WINDOW_SECONDS
     original_rate_limit_max = main.settings.RATE_LIMIT_MAX_REQUESTS
@@ -30,6 +31,7 @@ def reset_demo_runtime_settings():
 
     main.settings.PUBLIC_DEMO_MODE = False
     main.settings.PUBLIC_DEMO_BLOCK_ADMIN_ENDPOINTS = True
+    main.settings.INTERNAL_CRON_SECRET = ""
     main.settings.FEEDBACK_SHEET_WEBHOOK_URL = ""
     main.settings.FEEDBACK_SHEET_WEBHOOK_SECRET = ""
     main._RATE_LIMIT_EVENTS.clear()
@@ -40,6 +42,7 @@ def reset_demo_runtime_settings():
     finally:
         main.settings.PUBLIC_DEMO_MODE = original_public_demo_mode
         main.settings.PUBLIC_DEMO_BLOCK_ADMIN_ENDPOINTS = original_block_admin
+        main.settings.INTERNAL_CRON_SECRET = original_internal_secret
         main.settings.RATE_LIMIT_ENABLED = original_rate_limit_enabled
         main.settings.RATE_LIMIT_WINDOW_SECONDS = original_rate_limit_window
         main.settings.RATE_LIMIT_MAX_REQUESTS = original_rate_limit_max
@@ -123,7 +126,11 @@ def test_api_query_returns_non_empty_rows_with_db_seed(tmp_path: Path) -> None:
             assert feedback_response.status_code == 200
             assert feedback_response.json()["ok"] is True
 
-            logs_response = client.get("/api/logs")
+            main.settings.INTERNAL_CRON_SECRET = "logs-secret"
+            logs_response = client.get(
+                "/api/internal/logs",
+                headers={"X-Cron-Secret": "logs-secret"},
+            )
             assert logs_response.status_code == 200
             logs_payload = logs_response.json()
             assert logs_payload["summary"]["feedback_total"] >= 1

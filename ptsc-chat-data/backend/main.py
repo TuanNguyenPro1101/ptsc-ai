@@ -156,7 +156,14 @@ from routers import (
 
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="ORCA Chat-to-Data API")
+
+def _fastapi_docs_kwargs() -> dict[str, str | None]:
+    if settings.PRODUCTION_MODE:
+        return {"docs_url": None, "redoc_url": None, "openapi_url": None}
+    return {}
+
+
+app = FastAPI(title="ORCA Chat-to-Data API", **_fastapi_docs_kwargs())
 
 app.add_middleware(
     CORSMiddleware,

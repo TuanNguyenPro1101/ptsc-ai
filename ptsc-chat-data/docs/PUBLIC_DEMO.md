@@ -5,7 +5,7 @@ Single-link public demo mode for MacBook hosting.
 ## What It Does
 
 - Uses `PUBLIC_DEMO_MODE=true` to enforce a total quota per visitor IP.
-- Hides and blocks admin surfaces like `/api/logs`, `/api/evals/run`, and `/api/ops/summary`.
+- Keeps observability and eval surfaces internal-only (`/api/internal/logs`, `/api/internal/evals/run`, `/api/internal/ops/summary`) behind `X-Cron-Secret`.
 - Blocks `/api/sessions/*` from the public demo and keeps chat history client-local only.
 - Rate-limits `/api/feedback` separately so public users cannot spam training signals.
 - Exposes one temporary `trycloudflare.com` link by tunneling a local static frontend server that proxies `/api` to the backend.

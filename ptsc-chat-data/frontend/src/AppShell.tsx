@@ -133,7 +133,6 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
     : undefined;
   const hasWorkspaceContext = Boolean(
     String(import.meta.env.VITE_APP_ORG_ID || '').trim() ||
-    String(import.meta.env.VITE_AUTH_TOKEN || '').trim() ||
     getStoredWorkspaceOrgId() ||
     userEmail
   );

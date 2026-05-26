@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+  xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>https://orca.thegeng.com/</loc>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://orca.thegeng.com/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://orca.thegeng.com/en/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://orca.thegeng.com/" />
+  </url>
+  <url>
+    <loc>https://orca.thegeng.com/en/</loc>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://orca.thegeng.com/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://orca.thegeng.com/en/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://orca.thegeng.com/" />
+  </url>
+  <url>
+    <loc>https://orca.thegeng.com/pricing</loc>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://orca.thegeng.com/pricing" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://orca.thegeng.com/en/pricing" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://orca.thegeng.com/pricing" />
+  </url>
+  <url>
+    <loc>https://orca.thegeng.com/en/pricing</loc>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://orca.thegeng.com/pricing" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://orca.thegeng.com/en/pricing" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://orca.thegeng.com/pricing" />
+  </url>
+  <url>
+    <loc>https://orca.thegeng.com/security</loc>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://orca.thegeng.com/security" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://orca.thegeng.com/en/security" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://orca.thegeng.com/security" />
+  </url>
+  <url>
+    <loc>https://orca.thegeng.com/en/security</loc>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://orca.thegeng.com/security" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://orca.thegeng.com/en/security" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://orca.thegeng.com/security" />
+  </url>
+  <url>
+    <loc>https://orca.thegeng.com/privacy</loc>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://orca.thegeng.com/privacy" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://orca.thegeng.com/en/privacy" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://orca.thegeng.com/privacy" />
+  </url>
+  <url>
+    <loc>https://orca.thegeng.com/en/privacy</loc>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://orca.thegeng.com/privacy" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://orca.thegeng.com/en/privacy" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://orca.thegeng.com/privacy" />
+  </url>
+  <url>
+    <loc>https://orca.thegeng.com/terms</loc>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://orca.thegeng.com/terms" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://orca.thegeng.com/en/terms" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://orca.thegeng.com/terms" />
+  </url>
+  <url>
+    <loc>https://orca.thegeng.com/en/terms</loc>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://orca.thegeng.com/terms" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://orca.thegeng.com/en/terms" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://orca.thegeng.com/terms" />
+  </url>
+  <url>
+    <loc>https://orca.thegeng.com/legal/dpa</loc>
+  </url>
+</urlset>

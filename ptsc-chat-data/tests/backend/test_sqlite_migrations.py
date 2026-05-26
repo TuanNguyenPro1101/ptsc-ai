@@ -50,6 +50,8 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         "022_onboarding_setup_state",
         # Feedback triage export fields
         "023_feedback_review_fields",
+        # Session ownership reset
+        "024_chat_sessions_owner_scope",
     ]
     assert run_migrations(db_path) == _ALL
     assert run_migrations(db_path) == []
@@ -110,6 +112,7 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         assert "welcome_email_sent_at" in _columns(conn, "org_members")
         assert "invite_token" in _columns(conn, "org_members")
         assert "invited_at" in _columns(conn, "org_members")
+        assert _columns(conn, "chat_sessions") >= {"org_id", "user_id", "id", "updated_at"}
 
         # 018 — activation_keys table
         assert "key" in _columns(conn, "activation_keys")

@@ -272,16 +272,17 @@ CREATE TABLE IF NOT EXISTS fact_ar_aging (
 # in templates/<slug>/schema.sql.
 APP_SCHEMA_DDL = """
 CREATE TABLE IF NOT EXISTS chat_sessions (
-  id                 TEXT PRIMARY KEY,
+  org_id             TEXT NOT NULL,
+  user_id            TEXT NOT NULL,
+  id                 TEXT NOT NULL,
   title              TEXT NOT NULL,
   first_question     TEXT,
   messages           TEXT NOT NULL,
   created_at         TEXT NOT NULL,
   updated_at         TEXT NOT NULL,
-  message_count      INTEGER NOT NULL DEFAULT 0
+  message_count      INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (org_id, user_id, id)
 );
-
-CREATE INDEX IF NOT EXISTS idx_chat_sessions_updated ON chat_sessions(updated_at DESC);
 """
 
 

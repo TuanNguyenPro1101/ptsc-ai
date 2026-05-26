@@ -10,14 +10,14 @@ from collections import defaultdict
 from statistics import mean
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 
 from config import settings
 from data_connector import build_data_connector
 from operational_store import operations_store_type
 from request_intent import classify_request_intent, default_suggested_questions
 from routers._audit import _read_recent_logs
-from routers._deps import _ops_store, _reject_public_demo_admin_access
+from routers._deps import _ops_store, _verify_internal_secret
 from routers._public import _map_runtime_error
 from schemas import LogsResponse, LogsSummary, QueryLogEntry
 
@@ -151,9 +151,9 @@ def _build_logs_summary(items: list[dict]) -> LogsSummary:
     )
 
 
-@router.get("/api/ops/summary")
-async def ops_summary():
-    _reject_public_demo_admin_access()
+@router.get("/api/internal/ops/summary")
+async def ops_summary(request: Request):
+    _verify_internal_secret(request)
     raw_items = _read_recent_logs(200)
     summary = _build_logs_summary(raw_items)
     import main as _main  # tests patch main.DB_PATH; resolve at call time
@@ -193,9 +193,9 @@ async def suggestions():
     return {"suggestions": _sanitize_query_suggestions([])}
 
 
-@router.get("/api/logs", response_model=LogsResponse)
-async def get_logs(limit: int = 30):
-    _reject_public_demo_admin_access()
+@router.get("/api/internal/logs", response_model=LogsResponse)
+async def get_logs(request: Request, limit: int = 30):
+    _verify_internal_secret(request)
     safe_limit = max(1, min(200, int(limit)))
     raw_items = _read_recent_logs(safe_limit)
     items: list[QueryLogEntry] = []
@@ -218,9 +218,9 @@ async def get_logs(limit: int = 30):
     )
 
 
-@router.post("/api/evals/run")
-async def run_evals_endpoint():
-    _reject_public_demo_admin_access()
+@router.post("/api/internal/evals/run")
+async def run_evals_endpoint(request: Request):
+    _verify_internal_secret(request)
     import main as _main  # tests patch main.run_all_evals + main.DB_PATH
     try:
         return await _main.run_all_evals(_main.DB_PATH)

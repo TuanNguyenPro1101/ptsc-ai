@@ -203,7 +203,7 @@ describe('Phase 2 UI fixes', () => {
 
     expect(screen.getByText('Tổng quan')).toBeInTheDocument();
     expect(screen.getByText('Dữ liệu')).toBeInTheDocument();
-    expect(screen.getByText('SQL & Logs')).toBeInTheDocument();
+    expect(screen.queryByText('SQL & Logs')).not.toBeInTheDocument();
     expect(screen.getByText('Chưa có biểu đồ phù hợp để hiển thị cho kết quả hiện tại.')).toBeInTheDocument();
   });
 

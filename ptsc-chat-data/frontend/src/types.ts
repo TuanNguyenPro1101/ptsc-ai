@@ -197,7 +197,7 @@ export interface LogsSummary {
   feedback_positive?: number;
   feedback_negative?: number;
   feedback_positive_rate?: number;
-  // P1/D2 cost rollup (sourced from audit_log, served by /api/logs).
+  // P1/D2 cost rollup (sourced from audit_log, served by the internal logs API).
   cost_total_usd_today?: number;
   cost_total_usd_7d?: number;
   cost_per_query_today?: number;

@@ -66,7 +66,7 @@ Latest results live in [demo-results/](demo-results/).
 
 ## Eval Suite
 
-Triggered via `POST /api/evals/run` (also visible in the frontend Logs tab). Returns a `EvalRunResult` with `golden` and `sql_correctness` sub-suites.
+Triggered via `POST /api/internal/evals/run` with `X-Cron-Secret`. Returns an `EvalRunResult` with `golden` and `sql_correctness` sub-suites. The public frontend no longer exposes a Logs/Evals tab.
 
 ## Frontend Build Check
 

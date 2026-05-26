@@ -2,6 +2,7 @@ import asyncio
 import json
 import sys
 from pathlib import Path
+from starlette.requests import Request
 
 BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
 if str(BACKEND_DIR) not in sys.path:
@@ -10,6 +11,15 @@ if str(BACKEND_DIR) not in sys.path:
 import main
 from schemas import QueryRequest
 from observability import activate_trace, begin_trace, finalize_trace, record_llm_usage, record_stage_latency, reset_trace
+
+
+def _internal_request(secret: str) -> Request:
+    return Request(
+        {
+            "type": "http",
+            "headers": [(b"x-cron-secret", secret.encode("utf-8"))],
+        }
+    )
 
 
 def test_observability_trace_aggregates_stage_and_llm_usage() -> None:
@@ -88,8 +98,10 @@ def test_logs_endpoint_returns_summary_and_latest_eval(tmp_path: Path) -> None:
 
     original_log_file = main.settings.LOG_FILE
     original_get_latest_eval_result = main.get_latest_eval_result
+    original_internal_secret = main.settings.INTERNAL_CRON_SECRET
 
     main.settings.LOG_FILE = str(log_path)
+    main.settings.INTERNAL_CRON_SECRET = "ops-secret"
     main.get_latest_eval_result = lambda: {
         "ts": "2026-04-24T10:02:00Z",
         "overall_pass_rate": 1.0,
@@ -98,9 +110,10 @@ def test_logs_endpoint_returns_summary_and_latest_eval(tmp_path: Path) -> None:
     }
 
     try:
-        response = asyncio.run(main.get_logs(limit=10))
+        response = asyncio.run(main.get_logs(request=_internal_request("ops-secret"), limit=10))
     finally:
         main.settings.LOG_FILE = original_log_file
+        main.settings.INTERNAL_CRON_SECRET = original_internal_secret
         main.get_latest_eval_result = original_get_latest_eval_result
 
     assert response.summary.total_queries == 2
@@ -152,10 +165,13 @@ def test_run_evals_endpoint_uses_runner() -> None:
         }
 
     original_run_all_evals = main.run_all_evals
+    original_internal_secret = main.settings.INTERNAL_CRON_SECRET
     main.run_all_evals = fake_run_all_evals
+    main.settings.INTERNAL_CRON_SECRET = "ops-secret"
     try:
-        response = asyncio.run(main.run_evals_endpoint())
+        response = asyncio.run(main.run_evals_endpoint(request=_internal_request("ops-secret")))
     finally:
         main.run_all_evals = original_run_all_evals
+        main.settings.INTERNAL_CRON_SECRET = original_internal_secret
 
     assert response["overall_pass_rate"] == 0.9

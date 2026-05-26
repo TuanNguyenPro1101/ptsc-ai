@@ -10,15 +10,13 @@ Base URL (local dev): `http://127.0.0.1:8010`
 |---|---|---|---|
 | GET | `/api/health` | — | `{ "status": "ok" }` |
 | GET | `/api/suggestions` | — | List of suggested follow-up questions |
-| GET | `/api/logs` | query params: `limit`, `since` | `LogsResponse` (items + summary + latest_eval) |
 | POST | `/api/query` | `QueryRequest` | `QueryResponse` |
 | POST | `/api/query/stream` | `QueryRequest` | `text/event-stream` of `StreamEnvelope` events |
-| POST | `/api/evals/run` | — | `EvalRunResult` |
 | POST | `/api/tasks` | `TaskRequest` | Created task |
-| GET | `/api/sessions` | — | `ChatSessionListResponse` |
-| GET | `/api/sessions/{session_id}` | — | `ChatSessionDetail` |
-| POST | `/api/sessions` | `ChatSessionUpsertRequest` | `ChatSessionDetail` |
-| DELETE | `/api/sessions/{session_id}` | — | 204 |
+| GET | `/api/sessions` | authenticated actor required | `ChatSessionListResponse` |
+| GET | `/api/sessions/{session_id}` | authenticated actor required | `ChatSessionDetail` |
+| POST | `/api/sessions` | `ChatSessionUpsertRequest` + authenticated actor | `ChatSessionDetail` |
+| DELETE | `/api/sessions/{session_id}` | authenticated actor required | 204 |
 | GET | `/api/templates/{template_slug}/personas` | — | `PersonaListResponse` |
 | GET | `/api/orgs/current` | — | `OrgSummaryResponse` |
 | POST | `/api/orgs/current/activate` | `OrgActivationRequest` | `OrgActivationResponse` |
@@ -27,6 +25,10 @@ Base URL (local dev): `http://127.0.0.1:8010`
 | POST | `/api/briefings` | briefing config fields | `BriefingSchedule` |
 | PATCH | `/api/briefings/{schedule_id}` | partial briefing config fields | `BriefingSchedule` |
 | POST | `/api/briefings/{schedule_id}/send-test` | — | `{ ok, status, delivery_count, sent, failed }` |
+| GET | `/api/internal/logs` | query: `limit`, header `X-Cron-Secret` | `LogsResponse` |
+| GET | `/api/internal/ops/summary` | header `X-Cron-Secret` | ops summary payload |
+| POST | `/api/internal/evals/run` | header `X-Cron-Secret` | `EvalRunResult` |
+| POST | `/api/internal/briefings/replay` | header `X-Cron-Secret` | dry-run replay summary |
 | POST | `/api/internal/cron/run-briefings` | query: `dry_run` | internal cron summary (guarded by `X-Cron-Secret`) |
 
 ## Query Request / Response
@@ -74,6 +76,11 @@ Defined in [backend/schemas.py](../backend/schemas.py):
 - `ChartConfig` — type + x_key + y_keys + title + description + colors
 - `ObservabilitySummary` — per-stage tokens, latency, cost
 - `LogsResponse` — log items + summary + latest eval
+
+## Internal-only observability
+
+- `/api/internal/logs`, `/api/internal/ops/summary`, `/api/internal/evals/run`, and `/api/internal/briefings/replay` are not public app routes.
+- They require the shared `X-Cron-Secret` header and should be called from internal tooling or ops scripts only.
 
 ## Error Conventions
 

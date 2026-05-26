@@ -187,17 +187,12 @@ function pilotHeaders(): Record<string, string> {
   const role = String(import.meta.env.VITE_APP_ROLE || '').trim() || readStoredValue(ORG_ROLE_STORAGE_KEY);
   const department = String(import.meta.env.VITE_APP_DEPARTMENT || '').trim();
   const orgId = String(import.meta.env.VITE_APP_ORG_ID || '').trim() || readStoredValue(ORG_ID_STORAGE_KEY);
-  const key = String(import.meta.env.VITE_APP_KEY || '').trim();
-  const bearerToken = String(import.meta.env.VITE_AUTH_TOKEN || '').trim();
-  if (key) headers['X-App-Key'] = key;
   if (user) headers['X-App-User'] = user;
   if (role) headers['X-App-Role'] = role;
   if (department) headers['X-App-Department'] = department;
   if (orgId) headers['X-App-Org-Id'] = orgId;
-  // Supabase session token takes priority over static VITE_AUTH_TOKEN
   const supabaseToken = isSupabaseConfigured ? getAccessToken() : null;
-  const activeToken = supabaseToken || bearerToken;
-  if (activeToken) headers.Authorization = `Bearer ${activeToken}`;
+  if (supabaseToken) headers.Authorization = `Bearer ${supabaseToken}`;
   return headers;
 }
 

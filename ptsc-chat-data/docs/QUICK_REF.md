@@ -88,7 +88,10 @@ More: [troubleshooting/common-errors.md](troubleshooting/common-errors.md).
 
 ## Key Endpoints
 
-`POST /api/query` · `POST /api/query/stream` · `GET /api/templates/catalog` · `GET /api/templates/{slug}/personas` · `GET /api/logs` · `POST /api/evals/run` · `GET /api/health`
+`POST /api/query` · `POST /api/query/stream` · `GET /api/templates/catalog` · `GET /api/templates/{slug}/personas` · `GET /api/health`
+
+Internal-only:
+`GET /api/internal/logs` · `GET /api/internal/ops/summary` · `POST /api/internal/evals/run`
 
 Full list: [API.md](API.md).
 

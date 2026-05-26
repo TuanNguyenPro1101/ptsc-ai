@@ -600,6 +600,46 @@ def _m023_feedback_review_fields(conn: sqlite3.Connection) -> None:
     _add_column_if_missing(conn, "feedback", "answer_preview", "TEXT")
 
 
+def _m024_chat_sessions_owner_scope(conn: sqlite3.Connection) -> None:
+    """Reset legacy chat sessions into owner-scoped storage.
+
+    Existing chat history belonged to test accounts only, so we intentionally
+    drop legacy rows rather than guessing ownership.
+    """
+    conn.execute("DROP INDEX IF EXISTS idx_chat_sessions_updated")
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(chat_sessions)").fetchall()} if _table_exists(conn, "chat_sessions") else set()
+    if {"org_id", "user_id", "id"}.issubset(cols):
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_chat_sessions_owner_updated "
+            "ON chat_sessions (org_id, user_id, updated_at DESC)"
+        )
+        return
+
+    if _table_exists(conn, "chat_sessions"):
+        conn.execute("DROP TABLE chat_sessions")
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS chat_sessions (
+            org_id TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            first_question TEXT,
+            messages TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            message_count INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (org_id, user_id, id)
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_chat_sessions_owner_updated "
+        "ON chat_sessions (org_id, user_id, updated_at DESC)"
+    )
+
+
 _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_tenant_id", _m001_tenant_id),
     ("002_org_identity", _m002_org_identity),
@@ -624,6 +664,7 @@ _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("021_email_briefing", _m021_email_briefing),
     ("022_onboarding_setup_state", _m022_onboarding_setup_state),
     ("023_feedback_review_fields", _m023_feedback_review_fields),
+    ("024_chat_sessions_owner_scope", _m024_chat_sessions_owner_scope),
 ]
 
 

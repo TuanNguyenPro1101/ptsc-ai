@@ -1,6 +1,6 @@
 import { lazy, Suspense, useMemo, useState } from 'react';
 import { ActionItem, ChartConfig, MetricUnit, QueryResponse } from '../types';
-import { ActivitySquare, LayoutDashboard, Table as TableIcon } from 'lucide-react';
+import { LayoutDashboard, Table as TableIcon } from 'lucide-react';
 import { ErrorBoundary } from './ErrorBoundary';
 import { RagAnswerCard } from './RagAnswerCard';
 import { EvidenceCard } from './EvidenceCard';
@@ -21,13 +21,6 @@ const ChartView = lazy(async () => {
   return { default: mod.ChartView };
 });
 
-const LogsView = PUBLIC_DEMO_MODE
-  ? null
-  : lazy(async () => {
-      const mod = await import('./LogsViewEntry');
-      return { default: mod.default };
-    });
-
 const InteractiveTaskCard = PUBLIC_DEMO_MODE
   ? null
   : lazy(async () => {
@@ -36,7 +29,7 @@ const InteractiveTaskCard = PUBLIC_DEMO_MODE
     });
 
 type ResultTab = {
-  id: 'overview' | 'data' | 'logs';
+  id: 'overview' | 'data';
   label: string;
   icon: JSX.Element;
 };
@@ -167,7 +160,7 @@ function ReadonlyActionCard({ action }: { action: ActionItem }) {
 }
 
 export function ResultPanel({ data }: { data: QueryResponse }) {
-  const [activeTab, setActiveTab] = useState<'overview' | 'data' | 'logs'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'data'>('overview');
   const publicDemoMode = PUBLIC_DEMO_MODE;
   const handleExportPdf = () => {
     const printNow = () => {
@@ -245,7 +238,6 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
   const tabs: ResultTab[] = [
     { id: 'overview', label: 'Tổng quan', icon: <LayoutDashboard className="w-4 h-4" /> },
     { id: 'data', label: 'Dữ liệu', icon: <TableIcon className="w-4 h-4" /> },
-    ...(publicDemoMode ? [] : ([{ id: 'logs', label: 'SQL & Logs', icon: <ActivitySquare className="w-4 h-4" /> }] as ResultTab[])),
   ];
 
   // C5.4: Hybrid mode — show analytics layout + RAG citation card below charts.
@@ -410,14 +402,6 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
                </Suspense>
              </ErrorBoundary>
           </div>
-        )}
-
-        {!publicDemoMode && activeTab === 'logs' && LogsView && (
-          <ErrorBoundary area="logs">
-            <Suspense fallback={<div className="bg-paper p-5 rounded-lg border border-line-soft text-sm text-ink-soft">Đang tải logs...</div>}>
-              <LogsView currentData={data} />
-            </Suspense>
-          </ErrorBoundary>
         )}
 
       </div>

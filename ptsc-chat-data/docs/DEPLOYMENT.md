@@ -30,6 +30,9 @@ Startup validation (in [backend/config.py](../backend/config.py) `validate_runti
 - Mount persistent volumes for the DB and JSONL logs
 - Configure external log shipping for alerting and retention
 - Keep `OPENAI_API_KEY` in a secret store, not in the repo or images
+- FastAPI docs are disabled automatically when `PRODUCTION_MODE=true`; do not re-expose `/docs`, `/redoc`, or `/openapi.json` at the proxy
+- Keep `MCP_GATEWAY_ENABLED=false` before launch until tenant scoping is hardened end-to-end
+- Do not inject browser-side static auth secrets such as `VITE_APP_KEY` or `VITE_AUTH_TOKEN`; frontend auth should come from the user session only
 
 ## Rate Limiting
 
@@ -48,6 +51,15 @@ Email executive briefings use Railway Cron calling the internal backend endpoint
 - Configure Railway Cron to `POST /api/internal/cron/run-briefings` at `30 0 * * *` UTC
 - Send header `X-Cron-Secret: <INTERNAL_CRON_SECRET>`
 - Use `?dry_run=true` while validating deployment wiring to avoid live sends
+
+## Internal Operator Surfaces
+
+- `/api/internal/logs`
+- `/api/internal/ops/summary`
+- `/api/internal/evals/run`
+- `/api/internal/briefings/replay`
+
+All of these routes require `X-Cron-Secret` and should stay off the public frontend.
 
 ## Smoke Suite
 

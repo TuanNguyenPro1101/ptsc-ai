@@ -304,6 +304,11 @@ class Settings(BaseSettings):
             if data_connector != "postgres" and db_path in {":memory:", "file::memory:"}:
                 raise ValueError("PRODUCTION_MODE requires DB_PATH to be a persistent file path")
 
+            if self.MCP_GATEWAY_ENABLED:
+                raise ValueError(
+                    "PRODUCTION_MODE requires MCP_GATEWAY_ENABLED=false until tenant-scoped MCP hardening is complete"
+                )
+
     @model_validator(mode="after")
     def _resolve_relative_paths(self) -> "Settings":
         """Resolve cwd-relative paths to absolute, anchored at project root."""

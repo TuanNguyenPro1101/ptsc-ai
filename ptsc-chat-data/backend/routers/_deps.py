@@ -8,6 +8,7 @@ from `main.py` for backward compatibility (tests patch `main._RATE_LIMIT_EVENTS`
 from __future__ import annotations
 
 import asyncio
+import hmac
 import sqlite3
 from collections import defaultdict, deque
 from datetime import datetime, timezone
@@ -104,6 +105,13 @@ def _verify_api_key(request: Request) -> None:
         raise HTTPException(status_code=401, detail="Invalid or missing pilot API key")
 
 
+def _verify_internal_secret(request: Request) -> None:
+    expected = str(settings.INTERNAL_CRON_SECRET or "").strip()
+    provided = str(request.headers.get("X-Cron-Secret") or "").strip()
+    if not expected or not hmac.compare_digest(provided, expected):
+        raise HTTPException(status_code=403, detail="Invalid cron secret")
+
+
 def _normalized_role(value: Any) -> str:
     return str(value or "").strip().lower()
 
@@ -152,6 +160,15 @@ async def _build_access_context(request: Request) -> dict[str, Any]:
         "rbac_enabled": bool(settings.RBAC_ENABLED and normalized_role not in {"admin", "owner", "trial"}),
         "policy": policy,
     }
+
+
+async def _require_authenticated_access(request: Request) -> dict[str, Any]:
+    principal: AuthPrincipal | None = getattr(request.state, "auth_principal", None)
+    if principal is None:
+        explicit_user = str(get_header_value(request, settings.AUTH_USER_HEADER, "") or "").strip()
+        if not explicit_user:
+            raise HTTPException(status_code=401, detail="Authentication required")
+    return await _build_access_context(request)
 
 
 async def _require_admin_role(request: Request) -> dict[str, Any]:

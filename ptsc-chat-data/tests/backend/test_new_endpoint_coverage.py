@@ -20,6 +20,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import main
+from routers import briefings as briefings_router
 
 
 @pytest.fixture(autouse=True)
@@ -28,6 +29,7 @@ def _reset_main_settings():
     orig_settings_db = main.settings.DB_PATH
     orig_auth = main.settings.AUTH_ENABLED
     orig_key = main.settings.APP_API_KEY
+    orig_internal_secret = main.settings.INTERNAL_CRON_SECRET
     orig_openai = main.settings.OPENAI_API_KEY
     orig_rate = main.settings.RATE_LIMIT_ENABLED
     orig_demo = main.settings.PUBLIC_DEMO_MODE
@@ -35,6 +37,7 @@ def _reset_main_settings():
     orig_connector = main.settings.DATA_CONNECTOR
     main.settings.AUTH_ENABLED = False
     main.settings.APP_API_KEY = ""
+    main.settings.INTERNAL_CRON_SECRET = ""
     main.settings.OPENAI_API_KEY = "sk-test-key"
     main.settings.RATE_LIMIT_ENABLED = False
     main.settings.PUBLIC_DEMO_MODE = False
@@ -48,12 +51,21 @@ def _reset_main_settings():
         main.settings.DB_PATH = orig_settings_db
         main.settings.AUTH_ENABLED = orig_auth
         main.settings.APP_API_KEY = orig_key
+        main.settings.INTERNAL_CRON_SECRET = orig_internal_secret
         main.settings.OPENAI_API_KEY = orig_openai
         main.settings.RATE_LIMIT_ENABLED = orig_rate
         main.settings.PUBLIC_DEMO_MODE = orig_demo
         main.settings.PUBLIC_DEMO_BLOCK_ADMIN_ENDPOINTS = orig_block_admin
         main.settings.DATA_CONNECTOR = orig_connector
         main._RATE_LIMIT_EVENTS.clear()
+
+
+def _session_headers(*, user_id: str, org_id: str = "default", role: str = "Finance Viewer") -> dict[str, str]:
+    return {
+        "X-App-User": user_id,
+        "X-App-Org-Id": org_id,
+        "X-App-Role": role,
+    }
 
 
 # ── Templates catalog ─────────────────────────────────────────────────────────
@@ -117,12 +129,26 @@ def test_templates_excel_rejects_dotdot_traversal_slug(tmp_path: Path) -> None:
 
 # ── Sessions CRUD ─────────────────────────────────────────────────────────────
 
-def test_sessions_list_returns_200_with_sessions_key(tmp_path: Path) -> None:
-    """GET /api/sessions → 200 with {"sessions": [...]}."""
+def test_sessions_require_authenticated_actor(tmp_path: Path) -> None:
+    """Anonymous access to session endpoints is rejected."""
     main.DB_PATH = str(tmp_path / "ptsc_demo.db")
     main.settings.DB_PATH = main.DB_PATH
     with TestClient(main.app) as client:
-        res = client.get("/api/sessions")
+        listing = client.get("/api/sessions")
+        create = client.post(
+            "/api/sessions",
+            json={"id": "anonymous-session", "title": "Anonymous", "messages": []},
+        )
+    assert listing.status_code == 401
+    assert create.status_code == 401
+
+
+def test_sessions_list_returns_200_with_sessions_key(tmp_path: Path) -> None:
+    """Authenticated GET /api/sessions → 200 with {"sessions": [...]}."""
+    main.DB_PATH = str(tmp_path / "ptsc_demo.db")
+    main.settings.DB_PATH = main.DB_PATH
+    with TestClient(main.app) as client:
+        res = client.get("/api/sessions", headers=_session_headers(user_id="user-list"))
     assert res.status_code == 200
     payload = res.json()
     assert "sessions" in payload, f"Missing 'sessions' key: {payload}"
@@ -134,7 +160,10 @@ def test_sessions_get_unknown_id_returns_404(tmp_path: Path) -> None:
     main.DB_PATH = str(tmp_path / "ptsc_demo.db")
     main.settings.DB_PATH = main.DB_PATH
     with TestClient(main.app) as client:
-        res = client.get("/api/sessions/session_that_does_not_exist_xyz_9999")
+        res = client.get(
+            "/api/sessions/session_that_does_not_exist_xyz_9999",
+            headers=_session_headers(user_id="user-missing"),
+        )
     assert res.status_code == 404
 
 
@@ -143,7 +172,10 @@ def test_sessions_delete_unknown_id_returns_404(tmp_path: Path) -> None:
     main.DB_PATH = str(tmp_path / "ptsc_demo.db")
     main.settings.DB_PATH = main.DB_PATH
     with TestClient(main.app) as client:
-        res = client.delete("/api/sessions/session_that_does_not_exist_xyz_9999")
+        res = client.delete(
+            "/api/sessions/session_that_does_not_exist_xyz_9999",
+            headers=_session_headers(user_id="user-delete"),
+        )
     assert res.status_code == 404
 
 
@@ -152,12 +184,14 @@ def test_sessions_create_then_get_then_delete_lifecycle(tmp_path: Path) -> None:
     main.DB_PATH = str(tmp_path / "ptsc_demo.db")
     main.settings.DB_PATH = main.DB_PATH
     session_id = "lifecycle-test-session-abc123"
+    headers = _session_headers(user_id="user-lifecycle", org_id="org-lifecycle")
 
     with TestClient(main.app) as client:
         # Create
         create_res = client.post(
             "/api/sessions",
             json={"id": session_id, "title": "Lifecycle Test Session", "messages": []},
+            headers=headers,
         )
         assert create_res.status_code == 200, f"POST failed: {create_res.text}"
         body = create_res.json()
@@ -165,15 +199,15 @@ def test_sessions_create_then_get_then_delete_lifecycle(tmp_path: Path) -> None:
         assert body["title"] == "Lifecycle Test Session"
 
         # Read back
-        get_res = client.get(f"/api/sessions/{session_id}")
+        get_res = client.get(f"/api/sessions/{session_id}", headers=headers)
         assert get_res.status_code == 200
 
         # Delete
-        del_res = client.delete(f"/api/sessions/{session_id}")
+        del_res = client.delete(f"/api/sessions/{session_id}", headers=headers)
         assert del_res.status_code == 204
 
         # Confirm gone
-        after_del = client.get(f"/api/sessions/{session_id}")
+        after_del = client.get(f"/api/sessions/{session_id}", headers=headers)
         assert after_del.status_code == 404, "Session should be gone after DELETE"
 
 
@@ -182,16 +216,109 @@ def test_sessions_list_returns_created_session(tmp_path: Path) -> None:
     main.DB_PATH = str(tmp_path / "ptsc_demo.db")
     main.settings.DB_PATH = main.DB_PATH
     session_id = "list-visibility-test-session-xyz"
+    headers = _session_headers(user_id="user-visible", org_id="org-visible")
 
     with TestClient(main.app) as client:
         client.post(
             "/api/sessions",
             json={"id": session_id, "title": "List Visibility Test", "messages": []},
+            headers=headers,
         )
-        list_res = client.get("/api/sessions")
+        list_res = client.get("/api/sessions", headers=headers)
         assert list_res.status_code == 200
         ids = [s["id"] for s in list_res.json().get("sessions", [])]
         assert session_id in ids, f"Newly created session not in list: {ids}"
+
+
+def test_sessions_are_scoped_per_user_and_org(tmp_path: Path) -> None:
+    """Sessions created by one actor are invisible to another actor."""
+    main.DB_PATH = str(tmp_path / "ptsc_demo.db")
+    main.settings.DB_PATH = main.DB_PATH
+    session_id = "scoped-session-xyz"
+    owner_headers = _session_headers(user_id="owner-user", org_id="org-a")
+    other_user_headers = _session_headers(user_id="other-user", org_id="org-a")
+    other_org_headers = _session_headers(user_id="owner-user", org_id="org-b")
+
+    with TestClient(main.app) as client:
+        create_res = client.post(
+            "/api/sessions",
+            json={"id": session_id, "title": "Scoped Session", "messages": []},
+            headers=owner_headers,
+        )
+        assert create_res.status_code == 200
+
+        other_user_get = client.get(f"/api/sessions/{session_id}", headers=other_user_headers)
+        other_org_get = client.get(f"/api/sessions/{session_id}", headers=other_org_headers)
+        other_user_list = client.get("/api/sessions", headers=other_user_headers)
+        owner_list = client.get("/api/sessions", headers=owner_headers)
+
+    assert other_user_get.status_code == 404
+    assert other_org_get.status_code == 404
+    assert other_user_list.status_code == 200
+    assert other_user_list.json()["sessions"] == []
+    assert [item["id"] for item in owner_list.json()["sessions"]] == [session_id]
+
+
+def test_internal_observability_routes_require_secret_and_hide_public_paths(tmp_path: Path) -> None:
+    """Ops/log/eval routes are internal-only and reject public access."""
+    main.DB_PATH = str(tmp_path / "ptsc_demo.db")
+    main.settings.DB_PATH = main.DB_PATH
+    main.settings.INTERNAL_CRON_SECRET = "internal-only-secret"
+
+    with TestClient(main.app) as client:
+        public_logs = client.get("/api/logs")
+        public_summary = client.get("/api/ops/summary")
+        public_evals = client.post("/api/evals/run")
+        internal_logs_denied = client.get("/api/internal/logs")
+        internal_summary_denied = client.get("/api/internal/ops/summary")
+        internal_evals_denied = client.post("/api/internal/evals/run")
+        internal_logs_ok = client.get("/api/internal/logs", headers={"X-Cron-Secret": "internal-only-secret"})
+
+    assert public_logs.status_code == 404
+    assert public_summary.status_code == 404
+    assert public_evals.status_code == 404
+    assert internal_logs_denied.status_code == 403
+    assert internal_summary_denied.status_code == 403
+    assert internal_evals_denied.status_code == 403
+    assert internal_logs_ok.status_code == 200
+
+
+def test_internal_briefing_replay_requires_secret_and_hides_legacy_path(tmp_path: Path) -> None:
+    main.DB_PATH = str(tmp_path / "ptsc_demo.db")
+    main.settings.DB_PATH = main.DB_PATH
+    main.settings.INTERNAL_CRON_SECRET = "internal-only-secret"
+    main.settings.EMAIL_BRIEFINGS_ENABLED = True
+    original_runner = briefings_router.run_daily_briefings_impl
+
+    async def _fake_runner(dry_run: bool = True):
+        return [{"status": "sent", "dry_run": dry_run}]
+
+    briefings_router.run_daily_briefings_impl = _fake_runner
+
+    try:
+        with TestClient(main.app) as client:
+            legacy_route = client.post("/api/briefings/internal/replay")
+            denied = client.post("/api/internal/briefings/replay")
+            allowed = client.post(
+                "/api/internal/briefings/replay",
+                headers={"X-Cron-Secret": "internal-only-secret"},
+            )
+    finally:
+        briefings_router.run_daily_briefings_impl = original_runner
+
+    assert legacy_route.status_code == 404
+    assert denied.status_code == 403
+    assert allowed.status_code == 200
+    assert allowed.json()["results"][0]["dry_run"] is True
+
+
+def test_fastapi_docs_kwargs_disable_schema_surfaces_in_production(monkeypatch) -> None:
+    monkeypatch.setattr(main.settings, "PRODUCTION_MODE", True)
+    assert main._fastapi_docs_kwargs() == {
+        "docs_url": None,
+        "redoc_url": None,
+        "openapi_url": None,
+    }
 
 
 # ── Org endpoints ─────────────────────────────────────────────────────────────
