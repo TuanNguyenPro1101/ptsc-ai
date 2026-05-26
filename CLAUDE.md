@@ -59,11 +59,13 @@ URLs: frontend http://localhost:5173 · backend health http://localhost:8000/api
 
 ```bash
 cd ptsc-chat-data
-pytest tests/backend -q                    # backend (670 pass + 23 skip baseline)
-cd frontend && npm run test:run            # frontend (60 pass baseline)
-python scripts/verify_demo_9q_local.py     # 9-question demo regression
-python scripts/check_schema_sync.py        # template vs SCHEMA_DDL drift guard
+pytest tests/backend -q                    # backend (1238 pass + 33 skip baseline)
+cd frontend && npm run test:run            # frontend (~109 pass baseline)
+python scripts/verify_demo_9q_local.py     # 9-question heavy demo regression (9/9)
+python scripts/check_schema_sync.py --all  # template vs SCHEMA_DDL drift guard (4 templates)
+python scripts/eval_sql_accuracy.py --strict   # SQL accuracy + non-heavy deterministic_rate
 python scripts/seed_curated_few_shots.py --all --dry-run   # preview few-shot seeding
+# requires `sqlglot==25.34.1` (AST validator, shadow mode) — `pip install -r requirements.txt`
 ```
 
 ## Troubleshooting
@@ -100,11 +102,12 @@ Detailed docs are split out — do not duplicate their content here.
 ## Current State
 
 - Branch: `v7-fast-track` — production work: template-enrichment v2 (VAS + KPI + personas) **plus the paid self-serve flow** (activation key → tier limits → Excel onboarding → RAG). The `v6` branch holds a locked demo; do not touch it. Prod = Railway service `orca-ai` (api.orca.thegeng.com), auto-deploys on push; `DATA_CONNECTOR=postgres`, `ENABLE_RAG=true`.
-- Cache key version: `sql-v27-heavy-gate-deterministic` ([backend/cache.py](ptsc-chat-data/backend/cache.py:9))
+- Cache key version: `sql-v35-nonheavy-routing` ([backend/cache.py](ptsc-chat-data/backend/cache.py:9))
 - Prompt package: [backend/prompts/](ptsc-chat-data/backend/prompts/) (one prompt per file, each with its own `*_PROMPT_VERSION` — see ADR-011)
-- Planner: 4 cohesive modules — [planner.py](ptsc-chat-data/backend/planner.py) (coordinator, 747 LOC) · [planner_text.py](ptsc-chat-data/backend/planner_text.py) (pure utils, 76 LOC) · [planner_intent.py](ptsc-chat-data/backend/planner_intent.py) (detection, 602 LOC) · [planner_sql.py](ptsc-chat-data/backend/planner_sql.py) (SQL gen, 1640 LOC). Was 2882 LOC monolith. See ADR-012.
+- Planner: cohesive modules — [planner.py](ptsc-chat-data/backend/planner.py) (coordinator) · [planner_text.py](ptsc-chat-data/backend/planner_text.py) (pure utils) · [planner_intent.py](ptsc-chat-data/backend/planner_intent.py) (detection + `TEMPLATE_KPI_KEYWORDS`) · [planner_sql.py](ptsc-chat-data/backend/planner_sql.py) (heavy SQL gen) · [planner_sql_nonheavy.py](ptsc-chat-data/backend/planner_sql_nonheavy.py) (deterministic builders for commerce/mechanical/real_estate common questions). Was 2882 LOC monolith. See ADR-012.
+- SQL portability/safety (v8): [sql_dialect.py](ptsc-chat-data/backend/sql_dialect.py) (SQLite⇄Postgres helpers) · [sql_ast_validator.py](ptsc-chat-data/backend/sql_ast_validator.py) (`sqlglot` AST check, `SQL_AST_MODE=shadow`) · injection-pattern + LIMIT clamp in `validate_sql_or_raise` · template-aware column validator (`_validate_sql_column_references` scopes to the current template's schema). Query decomposition + semantic SQL cache exist but are **flag-OFF for pilot** (`ENABLE_QUERY_DECOMPOSITION=False`, `ENABLE_SEMANTIC_SQL_CACHE=False`).
 - HTTP surface: [main.py](ptsc-chat-data/backend/main.py) is now a 322-LOC composition root (was 3230 LOC). Routes live in [backend/routers/](ptsc-chat-data/backend/routers/): 9 domain routers (health, auth, billing, templates, orgs, privacy, ops, feedback, query, sessions) + 4 shared helper modules (`_deps`, `_audit`, `_public`, `_query_pipeline`). See ADR-013.
-- KPI catalog: heavy_industry 21 + commerce_logistics 18 + real_estate_services 15 + mechanical_manufacturing 12 + shared VAS 5. See [docs/template-enrichment/phase-a-kpi-lock.md](ptsc-chat-data/docs/template-enrichment/phase-a-kpi-lock.md). **`mechanical_manufacturing` is the 4th template; much of the planner was built heavy-first.** The metric catalog, SQL prompt, deterministic builders, and the QUERY_COMPILER fallback are now **template-scoped to heavy_industry** so non-heavy templates use the template-aware LLM path (else they emit SQL against non-existent `fact_project_finance`). See MEMORY.md §3.
+- KPI catalog: heavy_industry 21 + commerce_logistics 18 + real_estate_services 15 + mechanical_manufacturing 12 + shared VAS 5. See [docs/template-enrichment/phase-a-kpi-lock.md](ptsc-chat-data/docs/template-enrichment/phase-a-kpi-lock.md). **The planner was built heavy-first** — heavy-only paths (heavy `REGISTRY` catalog, SQL prompt entity hints, `planner_sql.py` builders, QUERY_COMPILER) are template-scoped to heavy_industry. **Non-heavy now routes common SMB questions through deterministic builders** in `planner_sql_nonheavy.py` (planner detects template dimension/KPI → strategy=deterministic → builder); unmatched/advanced questions fall through to the template-aware LLM path. Coverage on a role-played common-question bank: commerce 100% / real_estate 90% / mechanical 100% of data-answerable. Gate: `tests/backend/test_nonheavy_core_coverage.py`. See MEMORY.md §3.
 - RAG: tenant-scoped document store + SQL+RAG fusion (ADR-009). Upload/list/delete via admin-only `/api/orgs/current/documents`. Trial auto-seeds 2 showcase docs; paid uploads own docs; **activation purges sample docs**.
 - Personas: common CEO/CFO/COO/CTO/Consultant lens plus domain-specific roles per template (30 total). Loader at [backend/personas.py](ptsc-chat-data/backend/personas.py); endpoint `GET /api/templates/{slug}/personas`.
 - Migrations: two tracks. Postgres control-plane bootstrap [infra/postgres/init/](ptsc-chat-data/infra/postgres/init/) → 001–013 (012 activation, 013 onboarding setup state). SQLite [backend/sqlite_migrations.py](ptsc-chat-data/backend/sqlite_migrations.py) → through 022 (018 activation_keys, 019 org_activation, 020 trial_role, 021 email_briefing, 022 onboarding_setup_state). VAS overlay was 008–011.

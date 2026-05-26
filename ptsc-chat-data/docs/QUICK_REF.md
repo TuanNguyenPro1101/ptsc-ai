@@ -24,8 +24,8 @@ URLs: frontend http://localhost:5173 · backend http://127.0.0.1:8010/api/health
 
 ```bash
 cd ptsc-chat-data
-pytest tests/backend -q                    # backend (670 pass + 23 skip baseline)
-cd frontend && npm run test:run            # frontend (60 pass baseline)
+pytest tests/backend -q                    # backend (1238 pass + 33 skip baseline; needs sqlglot)
+cd frontend && npm run test:run            # frontend (~109 pass baseline)
 python scripts/verify_demo_9q_local.py     # V4 demo (9q)
 python scripts/verify_regression_15q.py    # quality gate regression (15q)
 python scripts/pre_demo_quality_gate.py --base-url http://127.0.0.1:8010
@@ -51,7 +51,7 @@ cd ptsc-chat-data/backend && python -c "import asyncio; from mock_data import in
 
 ## Bust Query Cache
 
-Bump `CACHE_KEY_VERSION` in [backend/cache.py](../backend/cache.py) (current: `sql-v20-phase5-personas`), or delete `ptsc-chat-data/.cache/`. The insight prompt has its own version (`INSIGHT_PROMPT_VERSION` in `backend/insight.py`, currently `insight-v7-persona-hint`) — bump when you change the system prompt.
+Bump `CACHE_KEY_VERSION` in [backend/cache.py](../backend/cache.py) (current: `sql-v35-nonheavy-routing`), or delete `ptsc-chat-data/.cache/`. The insight prompt has its own version (`INSIGHT_PROMPT_VERSION` in `backend/insight.py`, currently `insight-v7-persona-hint`) — bump when you change the system prompt.
 
 ## Templates, KPIs, VAS, Personas
 
