@@ -181,11 +181,24 @@ def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
         from planner_intent import TEMPLATE_KPI_KEYWORDS
         _current_template = get_current_org_template()
         _known_template_kpis = {name for name, _ in TEMPLATE_KPI_KEYWORDS.get(_current_template, [])}
-        _has_template_kpi = bool(kpis and any(k in _known_template_kpis for k in kpis))
-        if not _has_template_kpi:
+        # Consider ranking_metric too: some patterns (e.g. "downtime theo nguyên
+        # nhân") carry the template metric in ranking_metric with empty kpis.
+        _candidate_metrics = [*kpis, ranking_metric] if ranking_metric else list(kpis)
+        _has_template_kpi = any(m in _known_template_kpis for m in _candidate_metrics)
+        # A detected non-heavy dimension (product/channel/customer/machine/agent…)
+        # is a strong "this is a template question" signal. Keep deterministic-first
+        # in that case too — build_deterministic_sql tries a non-heavy builder and
+        # safely returns None (→ LLM) when no builder matches.
+        _has_nonheavy_dim = any(d in _NONHEAVY_DIMENSIONS for d in dimensions)
+        if not (_has_template_kpi or _has_nonheavy_dim):
             strategy = "llm"
 
-    if strategy == "deterministic":
+    # The deterministic-profile registry is heavy_industry-oriented (it maps
+    # heavy intents → ranking_metric/dimensions/fields). Applying it to non-heavy
+    # plans clobbers detected template KPIs (e.g. ranking_metric oee → "revenue")
+    # because non-heavy questions collapse to intent="generic". Gate it to heavy;
+    # non-heavy keeps its detected dimensions/kpis/ranking_metric for the builders.
+    if strategy == "deterministic" and get_current_org_template() == "heavy_industry":
         profile_metric = kpis[0] if kpis else fallback_metric
         profile = _resolve_deterministic_profile(intent, query_mode, detail_level, profile_metric)
         if profile:

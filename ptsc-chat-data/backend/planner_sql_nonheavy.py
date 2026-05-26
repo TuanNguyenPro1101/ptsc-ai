@@ -262,8 +262,9 @@ def _mechanical_production_ranking(
         )
         return f"{sql} GROUP BY m.machine_name, m.production_line ORDER BY actual_qty DESC LIMIT {limit}"
 
-    # Sales revenue by product
-    if dimension == "product_name" and metric in ("sales_revenue", "revenue", "gross_margin_by_sku", ""):
+    # Sales revenue by product (also handles total revenue when no dimension)
+    if dimension in ("product_name", "") and metric in ("sales_revenue", "revenue", "gross_margin_by_sku"):
+        # (metric "" with empty dimension is handled by the production builder above)
         sql = (
             "SELECT p.product_name AS product_name, "
             "p.category AS category, "
@@ -327,8 +328,9 @@ def _real_estate_revenue(
     dimension = plan.dimensions[0] if plan.dimensions else ""
     metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
 
-    # Revenue by property
-    if dimension in ("property_name", "") and metric in ("revenue", "booking_revenue", "recognized_revenue_pct_completion", ""):
+    # Revenue by property (project_name: "dự án" collapses to the heavy 'project'
+    # intent, so accept it here and group by property for real estate)
+    if dimension in ("property_name", "project_name", "") and metric in ("revenue", "booking_revenue", "recognized_revenue_pct_completion", ""):
         sql = (
             "SELECT prop.property_name AS property_name, "
             "prop.property_type AS property_type, "
@@ -347,8 +349,8 @@ def _real_estate_revenue(
         )
         return f"{sql} GROUP BY prop.property_name, prop.property_type, prop.city ORDER BY revenue DESC LIMIT {limit}"
 
-    # Commission by agent
-    if dimension == "agent_name" and metric in ("commission", "total_commission", "commission_payout", "agent_productivity", ""):
+    # Commission by agent (also "agent bán tốt nhất" → revenue proxy)
+    if dimension == "agent_name" and metric in ("commission", "total_commission", "commission_payout", "agent_productivity", "revenue", "revenue_net", ""):
         sql = (
             "SELECT a.agent_name AS agent_name, "
             "a.team AS team, "
@@ -399,6 +401,133 @@ def _real_estate_occupancy(
     return None
 
 
+def _commerce_sales_metrics(
+    plan: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+    limit: int,
+) -> str | None:
+    """Margin, AOV, order count, return rate (fact_sales-level metrics)."""
+    dimension = plan.dimensions[0] if plan.dimensions else ""
+    metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
+
+    if metric in ("gross_margin_pct", "gross_profit") and dimension in ("product_name", ""):
+        sql = (
+            "SELECT p.product_name AS product_name, p.category AS category, "
+            "ROUND(SUM(s.revenue), 0) AS revenue, "
+            "ROUND(SUM(s.revenue - s.cogs), 0) AS gross_profit, "
+            "ROUND(SUM(s.revenue - s.cogs) * 100.0 / NULLIF(SUM(s.revenue), 0), 1) AS gross_margin_pct "
+            "FROM fact_sales s "
+            "JOIN dim_product p ON p.product_id = s.product_id"
+        )
+        sql = apply_where_clause(
+            sql,
+            build_followup_where_clause(
+                conversation_context,
+                {"product_name": "p.product_name", "category": "p.category"},
+            ),
+        )
+        return f"{sql} GROUP BY p.product_name, p.category ORDER BY gross_margin_pct DESC LIMIT {limit}"
+
+    if metric == "aov":
+        return (
+            "SELECT ROUND(SUM(s.revenue) * 1.0 / NULLIF(COUNT(DISTINCT s.order_id), 0), 0) AS aov, "
+            "COUNT(DISTINCT s.order_id) AS order_count, "
+            "ROUND(SUM(s.revenue), 0) AS revenue "
+            "FROM fact_sales s"
+        )
+
+    if metric == "order_count":
+        return "SELECT COUNT(DISTINCT s.order_id) AS order_count FROM fact_sales s"
+
+    if metric == "return_rate":
+        return (
+            "SELECT ROUND(SUM(s.is_returned) * 100.0 / NULLIF(COUNT(*), 0), 2) AS return_rate_pct, "
+            "SUM(s.is_returned) AS returned_lines, COUNT(*) AS total_lines "
+            "FROM fact_sales s"
+        )
+
+    return None
+
+
+def _mechanical_customer_ar_defect(
+    plan: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+    limit: int,
+) -> str | None:
+    """Customer revenue ranking, AR aging, defect rate by product."""
+    dimension = plan.dimensions[0] if plan.dimensions else ""
+    metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
+
+    if dimension == "customer_name" and metric in ("revenue", "revenue_net", "sales_revenue", ""):
+        sql = (
+            "SELECT c.customer_name AS customer_name, "
+            "ROUND(SUM(so.revenue), 0) AS sales_revenue, "
+            "COUNT(DISTINCT so.order_id) AS order_count "
+            "FROM fact_sales_order so "
+            "JOIN dim_customer c ON c.customer_id = so.customer_id"
+        )
+        sql = apply_where_clause(
+            sql,
+            build_followup_where_clause(conversation_context, {"customer_name": "c.customer_name"}),
+        )
+        return f"{sql} GROUP BY c.customer_name ORDER BY sales_revenue DESC LIMIT {limit}"
+
+    if metric == "ar_days_outstanding":
+        return (
+            "SELECT c.customer_name AS customer_name, "
+            "ROUND(SUM(ar.outstanding_amount), 0) AS outstanding_amount, "
+            "MAX(ar.days_outstanding) AS max_days_outstanding "
+            "FROM fact_ar_aging ar "
+            "JOIN dim_customer c ON c.customer_id = ar.customer_id "
+            "WHERE ar.snapshot_date = (SELECT MAX(snapshot_date) FROM fact_ar_aging) "
+            f"GROUP BY c.customer_name ORDER BY outstanding_amount DESC LIMIT {limit}"
+        )
+
+    if dimension == "product_name" and metric == "defect_rate":
+        return (
+            "SELECT p.product_name AS product_name, "
+            "SUM(pr.actual_qty) AS actual_qty, SUM(pr.defect_qty) AS defect_qty, "
+            "ROUND(SUM(pr.defect_qty) * 100.0 / NULLIF(SUM(pr.actual_qty), 0), 2) AS defect_rate_pct "
+            "FROM fact_production_run pr "
+            "JOIN dim_product p ON p.product_id = pr.product_id "
+            f"GROUP BY p.product_name ORDER BY defect_rate_pct DESC LIMIT {limit}"
+        )
+
+    return None
+
+
+def _real_estate_adr_units(
+    plan: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+    limit: int,
+) -> str | None:
+    """ADR / RevPAR by property and units sold."""
+    metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
+
+    if metric in ("adr", "revpar"):
+        return (
+            "SELECT prop.property_name AS property_name, "
+            "ROUND(AVG(fo.adr), 0) AS adr, "
+            "ROUND(SUM(fo.room_revenue), 0) AS room_revenue "
+            "FROM fact_occupancy fo "
+            "JOIN dim_property prop ON prop.property_id = fo.property_id "
+            f"GROUP BY prop.property_name ORDER BY adr DESC LIMIT {limit}"
+        )
+
+    if metric == "units_sold":
+        return (
+            "SELECT prop.property_name AS property_name, "
+            "COUNT(fs.sale_id) AS units_sold, "
+            "ROUND(SUM(fs.sale_price), 0) AS total_sales_value "
+            "FROM fact_sales fs "
+            "JOIN dim_unit u ON u.unit_id = fs.unit_id "
+            "JOIN dim_property prop ON prop.property_id = u.property_id "
+            f"GROUP BY prop.property_name ORDER BY units_sold DESC LIMIT {limit}"
+        )
+
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Main dispatcher — called from build_deterministic_sql
 # ---------------------------------------------------------------------------
@@ -429,6 +558,9 @@ def build_nonheavy_deterministic_sql(
         result = _commerce_inventory_status(plan, conversation_context, limit)
         if result:
             return result
+        result = _commerce_sales_metrics(plan, conversation_context, limit)
+        if result:
+            return result
 
     elif template == "mechanical_manufacturing":
         result = _mechanical_production_ranking(plan, conversation_context, limit)
@@ -437,12 +569,18 @@ def build_nonheavy_deterministic_sql(
         result = _mechanical_downtime(plan, conversation_context, limit)
         if result:
             return result
+        result = _mechanical_customer_ar_defect(plan, conversation_context, limit)
+        if result:
+            return result
 
     elif template == "real_estate_services":
         result = _real_estate_revenue(plan, conversation_context, limit)
         if result:
             return result
         result = _real_estate_occupancy(plan, conversation_context, limit)
+        if result:
+            return result
+        result = _real_estate_adr_units(plan, conversation_context, limit)
         if result:
             return result
 
