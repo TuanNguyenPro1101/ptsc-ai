@@ -353,18 +353,30 @@ def build_followup_where_clause(
         return None
 
     def _validate_scope_value(value: str) -> bool:
-        """Reject values that look like SQL injection attempts."""
-        # Allow Vietnamese text, digits, standard punctuation used in names
-        # Reject: semicolons, SQL comments, unbalanced quotes, UNION/DROP etc.
+        """Reject values that look like SQL injection attempts.
+
+        Must NOT false-reject Vietnamese company names containing English words
+        like "Select", "Union", "Alter" (these are legitimate business names).
+        Only block when the pattern appears in SQL injection context (with quotes,
+        semicolons, or other SQL syntax surrounding the keyword).
+        """
         lowered = value.lower()
-        # Block SQL keywords that shouldn't appear in entity names
-        injection_patterns = (
-            ";", "--", "/*", "*/", "' or ", "' and ",
-            " union ", " select ", " insert ", " update ",
-            " delete ", " drop ", " alter ", " exec ",
-        )
-        for pattern in injection_patterns:
+        # Hard blocks: these are NEVER part of legitimate entity names
+        hard_blocks = (";", "--", "/*", "*/")
+        for pattern in hard_blocks:
             if pattern in lowered:
+                return False
+        # Contextual blocks: SQL keywords preceded/followed by SQL syntax
+        # (quote + keyword, or keyword + parens/operators)
+        import re
+        sql_injection_patterns = (
+            r"'\s*(or|and)\s+",          # ' OR ..., ' AND ...
+            r"'\s*(union|select|insert|update|delete|drop|alter)\s",  # ' UNION ..., etc.
+            r"\b(union\s+select|insert\s+into|delete\s+from|drop\s+table|alter\s+table)\b",
+            r"\b(exec\s*\(|execute\s+)",  # EXEC(... or EXECUTE ...
+        )
+        for pattern in sql_injection_patterns:
+            if re.search(pattern, lowered):
                 return False
         # Block excessively long values (entity names shouldn't exceed 200 chars)
         if len(value) > 200:

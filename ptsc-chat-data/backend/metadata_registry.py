@@ -454,24 +454,28 @@ class MetadataRegistry:
 class ScopeCompiler:
     @staticmethod
     def _normalize_values(values: list[Any], max_values: int = 200) -> list[str]:
+        import re as _re
         out: list[str] = []
         seen: set[str] = set()
-        # Injection patterns to reject from scope values
-        _INJECTION_PATTERNS = (
-            ";", "--", "/*", "*/", "' or ", "' and ",
-            " union ", " select ", " insert ", " update ",
-            " delete ", " drop ", " alter ", " exec ",
+        # Hard blocks: never part of legitimate entity names
+        _HARD_BLOCKS = (";", "--", "/*", "*/")
+        # Contextual blocks: SQL keywords in injection context
+        _INJECTION_RX = (
+            r"'\s*(or|and)\s+",
+            r"'\s*(union|select|insert|update|delete|drop|alter)\s",
+            r"\b(union\s+select|insert\s+into|delete\s+from|drop\s+table|alter\s+table)\b",
+            r"\b(exec\s*\(|execute\s+)",
         )
         for value in values[:max_values]:
             cleaned = str(value).strip()
             if not cleaned:
                 continue
-            # Reject excessively long values (entity names shouldn't exceed 200 chars)
             if len(cleaned) > 200:
                 continue
-            # Reject values containing SQL injection patterns
             lowered = cleaned.lower()
-            if any(pattern in lowered for pattern in _INJECTION_PATTERNS):
+            if any(p in lowered for p in _HARD_BLOCKS):
+                continue
+            if any(_re.search(rx, lowered) for rx in _INJECTION_RX):
                 continue
             if lowered in seen:
                 continue
