@@ -5,6 +5,19 @@ the deterministic regression suite is enforced; template coverage,
 governance, hybrid fusion, and semantic drift are tracked as scaffolded next
 steps until their runners are implemented.
 
+## Official Eval Gates (Pilot)
+
+| Gate | Command | When | Threshold |
+|------|---------|------|-----------|
+| **Structural SQL accuracy** | `python scripts/eval_sql_accuracy.py --strict` | Pre-merge + CI | heavy ≥80%, non-heavy ≥60% |
+| **Regression golden set** | `python -m eval.runner --suite regression --fail-on-regression` | CI | ≤5% answer drift |
+| **Demo 9Q** | `python scripts/verify_demo_9q_local.py` | Pre-merge (heavy guard) | 9/9 PASS |
+| **Schema sync** | `python scripts/check_schema_sync.py --all --strict` | Pre-merge | no drift |
+
+`scripts/eval_sql_accuracy.py` validates structural routing (plan → SQL → tables).
+`eval/runner.py` validates answer correctness against golden baselines.
+Both are required; they test different things.
+
 ## Structure
 
 ```
