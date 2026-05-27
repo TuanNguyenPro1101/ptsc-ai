@@ -158,3 +158,17 @@ def test_cache_invalidation_on_approve(tmp_db):
          patch("org_memory_store.get_current_org_id", return_value="tenant_a"):
         after = get_approved()
     assert len(after) == 1
+
+
+def test_get_approved_fail_open_on_db_error():
+    """Hot-path resilience: if the control-plane DB read raises, get_approved must
+    degrade to [] (never propagate) so the planner pipeline cannot be broken by a
+    slow/unreachable org_memory store. Failures are not cached (retries later)."""
+    _invalidate_cache("tenant_fail")
+    with patch("org_memory_store.get_current_org_id", return_value="tenant_fail"), \
+         patch("org_memory_store.list_entries", side_effect=RuntimeError("pool timeout")):
+        result = get_approved(category="metric_definition")
+    assert result == []
+    # not cached → a later healthy call can still populate
+    from org_memory_store import _approved_cache
+    assert "tenant_fail" not in _approved_cache

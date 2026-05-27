@@ -13,6 +13,7 @@ Categories:
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import uuid
 from datetime import datetime, timezone
@@ -21,6 +22,8 @@ from typing import Any
 
 from config import settings
 from request_context import get_current_org_id, get_current_user_id
+
+logger = logging.getLogger(__name__)
 
 
 def _current_tenant_id(tenant_id: str | None = None) -> str:
@@ -288,8 +291,15 @@ def get_approved(tenant_id: str | None = None, category: str | None = None) -> l
             return [e for e in entries if e["category"] == category]
         return entries
 
-    # Fetch from DB
-    entries = list_entries(status="approved", tenant_id=resolved_tenant)
+    # Fetch from DB. FAIL-OPEN: this runs on the planner hot path (detect_kpis),
+    # so a slow/unreachable control-plane DB must NOT break or error the query
+    # pipeline — degrade gracefully to "no org memory". Do not cache failures so
+    # it retries once the store is healthy again.
+    try:
+        entries = list_entries(status="approved", tenant_id=resolved_tenant)
+    except Exception:
+        logger.warning("org_memory get_approved failed; degrading to empty", exc_info=True)
+        return []
     _approved_cache[resolved_tenant] = entries
 
     if category:

@@ -42,6 +42,11 @@ import os
 os.environ.setdefault("OPENAI_API_KEY", "sk-test-eval-harness-dummy")
 os.environ.setdefault("CACHE_DIR", str(PROJECT_ROOT / ".cache"))
 os.environ.setdefault("DB_PATH", str(PROJECT_ROOT / "ptsc_demo.db"))
+# Force sqlite: structural/routing eval against the local SQLite demo DB.
+# Without this, a global DATA_CONNECTOR=postgres (.env) makes planner-path
+# control-plane reads (e.g. org_memory injection) block on an unreachable pool.
+# Mirrors verify_demo_9q_local.py.
+os.environ["DATA_CONNECTOR"] = "sqlite"
 
 ALL_TEMPLATES = ["heavy_industry", "commerce_logistics", "real_estate_services", "mechanical_manufacturing"]
 
