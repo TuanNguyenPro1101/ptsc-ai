@@ -822,6 +822,22 @@ def _build_insight_user_payload(
   }
   if persona:
     payload["persona"] = persona
+
+  # Inject org_memory glossary context (narrative-only, does NOT affect SQL)
+  try:
+    from org_memory_store import get_approved
+    from request_context import get_current_org_id
+    tenant = get_current_org_id("default")
+    glossary_entries = get_approved(tenant_id=tenant, category="glossary")
+    if glossary_entries:
+      payload["org_glossary"] = [
+        {"term": e["key"], "definition": e["value"]}
+        for e in glossary_entries[:20]
+        if e.get("value")
+      ]
+  except Exception:
+    pass
+
   return payload
 
 

@@ -607,6 +607,30 @@ def is_contract_type_count_question(question: str) -> bool:
 def detect_kpis(question: str, *, intent: str = "generic") -> list[str]:
     search_text = match_text(question)
     template = get_current_org_template()
+
+    # Org Memory metric_definition injection: tenant-specific term → KPI mapping
+    # takes priority over default keyword matching.
+    try:
+        from org_memory_store import get_approved
+        from request_context import get_current_org_id
+        tenant = get_current_org_id("default")
+        metric_defs = get_approved(tenant_id=tenant, category="metric_definition")
+        org_memory_matches: list[str] = []
+        for entry in metric_defs:
+            entry_key = str(entry.get("key", "")).lower()
+            entry_aliases = [a.lower() for a in entry.get("aliases", [])]
+            all_terms = [entry_key] + entry_aliases
+            for term in all_terms:
+                if term and term in search_text:
+                    canonical_kpi = entry.get("value", entry.get("key", ""))
+                    if canonical_kpi:
+                        org_memory_matches.append(canonical_kpi)
+                    break
+        if org_memory_matches:
+            return list(dict.fromkeys(org_memory_matches))[:3]
+    except Exception:
+        pass
+
     template_matches: list[str] = []
     for kpi_name, pattern in TEMPLATE_KPI_KEYWORDS.get(template, []):
         if pattern.search(search_text):

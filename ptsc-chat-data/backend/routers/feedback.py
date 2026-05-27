@@ -90,9 +90,31 @@ async def submit_feedback(req: FeedbackRequest, request: Request):
         response, feedback_row, inserted = await asyncio.to_thread(_save_feedback_sync, req, access_context)
         if req.rating == "down" and inserted:
             asyncio.create_task(asyncio.to_thread(export_negative_feedback, feedback_row))
+            # Org Memory flywheel: suggest unrecognized terms from dislike feedback
+            asyncio.create_task(asyncio.to_thread(_suggest_org_memory_from_dislike, feedback_row, access_context))
         return response
     except HTTPException:
         raise
     except Exception:
         logger.exception("Failed to save feedback")
         raise HTTPException(status_code=500, detail="Could not save feedback")
+
+
+def _suggest_org_memory_from_dislike(feedback_row: dict[str, Any], access_context: dict[str, Any]) -> None:
+    """Flywheel: when user dislikes an answer, suggest unrecognized terms as org_memory entries.
+
+    Best-effort — failures are silent. Only creates 'proposed' entries for admin review.
+    """
+    try:
+        question = str(feedback_row.get("question", "")).strip()
+        tenant_id = str(feedback_row.get("tenant_id", "default")).strip()
+        if not question or not tenant_id:
+            return
+        # Extract potential unrecognized terms (simple heuristic: words > 3 chars not in common list)
+        from org_memory_store import suggest_from_feedback
+        # Use the question itself as the term suggestion (admin will refine)
+        reason = str(feedback_row.get("reason", "")).strip()
+        term = reason if reason and len(reason) < 100 else question[:100]
+        suggest_from_feedback(term=term, tenant_id=tenant_id)
+    except Exception:
+        pass

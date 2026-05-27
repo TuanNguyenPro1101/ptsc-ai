@@ -46,6 +46,28 @@ class MDMResolver:
 
     async def resolve_entity(self, raw: str) -> Optional[EntityResolution]:
         raw_lower = raw.lower()
+
+        # Check org_memory entity_alias entries first (tenant-scoped)
+        try:
+            from org_memory_store import get_approved
+            from request_context import get_current_org_id
+            tenant = get_current_org_id("default")
+            org_aliases = get_approved(tenant_id=tenant, category="entity_alias")
+            for entry in org_aliases:
+                entry_key = str(entry.get("key", "")).lower()
+                entry_aliases = entry.get("aliases", [])
+                all_match_keys = [entry_key] + [a.lower() for a in entry_aliases]
+                if raw_lower in all_match_keys:
+                    return EntityResolution(
+                        raw_input=raw,
+                        canonical=entry.get("value", entry.get("key", raw)),
+                        entity_type="project",
+                        confidence=1.0,
+                        resolution_method="org_memory_alias",
+                    )
+        except Exception:
+            pass
+
         if raw_lower in ENTITY_ALIASES:
             return EntityResolution(
                 raw_input=raw,
