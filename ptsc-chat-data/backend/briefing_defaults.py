@@ -226,7 +226,7 @@ METRIC_SPECS: dict[str, BriefingMetricSpec] = {
         cadence="wow_7d",
         value_sql=(
             "SELECT ROUND(COALESCE(SUM(s.revenue * (1 - COALESCE(s.discount_pct, 0)) "
-            "* CASE WHEN s.is_returned = 1 THEN 0 ELSE 1 END), 0), 0) AS value "
+            "* CASE WHEN s.is_returned = 1 THEN 0 ELSE 1 END), 0)::numeric, 0) AS value "
             "FROM fact_sales s "
             "WHERE s.order_date >= '{start_date}' AND s.order_date < '{end_date}'"
         ),
@@ -288,7 +288,7 @@ METRIC_SPECS: dict[str, BriefingMetricSpec] = {
         source_tables=("fact_sales",),
         cadence="wow_7d",
         value_sql=(
-            "SELECT ROUND(COALESCE(SUM(s.revenue) / NULLIF(COUNT(DISTINCT s.order_id), 0), 0), 0) AS value "
+            "SELECT ROUND(COALESCE(SUM(s.revenue) / NULLIF(COUNT(DISTINCT s.order_id), 0), 0)::numeric, 0) AS value "
             "FROM fact_sales s "
             "WHERE s.order_date >= '{start_date}' AND s.order_date < '{end_date}'"
         ),
@@ -332,7 +332,7 @@ METRIC_SPECS: dict[str, BriefingMetricSpec] = {
         source_tables=("fact_occupancy",),
         cadence="wow_7d",
         value_sql=(
-            "SELECT ROUND(COALESCE(SUM(o.room_revenue) / NULLIF(SUM(o.available_rooms), 0), 0), 0) AS value "
+            "SELECT ROUND(COALESCE(SUM(o.room_revenue) / NULLIF(SUM(o.available_rooms), 0), 0)::numeric, 0) AS value "
             "FROM fact_occupancy o "
             "WHERE o.date >= '{start_date}' AND o.date < '{end_date}'"
         ),

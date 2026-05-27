@@ -8,7 +8,15 @@ BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from briefing_defaults import DEFAULT_METRIC_NAMES, METRIC_SPECS
+from briefing_defaults import DEFAULT_METRIC_NAMES, METRIC_SPECS, render_sql
+
+_RENDER_PAYLOAD = {
+    "start_date": "2026-05-01",
+    "end_date": "2026-05-08",
+    "comparison_start": "2026-04-24",
+    "comparison_end": "2026-05-01",
+    "anchor_date": "2026-05-08",
+}
 from metric_registry import load_template_metric_records
 
 
@@ -71,3 +79,19 @@ def test_briefing_default_metric_sets_only_reference_reconciled_metrics() -> Non
         for metric_name in metric_names:
             assert metric_name in METRIC_SPECS, f"{template_name}: missing briefing spec for {metric_name}"
             assert metric_name in canonical_names, f"{template_name}: {metric_name} missing from metrics.yml"
+
+
+def test_briefing_round_is_postgres_safe(monkeypatch) -> None:
+    """Postgres has no round(double precision, integer); every two-arg ROUND in a
+    briefing metric must cast its first arg to ::numeric. Existing API tests run on
+    SQLite (where render_sql strips ::numeric) so they cannot catch this — guard the
+    Postgres render here. Regression for the revenue_net/aov/revpar miss."""
+    import config
+
+    monkeypatch.setattr(config.settings, "DATA_CONNECTOR", "postgres", raising=False)
+    for metric_name, spec in METRIC_SPECS.items():
+        rendered = render_sql(spec.value_sql, _RENDER_PAYLOAD)
+        assert rendered.count("ROUND(") == rendered.count("::numeric"), (
+            f"{metric_name}: every ROUND() must cast its first arg ::numeric for Postgres "
+            f"(found {rendered.count('ROUND(')} ROUND vs {rendered.count('::numeric')} ::numeric)"
+        )
