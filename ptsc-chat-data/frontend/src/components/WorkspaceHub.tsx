@@ -127,7 +127,9 @@ export function WorkspaceHub({ open, onClose, isAdmin, org, usage, userEmail, on
           {activeTab === 'members' && <HubMembersTab isAdmin={isAdmin} usage={usage} org={org} />}
           {activeTab === 'reports' && <HubReportsTab />}
           {activeTab === 'glossary' && isAdmin && (
-            <OrgGlossaryPanel isAdmin={isAdmin} />
+            <div className="py-2">
+              <OrgGlossaryPanel isAdmin={isAdmin} />
+            </div>
           )}
           {activeTab === 'briefings' && (
             <div className="p-4 max-w-4xl mx-auto">
@@ -172,12 +174,9 @@ function HubSetupTab({
 /* ─── Reports Tab (Artifacts + compact Data Health) ─── */
 function HubReportsTab() {
   return (
-    <div className="p-4 max-w-4xl mx-auto space-y-4">
-      {/* Data-health trigger pinned top-right */}
-      <div className="flex justify-end">
-        <div className="w-full sm:w-auto sm:min-w-[300px] sm:max-w-md">
-          <DataHealthCard />
-        </div>
+    <div className="space-y-4">
+      <div className="p-4 max-w-4xl mx-auto">
+        <DataHealthCard />
       </div>
       <ArtifactsPanel />
     </div>

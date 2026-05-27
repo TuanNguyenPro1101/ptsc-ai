@@ -96,7 +96,7 @@ METRIC_SPECS: dict[str, BriefingMetricSpec] = {
         source_tables=("fact_project_finance", "dim_project"),
         cadence="mtd_prev_month",
         value_sql=(
-            "SELECT ROUND(COALESCE(SUM(f.revenue - f.cost) / NULLIF(SUM(f.revenue), 0), 0), 4) AS value "
+            "SELECT ROUND(COALESCE(SUM(f.revenue - f.cost) / NULLIF(SUM(f.revenue), 0), 0)::numeric, 4) AS value "
             "FROM fact_project_finance f "
             "JOIN dim_project ON dim_project.project_id = f.project_id "
             "WHERE f.date >= '{start_date}' AND f.date < '{end_date}'"
@@ -129,7 +129,7 @@ METRIC_SPECS: dict[str, BriefingMetricSpec] = {
             "WHERE b.billing_date >= '{start_date}' AND b.billing_date < '{end_date}' "
             "GROUP BY c.project_id"
             ") "
-            "SELECT ROUND(COALESCE(SUM(COALESCE(bp.billed_value, 0)) / NULLIF(SUM(rp.revenue), 0), 0), 4) AS value "
+            "SELECT ROUND(COALESCE(SUM(COALESCE(bp.billed_value, 0)) / NULLIF(SUM(rp.revenue), 0), 0)::numeric, 4) AS value "
             "FROM revenue_by_project rp "
             "JOIN dim_project ON dim_project.project_id = rp.project_id "
             "LEFT JOIN billing_by_project bp ON bp.project_id = rp.project_id"
@@ -172,7 +172,7 @@ METRIC_SPECS: dict[str, BriefingMetricSpec] = {
             "WHERE f.date >= '{start_date}' AND f.date < '{end_date}' "
             "GROUP BY f.project_id"
             ") "
-            "SELECT ROUND(COALESCE(SUM(COALESCE(ev.earned_value, 0)) / NULLIF(SUM(cp.cost), 0), 0), 4) AS value "
+            "SELECT ROUND(COALESCE(SUM(COALESCE(ev.earned_value, 0)) / NULLIF(SUM(cp.cost), 0), 0)::numeric, 4) AS value "
             "FROM cost_by_project cp "
             "JOIN dim_project ON dim_project.project_id = cp.project_id "
             "LEFT JOIN earned_value_by_project ev ON ev.project_id = cp.project_id"
@@ -240,7 +240,7 @@ METRIC_SPECS: dict[str, BriefingMetricSpec] = {
         source_tables=("fact_sales",),
         cadence="wow_7d",
         value_sql=(
-            "SELECT ROUND(COALESCE((SUM(s.revenue) - SUM(s.cogs)) / NULLIF(SUM(s.revenue), 0), 0), 4) AS value "
+            "SELECT ROUND(COALESCE((SUM(s.revenue) - SUM(s.cogs)) / NULLIF(SUM(s.revenue), 0), 0)::numeric, 4) AS value "
             "FROM fact_sales s "
             "WHERE s.order_date >= '{start_date}' AND s.order_date < '{end_date}'"
         ),
@@ -256,7 +256,7 @@ METRIC_SPECS: dict[str, BriefingMetricSpec] = {
         source_tables=("fact_inventory",),
         cadence="wow_7d",
         value_sql=(
-            "SELECT ROUND(COALESCE(SUM(CASE WHEN i.qty_available = 0 THEN 1 ELSE 0 END) * 1.0 / NULLIF(COUNT(*), 0), 0), 4) AS value "
+            "SELECT ROUND(COALESCE(SUM(CASE WHEN i.qty_available = 0 THEN 1 ELSE 0 END) * 1.0 / NULLIF(COUNT(*), 0), 0)::numeric, 4) AS value "
             "FROM fact_inventory i "
             "WHERE i.snapshot_date >= '{start_date}' AND i.snapshot_date < '{end_date}'"
         ),
@@ -272,7 +272,7 @@ METRIC_SPECS: dict[str, BriefingMetricSpec] = {
         source_tables=("fact_delivery",),
         cadence="wow_7d",
         value_sql=(
-            "SELECT ROUND(COALESCE(SUM(d.is_on_time) * 1.0 / NULLIF(COUNT(d.delivery_id), 0), 0), 4) AS value "
+            "SELECT ROUND(COALESCE(SUM(d.is_on_time) * 1.0 / NULLIF(COUNT(d.delivery_id), 0), 0)::numeric, 4) AS value "
             "FROM fact_delivery d "
             "WHERE d.delivered_at >= '{start_date}' AND d.delivered_at < '{end_date}'"
         ),
@@ -318,7 +318,7 @@ METRIC_SPECS: dict[str, BriefingMetricSpec] = {
         value_sql=(
             "SELECT ROUND(COALESCE(("
             "SELECT COUNT(DISTINCT s.unit_id) FROM fact_sales s WHERE s.contract_date <= '{anchor_date}'"
-            ") * 1.0 / NULLIF((SELECT COUNT(*) FROM dim_unit), 0), 0), 4) AS value"
+            ") * 1.0 / NULLIF((SELECT COUNT(*) FROM dim_unit), 0), 0)::numeric, 4) AS value"
         ),
         data_as_of_sql="SELECT MAX(s.contract_date) AS data_as_of FROM fact_sales s",
         target=0.7,
@@ -355,7 +355,7 @@ METRIC_SPECS: dict[str, BriefingMetricSpec] = {
             "), 0) / NULLIF(("
             "SELECT SUM(r.amount) FROM fact_revenue r "
             "WHERE r.is_same_store = 1 AND r.period_date >= '{comparison_start}' AND r.period_date < '{comparison_end}'"
-            "), 0), 0), 4) AS value"
+            "), 0), 0)::numeric, 4) AS value"
         ),
         data_as_of_sql="SELECT MAX(r.period_date) AS data_as_of FROM fact_revenue r",
         target=0.05,
@@ -369,7 +369,7 @@ METRIC_SPECS: dict[str, BriefingMetricSpec] = {
         source_tables=("fact_booking", "fact_sales"),
         cadence="wow_7d",
         value_sql=(
-            "SELECT ROUND(COALESCE(COUNT(DISTINCT s.sale_id) * 1.0 / NULLIF(COUNT(DISTINCT b.booking_id), 0), 0), 4) AS value "
+            "SELECT ROUND(COALESCE(COUNT(DISTINCT s.sale_id) * 1.0 / NULLIF(COUNT(DISTINCT b.booking_id), 0), 0)::numeric, 4) AS value "
             "FROM fact_booking b "
             "LEFT JOIN fact_sales s ON b.booking_id = s.booking_id "
             "WHERE b.booking_date >= '{start_date}' AND b.booking_date < '{end_date}' "
@@ -393,7 +393,7 @@ METRIC_SPECS: dict[str, BriefingMetricSpec] = {
             "(r.actual_qty / NULLIF(m.capacity_per_hour * r.run_time_minutes / 60.0, 0)) * "
             "((r.actual_qty - r.defect_qty) / NULLIF(r.actual_qty, 0)) "
             "END"
-            "), 0), 4) AS value "
+            "), 0)::numeric, 4) AS value "
             "FROM fact_production_run r "
             "JOIN dim_machine m ON m.machine_id = r.machine_id "
             "WHERE r.run_date >= '{start_date}' AND r.run_date < '{end_date}'"
@@ -410,7 +410,7 @@ METRIC_SPECS: dict[str, BriefingMetricSpec] = {
         source_tables=("fact_production_run",),
         cadence="wow_7d",
         value_sql=(
-            "SELECT ROUND(COALESCE(CAST(SUM(r.defect_qty) AS REAL) / NULLIF(SUM(r.actual_qty), 0), 0), 4) AS value "
+            "SELECT ROUND(COALESCE(CAST(SUM(r.defect_qty) AS REAL) / NULLIF(SUM(r.actual_qty), 0), 0)::numeric, 4) AS value "
             "FROM fact_production_run r "
             "WHERE r.run_date >= '{start_date}' AND r.run_date < '{end_date}'"
         ),
@@ -455,7 +455,7 @@ METRIC_SPECS: dict[str, BriefingMetricSpec] = {
         source_tables=("fact_ar_aging",),
         cadence="wow_7d",
         value_sql=(
-            "SELECT ROUND(COALESCE(AVG(a.days_outstanding), 0), 1) AS value "
+            "SELECT ROUND(COALESCE(AVG(a.days_outstanding), 0)::numeric, 1) AS value "
             "FROM fact_ar_aging a "
             "WHERE a.outstanding_amount > 0 "
             "AND a.snapshot_date >= '{start_date}' AND a.snapshot_date < '{end_date}'"
@@ -505,4 +505,11 @@ def render_sql(template: str, payload: dict[str, Any]) -> str:
             rendered = rendered.replace(f"{{{key}}}", value.isoformat())
         else:
             rendered = rendered.replace(f"{{{key}}}", str(value))
+    # Strip Postgres-specific casts when running on SQLite
+    try:
+        from config import settings
+        if str(getattr(settings, "DATA_CONNECTOR", "sqlite")).strip().lower() == "sqlite":
+            rendered = rendered.replace("::numeric", "")
+    except Exception:
+        pass
     return rendered
