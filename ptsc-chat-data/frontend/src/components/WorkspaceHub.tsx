@@ -154,6 +154,7 @@ function HubSetupTab({
         usage={usage}
         onWorkspaceRefresh={onWorkspaceRefresh}
         onExit={() => { /* no-op in modal context */ }}
+        hideDocUpload
       />
       {usage && (
         <RagMultiUpload

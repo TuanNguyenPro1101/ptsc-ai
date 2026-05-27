@@ -34,6 +34,9 @@ interface SetupWizardProps {
   onWorkspaceRefresh: () => Promise<void> | void;
   onExit: () => void;
   initialStep?: number;
+  /** Hide the built-in single-file RAG doc upload (e.g. inside Workspace Hub,
+   *  which provides its own multi-file uploader) to avoid a duplicate widget. */
+  hideDocUpload?: boolean;
 }
 
 const STEP_LABELS = [
@@ -118,7 +121,7 @@ function renderIssueLocation(issue: DataImportIssue): string {
   return parts.join(' · ');
 }
 
-export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, initialStep = 0 }: SetupWizardProps) {
+export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, initialStep = 0, hideDocUpload = false }: SetupWizardProps) {
   const [currentStep, setCurrentStep] = useState(deriveInitialStep(org, initialStep));
   const [templates, setTemplates] = useState<TemplateCatalogEntry[]>([]);
   const [templatesLoading, setTemplatesLoading] = useState(false);
@@ -952,7 +955,7 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
               </div>
             )}
 
-            {!ragUnavailable && (
+            {!ragUnavailable && !hideDocUpload && (
               <div className="rounded-2xl border border-cyan-200 bg-cyan-50 px-4 py-4">
                 <p className="text-sm font-semibold text-cyan-900">
                   Tải tài liệu để hỏi theo văn bản (không bắt buộc)

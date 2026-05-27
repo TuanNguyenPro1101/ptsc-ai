@@ -13,6 +13,7 @@ export function DataHealthCard({ autoRun = false, onResult }: Props) {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<DataHealthResult | null>(null);
   const [error, setError] = useState('');
+  const [showDetails, setShowDetails] = useState(false);
 
   const run = async () => {
     setLoading(true);
@@ -68,14 +69,24 @@ export function DataHealthCard({ autoRun = false, onResult }: Props) {
         <div className="space-y-2">
           <p className="text-sm text-slate-700">{result.summary || 'Quét hoàn tất.'}</p>
 
-          {result.findings && (
-            <div className="text-xs text-slate-600 bg-slate-50 border border-slate-100 rounded-lg p-2 space-y-1">
-              {Object.entries(result.findings).map(([key, val]) => (
-                <div key={key}>
-                  <span className="font-medium">{key}:</span>{' '}
-                  <span>{typeof val === 'object' ? JSON.stringify(val) : String(val)}</span>
+          {result.findings && Object.keys(result.findings).length > 0 && (
+            <div className="text-xs">
+              <button
+                onClick={() => setShowDetails((v) => !v)}
+                className="text-slate-500 underline hover:text-slate-700"
+              >
+                {showDetails ? 'Ẩn chi tiết' : `Xem chi tiết (${Object.keys(result.findings).length} mục)`}
+              </button>
+              {showDetails && (
+                <div className="mt-2 text-slate-600 bg-slate-50 border border-slate-100 rounded-lg p-2 space-y-1">
+                  {Object.entries(result.findings).map(([key, val]) => (
+                    <div key={key}>
+                      <span className="font-medium">{key}:</span>{' '}
+                      <span>{typeof val === 'object' ? JSON.stringify(val) : String(val)}</span>
+                    </div>
+                  ))}
                 </div>
-              ))}
+              )}
             </div>
           )}
 
