@@ -5,6 +5,9 @@ import { SetupWizard } from './components/SetupWizard';
 import { WorkspaceReadinessBanner } from './components/WorkspaceReadinessBanner';
 import { WorkspaceStatusCard } from './components/WorkspaceStatusCard';
 import { BriefingsPanel } from './components/BriefingsPanel';
+import { ArtifactsPanel } from './components/ArtifactsPanel';
+import { OrgGlossaryPanel } from './components/OrgGlossaryPanel';
+import { DataHealthCard } from './components/DataHealthCard';
 import { TrialBanner } from './components/TrialBanner';
 import { UpgradeBanner } from './components/UpgradeBanner';
 import { ActivateKeyModal } from './components/ActivateKeyModal';
@@ -65,6 +68,7 @@ function normalizePathname(value: string): string {
 export default function AppShell({ showSignOut = false, userEmail }: AppShellProps) {
   const [currentPath, setCurrentPath] = useState(() => normalizePathname(window.location.pathname));
   const isSetupRoute = currentPath === '/dashboard/setup';
+  const isGlossaryRoute = currentPath === '/dashboard/glossary';
   const { isOffline, isChecking, lastOnlineAt, recheck } = useBackendStatus();
   const snapshotScope = getStoredWorkspaceOrgId();
   const { save: saveSnapshot, load: loadSnapshot } = useOfflineCache(snapshotScope);
@@ -73,6 +77,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const [workspaceOrg, setWorkspaceOrg] = useState<OrgSummaryResponse | null>(null);
   const [workspaceUsage, setWorkspaceUsage] = useState<OrgUsageResponse | null>(null);
   const [workspaceReadiness, setWorkspaceReadiness] = useState<OrgReadinessResponse | null>(null);
+  const [contentTab, setContentTab] = useState<'results' | 'artifacts'>('results');
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
   const [workspaceError, setWorkspaceError] = useState('');
   const [showActivateModal, setShowActivateModal] = useState(false);
@@ -270,6 +275,12 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
     if (!workspaceOrg || !isSetupRoute || isAdminRole) return;
     navigateWithinApp('/dashboard');
   }, [workspaceOrg, isSetupRoute, isAdminRole]);
+
+  // Redirect non-admin away from glossary route
+  useEffect(() => {
+    if (!workspaceOrg || !isGlossaryRoute || isAdminRole) return;
+    navigateWithinApp('/dashboard');
+  }, [workspaceOrg, isGlossaryRoute, isAdminRole]);
 
   return (
     <div className="app-shell flex w-full h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] font-sans overflow-hidden print:h-auto print:overflow-visible print:bg-white flex-col">
@@ -495,13 +506,75 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
             </div>
           )}
 
-          {effectiveLatestData ? (
+          {/* Content tab switcher */}
+          {!isSetupRoute && !isGlossaryRoute && (
+            <div className="flex items-center gap-1 border-b border-slate-200 bg-white px-4 py-1.5 print:hidden">
+              {(['results', 'artifacts'] as const).map((tab) => (
+                <button
+                  key={tab}
+                  onClick={() => setContentTab(tab)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                    contentTab === tab
+                      ? 'bg-slate-800 text-white'
+                      : 'text-slate-500 hover:bg-slate-100 hover:text-slate-700'
+                  }`}
+                >
+                  {tab === 'results' ? 'Trả lời' : 'Báo cáo'}
+                </button>
+              ))}
+              {isAdminRole && (
+                <button
+                  onClick={() => navigateWithinApp('/dashboard/glossary')}
+                  className="px-3 py-1.5 text-xs font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-700 rounded-md transition-colors"
+                >
+                  Từ điển
+                </button>
+              )}
+              {/* Data Health manual trigger */}
+              <div className="ml-auto">
+                <button
+                  onClick={() => setContentTab('artifacts')}
+                  className="px-3 py-1.5 text-[11px] font-medium text-emerald-700 hover:bg-emerald-50 rounded-md transition-colors"
+                  title="Kiểm tra sức khỏe dữ liệu"
+                >
+                  🩺 Sức khỏe
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Glossary route (admin only) */}
+          {isGlossaryRoute && (
+            <div className="flex-1 overflow-y-auto">
+              <div className="flex items-center gap-2 border-b border-slate-200 bg-white px-4 py-1.5 print:hidden">
+                <button
+                  onClick={() => navigateWithinApp('/dashboard')}
+                  className="text-xs text-slate-500 hover:text-slate-700"
+                >
+                  ← Dashboard
+                </button>
+              </div>
+              <OrgGlossaryPanel isAdmin={isAdminRole} />
+            </div>
+          )}
+
+          {/* Main content area (non-setup, non-glossary) */}
+          {!isGlossaryRoute && contentTab === 'artifacts' && !isSetupRoute && (
+            <div className="flex-1 overflow-y-auto">
+              <ArtifactsPanel />
+              <div className="px-4 pb-4">
+                <DataHealthCard />
+              </div>
+            </div>
+          )}
+
+          {!isGlossaryRoute && contentTab === 'results' && effectiveLatestData ? (
             <div className="flex flex-col print:h-auto print:overflow-visible lg:flex-1 lg:min-h-0">
               <Suspense fallback={<div className="p-6 text-sm text-slate-500">Đang tải bảng kết quả...</div>}>
                 <ResultPanel data={effectiveLatestData} />
               </Suspense>
             </div>
-          ) : (
+          ) : !isGlossaryRoute && contentTab === 'results' && !effectiveLatestData ? (
             <div className="flex flex-1 items-start justify-center p-6 sm:items-center sm:p-8">
               {workspaceReadiness && !workspaceReadiness.is_ready && !isAdminRole ? (
                 <div className="text-center max-w-2xl w-full orca-card p-8">
@@ -554,7 +627,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
                 </div>
               )}
             </div>
-          )}
+          ) : null}
           </div>
         </main>
       </div>

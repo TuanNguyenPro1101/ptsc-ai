@@ -13,6 +13,10 @@ vi.mock('./TableView', () => ({
   },
 }));
 
+vi.mock('./InvestigationTrigger', () => ({
+  InvestigationTrigger: () => null,
+}));
+
 describe('ResultPanel ErrorBoundary', () => {
   let errorSpy: ReturnType<typeof vi.spyOn>;
 

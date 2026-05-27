@@ -4,6 +4,7 @@ import { LayoutDashboard, Table as TableIcon } from 'lucide-react';
 import { ErrorBoundary } from './ErrorBoundary';
 import { RagAnswerCard } from './RagAnswerCard';
 import { EvidenceCard } from './EvidenceCard';
+import { InvestigationTrigger } from './InvestigationTrigger';
 import { PUBLIC_DEMO_MODE } from '../publicDemo';
 
 const InsightView = lazy(async () => {
@@ -390,6 +391,14 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
             {/* F-TRUST.1: Evidence package */}
             {data.evidence && (
               <EvidenceCard evidence={data.evidence} />
+            )}
+
+            {/* F3: Investigation trigger — shown on analytics results */}
+            {data.planner && (
+              <InvestigationTrigger
+                metric={data.planner.kpis?.[0] || ''}
+                period={data.planner.time_grain || ''}
+              />
             )}
           </div>
         )}

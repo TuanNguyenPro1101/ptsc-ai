@@ -15,6 +15,7 @@ import {
   updateCurrentOrgSetupState,
   uploadOrgDocument,
 } from '../api';
+import { DataHealthCard } from './DataHealthCard';
 import type {
   DataCoverageResponse,
   DataImportCommitResponse,
@@ -892,6 +893,9 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
                 </ul>
               </div>
             )}
+
+            {/* Data Health auto-scan after import */}
+            <DataHealthCard autoRun={true} />
 
             {org.role === 'admin' && (
               <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-4 space-y-3">

@@ -1026,4 +1026,93 @@ export async function createCurrentOrgPortalSession(returnUrl?: string): Promise
   return normalizeApiPayload(await res.json());
 }
 
+// ─── W9 Control-Plane API ──────────────────────────────────────────────────────
+
+export async function listArtifacts(type?: string): Promise<import('./types').ArtifactListResponse> {
+  const params = type ? `?type=${encodeURIComponent(type)}` : '';
+  const res = await apiFetch(`/artifacts${params}`, { headers: pilotHeaders() });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function getArtifact(id: string): Promise<import('./types').ArtifactDetail> {
+  const res = await apiFetch(`/artifacts/${encodeURIComponent(id)}`, { headers: pilotHeaders() });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function archiveArtifact(id: string): Promise<void> {
+  const res = await apiFetch(`/artifacts/${encodeURIComponent(id)}/archive`, {
+    method: 'POST',
+    headers: pilotHeaders(),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+}
+
+export function getArtifactExportUrl(id: string): string {
+  return buildAbsoluteApiUrl(`/artifacts/${encodeURIComponent(id)}/export`);
+}
+
+export async function listOrgMemory(params?: { category?: string; status?: string }): Promise<import('./types').OrgMemoryListResponse> {
+  const qs = new URLSearchParams();
+  if (params?.category) qs.set('category', params.category);
+  if (params?.status) qs.set('status', params.status);
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await apiFetch(`/org-memory${suffix}`, { headers: pilotHeaders() });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function createOrgMemoryEntry(body: {
+  category: string;
+  key: string;
+  value?: string;
+  aliases?: string[];
+  source?: string;
+  confidence?: number;
+}): Promise<import('./types').OrgMemoryEntry> {
+  const res = await apiFetch('/org-memory', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function approveOrgMemoryEntry(id: string): Promise<void> {
+  const res = await apiFetch(`/org-memory/${encodeURIComponent(id)}/approve`, {
+    method: 'POST',
+    headers: pilotHeaders(),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+}
+
+export async function deprecateOrgMemoryEntry(id: string): Promise<void> {
+  const res = await apiFetch(`/org-memory/${encodeURIComponent(id)}/deprecate`, {
+    method: 'POST',
+    headers: pilotHeaders(),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+}
+
+export async function runDataQualityAgent(): Promise<import('./types').DataHealthResult> {
+  const res = await apiFetch('/agents/data-quality/run', {
+    method: 'POST',
+    headers: pilotHeaders(),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function runInvestigationAgent(body: { metric: string; period: string }): Promise<import('./types').InvestigationResult> {
+  const res = await apiFetch('/agents/investigation/run', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
 export { apiFetch, parseErrorMessage, pilotHeaders };

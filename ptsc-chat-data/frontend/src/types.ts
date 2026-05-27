@@ -661,3 +661,80 @@ export interface BillingPortalSessionResponse {
   preview_payload: Record<string, any>;
   notes: string[];
 }
+
+
+// ─── W9 Control-Plane types ────────────────────────────────────────────────────
+
+export interface ArtifactSummary {
+  id: string;
+  type: 'investigation' | 'data_health';
+  title: string;
+  status: 'saved' | 'archived';
+  summary?: string | null;
+  created_by: string;
+  created_at: string;
+}
+
+export interface ArtifactEvidence {
+  source_type: 'sql' | 'rag' | 'metric';
+  source_ref: string;
+  citation: string;
+  confidence: number;
+}
+
+export interface ArtifactLineage {
+  query_id: string;
+  semantic_version: string;
+  dataset_version: string;
+  cache_key: string;
+  prompt_version: string;
+}
+
+export interface ArtifactDetail extends ArtifactSummary {
+  content: Record<string, unknown>;
+  evidence: ArtifactEvidence[];
+  lineage: ArtifactLineage;
+}
+
+export interface ArtifactListResponse {
+  artifacts: ArtifactSummary[];
+  count: number;
+}
+
+export interface OrgMemoryEntry {
+  id: string;
+  tenant_id: string;
+  category: 'glossary' | 'entity_alias' | 'metric_definition';
+  key: string;
+  value: string;
+  aliases_json: string[];
+  status: 'proposed' | 'approved' | 'deprecated';
+  confidence?: number | null;
+  source: string;
+  created_by: string;
+  approved_by: string;
+  created_at: string;
+}
+
+export interface OrgMemoryListResponse {
+  entries: OrgMemoryEntry[];
+  count: number;
+}
+
+export interface DataHealthResult {
+  artifact_id: string;
+  title: string;
+  summary: string;
+  findings: Record<string, unknown>;
+}
+
+export interface InvestigationResult {
+  artifact_id: string;
+  title: string;
+  summary: string;
+  variance: Record<string, unknown>;
+  top_contributors: Array<Record<string, unknown>>;
+  rag_evidence: Array<Record<string, unknown>>;
+  narrative: string;
+  error?: string;
+}
