@@ -640,6 +640,75 @@ def _m024_chat_sessions_owner_scope(conn: sqlite3.Connection) -> None:
     )
 
 
+def _m025_artifacts(conn: sqlite3.Connection) -> None:
+    """W1 — Artifact system tables (control-plane, tenant-scoped)."""
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS artifacts (
+            id TEXT PRIMARY KEY,
+            tenant_id TEXT NOT NULL,
+            type TEXT NOT NULL,
+            title TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'saved',
+            summary TEXT,
+            created_by TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_artifacts_tenant ON artifacts(tenant_id);
+        CREATE INDEX IF NOT EXISTS idx_artifacts_tenant_type ON artifacts(tenant_id, type);
+
+        CREATE TABLE IF NOT EXISTS artifact_content (
+            artifact_id TEXT PRIMARY KEY,
+            content_json TEXT NOT NULL DEFAULT '{}',
+            generated_by_capability TEXT NOT NULL DEFAULT '',
+            model TEXT NOT NULL DEFAULT '',
+            prompt_version TEXT NOT NULL DEFAULT ''
+        );
+
+        CREATE TABLE IF NOT EXISTS artifact_evidence (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            artifact_id TEXT NOT NULL,
+            source_type TEXT NOT NULL,
+            source_ref TEXT NOT NULL DEFAULT '',
+            citation TEXT NOT NULL DEFAULT '',
+            confidence REAL
+        );
+        CREATE INDEX IF NOT EXISTS idx_artifact_evidence_artifact ON artifact_evidence(artifact_id);
+
+        CREATE TABLE IF NOT EXISTS artifact_lineage (
+            artifact_id TEXT PRIMARY KEY,
+            query_id TEXT NOT NULL DEFAULT '',
+            semantic_version TEXT NOT NULL DEFAULT '',
+            dataset_version TEXT NOT NULL DEFAULT '',
+            cache_key TEXT NOT NULL DEFAULT '',
+            prompt_version TEXT NOT NULL DEFAULT ''
+        );
+    """)
+
+
+def _m026_org_memory(conn: sqlite3.Connection) -> None:
+    """W2 — Organization Memory tables (control-plane, tenant-scoped)."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS org_memory (
+            id TEXT PRIMARY KEY,
+            tenant_id TEXT NOT NULL,
+            category TEXT NOT NULL,
+            key TEXT NOT NULL,
+            value TEXT NOT NULL DEFAULT '',
+            aliases_json TEXT NOT NULL DEFAULT '[]',
+            status TEXT NOT NULL DEFAULT 'proposed',
+            confidence REAL,
+            source TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL DEFAULT '',
+            approved_by TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_org_memory_tenant ON org_memory(tenant_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_org_memory_tenant_cat ON org_memory(tenant_id, category)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_org_memory_tenant_status ON org_memory(tenant_id, status)")
+
+
 _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_tenant_id", _m001_tenant_id),
     ("002_org_identity", _m002_org_identity),
@@ -665,6 +734,8 @@ _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("022_onboarding_setup_state", _m022_onboarding_setup_state),
     ("023_feedback_review_fields", _m023_feedback_review_fields),
     ("024_chat_sessions_owner_scope", _m024_chat_sessions_owner_scope),
+    ("025_artifacts", _m025_artifacts),
+    ("026_org_memory", _m026_org_memory),
 ]
 
 

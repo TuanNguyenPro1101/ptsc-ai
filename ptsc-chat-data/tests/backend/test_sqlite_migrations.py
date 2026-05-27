@@ -52,6 +52,9 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         "023_feedback_review_fields",
         # Session ownership reset
         "024_chat_sessions_owner_scope",
+        # v9 — Control Plane
+        "025_artifacts",
+        "026_org_memory",
     ]
     assert run_migrations(db_path) == _ALL
     assert run_migrations(db_path) == []

@@ -1,0 +1,600 @@
+"""Artifact store — tenant-scoped CRUD for AI-generated artifacts.
+
+Mirrors document_store.py pattern: _connect() for Postgres, _current_tenant_id()
+for tenant resolution. Artifacts live in control-plane (public schema / main sqlite).
+
+Artifacts capture AI agent output (investigations, data health reports) with
+evidence chains and execution lineage for governance and auditability.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any
+
+from config import settings
+from request_context import get_current_org_id, get_current_user_id
+
+
+@dataclass
+class Artifact:
+    id: str
+    tenant_id: str
+    type: str
+    title: str
+    status: str = "saved"
+    summary: str | None = None
+    created_by: str = ""
+    created_at: str = ""
+    updated_at: str = ""
+    content: dict[str, Any] | None = None
+    evidence: list[dict[str, Any]] = field(default_factory=list)
+    lineage: dict[str, Any] | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        d: dict[str, Any] = {
+            "id": self.id,
+            "tenant_id": self.tenant_id,
+            "type": self.type,
+            "title": self.title,
+            "status": self.status,
+            "summary": self.summary,
+            "created_by": self.created_by,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
+        if self.content is not None:
+            d["content"] = self.content
+        if self.evidence:
+            d["evidence"] = self.evidence
+        if self.lineage:
+            d["lineage"] = self.lineage
+        return d
+
+
+def _current_tenant_id(tenant_id: str | None = None) -> str:
+    resolved = str(tenant_id or "").strip()
+    if resolved:
+        return resolved
+    resolved = str(get_current_org_id() or "").strip()
+    return resolved or "default"
+
+
+def _generate_id() -> str:
+    return f"art_{uuid.uuid4().hex[:16]}"
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+# ---------------------------------------------------------------------------
+# SQLite backend (local / tests)
+# ---------------------------------------------------------------------------
+
+def _connect_sqlite() -> sqlite3.Connection:
+    conn = sqlite3.connect(settings.DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _ensure_artifact_tables_sqlite(conn: sqlite3.Connection) -> None:
+    """Create artifact tables if missing (idempotent)."""
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS artifacts (
+            id TEXT PRIMARY KEY,
+            tenant_id TEXT NOT NULL,
+            type TEXT NOT NULL,
+            title TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'saved',
+            summary TEXT,
+            created_by TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_artifacts_tenant ON artifacts(tenant_id);
+        CREATE INDEX IF NOT EXISTS idx_artifacts_tenant_type ON artifacts(tenant_id, type);
+
+        CREATE TABLE IF NOT EXISTS artifact_content (
+            artifact_id TEXT PRIMARY KEY,
+            content_json TEXT NOT NULL DEFAULT '{}',
+            generated_by_capability TEXT NOT NULL DEFAULT '',
+            model TEXT NOT NULL DEFAULT '',
+            prompt_version TEXT NOT NULL DEFAULT ''
+        );
+
+        CREATE TABLE IF NOT EXISTS artifact_evidence (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            artifact_id TEXT NOT NULL,
+            source_type TEXT NOT NULL,
+            source_ref TEXT NOT NULL DEFAULT '',
+            citation TEXT NOT NULL DEFAULT '',
+            confidence REAL
+        );
+        CREATE INDEX IF NOT EXISTS idx_artifact_evidence_artifact ON artifact_evidence(artifact_id);
+
+        CREATE TABLE IF NOT EXISTS artifact_lineage (
+            artifact_id TEXT PRIMARY KEY,
+            query_id TEXT NOT NULL DEFAULT '',
+            semantic_version TEXT NOT NULL DEFAULT '',
+            dataset_version TEXT NOT NULL DEFAULT '',
+            cache_key TEXT NOT NULL DEFAULT '',
+            prompt_version TEXT NOT NULL DEFAULT ''
+        );
+    """)
+
+
+# ---------------------------------------------------------------------------
+# Postgres backend (prod)
+# ---------------------------------------------------------------------------
+
+def _connect_postgres():
+    """Yield a pooled Postgres connection for artifact store (control-plane)."""
+    from postgres_pool import acquire
+    database_url = str(settings.DATABASE_URL or "").strip()
+    if not database_url:
+        raise RuntimeError("Artifact store requires DATABASE_URL for Postgres mode")
+    return acquire(database_url)
+
+
+def _is_postgres() -> bool:
+    return str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres"
+
+
+# ---------------------------------------------------------------------------
+# CRUD operations
+# ---------------------------------------------------------------------------
+
+def create_artifact(
+    *,
+    type: str,
+    title: str,
+    summary: str | None = None,
+    content_json: dict[str, Any] | None = None,
+    generated_by_capability: str = "",
+    model: str = "",
+    prompt_version: str = "",
+    evidence: list[dict[str, Any]] | None = None,
+    lineage: dict[str, Any] | None = None,
+    tenant_id: str | None = None,
+    created_by: str | None = None,
+) -> Artifact:
+    """Create an artifact with optional content, evidence, and lineage."""
+    resolved_tenant = _current_tenant_id(tenant_id)
+    resolved_creator = created_by or get_current_user_id("agent")
+    artifact_id = _generate_id()
+    now = _now_iso()
+
+    if _is_postgres():
+        result = _create_artifact_pg(
+            artifact_id=artifact_id,
+            tenant_id=resolved_tenant,
+            type=type,
+            title=title,
+            summary=summary,
+            content_json=content_json or {},
+            generated_by_capability=generated_by_capability,
+            model=model,
+            prompt_version=prompt_version,
+            evidence=evidence or [],
+            lineage=lineage or {},
+            created_by=resolved_creator,
+            now=now,
+        )
+    else:
+        result = _create_artifact_sqlite(
+            artifact_id=artifact_id,
+            tenant_id=resolved_tenant,
+            type=type,
+            title=title,
+            summary=summary,
+            content_json=content_json or {},
+            generated_by_capability=generated_by_capability,
+            model=model,
+            prompt_version=prompt_version,
+            evidence=evidence or [],
+            lineage=lineage or {},
+            created_by=resolved_creator,
+            now=now,
+        )
+
+    # Proof instrumentation
+    try:
+        from proof_counters import artifact_created
+        artifact_created(type)
+    except Exception:
+        pass
+
+    return result
+
+
+def _create_artifact_sqlite(
+    *,
+    artifact_id: str,
+    tenant_id: str,
+    type: str,
+    title: str,
+    summary: str | None,
+    content_json: dict,
+    generated_by_capability: str,
+    model: str,
+    prompt_version: str,
+    evidence: list[dict],
+    lineage: dict,
+    created_by: str,
+    now: str,
+) -> Artifact:
+    conn = _connect_sqlite()
+    try:
+        _ensure_artifact_tables_sqlite(conn)
+        conn.execute(
+            """INSERT INTO artifacts (id, tenant_id, type, title, status, summary, created_by, created_at, updated_at)
+               VALUES (?, ?, ?, ?, 'saved', ?, ?, ?, ?)""",
+            (artifact_id, tenant_id, type, title, summary, created_by, now, now),
+        )
+        conn.execute(
+            """INSERT INTO artifact_content (artifact_id, content_json, generated_by_capability, model, prompt_version)
+               VALUES (?, ?, ?, ?, ?)""",
+            (artifact_id, json.dumps(content_json, ensure_ascii=False), generated_by_capability, model, prompt_version),
+        )
+        for ev in evidence:
+            conn.execute(
+                """INSERT INTO artifact_evidence (artifact_id, source_type, source_ref, citation, confidence)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (artifact_id, ev.get("source_type", ""), ev.get("source_ref", ""), ev.get("citation", ""), ev.get("confidence")),
+            )
+        if lineage:
+            conn.execute(
+                """INSERT INTO artifact_lineage (artifact_id, query_id, semantic_version, dataset_version, cache_key, prompt_version)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (artifact_id, lineage.get("query_id", ""), lineage.get("semantic_version", ""),
+                 lineage.get("dataset_version", ""), lineage.get("cache_key", ""), lineage.get("prompt_version", "")),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+    return Artifact(
+        id=artifact_id, tenant_id=tenant_id, type=type, title=title,
+        status="saved", summary=summary, created_by=created_by,
+        created_at=now, updated_at=now, content=content_json,
+        evidence=evidence, lineage=lineage or None,
+    )
+
+
+def _create_artifact_pg(
+    *,
+    artifact_id: str,
+    tenant_id: str,
+    type: str,
+    title: str,
+    summary: str | None,
+    content_json: dict,
+    generated_by_capability: str,
+    model: str,
+    prompt_version: str,
+    evidence: list[dict],
+    lineage: dict,
+    created_by: str,
+    now: str,
+) -> Artifact:
+    with _connect_postgres() as conn:
+        conn.execute(
+            """INSERT INTO artifacts (id, tenant_id, type, title, status, summary, created_by, created_at, updated_at)
+               VALUES (%s, %s, %s, %s, 'saved', %s, %s, %s::timestamptz, %s::timestamptz)""",
+            (artifact_id, tenant_id, type, title, summary, created_by, now, now),
+        )
+        conn.execute(
+            """INSERT INTO artifact_content (artifact_id, content_json, generated_by_capability, model, prompt_version)
+               VALUES (%s, %s::jsonb, %s, %s, %s)""",
+            (artifact_id, json.dumps(content_json, ensure_ascii=False), generated_by_capability, model, prompt_version),
+        )
+        for ev in evidence:
+            conn.execute(
+                """INSERT INTO artifact_evidence (artifact_id, source_type, source_ref, citation, confidence)
+                   VALUES (%s, %s, %s, %s, %s)""",
+                (artifact_id, ev.get("source_type", ""), ev.get("source_ref", ""), ev.get("citation", ""), ev.get("confidence")),
+            )
+        if lineage:
+            conn.execute(
+                """INSERT INTO artifact_lineage (artifact_id, query_id, semantic_version, dataset_version, cache_key, prompt_version)
+                   VALUES (%s, %s, %s, %s, %s, %s)""",
+                (artifact_id, lineage.get("query_id", ""), lineage.get("semantic_version", ""),
+                 lineage.get("dataset_version", ""), lineage.get("cache_key", ""), lineage.get("prompt_version", "")),
+            )
+
+    return Artifact(
+        id=artifact_id, tenant_id=tenant_id, type=type, title=title,
+        status="saved", summary=summary, created_by=created_by,
+        created_at=now, updated_at=now, content=content_json,
+        evidence=evidence, lineage=lineage or None,
+    )
+
+
+def get_artifact(artifact_id: str, *, tenant_id: str | None = None) -> Artifact | None:
+    """Get a single artifact by ID, scoped to tenant."""
+    resolved_tenant = _current_tenant_id(tenant_id)
+
+    if _is_postgres():
+        return _get_artifact_pg(artifact_id, resolved_tenant)
+    return _get_artifact_sqlite(artifact_id, resolved_tenant)
+
+
+def _get_artifact_sqlite(artifact_id: str, tenant_id: str) -> Artifact | None:
+    conn = _connect_sqlite()
+    try:
+        _ensure_artifact_tables_sqlite(conn)
+        row = conn.execute(
+            "SELECT * FROM artifacts WHERE id = ? AND tenant_id = ?",
+            (artifact_id, tenant_id),
+        ).fetchone()
+        if not row:
+            return None
+
+        content_row = conn.execute(
+            "SELECT * FROM artifact_content WHERE artifact_id = ?", (artifact_id,)
+        ).fetchone()
+        evidence_rows = conn.execute(
+            "SELECT * FROM artifact_evidence WHERE artifact_id = ?", (artifact_id,)
+        ).fetchall()
+        lineage_row = conn.execute(
+            "SELECT * FROM artifact_lineage WHERE artifact_id = ?", (artifact_id,)
+        ).fetchone()
+    finally:
+        conn.close()
+
+    content = None
+    if content_row:
+        try:
+            content = json.loads(content_row["content_json"])
+        except (json.JSONDecodeError, TypeError):
+            content = {}
+
+    evidence = [
+        {"source_type": e["source_type"], "source_ref": e["source_ref"],
+         "citation": e["citation"], "confidence": e["confidence"]}
+        for e in evidence_rows
+    ]
+
+    lineage = None
+    if lineage_row:
+        lineage = {
+            "query_id": lineage_row["query_id"],
+            "semantic_version": lineage_row["semantic_version"],
+            "dataset_version": lineage_row["dataset_version"],
+            "cache_key": lineage_row["cache_key"],
+            "prompt_version": lineage_row["prompt_version"],
+        }
+
+    return Artifact(
+        id=row["id"], tenant_id=row["tenant_id"], type=row["type"],
+        title=row["title"], status=row["status"], summary=row["summary"],
+        created_by=row["created_by"], created_at=row["created_at"],
+        updated_at=row["updated_at"], content=content,
+        evidence=evidence, lineage=lineage,
+    )
+
+
+def _get_artifact_pg(artifact_id: str, tenant_id: str) -> Artifact | None:
+    with _connect_postgres() as conn:
+        row = conn.execute(
+            "SELECT * FROM artifacts WHERE id = %s AND tenant_id = %s",
+            (artifact_id, tenant_id),
+        ).fetchone()
+        if not row:
+            return None
+
+        content_row = conn.execute(
+            "SELECT * FROM artifact_content WHERE artifact_id = %s", (artifact_id,)
+        ).fetchone()
+        evidence_rows = conn.execute(
+            "SELECT * FROM artifact_evidence WHERE artifact_id = %s", (artifact_id,)
+        ).fetchall()
+        lineage_row = conn.execute(
+            "SELECT * FROM artifact_lineage WHERE artifact_id = %s", (artifact_id,)
+        ).fetchone()
+
+    content = None
+    if content_row:
+        c = content_row.get("content_json") or content_row.get("content_json", {})
+        content = c if isinstance(c, dict) else json.loads(c) if isinstance(c, str) else {}
+
+    evidence = [
+        {"source_type": e["source_type"], "source_ref": e["source_ref"],
+         "citation": e["citation"], "confidence": e["confidence"]}
+        for e in evidence_rows
+    ]
+
+    lineage = None
+    if lineage_row:
+        lineage = {
+            "query_id": lineage_row["query_id"],
+            "semantic_version": lineage_row["semantic_version"],
+            "dataset_version": lineage_row["dataset_version"],
+            "cache_key": lineage_row["cache_key"],
+            "prompt_version": lineage_row["prompt_version"],
+        }
+
+    return Artifact(
+        id=row["id"], tenant_id=row["tenant_id"], type=row["type"],
+        title=row["title"], status=row["status"], summary=row.get("summary"),
+        created_by=row["created_by"], created_at=str(row["created_at"]),
+        updated_at=str(row["updated_at"]), content=content,
+        evidence=evidence, lineage=lineage,
+    )
+
+
+def list_artifacts(*, type: str | None = None, tenant_id: str | None = None) -> list[dict[str, Any]]:
+    """List artifacts for a tenant, optionally filtered by type."""
+    resolved_tenant = _current_tenant_id(tenant_id)
+
+    if _is_postgres():
+        return _list_artifacts_pg(resolved_tenant, type)
+    return _list_artifacts_sqlite(resolved_tenant, type)
+
+
+def _list_artifacts_sqlite(tenant_id: str, type_filter: str | None) -> list[dict[str, Any]]:
+    conn = _connect_sqlite()
+    try:
+        _ensure_artifact_tables_sqlite(conn)
+        if type_filter:
+            rows = conn.execute(
+                "SELECT * FROM artifacts WHERE tenant_id = ? AND type = ? ORDER BY created_at DESC",
+                (tenant_id, type_filter),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM artifacts WHERE tenant_id = ? ORDER BY created_at DESC",
+                (tenant_id,),
+            ).fetchall()
+    finally:
+        conn.close()
+
+    return [
+        {
+            "id": r["id"], "type": r["type"], "title": r["title"],
+            "status": r["status"], "summary": r["summary"],
+            "created_by": r["created_by"], "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+        }
+        for r in rows
+    ]
+
+
+def _list_artifacts_pg(tenant_id: str, type_filter: str | None) -> list[dict[str, Any]]:
+    with _connect_postgres() as conn:
+        if type_filter:
+            rows = conn.execute(
+                "SELECT * FROM artifacts WHERE tenant_id = %s AND type = %s ORDER BY created_at DESC",
+                (tenant_id, type_filter),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM artifacts WHERE tenant_id = %s ORDER BY created_at DESC",
+                (tenant_id,),
+            ).fetchall()
+
+    return [
+        {
+            "id": r["id"], "type": r["type"], "title": r["title"],
+            "status": r["status"], "summary": r.get("summary"),
+            "created_by": r["created_by"], "created_at": str(r["created_at"]),
+            "updated_at": str(r["updated_at"]),
+        }
+        for r in rows
+    ]
+
+
+def archive_artifact(artifact_id: str, *, tenant_id: str | None = None) -> bool:
+    """Archive an artifact. Returns True if found and archived."""
+    resolved_tenant = _current_tenant_id(tenant_id)
+    now = _now_iso()
+
+    if _is_postgres():
+        return _archive_artifact_pg(artifact_id, resolved_tenant, now)
+    return _archive_artifact_sqlite(artifact_id, resolved_tenant, now)
+
+
+def _archive_artifact_sqlite(artifact_id: str, tenant_id: str, now: str) -> bool:
+    conn = _connect_sqlite()
+    try:
+        _ensure_artifact_tables_sqlite(conn)
+        cur = conn.execute(
+            "UPDATE artifacts SET status = 'archived', updated_at = ? WHERE id = ? AND tenant_id = ?",
+            (now, artifact_id, tenant_id),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+def _archive_artifact_pg(artifact_id: str, tenant_id: str, now: str) -> bool:
+    with _connect_postgres() as conn:
+        cur = conn.execute(
+            "UPDATE artifacts SET status = 'archived', updated_at = %s::timestamptz WHERE id = %s AND tenant_id = %s",
+            (now, artifact_id, tenant_id),
+        )
+        return cur.rowcount > 0
+
+
+def export_artifact_html(artifact_id: str, *, tenant_id: str | None = None) -> str | None:
+    """Generate a simple HTML export for an artifact (board-ready PDF source)."""
+    artifact = get_artifact(artifact_id, tenant_id=tenant_id)
+    if not artifact:
+        return None
+
+    evidence_html = ""
+    if artifact.evidence:
+        items = "".join(
+            f"<li><strong>[{e['source_type']}]</strong> {e.get('citation', '')} "
+            f"<em>(confidence: {e.get('confidence', 'N/A')})</em></li>"
+            for e in artifact.evidence
+        )
+        evidence_html = f"<h2>Evidence</h2><ul>{items}</ul>"
+
+    lineage_html = ""
+    if artifact.lineage:
+        lineage_items = "".join(
+            f"<li><strong>{k}:</strong> {v}</li>"
+            for k, v in artifact.lineage.items() if v
+        )
+        lineage_html = f"<h2>Lineage</h2><ul>{lineage_items}</ul>"
+
+    content_html = ""
+    if artifact.content:
+        # Render content as structured sections
+        findings = artifact.content.get("findings", [])
+        if findings:
+            finding_items = "".join(f"<li>{f}</li>" for f in findings)
+            content_html += f"<h2>Findings</h2><ul>{finding_items}</ul>"
+        narrative = artifact.content.get("narrative", "")
+        if narrative:
+            content_html += f"<h2>Analysis</h2><p>{narrative}</p>"
+        recommendations = artifact.content.get("recommendations", [])
+        if recommendations:
+            rec_items = "".join(f"<li>{r}</li>" for r in recommendations)
+            content_html += f"<h2>Recommendations</h2><ul>{rec_items}</ul>"
+        # Fallback: render raw JSON for unknown structures
+        if not findings and not narrative and not recommendations:
+            content_html = f"<h2>Content</h2><pre>{json.dumps(artifact.content, indent=2, ensure_ascii=False)}</pre>"
+
+    html = f"""<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <title>{artifact.title}</title>
+    <style>
+        body {{ font-family: 'Segoe UI', Tahoma, sans-serif; max-width: 800px; margin: 40px auto; padding: 20px; color: #333; }}
+        h1 {{ color: #1a56db; border-bottom: 2px solid #1a56db; padding-bottom: 8px; }}
+        h2 {{ color: #374151; margin-top: 24px; }}
+        .meta {{ color: #6b7280; font-size: 0.9em; margin-bottom: 24px; }}
+        .meta span {{ margin-right: 16px; }}
+        ul {{ line-height: 1.8; }}
+        pre {{ background: #f3f4f6; padding: 16px; border-radius: 8px; overflow-x: auto; }}
+        .badge {{ display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 0.8em; font-weight: 600; }}
+        .badge-investigation {{ background: #dbeafe; color: #1e40af; }}
+        .badge-data_health {{ background: #d1fae5; color: #065f46; }}
+    </style>
+</head>
+<body>
+    <h1>{artifact.title}</h1>
+    <div class="meta">
+        <span class="badge badge-{artifact.type}">{artifact.type}</span>
+        <span>Created: {artifact.created_at}</span>
+        <span>By: {artifact.created_by}</span>
+        <span>Status: {artifact.status}</span>
+    </div>
+    {f'<p><strong>Summary:</strong> {artifact.summary}</p>' if artifact.summary else ''}
+    {content_html}
+    {evidence_html}
+    {lineage_html}
+    <hr>
+    <p style="font-size:0.8em;color:#9ca3af;">Generated by ORCA AI Platform</p>
+</body>
+</html>"""
+    return html

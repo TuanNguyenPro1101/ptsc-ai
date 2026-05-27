@@ -138,6 +138,8 @@ from routers.ops import (  # noqa: F401 (re-export for tests calling main.get_lo
 )
 
 from routers import (
+    agents as _agents_router,
+    artifacts as _artifacts_router,
     auth as _auth_router,
     billing as _billing_router,
     briefings as _briefings_router,
@@ -146,6 +148,7 @@ from routers import (
     internal as _internal_router,
     invites as _invites_router,
     ops as _ops_router,
+    org_memory as _org_memory_router,
     orgs as _orgs_router,
     privacy as _privacy_router,
     query as _query_router,
@@ -390,11 +393,14 @@ async def shutdown_event():
 # ----------------------------------------------------------------------------
 
 app.include_router(_health_router.router)
+app.include_router(_agents_router.router)
+app.include_router(_artifacts_router.router)
 app.include_router(_auth_router.router)
 app.include_router(_billing_router.router)
 app.include_router(_briefings_router.router)
 app.include_router(_internal_router.router)
 app.include_router(_invites_router.router)
+app.include_router(_org_memory_router.router)
 app.include_router(_templates_router.router)
 app.include_router(_orgs_router.router)
 app.include_router(_privacy_router.router)
