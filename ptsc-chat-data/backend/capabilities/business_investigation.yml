@@ -1,0 +1,20 @@
+# Investigation Agent — capability descriptor (metadata only)
+id: business_investigation
+name: Business Investigation
+description: >
+  Explains "why KPI changed" using period-over-period variance analysis,
+  deterministic SQL for top contributors, RAG evidence, and insight narrative.
+  Produces an artifact of type 'investigation'.
+tools:
+  - sql_analytics
+  - semantic_metrics
+  - rag_documents
+  - artifact_writer
+output: artifact(investigation)
+reliability: standard
+audit: evidence
+trigger: POST /api/agents/investigation/run
+constraints:
+  - NO query decomposition (ENABLE_QUERY_DECOMPOSITION=False)
+  - NO multi-hop reasoning
+  - Period-over-period variance is deterministic SQL only

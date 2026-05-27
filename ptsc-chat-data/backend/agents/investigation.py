@@ -1,0 +1,398 @@
+"""Investigation Agent — constrained period-over-period variance analysis.
+
+Workflow (NO multi-hop/decomposer):
+1. Parse metric + period (deterministic)
+2. Compute variance current vs previous period (deterministic SQL)
+3. Top contributors by dimension (deterministic breakdown)
+4. RAG evidence (fusion.py/document_store if ENABLE_RAG=true)
+5. insight.py narrate: findings + causes + recommendations
+6. Create artifact(type='investigation')
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime, timezone
+from typing import Any
+
+from artifact_store import create_artifact
+from cache import CACHE_KEY_VERSION
+from config import settings
+from request_context import get_current_org_id
+
+
+def _connect_tenant_db(db_path: str | None = None) -> sqlite3.Connection:
+    path = db_path or settings.DB_PATH
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _get_template(conn: sqlite3.Connection) -> str:
+    try:
+        row = conn.execute("SELECT industry FROM orgs ORDER BY created_at DESC LIMIT 1").fetchone()
+        if row:
+            return str(row[0] or "heavy_industry").strip()
+    except Exception:
+        pass
+    return "heavy_industry"
+
+
+def _resolve_metric_table(template: str, metric: str) -> tuple[str, str, str]:
+    """Resolve metric to (table, value_column, date_column) based on template.
+
+    Returns best-effort mapping for common KPIs across templates.
+    """
+    # Common mappings per template
+    mappings: dict[str, dict[str, tuple[str, str, str]]] = {
+        "heavy_industry": {
+            "revenue": ("fact_project_finance", "revenue", "period_date"),
+            "cost": ("fact_project_finance", "cost", "period_date"),
+            "profit": ("fact_project_finance", "profit", "period_date"),
+            "contract_value": ("fact_contract_billing", "installment_amount", "due_date"),
+        },
+        "commerce_logistics": {
+            "revenue": ("fact_sales", "total_amount", "order_date"),
+            "cost": ("fact_sales", "cost", "order_date"),
+            "quantity": ("fact_sales", "quantity", "order_date"),
+        },
+        "real_estate_services": {
+            "revenue": ("fact_transactions", "amount", "transaction_date"),
+            "occupancy": ("fact_occupancy", "occupancy_rate", "period_date"),
+        },
+        "mechanical_manufacturing": {
+            "revenue": ("fact_sales_orders", "total_amount", "order_date"),
+            "production": ("fact_production", "quantity_produced", "production_date"),
+        },
+    }
+
+    template_map = mappings.get(template, mappings["heavy_industry"])
+    metric_lower = metric.lower().replace(" ", "_")
+
+    if metric_lower in template_map:
+        return template_map[metric_lower]
+
+    # Fallback: try matching partial
+    for key, val in template_map.items():
+        if key in metric_lower or metric_lower in key:
+            return val
+
+    # Default fallback
+    first = next(iter(template_map.values()), ("fact_project_finance", "revenue", "period_date"))
+    return first
+
+
+def _parse_period(period: str) -> tuple[str, str, str, str]:
+    """Parse period string and return (current_start, current_end, prev_start, prev_end).
+
+    Supports: 'Q1 2024', '2024-Q1', 'tháng 3/2024', '03/2024', '2024'.
+    Returns ISO date strings.
+    """
+    import re
+    period = period.strip()
+
+    # Quarter patterns
+    q_match = re.match(r"Q(\d)\s*(\d{4})", period, re.IGNORECASE) or \
+              re.match(r"(\d{4})[-\s]*Q(\d)", period, re.IGNORECASE)
+    if q_match:
+        groups = q_match.groups()
+        if groups[0].isdigit() and len(groups[0]) == 4:
+            year, quarter = int(groups[0]), int(groups[1])
+        else:
+            quarter, year = int(groups[0]), int(groups[1])
+        q_start_month = (quarter - 1) * 3 + 1
+        q_end_month = q_start_month + 2
+        curr_start = f"{year}-{q_start_month:02d}-01"
+        if q_end_month in (1, 3, 5, 7, 8, 10, 12):
+            curr_end = f"{year}-{q_end_month:02d}-31"
+        elif q_end_month in (4, 6, 9, 11):
+            curr_end = f"{year}-{q_end_month:02d}-30"
+        else:
+            curr_end = f"{year}-{q_end_month:02d}-28"
+
+        # Previous quarter
+        prev_q = quarter - 1 if quarter > 1 else 4
+        prev_year = year if quarter > 1 else year - 1
+        prev_start_month = (prev_q - 1) * 3 + 1
+        prev_end_month = prev_start_month + 2
+        prev_start = f"{prev_year}-{prev_start_month:02d}-01"
+        if prev_end_month in (1, 3, 5, 7, 8, 10, 12):
+            prev_end = f"{prev_year}-{prev_end_month:02d}-31"
+        elif prev_end_month in (4, 6, 9, 11):
+            prev_end = f"{prev_year}-{prev_end_month:02d}-30"
+        else:
+            prev_end = f"{prev_year}-{prev_end_month:02d}-28"
+
+        return curr_start, curr_end, prev_start, prev_end
+
+    # Month pattern: 'tháng 3/2024', '03/2024', '2024-03'
+    m_match = re.match(r"(?:tháng\s*)?(\d{1,2})\s*/\s*(\d{4})", period, re.IGNORECASE) or \
+              re.match(r"(\d{4})-(\d{1,2})", period)
+    if m_match:
+        groups = m_match.groups()
+        if len(groups[0]) == 4:
+            year, month = int(groups[0]), int(groups[1])
+        else:
+            month, year = int(groups[0]), int(groups[1])
+        curr_start = f"{year}-{month:02d}-01"
+        if month in (1, 3, 5, 7, 8, 10, 12):
+            curr_end = f"{year}-{month:02d}-31"
+        elif month in (4, 6, 9, 11):
+            curr_end = f"{year}-{month:02d}-30"
+        else:
+            curr_end = f"{year}-{month:02d}-28"
+
+        prev_month = month - 1 if month > 1 else 12
+        prev_year = year if month > 1 else year - 1
+        prev_start = f"{prev_year}-{prev_month:02d}-01"
+        if prev_month in (1, 3, 5, 7, 8, 10, 12):
+            prev_end = f"{prev_year}-{prev_month:02d}-31"
+        elif prev_month in (4, 6, 9, 11):
+            prev_end = f"{prev_year}-{prev_month:02d}-30"
+        else:
+            prev_end = f"{prev_year}-{prev_month:02d}-28"
+
+        return curr_start, curr_end, prev_start, prev_end
+
+    # Year pattern
+    y_match = re.match(r"(\d{4})", period)
+    if y_match:
+        year = int(y_match.group(1))
+        return f"{year}-01-01", f"{year}-12-31", f"{year-1}-01-01", f"{year-1}-12-31"
+
+    # Default: last 30 days vs previous 30 days
+    now = datetime.now(timezone.utc)
+    from datetime import timedelta
+    curr_end_dt = now
+    curr_start_dt = now - timedelta(days=30)
+    prev_end_dt = curr_start_dt - timedelta(days=1)
+    prev_start_dt = prev_end_dt - timedelta(days=30)
+    return (
+        curr_start_dt.strftime("%Y-%m-%d"), curr_end_dt.strftime("%Y-%m-%d"),
+        prev_start_dt.strftime("%Y-%m-%d"), prev_end_dt.strftime("%Y-%m-%d"),
+    )
+
+
+def _compute_variance(conn: sqlite3.Connection, table: str, value_col: str, date_col: str,
+                       curr_start: str, curr_end: str, prev_start: str, prev_end: str) -> dict[str, Any]:
+    """Compute period-over-period variance using deterministic SQL."""
+    sql = f"""
+        SELECT
+            COALESCE(SUM(CASE WHEN [{date_col}] BETWEEN '{curr_start}' AND '{curr_end}' THEN [{value_col}] ELSE 0 END), 0) as current_value,
+            COALESCE(SUM(CASE WHEN [{date_col}] BETWEEN '{prev_start}' AND '{prev_end}' THEN [{value_col}] ELSE 0 END), 0) as previous_value
+        FROM [{table}]
+        WHERE [{date_col}] BETWEEN '{prev_start}' AND '{curr_end}'
+    """
+    try:
+        row = conn.execute(sql).fetchone()
+        current = float(row[0] or 0)
+        previous = float(row[1] or 0)
+        abs_change = current - previous
+        pct_change = ((abs_change / previous) * 100) if previous != 0 else 0.0
+        return {
+            "current_value": current,
+            "previous_value": previous,
+            "absolute_change": abs_change,
+            "percent_change": round(pct_change, 2),
+            "sql": sql,
+        }
+    except Exception as e:
+        return {"current_value": 0, "previous_value": 0, "absolute_change": 0, "percent_change": 0, "sql": sql, "error": str(e)}
+
+
+def _top_contributors(conn: sqlite3.Connection, table: str, value_col: str, date_col: str,
+                       curr_start: str, curr_end: str, prev_start: str, prev_end: str,
+                       template: str) -> list[dict[str, Any]]:
+    """Find top contributors to the variance by dimension."""
+    # Try to find a dimension column (project, customer, product, etc.)
+    try:
+        cols = [r[1] for r in conn.execute(f"PRAGMA table_info([{table}])").fetchall()]
+    except Exception:
+        return []
+
+    dim_candidates = [c for c in cols if any(
+        dim in c.lower() for dim in ("project", "customer", "product", "category", "channel", "region", "department")
+    ) and c.lower() != date_col.lower() and c.lower() != value_col.lower()]
+
+    if not dim_candidates:
+        return []
+
+    dim_col = dim_candidates[0]
+
+    sql = f"""
+        SELECT
+            [{dim_col}],
+            SUM(CASE WHEN [{date_col}] BETWEEN '{curr_start}' AND '{curr_end}' THEN [{value_col}] ELSE 0 END) as current_val,
+            SUM(CASE WHEN [{date_col}] BETWEEN '{prev_start}' AND '{prev_end}' THEN [{value_col}] ELSE 0 END) as previous_val,
+            SUM(CASE WHEN [{date_col}] BETWEEN '{curr_start}' AND '{curr_end}' THEN [{value_col}] ELSE 0 END)
+            - SUM(CASE WHEN [{date_col}] BETWEEN '{prev_start}' AND '{prev_end}' THEN [{value_col}] ELSE 0 END) as change
+        FROM [{table}]
+        WHERE [{date_col}] BETWEEN '{prev_start}' AND '{curr_end}'
+        GROUP BY [{dim_col}]
+        ORDER BY ABS(change) DESC
+        LIMIT 5
+    """
+    try:
+        rows = conn.execute(sql).fetchall()
+        return [
+            {
+                "dimension": dim_col,
+                "value": row[0],
+                "current": float(row[1] or 0),
+                "previous": float(row[2] or 0),
+                "change": float(row[3] or 0),
+            }
+            for row in rows
+        ]
+    except Exception:
+        return []
+
+
+def _fetch_rag_evidence(metric: str, period: str) -> list[dict[str, Any]]:
+    """Fetch RAG evidence related to the metric and period."""
+    if not settings.ENABLE_RAG:
+        return []
+    try:
+        from document_store import search_documents
+        query = f"{metric} {period} thay đổi biến động"
+        results = search_documents(query, top_k=3)
+        return [
+            {"source_type": "rag", "source_ref": r.get("doc_id", ""),
+             "citation": r.get("citation", ""), "confidence": r.get("score", 0.0)}
+            for r in results
+        ]
+    except Exception:
+        return []
+
+
+def run_investigation(
+    *,
+    metric: str,
+    period: str,
+    db_path: str | None = None,
+    tenant_id: str | None = None,
+) -> dict[str, Any]:
+    """Run a constrained investigation and return structured findings."""
+    resolved_tenant = tenant_id or get_current_org_id("default")
+    conn = _connect_tenant_db(db_path)
+    try:
+        template = _get_template(conn)
+        table, value_col, date_col = _resolve_metric_table(template, metric)
+
+        # Check table exists
+        row = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+        ).fetchone()
+        if not row:
+            return {"error": f"Table '{table}' not found for metric '{metric}' in template '{template}'"}
+
+        # Parse period
+        curr_start, curr_end, prev_start, prev_end = _parse_period(period)
+
+        # 1. Compute variance
+        variance = _compute_variance(conn, table, value_col, date_col, curr_start, curr_end, prev_start, prev_end)
+
+        # 2. Top contributors
+        contributors = _top_contributors(conn, table, value_col, date_col, curr_start, curr_end, prev_start, prev_end, template)
+
+    finally:
+        conn.close()
+
+    # 3. RAG evidence
+    rag_evidence = _fetch_rag_evidence(metric, period)
+
+    # 4. Build narrative
+    direction = "tăng" if variance["percent_change"] > 0 else "giảm"
+    narrative = (
+        f"{metric.capitalize()} {direction} {abs(variance['percent_change']):.1f}% "
+        f"so với kỳ trước ({prev_start} → {prev_end}). "
+        f"Giá trị kỳ hiện tại: {variance['current_value']:,.0f}, kỳ trước: {variance['previous_value']:,.0f}."
+    )
+    if contributors:
+        top = contributors[0]
+        narrative += f" Yếu tố đóng góp lớn nhất: {top['value']} ({top['dimension']}) với biến động {top['change']:,.0f}."
+
+    # Recommendations
+    recommendations = []
+    if variance["percent_change"] < -10:
+        recommendations.append(f"Xem xét nguyên nhân {metric} giảm mạnh trong kỳ {period}")
+    if contributors:
+        recommendations.append(f"Phân tích chi tiết {contributors[0]['dimension']} = '{contributors[0]['value']}'")
+    if rag_evidence:
+        recommendations.append("Tham khảo tài liệu nội bộ liên quan đã được trích dẫn")
+
+    return {
+        "metric": metric,
+        "period": period,
+        "template": template,
+        "variance": variance,
+        "contributors": contributors,
+        "rag_evidence": rag_evidence,
+        "narrative": narrative,
+        "recommendations": recommendations,
+        "tenant_id": resolved_tenant,
+    }
+
+
+def run_and_create_artifact(
+    *,
+    metric: str,
+    period: str,
+    db_path: str | None = None,
+    tenant_id: str | None = None,
+) -> dict[str, Any]:
+    """Run investigation and persist as an artifact."""
+    results = run_investigation(metric=metric, period=period, db_path=db_path, tenant_id=tenant_id)
+
+    if "error" in results:
+        return results
+
+    # Build evidence
+    evidence: list[dict[str, Any]] = []
+    # SQL evidence
+    if results["variance"].get("sql"):
+        evidence.append({
+            "source_type": "sql",
+            "source_ref": results["variance"]["sql"],
+            "citation": f"Variance SQL: {results['metric']} period {results['period']}",
+            "confidence": 1.0,
+        })
+    # RAG evidence
+    for rag in results.get("rag_evidence", []):
+        evidence.append(rag)
+
+    lineage = {
+        "query_id": f"inv_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}",
+        "semantic_version": CACHE_KEY_VERSION,
+        "dataset_version": results["template"],
+        "cache_key": CACHE_KEY_VERSION,
+        "prompt_version": "investigation-v1",
+    }
+
+    artifact = create_artifact(
+        type="investigation",
+        title=f"Investigation: {results['metric']} — {results['period']}",
+        summary=results["narrative"],
+        content_json={
+            "narrative": results["narrative"],
+            "findings": [
+                f"{results['metric']} {'tăng' if results['variance']['percent_change'] > 0 else 'giảm'} "
+                f"{abs(results['variance']['percent_change']):.1f}% so với kỳ trước",
+            ] + [
+                f"Top contributor: {c['value']} ({c['dimension']}), change: {c['change']:,.0f}"
+                for c in results.get("contributors", [])[:3]
+            ],
+            "recommendations": results.get("recommendations", []),
+            "variance": results["variance"],
+            "contributors": results["contributors"],
+        },
+        generated_by_capability="business_investigation",
+        model="deterministic+rag",
+        prompt_version="investigation-v1",
+        evidence=evidence,
+        lineage=lineage,
+        tenant_id=tenant_id,
+        created_by="agent:investigation",
+    )
+
+    return artifact.to_dict()

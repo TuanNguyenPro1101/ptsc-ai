@@ -1,0 +1,14 @@
+# Data Quality Agent — capability descriptor (metadata only)
+id: data_quality_review
+name: Data Quality Review
+description: >
+  Scans tenant data for quality issues using deterministic SQL profiling.
+  Produces an artifact of type 'data_health' with structured findings
+  and evidence (SQL queries executed).
+tools:
+  - schema_validator
+  - profiler
+output: artifact(data_health)
+reliability: trusted
+audit: evidence
+trigger: POST /api/agents/data-quality/run
