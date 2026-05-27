@@ -8,7 +8,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from request_context import get_current_user_role
+from routers._deps import _require_authenticated_access
 
 router = APIRouter(prefix="/api/agents", tags=["agents"])
 
@@ -18,16 +18,15 @@ class InvestigationRequest(BaseModel):
     period: str
 
 
-def _require_member(request: Request) -> None:
-    role = get_current_user_role()
-    if not role or role.lower() in ("", "anonymous"):
-        raise HTTPException(status_code=401, detail="Authentication required")
+async def _require_member(request: Request) -> dict:
+    """401 unless authenticated — same gate as /api/sessions."""
+    return await _require_authenticated_access(request)
 
 
 @router.post("/data-quality/run")
 async def run_data_quality(request: Request):
     """Run Data Quality agent — produces a data_health artifact."""
-    _require_member(request)
+    await _require_member(request)
     from agents.data_quality import run_and_create_artifact
     result = run_and_create_artifact()
     return result
@@ -39,7 +38,7 @@ async def run_investigation(body: InvestigationRequest, request: Request):
 
     Body: { "metric": "revenue", "period": "Q1 2024" }
     """
-    _require_member(request)
+    await _require_member(request)
     if not body.metric or not body.period:
         raise HTTPException(status_code=400, detail="metric and period are required")
     from agents.investigation import run_and_create_artifact

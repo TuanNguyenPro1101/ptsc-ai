@@ -15,22 +15,20 @@ from artifact_store import (
     get_artifact,
     list_artifacts,
 )
-from request_context import get_current_org_id, get_current_user_role
+from routers._deps import _require_authenticated_access
 
 router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
 
 
-def _require_member(request: Request) -> None:
-    """Ensure the caller is at least a member of the current org."""
-    role = get_current_user_role()
-    if not role or role.lower() in ("", "anonymous"):
-        raise HTTPException(status_code=401, detail="Authentication required")
+async def _require_member(request: Request) -> dict:
+    """401 unless authenticated — same gate as /api/sessions."""
+    return await _require_authenticated_access(request)
 
 
 @router.get("")
 async def list_artifacts_endpoint(request: Request, type: str | None = None):
     """List artifacts for the current tenant, optionally filtered by type."""
-    _require_member(request)
+    await _require_member(request)
     items = list_artifacts(type=type)
     return {"artifacts": items, "count": len(items)}
 
@@ -38,7 +36,7 @@ async def list_artifacts_endpoint(request: Request, type: str | None = None):
 @router.get("/{artifact_id}")
 async def get_artifact_endpoint(artifact_id: str, request: Request):
     """Get a single artifact with full content, evidence, and lineage."""
-    _require_member(request)
+    await _require_member(request)
     artifact = get_artifact(artifact_id)
     if not artifact:
         raise HTTPException(status_code=404, detail="Artifact not found")
@@ -48,7 +46,7 @@ async def get_artifact_endpoint(artifact_id: str, request: Request):
 @router.post("/{artifact_id}/archive")
 async def archive_artifact_endpoint(artifact_id: str, request: Request):
     """Archive an artifact (soft delete)."""
-    _require_member(request)
+    await _require_member(request)
     success = archive_artifact(artifact_id)
     if not success:
         raise HTTPException(status_code=404, detail="Artifact not found")
@@ -58,7 +56,7 @@ async def archive_artifact_endpoint(artifact_id: str, request: Request):
 @router.get("/{artifact_id}/export")
 async def export_artifact_endpoint(artifact_id: str, request: Request):
     """Export artifact as HTML (board-ready, can be printed to PDF)."""
-    _require_member(request)
+    await _require_member(request)
     html = export_artifact_html(artifact_id)
     if not html:
         raise HTTPException(status_code=404, detail="Artifact not found")

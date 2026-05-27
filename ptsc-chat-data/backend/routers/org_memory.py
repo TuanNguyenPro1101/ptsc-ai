@@ -18,7 +18,7 @@ from org_memory_store import (
     get_entry,
     list_entries,
 )
-from request_context import get_current_user_role
+from routers._deps import _has_admin_role, _require_authenticated_access
 
 router = APIRouter(prefix="/api/org-memory", tags=["org_memory"])
 
@@ -32,18 +32,16 @@ class CreateEntryRequest(BaseModel):
     confidence: float | None = None
 
 
-def _require_member(request: Request) -> None:
-    role = get_current_user_role()
-    if not role or role.lower() in ("", "anonymous"):
-        raise HTTPException(status_code=401, detail="Authentication required")
+async def _require_member(request: Request) -> dict:
+    """401 unless authenticated — same gate as /api/sessions."""
+    return await _require_authenticated_access(request)
 
 
-def _require_admin(request: Request) -> None:
-    role = get_current_user_role()
-    if not role:
-        raise HTTPException(status_code=401, detail="Authentication required")
-    if role.lower() not in ("admin",):
+async def _require_admin(request: Request) -> dict:
+    ctx = await _require_authenticated_access(request)
+    if not _has_admin_role(ctx.get("role")):
         raise HTTPException(status_code=403, detail="Admin role required")
+    return ctx
 
 
 @router.get("")
@@ -53,7 +51,7 @@ async def list_entries_endpoint(
     status: str | None = None,
 ):
     """List org memory entries (member can read)."""
-    _require_member(request)
+    await _require_member(request)
     items = list_entries(category=category, status=status)
     return {"entries": items, "count": len(items)}
 
@@ -61,7 +59,7 @@ async def list_entries_endpoint(
 @router.get("/approved")
 async def get_approved_endpoint(request: Request, category: str | None = None):
     """Get all approved entries for runtime (member can read)."""
-    _require_member(request)
+    await _require_member(request)
     items = get_approved(category=category)
     return {"entries": items, "count": len(items)}
 
@@ -69,7 +67,7 @@ async def get_approved_endpoint(request: Request, category: str | None = None):
 @router.get("/{entry_id}")
 async def get_entry_endpoint(entry_id: str, request: Request):
     """Get a single entry."""
-    _require_member(request)
+    await _require_member(request)
     entry = get_entry(entry_id)
     if not entry:
         raise HTTPException(status_code=404, detail="Entry not found")
@@ -79,7 +77,7 @@ async def get_entry_endpoint(entry_id: str, request: Request):
 @router.post("")
 async def create_entry_endpoint(body: CreateEntryRequest, request: Request):
     """Create a new org memory entry (admin only)."""
-    _require_admin(request)
+    await _require_admin(request)
     if body.category not in ("glossary", "entity_alias", "metric_definition"):
         raise HTTPException(status_code=400, detail="Invalid category")
     entry = create_entry(
@@ -96,7 +94,7 @@ async def create_entry_endpoint(body: CreateEntryRequest, request: Request):
 @router.post("/{entry_id}/approve")
 async def approve_entry_endpoint(entry_id: str, request: Request):
     """Approve a proposed entry (admin only)."""
-    _require_admin(request)
+    await _require_admin(request)
     success = approve_entry(entry_id)
     if not success:
         raise HTTPException(status_code=404, detail="Entry not found")
@@ -106,7 +104,7 @@ async def approve_entry_endpoint(entry_id: str, request: Request):
 @router.post("/{entry_id}/deprecate")
 async def deprecate_entry_endpoint(entry_id: str, request: Request):
     """Deprecate an entry (admin only)."""
-    _require_admin(request)
+    await _require_admin(request)
     success = deprecate_entry(entry_id)
     if not success:
         raise HTTPException(status_code=404, detail="Entry not found")
