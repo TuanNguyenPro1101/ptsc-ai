@@ -288,3 +288,56 @@ class TestDeterministicSQLDialectCompliance:
                     assert pattern not in output, (
                         f"SQLite output contains Postgres-only '{pattern}': {output}"
                     )
+
+
+# ---------------------------------------------------------------------------
+# Postgres ROUND(...)::numeric rewrite
+# ---------------------------------------------------------------------------
+
+class TestPostgresRoundToNumeric:
+    """Postgres has no round(double precision, integer); the rewrite must cast
+    every two-arg ROUND's first arg to ::numeric. Regression for briefing +
+    deterministic-builder ROUND(real, n) over REAL columns."""
+
+    def test_simple_two_arg_round_cast(self):
+        from sql_dialect import postgres_round_to_numeric
+        assert postgres_round_to_numeric("ROUND(SUM(s.revenue), 0)") == \
+            "ROUND((SUM(s.revenue))::numeric, 0)"
+
+    def test_paren_aware_ignores_inner_commas(self):
+        from sql_dialect import postgres_round_to_numeric
+        out = postgres_round_to_numeric(
+            "ROUND(SUM(s.revenue) / NULLIF(COUNT(DISTINCT s.order_id), 0), 0)"
+        )
+        assert out == "ROUND((SUM(s.revenue) / NULLIF(COUNT(DISTINCT s.order_id), 0))::numeric, 0)"
+
+    def test_single_arg_round_untouched(self):
+        from sql_dialect import postgres_round_to_numeric
+        assert postgres_round_to_numeric("ROUND(x)") == "ROUND(x)"
+
+    def test_idempotent_when_already_cast(self):
+        from sql_dialect import postgres_round_to_numeric
+        already = "ROUND((COALESCE(SUM(a),0))::numeric, 4)"
+        assert postgres_round_to_numeric(already) == already
+
+    def test_multiple_rounds_in_one_statement(self):
+        from sql_dialect import postgres_round_to_numeric
+        out = postgres_round_to_numeric(
+            "SELECT ROUND(SUM(a),0) AS x, ROUND(SUM(b)/NULLIF(c,0),2) AS y FROM t"
+        )
+        assert out == "SELECT ROUND((SUM(a))::numeric,0) AS x, ROUND((SUM(b)/NULLIF(c,0))::numeric,2) AS y FROM t"
+
+    def test_nested_round_both_cast(self):
+        from sql_dialect import postgres_round_to_numeric
+        out = postgres_round_to_numeric("ROUND(ROUND(x/y, 2) * 100, 1)")
+        assert out == "ROUND((ROUND((x/y)::numeric, 2) * 100)::numeric, 1)"
+
+    def test_does_not_match_other_identifiers(self):
+        from sql_dialect import postgres_round_to_numeric
+        assert postgres_round_to_numeric("lower_round(a, b)") == "lower_round(a, b)"
+
+    def test_adapt_sql_invokes_rewrite(self):
+        from data_connector import PostgreSQLConnector
+        out = PostgreSQLConnector._adapt_sql("SELECT ROUND(SUM(s.revenue), 0) AS revenue FROM fact_sales s")
+        assert "::numeric" in out
+        assert "ROUND((SUM(s.revenue))::numeric, 0)" in out

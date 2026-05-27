@@ -170,3 +170,63 @@ def extract_quarter_int(column: str) -> str:
     if current_dialect() == "postgres":
         return f"EXTRACT(QUARTER FROM ({column})::date)::int"
     return f"((cast(strftime('%m', {column}) as integer) - 1) / 3 + 1)"
+
+
+# ---------------------------------------------------------------------------
+# Postgres SQL string adaptation (applied to fully-rendered SQL before exec)
+# ---------------------------------------------------------------------------
+
+def postgres_round_to_numeric(sql: str) -> str:
+    """Cast the first arg of every two-arg ``ROUND(expr, n)`` to ``::numeric``.
+
+    Postgres has no ``round(double precision, integer)`` — only
+    ``round(numeric, integer)``. Our deterministic builders and briefing metrics
+    emit ``ROUND(<float expr>, n)`` over REAL columns, which raises
+    "function round(double precision, integer) does not exist" on Postgres.
+
+    Paren-aware (commas inside nested calls are ignored), idempotent (skips args
+    already cast to ``::numeric``), recurses into nested ROUND and the remainder,
+    and leaves single-arg ``ROUND(x)`` untouched (that form is valid on Postgres).
+    Intended to run only on the Postgres execution path.
+    """
+    if not sql:
+        return sql
+    lower = sql.lower()
+    idx = lower.find("round(")
+    if idx == -1:
+        return sql
+    # Skip if "round" is part of a larger identifier (e.g. my_round()).
+    if idx > 0 and (sql[idx - 1].isalnum() or sql[idx - 1] == "_"):
+        return sql[: idx + 6] + postgres_round_to_numeric(sql[idx + 6:])
+
+    depth = 1
+    j = idx + 6
+    commas: list[int] = []
+    while j < len(sql) and depth > 0:
+        ch = sql[j]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                break
+        elif ch == "," and depth == 1:
+            commas.append(j)
+        j += 1
+    if depth != 0:
+        return sql  # unbalanced parens — bail rather than corrupt
+
+    prefix = sql[: idx + 6]
+    inner = sql[idx + 6: j]
+    after = sql[j + 1:]
+    if commas:
+        cut = commas[-1] - (idx + 6)  # last top-level comma = precision separator
+        first_arg = postgres_round_to_numeric(inner[:cut])
+        precision = inner[cut:]  # includes leading comma
+        if first_arg.rstrip().endswith("::numeric"):
+            new_inner = first_arg + precision
+        else:
+            new_inner = f"({first_arg})::numeric{precision}"
+    else:
+        new_inner = postgres_round_to_numeric(inner)  # single-arg: recurse into body
+    return prefix + new_inner + ")" + postgres_round_to_numeric(after)

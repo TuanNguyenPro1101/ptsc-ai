@@ -204,6 +204,9 @@ class PostgreSQLConnector:
             "HAVING ROUND((SUM(ct.contract_value) - SUM(COALESCE(b.billed_total, 0))) / NULLIF(SUM(ct.contract_value), 0) * 100, 2) > 30",
         )
         adapted = re.sub(r"\bIFNULL\s*\(", "COALESCE(", adapted, flags=re.IGNORECASE)
+        # Postgres has no round(double precision, integer); cast first arg ::numeric.
+        from sql_dialect import postgres_round_to_numeric
+        adapted = postgres_round_to_numeric(adapted)
         return adapted
 
     async def execute(self, sql: str) -> tuple[list[dict[str, Any]], list[str]]:
