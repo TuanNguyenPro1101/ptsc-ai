@@ -132,12 +132,71 @@ def _ensure_artifact_tables_sqlite(conn: sqlite3.Connection) -> None:
 # Postgres backend (prod)
 # ---------------------------------------------------------------------------
 
+# Postgres DDL (mirrors infra/postgres/init/014_artifacts.sql). The init script
+# only runs on a FRESH Postgres; existing prod tenants (Supabase) need the tables
+# ensured at runtime — same proven pattern document_store.py uses for `documents`.
+_PG_TABLES_SQL = """
+CREATE TABLE IF NOT EXISTS artifacts (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    type TEXT NOT NULL CHECK (type IN ('investigation', 'data_health')),
+    title TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'saved' CHECK (status IN ('saved', 'archived')),
+    summary TEXT,
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_artifacts_tenant ON artifacts(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_artifacts_tenant_type ON artifacts(tenant_id, type);
+CREATE INDEX IF NOT EXISTS idx_artifacts_tenant_status ON artifacts(tenant_id, status);
+CREATE TABLE IF NOT EXISTS artifact_content (
+    artifact_id TEXT PRIMARY KEY REFERENCES artifacts(id) ON DELETE CASCADE,
+    content_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    generated_by_capability TEXT NOT NULL DEFAULT '',
+    model TEXT NOT NULL DEFAULT '',
+    prompt_version TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS artifact_evidence (
+    id SERIAL PRIMARY KEY,
+    artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+    source_type TEXT NOT NULL CHECK (source_type IN ('sql', 'rag', 'metric')),
+    source_ref TEXT NOT NULL DEFAULT '',
+    citation TEXT NOT NULL DEFAULT '',
+    confidence REAL
+);
+CREATE INDEX IF NOT EXISTS idx_artifact_evidence_artifact ON artifact_evidence(artifact_id);
+CREATE TABLE IF NOT EXISTS artifact_lineage (
+    artifact_id TEXT PRIMARY KEY REFERENCES artifacts(id) ON DELETE CASCADE,
+    query_id TEXT NOT NULL DEFAULT '',
+    semantic_version TEXT NOT NULL DEFAULT '',
+    dataset_version TEXT NOT NULL DEFAULT '',
+    cache_key TEXT NOT NULL DEFAULT '',
+    prompt_version TEXT NOT NULL DEFAULT ''
+);
+"""
+
+_pg_tables_ensured = False
+
+
+def _ensure_pg_tables(database_url: str) -> None:
+    """Create artifact tables on Postgres if missing (idempotent, once/process)."""
+    global _pg_tables_ensured
+    if _pg_tables_ensured:
+        return
+    from postgres_pool import acquire
+    with acquire(database_url) as conn:
+        conn.execute(_PG_TABLES_SQL)
+    _pg_tables_ensured = True
+
+
 def _connect_postgres():
     """Yield a pooled Postgres connection for artifact store (control-plane)."""
     from postgres_pool import acquire
     database_url = str(settings.DATABASE_URL or "").strip()
     if not database_url:
         raise RuntimeError("Artifact store requires DATABASE_URL for Postgres mode")
+    _ensure_pg_tables(database_url)
     return acquire(database_url)
 
 

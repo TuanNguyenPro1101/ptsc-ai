@@ -78,11 +78,49 @@ def _ensure_org_memory_table_sqlite(conn: sqlite3.Connection) -> None:
 # Postgres backend
 # ---------------------------------------------------------------------------
 
+# Postgres DDL (mirrors infra/postgres/init/015_org_memory.sql). The init script
+# only runs on a FRESH Postgres; existing prod tenants (Supabase) need the table
+# ensured at runtime — same proven pattern document_store.py uses for `documents`.
+_PG_TABLES_SQL = """
+CREATE TABLE IF NOT EXISTS org_memory (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    category TEXT NOT NULL CHECK (category IN ('glossary', 'entity_alias', 'metric_definition')),
+    key TEXT NOT NULL,
+    value TEXT NOT NULL DEFAULT '',
+    aliases_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    status TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed', 'approved', 'deprecated')),
+    confidence REAL,
+    source TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT '',
+    approved_by TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_org_memory_tenant ON org_memory(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_org_memory_tenant_cat ON org_memory(tenant_id, category);
+CREATE INDEX IF NOT EXISTS idx_org_memory_tenant_status ON org_memory(tenant_id, status);
+"""
+
+_pg_tables_ensured = False
+
+
+def _ensure_pg_tables(database_url: str) -> None:
+    """Create org_memory table on Postgres if missing (idempotent, once/process)."""
+    global _pg_tables_ensured
+    if _pg_tables_ensured:
+        return
+    from postgres_pool import acquire
+    with acquire(database_url) as conn:
+        conn.execute(_PG_TABLES_SQL)
+    _pg_tables_ensured = True
+
+
 def _connect_postgres():
     from postgres_pool import acquire
     database_url = str(settings.DATABASE_URL or "").strip()
     if not database_url:
         raise RuntimeError("Org Memory store requires DATABASE_URL for Postgres mode")
+    _ensure_pg_tables(database_url)
     return acquire(database_url)
 
 
