@@ -65,31 +65,23 @@ describe('WorkspaceStatusCard', () => {
     expect(screen.getByTestId('usage-dashboard')).toBeInTheDocument();
   });
 
-  it('shows a setup shortcut for admins', () => {
+  it('shows a "Quản lý workspace" button that calls onManage', async () => {
+    const user = userEvent.setup();
+    const onManage = vi.fn();
     render(
-      <WorkspaceStatusCard
-        org={{
-          ...ORG_FIXTURE,
-          active_imported_at: '2026-05-22T14:25:52Z',
-          active_import_batch_id: 'mechanical_manufacturing-20260522142547',
-          onboarding_completed_at: '2026-05-22T14:25:55Z',
-        }}
-        usage={USAGE_FIXTURE}
-      />,
+      <WorkspaceStatusCard org={ORG_FIXTURE} usage={USAGE_FIXTURE} onManage={onManage} />,
     );
 
-    const link = screen.getByRole('link', { name: 'Mở setup' });
-    expect(link).toHaveAttribute('href', '/dashboard/setup');
+    const btn = screen.getByRole('button', { name: 'Quản lý workspace' });
+    await user.click(btn);
+    expect(onManage).toHaveBeenCalled();
   });
 
-  it('hides the setup shortcut for non-admin roles', () => {
+  it('hides the manage button when onManage is not provided', () => {
     render(
-      <WorkspaceStatusCard
-        org={{ ...ORG_FIXTURE, role: 'viewer' }}
-        usage={USAGE_FIXTURE}
-      />,
+      <WorkspaceStatusCard org={ORG_FIXTURE} usage={USAGE_FIXTURE} />,
     );
 
-    expect(screen.queryByRole('link', { name: /setup/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Quản lý workspace' })).not.toBeInTheDocument();
   });
 });

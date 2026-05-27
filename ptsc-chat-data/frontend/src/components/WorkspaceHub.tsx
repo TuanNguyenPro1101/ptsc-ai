@@ -1,14 +1,14 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { X, Settings, FileText, BookOpen, Mail, Upload, Trash2, AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
+import { X, Settings, FileText, BookOpen, Mail, Users, Upload, Trash2, AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { SetupWizard } from './SetupWizard';
 import { ArtifactsPanel } from './ArtifactsPanel';
 import { OrgGlossaryPanel } from './OrgGlossaryPanel';
 import { BriefingsPanel } from './BriefingsPanel';
 import { DataHealthCard } from './DataHealthCard';
-import { uploadOrgDocument, getOrgDocuments, deleteOrgDocument } from '../api';
-import type { OrgSummaryResponse, OrgUsageResponse, OrgDocumentRecord } from '../types';
+import { uploadOrgDocument, getOrgDocuments, deleteOrgDocument, listCurrentOrgMembers, inviteCurrentOrgMember } from '../api';
+import type { OrgSummaryResponse, OrgUsageResponse, OrgDocumentRecord, OrgMemberRecord } from '../types';
 
-type HubTab = 'setup' | 'reports' | 'glossary' | 'briefings';
+type HubTab = 'setup' | 'members' | 'reports' | 'glossary' | 'briefings';
 
 interface WorkspaceHubProps {
   open: boolean;
@@ -22,12 +22,14 @@ interface WorkspaceHubProps {
 
 const ADMIN_TABS: Array<{ id: HubTab; label: string; icon: typeof Settings }> = [
   { id: 'setup', label: 'Thiết lập', icon: Settings },
+  { id: 'members', label: 'Thành viên', icon: Users },
   { id: 'reports', label: 'Báo cáo', icon: FileText },
   { id: 'glossary', label: 'Từ điển', icon: BookOpen },
   { id: 'briefings', label: 'Briefings', icon: Mail },
 ];
 
 const MEMBER_TABS: Array<{ id: HubTab; label: string; icon: typeof Settings }> = [
+  { id: 'members', label: 'Thành viên', icon: Users },
   { id: 'reports', label: 'Báo cáo', icon: FileText },
   { id: 'briefings', label: 'Briefings', icon: Mail },
 ];
@@ -122,6 +124,7 @@ export function WorkspaceHub({ open, onClose, isAdmin, org, usage, userEmail, on
           {activeTab === 'setup' && isAdmin && (
             <HubSetupTab org={org} usage={usage} onWorkspaceRefresh={onWorkspaceRefresh} />
           )}
+          {activeTab === 'members' && <HubMembersTab isAdmin={isAdmin} usage={usage} org={org} />}
           {activeTab === 'reports' && <HubReportsTab />}
           {activeTab === 'glossary' && isAdmin && (
             <OrgGlossaryPanel isAdmin={isAdmin} />
@@ -169,11 +172,134 @@ function HubSetupTab({
 /* ─── Reports Tab (Artifacts + compact Data Health) ─── */
 function HubReportsTab() {
   return (
-    <div className="space-y-4">
-      <ArtifactsPanel />
-      <div className="px-4 pb-4 max-w-4xl mx-auto">
-        <DataHealthCard />
+    <div className="p-4 max-w-4xl mx-auto space-y-4">
+      {/* Data-health trigger pinned top-right */}
+      <div className="flex justify-end">
+        <div className="w-full sm:w-auto sm:min-w-[300px] sm:max-w-md">
+          <DataHealthCard />
+        </div>
       </div>
+      <ArtifactsPanel />
+    </div>
+  );
+}
+
+
+/* ─── Members Tab (list for all; invite for admin) ─── */
+function HubMembersTab({
+  isAdmin,
+  usage,
+  org,
+}: {
+  isAdmin: boolean;
+  usage: OrgUsageResponse | null;
+  org: OrgSummaryResponse;
+}) {
+  const [members, setMembers] = useState<OrgMemberRecord[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviting, setInviting] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      setMembers(await listCurrentOrgMembers());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Không tải được danh sách thành viên.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const seatLimit = Number(usage?.limits.seat_limit || org.seat_limit || 0);
+  const seatsUsed = usage?.usage.seats_used ?? members.length;
+  const atLimit = seatLimit > 0 && seatsUsed >= seatLimit;
+
+  const handleInvite = async () => {
+    const email = inviteEmail.trim();
+    if (!email) return;
+    setInviting(true);
+    setError('');
+    setMessage('');
+    try {
+      await inviteCurrentOrgMember({ email });
+      setMessage(`Đã gửi lời mời tới ${email}.`);
+      setInviteEmail('');
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Không thể gửi lời mời.');
+    } finally {
+      setInviting(false);
+    }
+  };
+
+  return (
+    <div className="p-4 max-w-3xl mx-auto space-y-4">
+      <div className="flex items-center justify-between">
+        <h3 className="text-sm font-semibold text-slate-800">Thành viên workspace</h3>
+        {seatLimit > 0 && (
+          <span className="text-xs text-slate-500">{seatsUsed}/{seatLimit} ghế đã dùng</span>
+        )}
+      </div>
+
+      {error && (
+        <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 flex items-center justify-between">
+          <span>{error}</span>
+          <button onClick={load} className="text-xs underline ml-2">Thử lại</button>
+        </div>
+      )}
+
+      {loading ? (
+        <p className="text-xs text-slate-500">Đang tải danh sách...</p>
+      ) : members.length > 0 ? (
+        <div className="space-y-1">
+          {members.map((m) => (
+            <div key={m.user_id} className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
+              <span className="flex-1 truncate text-slate-700">{m.user_email || m.user_id}</span>
+              <span className="shrink-0 capitalize text-slate-500">{m.role}</span>
+              {m.invite_pending && <span className="shrink-0 text-xs text-amber-600">Chờ xác nhận</span>}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="text-sm text-slate-500">Chưa có thành viên nào.</p>
+      )}
+
+      {isAdmin && (
+        <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-4 space-y-2">
+          <p className="text-sm font-semibold text-slate-900">Mời thành viên</p>
+          {message && <p className="text-xs text-emerald-700">{message}</p>}
+          {atLimit ? (
+            <p className="text-xs text-amber-700">
+              Đã đạt giới hạn {seatLimit} thành viên. Nâng gói để thêm.
+            </p>
+          ) : (
+            <div className="flex gap-2">
+              <input
+                type="email"
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') handleInvite(); }}
+                placeholder="email@example.com"
+                className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm placeholder:text-slate-400 focus:border-cyan-300 focus:outline-none focus:ring-2 focus:ring-cyan-100"
+              />
+              <button
+                type="button"
+                onClick={handleInvite}
+                disabled={inviting || !inviteEmail.trim()}
+                className="shrink-0 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {inviting ? 'Đang gửi...' : 'Mời'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

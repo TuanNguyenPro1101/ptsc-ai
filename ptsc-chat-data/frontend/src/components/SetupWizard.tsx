@@ -7,22 +7,18 @@ import {
   getCurrentOrgDataCoverage,
   getCurrentOrgSetupState,
   getOrgDocuments,
-  inviteCurrentOrgMember,
-  listCurrentOrgMembers,
   listTemplates,
   previewCurrentOrgImport,
   updateCurrentOrgProfile,
   updateCurrentOrgSetupState,
   uploadOrgDocument,
 } from '../api';
-import { DataHealthCard } from './DataHealthCard';
 import type {
   DataCoverageResponse,
   DataImportCommitResponse,
   DataImportIssue,
   DataImportPreviewResponse,
   OrgDocumentRecord,
-  OrgMemberRecord,
   OrgSummaryResponse,
   OrgUsageResponse,
   TemplateCatalogEntry,
@@ -136,10 +132,6 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
   const [lastCommitResult, setLastCommitResult] = useState<DataImportCommitResponse | null>(null);
   const [coverage, setCoverage] = useState<DataCoverageResponse | null>(null);
   const [orgName, setOrgName] = useState(String(org.org_name || '').trim());
-  const [members, setMembers] = useState<OrgMemberRecord[]>([]);
-  const [membersLoading, setMembersLoading] = useState(false);
-  const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteLoading, setInviteLoading] = useState(false);
   const [orgDocs, setOrgDocs] = useState<OrgDocumentRecord[]>([]);
   const [docFile, setDocFile] = useState<File | null>(null);
   const [docLoading, setDocLoading] = useState(false);
@@ -203,17 +195,6 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
   useEffect(() => {
     safeWritePreview(org.org_id, importPreview);
   }, [org.org_id, importPreview]);
-
-  useEffect(() => {
-    if (currentStep !== STEP_INDEX_BY_ID.done || org.role !== 'admin') return;
-    let active = true;
-    setMembersLoading(true);
-    listCurrentOrgMembers()
-      .then((items) => { if (active) setMembers(items); })
-      .catch(() => {})
-      .finally(() => { if (active) setMembersLoading(false); });
-    return () => { active = false; };
-  }, [currentStep, org.role]);
 
   const orderedTemplates = useMemo(() => {
     const bySlug = new Map(templates.map((item) => [item.slug, item]));
@@ -358,30 +339,6 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
     }
   }
 
-  async function handleInviteMember() {
-    const email = inviteEmail.trim();
-    if (!email) return;
-    const seatLimit = Number(usage?.limits.seat_limit || org.seat_limit || 0);
-    const seatsUsed = usage?.usage.seats_used ?? members.length;
-    if (seatLimit > 0 && seatsUsed >= seatLimit) {
-      setActionError(`Workspace đã đạt giới hạn ${seatLimit} thành viên của gói hiện tại.`);
-      return;
-    }
-    setInviteLoading(true);
-    setActionError('');
-    setActionMessage('');
-    try {
-      await inviteCurrentOrgMember({ email, role: 'viewer' });
-      setInviteEmail('');
-      setActionMessage(`Đã gửi lời mời tới ${email}.`);
-      const updated = await listCurrentOrgMembers();
-      setMembers(updated);
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Không thể gửi lời mời.');
-    } finally {
-      setInviteLoading(false);
-    }
-  }
 
   async function handleConfirmImport() {
     if (!replaceConfirmed) {
@@ -894,64 +851,6 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
                     </li>
                   ))}
                 </ul>
-              </div>
-            )}
-
-            {/* Data Health auto-scan after import */}
-            <DataHealthCard autoRun={true} />
-
-            {org.role === 'admin' && (
-              <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <p className="text-sm font-semibold text-slate-900">Mời thành viên</p>
-                  {usage && (
-                    <span className="text-xs text-slate-500">
-                      {usage.usage.seats_used}/{usage.limits.seat_limit} ghế đã dùng
-                    </span>
-                  )}
-                </div>
-                {membersLoading ? (
-                  <p className="text-xs text-slate-500">Đang tải danh sách...</p>
-                ) : members.length > 0 && (
-                  <div className="space-y-1">
-                    {members.map((m) => (
-                      <div key={m.user_id} className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs">
-                        <span className="flex-1 truncate text-slate-700">{m.user_email || m.user_id}</span>
-                        <span className="shrink-0 capitalize text-slate-500">{m.role}</span>
-                        {m.invite_pending && <span className="shrink-0 text-amber-600">Chờ xác nhận</span>}
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {(() => {
-                  const seatLimit = Number(usage?.limits.seat_limit || org.seat_limit || 0);
-                  const seatsUsed = usage?.usage.seats_used ?? members.length;
-                  const atLimit = seatLimit > 0 && seatsUsed >= seatLimit;
-                  return atLimit ? (
-                    <p className="text-xs text-amber-700">
-                      Workspace đã đạt giới hạn {seatLimit} thành viên. Nâng gói để thêm thành viên mới.
-                    </p>
-                  ) : (
-                    <div className="flex gap-2">
-                      <input
-                        type="email"
-                        value={inviteEmail}
-                        onChange={(event) => setInviteEmail(event.target.value)}
-                        onKeyDown={(event) => { if (event.key === 'Enter') handleInviteMember(); }}
-                        placeholder="email@example.com"
-                        className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm placeholder:text-slate-400 focus:border-cyan-300 focus:outline-none focus:ring-2 focus:ring-cyan-100"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleInviteMember}
-                        disabled={inviteLoading || !inviteEmail.trim()}
-                        className="shrink-0 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        {inviteLoading ? 'Đang gửi...' : 'Mời'}
-                      </button>
-                    </div>
-                  );
-                })()}
               </div>
             )}
 

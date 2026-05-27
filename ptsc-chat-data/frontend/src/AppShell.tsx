@@ -12,7 +12,7 @@ import { InviteAcceptModal } from './components/InviteAcceptModal';
 import { getCurrentOrg, getCurrentOrgReadiness, getCurrentOrgUsage, getPendingInvites, getStoredWorkspaceOrgId, listTemplates } from './api';
 import { supabase } from './lib/supabase';
 import type { OrgReadinessResponse, OrgSummaryResponse, OrgUsageResponse, PendingInviteDetail } from './types';
-import { Activity, Database, Loader2, MessageSquare, Settings, Sparkles, X } from 'lucide-react';
+import { Activity, Database, Loader2, MessageSquare, Sparkles, X } from 'lucide-react';
 import { useBackendStatus } from './hooks/useBackendStatus';
 import { useOfflineCache } from './hooks/useOfflineCache';
 import { OfflineBanner } from './components/OfflineBanner';
@@ -419,7 +419,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
               <div className="space-y-3">
                 {workspaceOrg && workspaceUsage ? (
                   <>
-                    <WorkspaceStatusCard org={workspaceOrg} usage={workspaceUsage} personaStorageKey={personaStorageKey} />
+                    <WorkspaceStatusCard org={workspaceOrg} usage={workspaceUsage} personaStorageKey={personaStorageKey} onManage={() => setShowHub(true)} />
                   </>
                 ) : (
                   <WorkspaceStatusCard
@@ -492,20 +492,6 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
                   onExit={() => navigateWithinApp('/dashboard')}
                 />
               </div>
-            </div>
-          )}
-
-          {/* Workspace Hub button (replaces old tab switcher) */}
-          {!isSetupRoute && workspaceOrg && (
-            <div className="flex items-center gap-2 border-b border-slate-200 bg-white px-4 py-1.5 print:hidden">
-              <button
-                onClick={() => setShowHub(true)}
-                className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-800 rounded-md transition-colors min-h-[44px]"
-                aria-label="Quản lý workspace"
-              >
-                <Settings className="h-3.5 w-3.5" />
-                Quản lý workspace
-              </button>
             </div>
           )}
 

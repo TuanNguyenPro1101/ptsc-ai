@@ -67,7 +67,7 @@ describe('WorkspaceHub', () => {
     expect(container.innerHTML).toBe('');
   });
 
-  it('shows 4 tabs for admin', () => {
+  it('shows 5 tabs for admin', () => {
     render(
       <WorkspaceHub open={true} onClose={onClose} isAdmin={true} org={baseOrg} usage={baseUsage} onWorkspaceRefresh={onRefresh} />,
     );
@@ -75,18 +75,20 @@ describe('WorkspaceHub', () => {
     const tabs = within(hub).getAllByRole('tab');
     const tabNames = tabs.map(t => t.textContent?.trim());
     expect(tabNames).toContain('Thiết lập');
+    expect(tabNames).toContain('Thành viên');
     expect(tabNames).toContain('Báo cáo');
     expect(tabNames).toContain('Từ điển');
     expect(tabNames).toContain('Briefings');
-    expect(tabs).toHaveLength(4);
+    expect(tabs).toHaveLength(5);
   });
 
-  it('shows only 2 tabs for member', () => {
+  it('shows only 3 tabs for member (no Thiết lập / Từ điển)', () => {
     const { container } = render(
       <WorkspaceHub open={true} onClose={onClose} isAdmin={false} org={{ ...baseOrg, role: 'member' }} usage={baseUsage} onWorkspaceRefresh={onRefresh} />,
     );
     const tabs = container.querySelectorAll('[role="tab"]');
     const tabNames = Array.from(tabs).map(t => t.textContent?.trim());
+    expect(tabNames).toContain('Thành viên');
     expect(tabNames).toContain('Báo cáo');
     expect(tabNames).toContain('Briefings');
     expect(tabNames).not.toContain('Thiết lập');
