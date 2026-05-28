@@ -499,7 +499,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
           {!isSetupRoute && effectiveLatestData ? (
             <div className="flex flex-col print:h-auto print:overflow-visible lg:flex-1 lg:min-h-0">
               <Suspense fallback={<div className="p-6 text-sm text-slate-500">Đang tải bảng kết quả...</div>}>
-                <ResultPanel data={effectiveLatestData} />
+                <ResultPanel data={effectiveLatestData} isAdmin={isAdminRole} />
               </Suspense>
             </div>
           ) : !isSetupRoute && !effectiveLatestData ? (

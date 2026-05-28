@@ -160,7 +160,7 @@ function ReadonlyActionCard({ action }: { action: ActionItem }) {
   );
 }
 
-export function ResultPanel({ data }: { data: QueryResponse }) {
+export function ResultPanel({ data, isAdmin = false }: { data: QueryResponse; isAdmin?: boolean }) {
   const [activeTab, setActiveTab] = useState<'overview' | 'data'>('overview');
   const publicDemoMode = PUBLIC_DEMO_MODE;
 
@@ -366,7 +366,7 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
                         ? '✓ Đã hoàn thành'
                         : '✓ Đã phân tích xong'}
                     </p>
-                    {data.observability?.estimated_cost_usd != null && data.observability.estimated_cost_usd > 0 && (
+                    {isAdmin && data.observability?.estimated_cost_usd != null && data.observability.estimated_cost_usd > 0 && (
                       <p className="text-[10px] opacity-60">
                         ~${data.observability.estimated_cost_usd.toFixed(4)} · {data.observability.total_tokens?.toLocaleString()} tokens · {Math.round(data.observability.total_latency_ms)}ms
                       </p>
