@@ -474,7 +474,7 @@ function RagDocManager({ ragDocLimit }: { ragDocLimit: number }) {
       {loading ? (
         <div className="p-4 space-y-2">{[1,2].map(i => <div key={i} className="h-8 bg-slate-50 rounded animate-pulse" />)}</div>
       ) : docs.length > 0 ? (
-        <div className="divide-y divide-slate-100 max-h-48 overflow-y-auto">
+        <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
           {docs.map(doc => (
             <div key={doc.doc_id} className="flex items-center gap-3 px-4 py-2.5 hover:bg-slate-50/50 transition-colors">
               <span className="flex-1 text-sm text-slate-700 truncate">{doc.title}</span>
