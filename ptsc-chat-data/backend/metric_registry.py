@@ -207,9 +207,15 @@ def load_effective_metric_records(
     base_records = list(load_template_metric_records(resolved_template))
     # Shared VAS metrics (Phase 2) — appended to every template when enabled.
     # Template-level metric of the same name takes precedence (already in base_records).
+    # Guard: doanh_thu_vas_vs_dieu_hanh requires an ops_revenue_sql binding per industry.
+    # mechanical_manufacturing has no implemented binding → exclude to avoid half-answers.
+    _VAS_METRICS_WITHOUT_OPS_BINDING = {"mechanical_manufacturing"}
     base_names = {str(r.get("name") or "").strip() for r in base_records}
     for shared in _load_shared_vas_records():
-        if str(shared.get("name") or "").strip() not in base_names:
+        shared_name = str(shared.get("name") or "").strip()
+        if shared_name not in base_names:
+            if shared_name == "doanh_thu_vas_vs_dieu_hanh" and resolved_template in _VAS_METRICS_WITHOUT_OPS_BINDING:
+                continue  # skip: no operational basis for this template
             base_records.append(shared)
     overrides = ((load_override_payload(resolved_org).get("metrics") or {}) if resolved_org else {})
 
