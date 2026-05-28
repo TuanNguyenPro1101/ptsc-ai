@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { runInvestigationAgent, getArtifactExportUrl } from '../api';
+import { runInvestigationAgent, exportArtifactAsHtml } from '../api';
 import type { InvestigationResult } from '../types';
 
 interface Props {
@@ -140,7 +140,7 @@ export function InvestigationCard({ defaultMetric, defaultPeriod }: Props) {
 
           <div className="flex gap-2 pt-1">
             <button
-              onClick={() => window.open(getArtifactExportUrl(result.artifact_id), '_blank')}
+              onClick={() => exportArtifactAsHtml(result.artifact_id).catch(() => {})}
               className="px-3 py-1.5 text-xs font-medium bg-slate-800 text-white rounded-md hover:bg-slate-700 transition-colors"
             >
               Xuất PDF
