@@ -141,10 +141,14 @@ def test_load_template_metric_records_includes_approval_fields():
 
 
 def test_load_shared_vas_records_includes_approval_fields():
-    from metric_registry import _load_shared_vas_records
+    from metric_registry import _load_shared_vas_records, _VAS_METRICS_NOT_READY
     _load_shared_vas_records.cache_clear()
     records = _load_shared_vas_records()
-    assert len(records) == 5
+    # vas_metrics.yml defines 5 metrics; _VAS_METRICS_NOT_READY (doanh_thu_vas_vs_dieu_hanh)
+    # is filtered out everywhere until its ops_revenue_sql binding is implemented.
+    assert len(records) == 5 - len(_VAS_METRICS_NOT_READY)
+    names = {rec["name"] for rec in records}
+    assert _VAS_METRICS_NOT_READY.isdisjoint(names), "not-ready VAS metric leaked into records"
     for rec in records:
         assert rec.get("approval_status") == "approved", f"{rec['name']}: missing approval_status"
 
