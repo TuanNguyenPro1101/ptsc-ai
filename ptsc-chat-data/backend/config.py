@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     MAX_RESULT_ROWS: int = 100
     SQL_TIMEOUT_SECONDS: float = 30.0
     SQL_PIPELINE_TIMEOUT_SECONDS: float = 60.0
-    STREAM_POSTPROCESS_TIMEOUT_SECONDS: float = 45.0
+    STREAM_POSTPROCESS_TIMEOUT_SECONDS: float = 30.0
     CONVERSATION_STORE: str = "in_memory"
     REDIS_URL: str = ""
     TRACE_STORE: str = "in_memory"

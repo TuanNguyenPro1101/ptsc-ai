@@ -85,11 +85,20 @@ def _resolve_metric_table(template: str, metric: str) -> tuple[str, str, str]:
         "mechanical_manufacturing": {
             # Table names match templates/mechanical_manufacturing/schema.sql
             "revenue": ("fact_sales_order", "revenue", "order_date"),
+            "sales_revenue": ("fact_sales_order", "revenue", "order_date"),
             "doanh_thu": ("fact_sales_order", "revenue", "order_date"),
-            "cost": ("fact_production_run", "downtime_minutes", "run_date"),
+            "sales_by_customer": ("fact_sales_order", "revenue", "order_date"),
+            "gross_margin_by_sku": ("fact_sales_order", "revenue", "order_date"),
+            "cost": ("fact_production_run", "actual_qty", "run_date"),
             "production": ("fact_production_run", "actual_qty", "run_date"),
+            "production_yield": ("fact_production_run", "actual_qty", "run_date"),
+            "defect_rate": ("fact_production_run", "defect_qty", "run_date"),
             "san_luong": ("fact_production_run", "actual_qty", "run_date"),
+            "downtime_hours_by_reason": ("fact_downtime", "duration_minutes", "incident_date"),
             "inventory": ("fact_inventory_on_hand", "qty_on_hand", "snapshot_date"),
+            "inventory_on_hand_days": ("fact_inventory_on_hand", "qty_on_hand", "snapshot_date"),
+            "wip_value": ("fact_inventory_on_hand", "qty_wip", "snapshot_date"),
+            "ar_days_outstanding": ("fact_ar_aging", "outstanding_amount", "snapshot_date"),
         },
     }
 
