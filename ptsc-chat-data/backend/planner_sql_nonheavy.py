@@ -241,8 +241,34 @@ def _mechanical_production_ranking(
     dimension = plan.dimensions[0] if plan.dimensions else ""
     metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
 
-    # OEE / production output by machine
-    if dimension in ("machine_name", "") and metric in ("oee", "production_output", "yield_rate", "production_yield", "defect_rate", ""):
+    # OEE by machine — Availability × Performance × Quality per metrics.yml
+    if dimension in ("machine_name", "") and metric == "oee":
+        sql = (
+            "SELECT m.machine_name AS machine_name, "
+            "m.production_line AS production_line, "
+            "ROUND(AVG("
+            "  CASE WHEN pr.run_time_minutes > 0 AND m.capacity_per_hour > 0 THEN "
+            "    ((pr.run_time_minutes - pr.downtime_minutes) / NULLIF(pr.run_time_minutes, 0)) "
+            "    * (pr.actual_qty / NULLIF(m.capacity_per_hour * pr.run_time_minutes / 60.0, 0)) "
+            "    * ((pr.actual_qty - pr.defect_qty) / NULLIF(pr.actual_qty, 0)) "
+            "  END"
+            "), 4) AS oee, "
+            "SUM(pr.actual_qty) AS actual_qty, "
+            "SUM(pr.defect_qty) AS defect_qty "
+            "FROM fact_production_run pr "
+            "JOIN dim_machine m ON m.machine_id = pr.machine_id"
+        )
+        sql = apply_where_clause(
+            sql,
+            build_followup_where_clause(
+                conversation_context,
+                {"machine_name": "m.machine_name", "production_line": "m.production_line"},
+            ),
+        )
+        return f"{sql} GROUP BY m.machine_name, m.production_line ORDER BY oee DESC LIMIT {limit}"
+
+    # Production output / yield / defect by machine
+    if dimension in ("machine_name", "") and metric in ("production_output", "yield_rate", "production_yield", "defect_rate", ""):
         sql = (
             "SELECT m.machine_name AS machine_name, "
             "m.production_line AS production_line, "
@@ -262,16 +288,18 @@ def _mechanical_production_ranking(
         )
         return f"{sql} GROUP BY m.machine_name, m.production_line ORDER BY actual_qty DESC LIMIT {limit}"
 
-    # Sales revenue by product (also handles total revenue when no dimension)
+    # Sales revenue / margin by product
     if dimension in ("product_name", "") and metric in ("sales_revenue", "revenue", "gross_margin_by_sku"):
-        # (metric "" with empty dimension is handled by the production builder above)
         sql = (
             "SELECT p.product_name AS product_name, "
             "p.category AS category, "
             "ROUND(SUM(so.revenue), 0) AS sales_revenue, "
+            "ROUND(SUM(so.revenue - so.cogs), 0) AS gross_profit, "
+            "ROUND((SUM(so.revenue - so.cogs)) * 100.0 / NULLIF(SUM(so.revenue), 0), 1) AS gross_margin_pct, "
             "SUM(so.qty) AS total_qty "
             "FROM fact_sales_order so "
-            "JOIN dim_product p ON p.product_id = so.product_id"
+            "JOIN dim_product p ON p.product_id = so.product_id "
+            "WHERE so.status NOT IN ('cancelled', 'draft')"
         )
         sql = apply_where_clause(
             sql,
@@ -454,44 +482,123 @@ def _mechanical_customer_ar_defect(
     conversation_context: dict[str, Any] | None,
     limit: int,
 ) -> str | None:
-    """Customer revenue ranking, AR aging, defect rate by product."""
+    """Customer revenue ranking, channel breakdown, AR aging, defect rate by product."""
     dimension = plan.dimensions[0] if plan.dimensions else ""
     metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
 
+    # Revenue by customer
     if dimension == "customer_name" and metric in ("revenue", "revenue_net", "sales_revenue", ""):
         sql = (
             "SELECT c.customer_name AS customer_name, "
+            "c.channel AS channel, "
             "ROUND(SUM(so.revenue), 0) AS sales_revenue, "
             "COUNT(DISTINCT so.order_id) AS order_count "
             "FROM fact_sales_order so "
-            "JOIN dim_customer c ON c.customer_id = so.customer_id"
+            "JOIN dim_customer c ON c.customer_id = so.customer_id "
+            "WHERE so.status NOT IN ('cancelled', 'draft')"
         )
         sql = apply_where_clause(
             sql,
-            build_followup_where_clause(conversation_context, {"customer_name": "c.customer_name"}),
+            build_followup_where_clause(conversation_context, {"customer_name": "c.customer_name", "channel": "c.channel"}),
         )
-        return f"{sql} GROUP BY c.customer_name ORDER BY sales_revenue DESC LIMIT {limit}"
+        return f"{sql} GROUP BY c.customer_name, c.channel ORDER BY sales_revenue DESC LIMIT {limit}"
 
+    # Revenue by channel
+    if dimension == "channel" and metric in ("sales_by_channel", "sales_revenue", "revenue", ""):
+        sql = (
+            "SELECT so.channel AS channel, "
+            "ROUND(SUM(so.revenue), 0) AS sales_revenue, "
+            "COUNT(DISTINCT so.order_id) AS order_count, "
+            "COUNT(DISTINCT so.customer_id) AS customer_count "
+            "FROM fact_sales_order so "
+            "WHERE so.status NOT IN ('cancelled', 'draft')"
+        )
+        sql = apply_where_clause(
+            sql,
+            build_followup_where_clause(conversation_context, {"channel": "so.channel"}),
+        )
+        return f"{sql} GROUP BY so.channel ORDER BY sales_revenue DESC LIMIT {limit}"
+
+    # AR aging by customer
     if metric == "ar_days_outstanding":
-        return (
+        sql = (
             "SELECT c.customer_name AS customer_name, "
             "ROUND(SUM(ar.outstanding_amount), 0) AS outstanding_amount, "
-            "MAX(ar.days_outstanding) AS max_days_outstanding "
+            "MAX(ar.days_outstanding) AS max_days_outstanding, "
+            "ar.bucket AS bucket "
             "FROM fact_ar_aging ar "
             "JOIN dim_customer c ON c.customer_id = ar.customer_id "
-            "WHERE ar.snapshot_date = (SELECT MAX(snapshot_date) FROM fact_ar_aging) "
-            f"GROUP BY c.customer_name ORDER BY outstanding_amount DESC LIMIT {limit}"
+            "WHERE ar.snapshot_date = (SELECT MAX(snapshot_date) FROM fact_ar_aging)"
         )
+        sql = apply_where_clause(
+            sql,
+            build_followup_where_clause(conversation_context, {"customer_name": "c.customer_name", "bucket": "ar.bucket"}),
+        )
+        return f"{sql} GROUP BY c.customer_name, ar.bucket ORDER BY outstanding_amount DESC LIMIT {limit}"
 
+    # Defect rate by product
     if dimension == "product_name" and metric == "defect_rate":
-        return (
+        sql = (
             "SELECT p.product_name AS product_name, "
-            "SUM(pr.actual_qty) AS actual_qty, SUM(pr.defect_qty) AS defect_qty, "
+            "SUM(pr.actual_qty) AS actual_qty, "
+            "SUM(pr.defect_qty) AS defect_qty, "
             "ROUND(SUM(pr.defect_qty) * 100.0 / NULLIF(SUM(pr.actual_qty), 0), 2) AS defect_rate_pct "
             "FROM fact_production_run pr "
-            "JOIN dim_product p ON p.product_id = pr.product_id "
-            f"GROUP BY p.product_name ORDER BY defect_rate_pct DESC LIMIT {limit}"
+            "JOIN dim_product p ON p.product_id = pr.product_id"
         )
+        sql = apply_where_clause(
+            sql,
+            build_followup_where_clause(conversation_context, {"product_name": "p.product_name"}),
+        )
+        return f"{sql} GROUP BY p.product_name ORDER BY defect_rate_pct DESC LIMIT {limit}"
+
+    return None
+
+
+def _mechanical_inventory(
+    plan: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+    limit: int,
+) -> str | None:
+    """Inventory on-hand and WIP value by product."""
+    metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
+
+    if metric == "wip_value":
+        sql = (
+            "SELECT p.product_name AS product_name, "
+            "p.category AS category, "
+            "ROUND(SUM(i.qty_wip * i.unit_cost), 0) AS wip_value, "
+            "SUM(i.qty_wip) AS qty_wip "
+            "FROM fact_inventory_on_hand i "
+            "JOIN dim_product p ON p.product_id = i.product_id "
+            "WHERE i.snapshot_date = (SELECT MAX(snapshot_date) FROM fact_inventory_on_hand)"
+        )
+        sql = apply_where_clause(
+            sql,
+            build_followup_where_clause(conversation_context, {"product_name": "p.product_name", "category": "p.category"}),
+        )
+        return f"{sql} GROUP BY p.product_name, p.category ORDER BY wip_value DESC LIMIT {limit}"
+
+    if metric in ("inventory_on_hand_days", "inventory", ""):
+        # Only match explicit inventory metric — empty metric handled by production builder
+        if metric == "":
+            return None
+        sql = (
+            "SELECT p.product_name AS product_name, "
+            "p.category AS category, "
+            "SUM(i.qty_on_hand) AS qty_on_hand, "
+            "SUM(i.qty_wip) AS qty_wip, "
+            "SUM(i.qty_reserved) AS qty_reserved, "
+            "ROUND(SUM(i.qty_on_hand * i.unit_cost), 0) AS inventory_value "
+            "FROM fact_inventory_on_hand i "
+            "JOIN dim_product p ON p.product_id = i.product_id "
+            "WHERE i.snapshot_date = (SELECT MAX(snapshot_date) FROM fact_inventory_on_hand)"
+        )
+        sql = apply_where_clause(
+            sql,
+            build_followup_where_clause(conversation_context, {"product_name": "p.product_name", "category": "p.category"}),
+        )
+        return f"{sql} GROUP BY p.product_name, p.category ORDER BY qty_on_hand DESC LIMIT {limit}"
 
     return None
 
@@ -591,6 +698,9 @@ def build_nonheavy_deterministic_sql(
         if result:
             return result
         result = _mechanical_downtime(plan, conversation_context, limit)
+        if result:
+            return result
+        result = _mechanical_inventory(plan, conversation_context, limit)
         if result:
             return result
         result = _mechanical_customer_ar_defect(plan, conversation_context, limit)
