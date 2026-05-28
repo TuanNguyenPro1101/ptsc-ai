@@ -66,17 +66,24 @@ def _all_builder_sql() -> list[tuple[str, str]]:
         ],
     }
 
-    results: list[tuple[str, str]] = []
-    for template, qs in questions.items():
-        # Monkeypatch template detection
-        import metric_registry
-        metric_registry.get_current_org_template = lambda t=template: t  # type: ignore
+    import metric_registry
 
-        for q in qs:
-            plan = heuristic_plan(q)
-            sql = build_deterministic_sql(plan, None)
-            if sql:
-                results.append((f"{template}: {q}", sql))
+    results: list[tuple[str, str]] = []
+    # This helper runs at COLLECTION time (it feeds @pytest.mark.parametrize), so
+    # any global mutation here leaks into the whole session. Save + restore the
+    # template detector in finally, otherwise every later heavy-path test sees the
+    # last loop value ("mechanical_manufacturing") and ~100 tests fail.
+    _original_get_template = metric_registry.get_current_org_template
+    try:
+        for template, qs in questions.items():
+            metric_registry.get_current_org_template = lambda t=template: t  # type: ignore
+            for q in qs:
+                plan = heuristic_plan(q)
+                sql = build_deterministic_sql(plan, None)
+                if sql:
+                    results.append((f"{template}: {q}", sql))
+    finally:
+        metric_registry.get_current_org_template = _original_get_template
 
     return results
 
