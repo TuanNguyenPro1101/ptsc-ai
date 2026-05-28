@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { listArtifacts, getArtifact, archiveArtifact as archiveArtifactApi, getArtifactExportUrl } from '../api';
+import { listArtifacts, getArtifact, archiveArtifact as archiveArtifactApi, exportArtifactAsHtml } from '../api';
 import type { ArtifactSummary, ArtifactDetail } from '../types';
 import { ArtifactDetailView } from './ArtifactDetail';
 
@@ -44,8 +44,12 @@ export function ArtifactsPanel() {
     }
   };
 
-  const handleExport = (id: string) => {
-    window.open(getArtifactExportUrl(id), '_blank');
+  const handleExport = async (id: string) => {
+    try {
+      await exportArtifactAsHtml(id);
+    } catch {
+      setError('Không thể xuất báo cáo. Vui lòng thử lại.');
+    }
   };
 
   if (selected) {

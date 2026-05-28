@@ -1053,6 +1053,17 @@ export function getArtifactExportUrl(id: string): string {
   return buildAbsoluteApiUrl(`/artifacts/${encodeURIComponent(id)}/export`);
 }
 
+export async function exportArtifactAsHtml(id: string): Promise<void> {
+  const res = await apiFetch(`/artifacts/${encodeURIComponent(id)}/export`, { headers: pilotHeaders() });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  const html = await res.text();
+  const blob = new Blob([html], { type: 'text/html' });
+  const url = URL.createObjectURL(blob);
+  window.open(url, '_blank');
+  // Revoke after a short delay to allow the tab to load
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
 export async function listOrgMemory(params?: { category?: string; status?: string }): Promise<import('./types').OrgMemoryListResponse> {
   const qs = new URLSearchParams();
   if (params?.category) qs.set('category', params.category);

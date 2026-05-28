@@ -187,6 +187,7 @@ function StatCard({ label, value, sub }: { label: string; value: string; sub?: s
 /* ─── Data & RAG Tab ─── */
 function DataRagTab({ org, usage, onWorkspaceRefresh }: { org: OrgSummaryResponse; usage: OrgUsageResponse | null; onWorkspaceRefresh: () => Promise<void> | void }) {
   const isReady = Boolean(org.onboarding_completed_at);
+  const [showImport, setShowImport] = useState(false);
 
   return (
     <div className="p-5 sm:p-6 max-w-3xl space-y-6">
@@ -195,8 +196,13 @@ function DataRagTab({ org, usage, onWorkspaceRefresh }: { org: OrgSummaryRespons
         <p className="text-sm text-slate-500 mt-0.5">Quản lý dữ liệu Excel và tài liệu tham chiếu cho ORCA.</p>
       </div>
 
-      {!isReady ? (
-        <SetupWizard org={org} usage={usage} onWorkspaceRefresh={onWorkspaceRefresh} onExit={() => {}} />
+      {(!isReady || showImport) ? (
+        <div className="space-y-3">
+          {showImport && (
+            <button onClick={() => setShowImport(false)} className="text-xs text-slate-500 hover:text-slate-700">← Quay lại tổng quan dữ liệu</button>
+          )}
+          <SetupWizard org={org} usage={usage} onWorkspaceRefresh={async () => { await onWorkspaceRefresh(); setShowImport(false); }} onExit={() => setShowImport(false)} />
+        </div>
       ) : (
         <div className="space-y-4">
           <div className="rounded-xl border border-slate-200 bg-white p-4">
@@ -207,7 +213,7 @@ function DataRagTab({ org, usage, onWorkspaceRefresh }: { org: OrgSummaryRespons
                   {org.active_imported_at ? `Import gần nhất: ${org.active_imported_at.slice(0,10)}` : 'Chưa import dữ liệu'}
                 </p>
               </div>
-              <button onClick={() => onWorkspaceRefresh()} className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors">
+              <button onClick={() => setShowImport(true)} className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors">
                 Import lại
               </button>
             </div>
