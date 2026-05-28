@@ -1247,8 +1247,8 @@ def _table_label_vi(industry: str, table_name: str) -> str:
 
 def _relation_missing_message(raw_message: str = "") -> str:
     fallback = (
-        "Dữ liệu này chưa có trong schema Postgres pilot hiện tại. "
-        "Phase 2 đang ưu tiên phạm vi F&A; vui lòng hỏi về doanh thu, chi phí, lợi nhuận, khách hàng, dự án, hợp đồng hoặc billing."
+        "Bảng dữ liệu này chưa có trong workspace của bạn. "
+        "Vui lòng kiểm tra lại file Excel đã upload hoặc thử câu hỏi khác phù hợp với dữ liệu hiện có."
     )
 
     from request_context import get_current_org_id, get_current_user_role

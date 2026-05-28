@@ -29,8 +29,30 @@ def _connect_tenant_db(db_path: str | None = None) -> sqlite3.Connection:
 
 
 def _get_template(conn: sqlite3.Connection) -> str:
+    # Use request context first (most reliable — set by middleware per-request)
     try:
-        row = conn.execute("SELECT industry FROM orgs ORDER BY created_at DESC LIMIT 1").fetchone()
+        from metric_registry import get_current_org_template
+        template = get_current_org_template()
+        if template and template != "heavy_industry":
+            return template
+        # If heavy_industry, still verify via DB in case context is default
+        if template == "heavy_industry":
+            org_id = get_current_org_id()
+            if not org_id or org_id == "default":
+                return template
+    except Exception:
+        pass
+    # Fallback: query DB filtered by current org_id
+    try:
+        org_id = get_current_org_id()
+        if org_id and org_id != "default":
+            row = conn.execute(
+                "SELECT industry FROM orgs WHERE org_id = ? LIMIT 1", (org_id,)
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT industry FROM orgs ORDER BY created_at DESC LIMIT 1"
+            ).fetchone()
         if row:
             return str(row[0] or "heavy_industry").strip()
     except Exception:
@@ -43,7 +65,7 @@ def _resolve_metric_table(template: str, metric: str) -> tuple[str, str, str]:
 
     Returns best-effort mapping for common KPIs across templates.
     """
-    # Common mappings per template
+    # Common mappings per template — table names must match templates/*/schema.sql exactly
     mappings: dict[str, dict[str, tuple[str, str, str]]] = {
         "heavy_industry": {
             "revenue": ("fact_project_finance", "revenue", "period_date"),
@@ -61,8 +83,13 @@ def _resolve_metric_table(template: str, metric: str) -> tuple[str, str, str]:
             "occupancy": ("fact_occupancy", "occupancy_rate", "period_date"),
         },
         "mechanical_manufacturing": {
-            "revenue": ("fact_sales_orders", "total_amount", "order_date"),
-            "production": ("fact_production", "quantity_produced", "production_date"),
+            # Table names match templates/mechanical_manufacturing/schema.sql
+            "revenue": ("fact_sales_order", "revenue", "order_date"),
+            "doanh_thu": ("fact_sales_order", "revenue", "order_date"),
+            "cost": ("fact_production_run", "downtime_minutes", "run_date"),
+            "production": ("fact_production_run", "actual_qty", "run_date"),
+            "san_luong": ("fact_production_run", "actual_qty", "run_date"),
+            "inventory": ("fact_inventory_on_hand", "qty_on_hand", "snapshot_date"),
         },
     }
 

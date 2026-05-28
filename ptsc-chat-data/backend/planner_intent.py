@@ -131,6 +131,7 @@ TEMPLATE_KPI_KEYWORDS = {
         ("production_yield", re.compile(r"(s[aả]n\s*l[uư][oợ]ng|output|s[oố]\s*l[uư][oợ]ng\s*s[aả]n\s*xu[aấ]t|yield|good\s*qty|t[yỷiỉ]\s*l[eệ]\s*[đd][aạ]t|m[aá]y.*ch[aạ]y\s*nhi[eề]u|ch[aạ]y\s*nhi[eề]u\s*nh[aấ]t|ho[aạ]t\s*[đd][oộ]ng\s*nhi[eề]u)", flags=re.IGNORECASE)),
         ("downtime_hours_by_reason", re.compile(r"(downtime|d[uừ]ng\s*m[aá]y|gi[oờ]\s*d[uừ]ng\s*m[aá]y|th[oờ]i\s*gian\s*d[uừ]ng|breakdown)", flags=re.IGNORECASE)),
         ("sales_revenue", re.compile(r"(doanh\s*thu|revenue|doanh\s*s[oố]|sales|b[aá]n\s*h[aà]ng)", flags=re.IGNORECASE)),
+        ("sales_revenue", re.compile(r"(kh[aá]ch\s*h[aà]ng|s[aả]n\s*ph[aẩ]m|[dđ][oơ]n\s*h[aà]ng|mua|purchase|order|invoice|h[oó]a\s*[dđ][oơ]n|chi\s*ti[eế]t.*mua|mua.*theo|theo.*kh[aá]ch)", flags=re.IGNORECASE)),
         ("ar_days_outstanding", re.compile(r"(c[oô]ng\s*n[oợ]|\bdso\b|days\s*outstanding|receivables|thu\s*h[oồ]i\s*c[oô]ng\s*n[oợ])", flags=re.IGNORECASE)),
         ("gross_margin_by_sku", re.compile(r"(gross\s*margin|bi[eê]n\s*l[oợ]i\s*nhu[aậ]n|margin|l[oợ]i\s*nhu[aậ]n|profit)", flags=re.IGNORECASE)),
         ("inventory_on_hand_days", re.compile(r"(t[oồ]n\s*kho|inventory\s*days|days\s*on\s*hand|\bdoh\b|stock\s*days)", flags=re.IGNORECASE)),
