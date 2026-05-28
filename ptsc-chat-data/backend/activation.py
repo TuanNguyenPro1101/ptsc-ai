@@ -327,6 +327,11 @@ def _redeem_key_postgres(
         )
 
     _append_activation_audit(org_id=org_id, user_id=user_id, now=now)
+    try:
+        from org_store import org_cache_invalidate
+        org_cache_invalidate(org_id)
+    except Exception:
+        pass
     return updated_record
 
 

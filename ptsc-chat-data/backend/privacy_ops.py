@@ -275,6 +275,11 @@ def _delete_postgres_bundle(org_id: str) -> dict[str, Any]:
             (now_iso, org_id),
         )
         updated = int(cursor.rowcount or 0)
+    try:
+        from org_store import org_cache_invalidate
+        org_cache_invalidate(org_id)
+    except Exception:
+        pass
     return {
         "org_id": org_id,
         "data_connector": "postgres",

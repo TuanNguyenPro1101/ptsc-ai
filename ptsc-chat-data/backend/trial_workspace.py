@@ -88,6 +88,11 @@ def seed_trial_workspace(*, org_id: str, db_path: str) -> dict[str, object]:
         conn.commit()
     finally:
         conn.close()
+    try:
+        from org_store import org_cache_invalidate
+        org_cache_invalidate(org_id)
+    except Exception:
+        pass
 
     logger.info("Seeded trial workspace for org_id=%s at %s", org_id, target)
     return {"seeded": True, "active_sqlite_db_path": str(target), "reason": "ok"}

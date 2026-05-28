@@ -72,3 +72,29 @@ def _default_stores_to_sqlite(request):
         rate_limit._redis_init_attempted = False
         rate_limit._fallback_buckets.clear()
         billing_webhooks._processed_event_ids.clear()
+
+
+@pytest.fixture(autouse=True)
+def _clear_org_cache():
+    """Clear the in-process org cache before each test.
+
+    _ORG_CACHE is a module-global dict in org_store. Without this fixture,
+    a test that writes an org record and caches it can pollute the next test
+    that reads the same org_id — the second test sees stale data from the
+    first test's cache entry instead of the freshly-written value.
+
+    This mirrors the risk in prod: a missed invalidation path causes stale
+    data for up to _ORG_CACHE_TTL seconds. In tests the TTL is irrelevant
+    because tests run fast — the cache never expires naturally.
+    """
+    try:
+        from org_store import _ORG_CACHE
+        _ORG_CACHE.clear()
+    except Exception:
+        pass
+    yield
+    try:
+        from org_store import _ORG_CACHE
+        _ORG_CACHE.clear()
+    except Exception:
+        pass

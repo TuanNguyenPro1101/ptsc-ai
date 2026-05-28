@@ -114,6 +114,13 @@ def save_semantic_override(
     except Exception:
         pass
 
+    # Invalidate in-process org cache (semantic_version is part of org row)
+    try:
+        from org_store import org_cache_invalidate
+        org_cache_invalidate(safe_org)
+    except Exception:
+        pass
+
     # Invalidate in-process LRU caches (C4.3)
     try:
         from cache import bump_org_cache_version

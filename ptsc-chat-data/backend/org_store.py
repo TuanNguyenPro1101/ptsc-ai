@@ -460,8 +460,61 @@ def create_org_with_admin(
     }
 
 
+_ORG_CACHE: dict[str, tuple[dict[str, Any], float]] = {}
+_ORG_CACHE_TTL = 30.0  # seconds — org profile changes rarely; safe to cache per-process
+# NOTE: This is an in-process cache. On a multi-instance deploy each instance
+# is independent (up to 30s staleness per instance). Acceptable for single-instance pilot.
+
+
+def _org_cache_get(org_id: str) -> dict[str, Any] | None:
+    import time
+    entry = _ORG_CACHE.get(org_id)
+    if entry and (time.monotonic() - entry[1]) < _ORG_CACHE_TTL:
+        return dict(entry[0])
+    return None
+
+
+def _org_cache_set(org_id: str, record: dict[str, Any]) -> None:
+    import time
+    # IMPORTANT: never store trial_query_count in the cache — it changes on
+    # every query and must always be fresh to enforce trial limits correctly.
+    cached_record = {k: v for k, v in record.items() if k != "trial_query_count"}
+    _ORG_CACHE[org_id] = (cached_record, time.monotonic())
+
+
+def org_cache_invalidate(org_id: str) -> None:
+    """Invalidate the in-process org cache for a given org_id.
+
+    Must be called by every function that mutates public.orgs (or the SQLite
+    mirror). Missing a call here means get_org() may return stale data for up
+    to _ORG_CACHE_TTL seconds — worst case: a template switch not invalidated
+    causes get_current_org_template() to return the old template, routing
+    queries to the wrong schema.
+
+    Covered mutation paths (grep 'UPDATE.*orgs' to audit):
+      org_store.py  : update_org_profile, update_org_setup_state,
+                      update_org_billing_state, update_org_dataset_state,
+                      reset_org_dataset_state, update_org_vn_tax,
+                      create_org_with_admin (via get_org at end)
+      activation.py : redeem_key (plan/tier/seat_limit change)
+      privacy_ops.py: delete_org_bundle (deleted_at set)
+      semantic_overrides.py: save_semantic_override (semantic_version bump)
+      trial_workspace.py: seed_trial_workspace (active_sqlite_db_path set)
+    """
+    _ORG_CACHE.pop(org_id, None)
+
+
 def get_org(org_id: str | None = None) -> dict[str, Any] | None:
     resolved_org_id = str(org_id or get_current_org_id() or "").strip() or "default"
+
+    # Fast path: in-process cache (30s TTL) — avoids 4-5 redundant DB round-trips
+    # per request that all call get_org() for the same org_id.
+    # trial_query_count is NOT cached (dynamic field) — always fetched fresh below.
+    cached = _org_cache_get(resolved_org_id)
+    if cached is not None:
+        cached["trial_query_count"] = get_trial_query_count(resolved_org_id)
+        return cached
+
     ensure_org_tables()
     result: dict[str, Any] | None = None
     if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
@@ -491,6 +544,7 @@ def get_org(org_id: str | None = None) -> dict[str, Any] | None:
             conn.close()
     if result is not None:
         result = _normalize_record_values(result)
+        _org_cache_set(resolved_org_id, result)
         result["trial_query_count"] = get_trial_query_count(resolved_org_id)
     return result
 
@@ -1017,6 +1071,7 @@ def update_org_profile(
     onboarding_completed: bool | None = None,
 ) -> dict[str, Any] | None:
     ensure_org_tables()
+    org_cache_invalidate(org_id)
     values = {
         "org_name": org_name,
         "industry": industry,
@@ -1093,6 +1148,7 @@ def update_org_setup_state(
     onboarding_completed: bool | None = None,
 ) -> dict[str, Any]:
     ensure_org_tables()
+    org_cache_invalidate(org_id)
     values = {
         "setup_step": setup_step,
         "setup_template": setup_template,
@@ -1223,6 +1279,7 @@ def update_org_billing_state(
     payment_method_added_at: str | None = None,
 ) -> dict[str, Any] | None:
     ensure_org_tables()
+    org_cache_invalidate(org_id)
     values = {
         "plan": plan,
         "billing_status": billing_status,
@@ -1347,6 +1404,7 @@ def update_org_dataset_state(
     active_imported_at: str | None = None,
 ) -> dict[str, Any] | None:
     ensure_org_tables()
+    org_cache_invalidate(org_id)
     values = {
         "active_import_batch_id": active_import_batch_id,
         "active_sqlite_db_path": active_sqlite_db_path,
@@ -1400,6 +1458,7 @@ def update_org_dataset_state(
 def reset_org_dataset_state(*, org_id: str) -> dict[str, Any] | None:
     """Clear the active imported mart pointers for a fresh template switch."""
     ensure_org_tables()
+    org_cache_invalidate(org_id)
     if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
         with _postgres_connect() as conn:
             conn.execute(
@@ -1487,6 +1546,7 @@ def update_org_vn_tax(
     vn_invoice_email: str | None = None,
 ) -> dict[str, Any] | None:
     ensure_org_tables()
+    org_cache_invalidate(org_id)
     values: dict[str, Any] = {
         "vn_company_legal_name": vn_company_legal_name,
         "vn_tax_code": vn_tax_code,
