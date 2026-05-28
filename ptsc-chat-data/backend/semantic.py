@@ -761,7 +761,8 @@ FIELD_LABEL_OVERRIDES = {
   "product_name": "sản phẩm",
   "sku": "mã SKU",
   "category": "nhóm sản phẩm",
-  "customer_name": "khách hàng",
+  # customer_name intentionally NOT overridden — FIELD_METADATA already labels it
+  # "tên khách hàng"; an override here breaks the metadata-consistency guard.
   "customer_code": "mã khách hàng",
   "channel": "kênh bán hàng",
   "region": "khu vực",

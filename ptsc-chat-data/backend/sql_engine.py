@@ -957,7 +957,11 @@ def _metric_alias_candidates(metric: str) -> set[str]:
         "asset_utilization_rate": {"asset_utilization_rate"},
         "asset_downtime_hours": {"asset_downtime_hours", "downtime_hours"},
         # mechanical_manufacturing metrics
-        "sales_revenue": {"sales_revenue", "revenue", "qty_on_hand", "actual_qty", "oee", "downtime_hours", "outstanding_amount", "wip_value", "inventory_value"},
+        # sales_revenue maps only to revenue-shaped columns the sales builders
+        # actually return — the over-broad set (qty_on_hand/oee/outstanding_amount
+        # …) blinded the validator. Correct kpis[0] routing is handled upstream in
+        # planner_intent, so each metric maps to its own builder's output columns.
+        "sales_revenue": {"sales_revenue", "revenue", "order_count", "customer_count", "gross_profit", "gross_margin_pct", "total_qty"},
         "oee": {"oee", "yield_rate", "actual_qty"},
         "defect_rate": {"defect_rate_pct", "defect_qty", "defect_rate"},
         "production_yield": {"production_yield", "actual_qty", "yield_rate"},
