@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import threading
+from contextvars import ContextVar, Token
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -460,58 +461,56 @@ def create_org_with_admin(
     }
 
 
-_ORG_CACHE: dict[str, tuple[dict[str, Any], float]] = {}
-_ORG_CACHE_TTL = 30.0  # seconds — org profile changes rarely; safe to cache per-process
-# NOTE: This is an in-process cache. On a multi-instance deploy each instance
-# is independent (up to 30s staleness per instance). Acceptable for single-instance pilot.
+# Request-scoped org cache.
+#
+# get_org() is called 4-5×/request (template, plan, limits, …). We collapse those
+# into one DB read PER REQUEST. The cache lives only for the duration of a single
+# request (begin/end wired in main.py's request-context middleware) via a
+# ContextVar that defaults to None. Outside a request (tests, scripts, background
+# jobs) the var is None → no caching → always fresh. This is the key property:
+# there is NO cross-request staleness, so no time-based TTL and no fragile
+# per-mutation-path invalidation are required for correctness. (A time-based
+# 30s + manual-invalidate cache was tried twice and kept missing mutation paths
+# → stale template/trial data.)
+#
+# trial_query_count is NEVER cached (it changes per query) — always fetched fresh.
+_request_org_cache: ContextVar[dict[str, dict[str, Any]] | None] = ContextVar(
+    "request_org_cache", default=None
+)
 
 
-def _org_cache_get(org_id: str) -> dict[str, Any] | None:
-    import time
-    entry = _ORG_CACHE.get(org_id)
-    if entry and (time.monotonic() - entry[1]) < _ORG_CACHE_TTL:
-        return dict(entry[0])
-    return None
+def begin_request_org_cache() -> "Token[dict[str, dict[str, Any]] | None]":
+    """Start a per-request org cache. Call once at request start; pass the token
+    to end_request_org_cache() in a finally."""
+    return _request_org_cache.set({})
 
 
-def _org_cache_set(org_id: str, record: dict[str, Any]) -> None:
-    import time
-    # IMPORTANT: never store trial_query_count in the cache — it changes on
-    # every query and must always be fresh to enforce trial limits correctly.
-    cached_record = {k: v for k, v in record.items() if k != "trial_query_count"}
-    _ORG_CACHE[org_id] = (cached_record, time.monotonic())
+def end_request_org_cache(token: "Token[dict[str, dict[str, Any]] | None]") -> None:
+    _request_org_cache.reset(token)
 
 
 def org_cache_invalidate(org_id: str) -> None:
-    """Invalidate the in-process org cache for a given org_id.
+    """Drop org_id from the current request's cache.
 
-    Must be called by every function that mutates public.orgs (or the SQLite
-    mirror). Missing a call here means get_org() may return stale data for up
-    to _ORG_CACHE_TTL seconds — worst case: a template switch not invalidated
-    causes get_current_org_template() to return the old template, routing
-    queries to the wrong schema.
-
-    Covered mutation paths (grep 'UPDATE.*orgs' to audit):
-      org_store.py  : update_org_profile, update_org_setup_state,
-                      update_org_billing_state, update_org_dataset_state,
-                      reset_org_dataset_state, update_org_vn_tax,
-                      create_org_with_admin (via get_org at end)
-      activation.py : redeem_key (plan/tier/seat_limit change)
-      privacy_ops.py: delete_org_bundle (deleted_at set)
-      semantic_overrides.py: save_semantic_override (semantic_version bump)
-      trial_workspace.py: seed_trial_workspace (active_sqlite_db_path set)
+    With a request-scoped cache this only matters within a single request (a
+    mutation followed by a re-read in the SAME request). A missed call is bounded
+    to one request — the next request always reads fresh — unlike the previous
+    cross-request cache where a miss meant up to 30s of stale data. Mutators still
+    call this for within-request correctness.
     """
-    _ORG_CACHE.pop(org_id, None)
+    rc = _request_org_cache.get()
+    if rc is not None:
+        rc.pop(org_id, None)
 
 
 def get_org(org_id: str | None = None) -> dict[str, Any] | None:
     resolved_org_id = str(org_id or get_current_org_id() or "").strip() or "default"
 
-    # Fast path: in-process cache (30s TTL) — avoids 4-5 redundant DB round-trips
-    # per request that all call get_org() for the same org_id.
-    # trial_query_count is NOT cached (dynamic field) — always fetched fresh below.
-    cached = _org_cache_get(resolved_org_id)
-    if cached is not None:
+    # Fast path: request-scoped cache (None outside a request → no caching).
+    # trial_query_count is NOT cached (dynamic) — always fetched fresh below.
+    rc = _request_org_cache.get()
+    if rc is not None and resolved_org_id in rc:
+        cached = dict(rc[resolved_org_id])
         cached["trial_query_count"] = get_trial_query_count(resolved_org_id)
         return cached
 
@@ -544,7 +543,10 @@ def get_org(org_id: str | None = None) -> dict[str, Any] | None:
             conn.close()
     if result is not None:
         result = _normalize_record_values(result)
-        _org_cache_set(resolved_org_id, result)
+        # Store in the request cache WITHOUT trial_query_count (dynamic field).
+        rc = _request_org_cache.get()
+        if rc is not None:
+            rc[resolved_org_id] = {k: v for k, v in result.items() if k != "trial_query_count"}
         result["trial_query_count"] = get_trial_query_count(resolved_org_id)
     return result
 
