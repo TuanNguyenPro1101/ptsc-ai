@@ -956,6 +956,18 @@ def _metric_alias_candidates(metric: str) -> set[str]:
         "total_man_days": {"total_man_days", "man_days"},
         "asset_utilization_rate": {"asset_utilization_rate"},
         "asset_downtime_hours": {"asset_downtime_hours", "downtime_hours"},
+        # mechanical_manufacturing metrics
+        "sales_revenue": {"sales_revenue", "revenue", "qty_on_hand", "actual_qty", "oee", "downtime_hours", "outstanding_amount", "wip_value", "inventory_value"},
+        "oee": {"oee", "yield_rate", "actual_qty"},
+        "defect_rate": {"defect_rate_pct", "defect_qty", "defect_rate"},
+        "production_yield": {"production_yield", "actual_qty", "yield_rate"},
+        "downtime_hours_by_reason": {"downtime_hours", "incident_count", "duration_minutes"},
+        "inventory_on_hand_days": {"qty_on_hand", "inventory_value", "qty_wip"},
+        "wip_value": {"wip_value", "qty_wip"},
+        "ar_days_outstanding": {"outstanding_amount", "max_days_outstanding", "days_outstanding"},
+        "gross_margin_by_sku": {"gross_margin_pct", "gross_profit", "sales_revenue", "revenue"},
+        "sales_by_customer": {"sales_revenue", "revenue", "order_count"},
+        "sales_by_channel": {"sales_revenue", "revenue", "order_count"},
     }
     return mapping.get(metric, {metric})
 

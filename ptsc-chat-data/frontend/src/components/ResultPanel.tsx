@@ -367,7 +367,7 @@ export function ResultPanel({ data, isAdmin = false }: { data: QueryResponse; is
                         : '✓ Đã phân tích xong'}
                     </p>
                     {isAdmin && data.observability?.estimated_cost_usd != null && data.observability.estimated_cost_usd > 0 && (
-                      <p className="text-[10px] opacity-60">
+                      <p className="text-[10px] opacity-60 print:hidden">
                         ~${data.observability.estimated_cost_usd.toFixed(4)} · {data.observability.total_tokens?.toLocaleString()} tokens · {Math.round(data.observability.total_latency_ms)}ms
                       </p>
                     )}
