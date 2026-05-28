@@ -72,3 +72,26 @@ def _default_stores_to_sqlite(request):
         rate_limit._redis_init_attempted = False
         rate_limit._fallback_buckets.clear()
         billing_webhooks._processed_event_ids.clear()
+
+
+@pytest.fixture(autouse=True)
+def _reset_request_org_cache():
+    """Ensure the request-scoped org cache is OFF during tests.
+
+    The org cache (org_store._request_org_cache) is a ContextVar that defaults to
+    None — it only caches inside a real HTTP request (begin/end wired in main.py).
+    Tests have no such request scope, so get_org() never caches and can't pollute
+    across tests. This fixture resets the var defensively in case a test (or an
+    imported app) left it set.
+    """
+    try:
+        from org_store import _request_org_cache
+        _request_org_cache.set(None)
+    except Exception:
+        pass
+    yield
+    try:
+        from org_store import _request_org_cache
+        _request_org_cache.set(None)
+    except Exception:
+        pass

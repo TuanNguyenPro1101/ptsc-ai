@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import threading
+from contextvars import ContextVar, Token
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -460,8 +461,59 @@ def create_org_with_admin(
     }
 
 
+# Request-scoped org cache.
+#
+# get_org() is called 4-5×/request (template, plan, limits, …). We collapse those
+# into one DB read PER REQUEST. The cache lives only for the duration of a single
+# request (begin/end wired in main.py's request-context middleware) via a
+# ContextVar that defaults to None. Outside a request (tests, scripts, background
+# jobs) the var is None → no caching → always fresh. This is the key property:
+# there is NO cross-request staleness, so no time-based TTL and no fragile
+# per-mutation-path invalidation are required for correctness. (A time-based
+# 30s + manual-invalidate cache was tried twice and kept missing mutation paths
+# → stale template/trial data.)
+#
+# trial_query_count is NEVER cached (it changes per query) — always fetched fresh.
+_request_org_cache: ContextVar[dict[str, dict[str, Any]] | None] = ContextVar(
+    "request_org_cache", default=None
+)
+
+
+def begin_request_org_cache() -> "Token[dict[str, dict[str, Any]] | None]":
+    """Start a per-request org cache. Call once at request start; pass the token
+    to end_request_org_cache() in a finally."""
+    return _request_org_cache.set({})
+
+
+def end_request_org_cache(token: "Token[dict[str, dict[str, Any]] | None]") -> None:
+    _request_org_cache.reset(token)
+
+
+def org_cache_invalidate(org_id: str) -> None:
+    """Drop org_id from the current request's cache.
+
+    With a request-scoped cache this only matters within a single request (a
+    mutation followed by a re-read in the SAME request). A missed call is bounded
+    to one request — the next request always reads fresh — unlike the previous
+    cross-request cache where a miss meant up to 30s of stale data. Mutators still
+    call this for within-request correctness.
+    """
+    rc = _request_org_cache.get()
+    if rc is not None:
+        rc.pop(org_id, None)
+
+
 def get_org(org_id: str | None = None) -> dict[str, Any] | None:
     resolved_org_id = str(org_id or get_current_org_id() or "").strip() or "default"
+
+    # Fast path: request-scoped cache (None outside a request → no caching).
+    # trial_query_count is NOT cached (dynamic) — always fetched fresh below.
+    rc = _request_org_cache.get()
+    if rc is not None and resolved_org_id in rc:
+        cached = dict(rc[resolved_org_id])
+        cached["trial_query_count"] = get_trial_query_count(resolved_org_id)
+        return cached
+
     ensure_org_tables()
     result: dict[str, Any] | None = None
     if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
@@ -491,6 +543,10 @@ def get_org(org_id: str | None = None) -> dict[str, Any] | None:
             conn.close()
     if result is not None:
         result = _normalize_record_values(result)
+        # Store in the request cache WITHOUT trial_query_count (dynamic field).
+        rc = _request_org_cache.get()
+        if rc is not None:
+            rc[resolved_org_id] = {k: v for k, v in result.items() if k != "trial_query_count"}
         result["trial_query_count"] = get_trial_query_count(resolved_org_id)
     return result
 
@@ -1017,6 +1073,7 @@ def update_org_profile(
     onboarding_completed: bool | None = None,
 ) -> dict[str, Any] | None:
     ensure_org_tables()
+    org_cache_invalidate(org_id)
     values = {
         "org_name": org_name,
         "industry": industry,
@@ -1093,6 +1150,7 @@ def update_org_setup_state(
     onboarding_completed: bool | None = None,
 ) -> dict[str, Any]:
     ensure_org_tables()
+    org_cache_invalidate(org_id)
     values = {
         "setup_step": setup_step,
         "setup_template": setup_template,
@@ -1223,6 +1281,7 @@ def update_org_billing_state(
     payment_method_added_at: str | None = None,
 ) -> dict[str, Any] | None:
     ensure_org_tables()
+    org_cache_invalidate(org_id)
     values = {
         "plan": plan,
         "billing_status": billing_status,
@@ -1347,6 +1406,7 @@ def update_org_dataset_state(
     active_imported_at: str | None = None,
 ) -> dict[str, Any] | None:
     ensure_org_tables()
+    org_cache_invalidate(org_id)
     values = {
         "active_import_batch_id": active_import_batch_id,
         "active_sqlite_db_path": active_sqlite_db_path,
@@ -1400,6 +1460,7 @@ def update_org_dataset_state(
 def reset_org_dataset_state(*, org_id: str) -> dict[str, Any] | None:
     """Clear the active imported mart pointers for a fresh template switch."""
     ensure_org_tables()
+    org_cache_invalidate(org_id)
     if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
         with _postgres_connect() as conn:
             conn.execute(
@@ -1487,6 +1548,7 @@ def update_org_vn_tax(
     vn_invoice_email: str | None = None,
 ) -> dict[str, Any] | None:
     ensure_org_tables()
+    org_cache_invalidate(org_id)
     values: dict[str, Any] = {
         "vn_company_legal_name": vn_company_legal_name,
         "vn_tax_code": vn_tax_code,
