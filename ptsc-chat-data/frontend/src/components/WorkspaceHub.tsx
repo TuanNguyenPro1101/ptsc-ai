@@ -188,6 +188,7 @@ function StatCard({ label, value, sub }: { label: string; value: string; sub?: s
 function DataRagTab({ org, usage, onWorkspaceRefresh }: { org: OrgSummaryResponse; usage: OrgUsageResponse | null; onWorkspaceRefresh: () => Promise<void> | void }) {
   const isReady = Boolean(org.onboarding_completed_at);
   const [showImport, setShowImport] = useState(false);
+  const [importSuccess, setImportSuccess] = useState(false);
 
   return (
     <div className="p-5 sm:p-6 max-w-3xl space-y-6">
@@ -196,12 +197,34 @@ function DataRagTab({ org, usage, onWorkspaceRefresh }: { org: OrgSummaryRespons
         <p className="text-sm text-slate-500 mt-0.5">Quản lý dữ liệu Excel và tài liệu tham chiếu cho ORCA.</p>
       </div>
 
-      {(!isReady || showImport) ? (
+      {(!isReady || showImport) && !importSuccess ? (
         <div className="space-y-3">
           {showImport && (
-            <button onClick={() => setShowImport(false)} className="text-xs text-slate-500 hover:text-slate-700">← Quay lại tổng quan dữ liệu</button>
+            <button onClick={() => setShowImport(false)} className="text-xs text-slate-500 hover:text-slate-700 transition-colors">← Quay lại tổng quan dữ liệu</button>
           )}
-          <SetupWizard org={org} usage={usage} onWorkspaceRefresh={async () => { await onWorkspaceRefresh(); setShowImport(false); }} onExit={() => setShowImport(false)} />
+          <SetupWizard
+            org={org}
+            usage={usage}
+            onWorkspaceRefresh={async () => {
+              await onWorkspaceRefresh();
+              setImportSuccess(true);
+            }}
+            onExit={() => {
+              setShowImport(false);
+              setImportSuccess(true);
+              onWorkspaceRefresh();
+            }}
+            initialStep={showImport ? 1 : undefined}
+          />
+        </div>
+      ) : importSuccess ? (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-5 space-y-3">
+          <p className="text-sm font-semibold text-emerald-800">Import thành công</p>
+          <p className="text-xs text-emerald-700">Dữ liệu mới đã được nạp vào workspace. Bạn có thể hỏi ORCA ngay bây giờ.</p>
+          <button onClick={() => { setImportSuccess(false); setShowImport(false); }}
+            className="px-3 py-1.5 text-xs font-medium rounded-lg bg-emerald-700 text-white hover:bg-emerald-800 transition-colors">
+            OK
+          </button>
         </div>
       ) : (
         <div className="space-y-4">
@@ -211,6 +234,7 @@ function DataRagTab({ org, usage, onWorkspaceRefresh }: { org: OrgSummaryRespons
                 <p className="text-sm font-semibold text-slate-800">Dữ liệu Excel</p>
                 <p className="text-xs text-slate-500 mt-0.5">
                   {org.active_imported_at ? `Import gần nhất: ${org.active_imported_at.slice(0,10)}` : 'Chưa import dữ liệu'}
+                  {org.active_import_source_path && <span className="ml-1 text-slate-400">· {org.active_import_source_path.split('/').pop()}</span>}
                 </p>
               </div>
               <button onClick={() => setShowImport(true)} className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors">
