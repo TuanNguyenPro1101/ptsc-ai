@@ -99,9 +99,12 @@ def get_current_org_template() -> str:
     """Return the industry template slug for the current request context.
 
     Reads from request_context.get_current_org_id() → looks up orgs.industry
-    when that module is available. Falls back to 'heavy_industry' until C1.3
-    (RequestContext) is wired up.
+    when that module is available. Falls back to 'heavy_industry' only when
+    org_id is genuinely absent (unauthenticated / default context).
     """
+    import logging as _logging
+    _log = _logging.getLogger(__name__)
+
     known = _known_templates()
     org_id = get_current_org_id()
     if org_id in known:
@@ -115,8 +118,18 @@ def get_current_org_template() -> str:
         industry = str((org or {}).get("industry") or "").strip()
         if industry in known:
             return industry
-    except Exception:
-        pass
+        if industry:
+            _log.warning(
+                "get_current_org_template: org_id=%s has unknown industry=%r, "
+                "falling back to heavy_industry. Add template to templates/ dir.",
+                org_id, industry,
+            )
+    except Exception as exc:
+        _log.error(
+            "get_current_org_template: failed to resolve industry for org_id=%s (%s), "
+            "falling back to heavy_industry — queries may return wrong data.",
+            org_id, exc,
+        )
     return "heavy_industry"
 
 

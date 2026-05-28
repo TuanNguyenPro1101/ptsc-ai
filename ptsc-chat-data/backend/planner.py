@@ -443,6 +443,10 @@ def _detect_nonheavy_dimensions(question: str, template: str) -> list[str]:
     elif template == "mechanical_manufacturing":
         if re.search(r"(may|machine|cnc|thiet\s*bi)", text):
             return ["machine_name"]
+        if re.search(r"(khach\s*hang|customer|kh\b)", text):
+            return ["customer_name"]
+        if re.search(r"(kenh|channel|direct|distributor|oem|export)", text):
+            return ["channel"]
         if re.search(r"(san\s*pham|product|sku)", text):
             return ["product_name"]
     elif template == "real_estate_services":
