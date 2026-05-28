@@ -195,6 +195,16 @@ Nếu task liên quan đến bất kỳ mục nào trên mà chưa có explicit 
 
 Áp dụng cho **mọi sprint hoặc batch task** (>1 commit's worth of code).
 
+### 5b.0 Branch isolation — KHÔNG push thẳng lên nhánh prod (`v7-fast-track`)
+
+> Thêm vào 2026-05-28. `v7-fast-track` **auto-deploy thẳng lên prod** (Railway `orca-ai`). Một sprint pre-pilot push thẳng lên đây đã đẩy 1 test-pollution bug (108 false failures) + 1 metric guard cosmetic thẳng vào nhánh prod trước khi CTO kịp review.
+
+- **Dev KHÔNG push lên `v7-fast-track`.** Mọi sprint/batch work push lên **nhánh riêng**: `sprint/<tên>-<ngày>` hoặc `feature/<scope>` (vd `sprint/pre-pilot-2026-05-28`), nhánh đó base off `v7-fast-track` HEAD.
+- **CTO nghiệm thu trên nhánh đó** (chạy lại full gates incl. Postgres lane), fix gap nếu nhỏ, **rồi CTO mới quyết định merge** vào `v7-fast-track`.
+- Chỉ **CTO** (hoặc owner) merge vào `v7-fast-track`. Dev mở PR hoặc báo SHA nhánh để CTO review.
+- Hệ quả: nếu sprint có regression, nó **không chạm prod** cho tới khi CTO clear. Đây là điều kiện bắt buộc, không phải tùy chọn.
+- **Mọi brief CTO viết cho dev PHẢI nêu rõ nhánh đích** (không phải `v7-fast-track`) ở phần đầu.
+
 ### 5b.1 Commit thường xuyên, không gộp cuối sprint
 
 - **Mỗi task subgroup logically xong = 1 commit.** Không gộp 6 task vào "commit cuối sprint".
@@ -266,8 +276,9 @@ Nếu không chắc file gì → `git status` + hỏi owner.
 ### 5b.7 Sprint workflow chuẩn (cheatsheet)
 
 ```bash
-# 1. Bắt đầu task
+# 1. Bắt đầu task — TẠO NHÁNH SPRINT, không làm trực tiếp trên v7 (auto-deploy prod)
 git checkout v7-fast-track && git pull
+git checkout -b sprint/<tên>-<ngày>     # vd sprint/pre-pilot-2026-05-28
 # Read CLAUDE.md + AGENTS.md + relevant ADRs
 
 # 2. Implement Task A

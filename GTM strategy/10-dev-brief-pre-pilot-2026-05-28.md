@@ -10,7 +10,7 @@ This is a CTO-reviewed re-sequencing of the original roadmap. Several roadmap it
 
 ## Ground rules (read once, applies to every task)
 
-1. **Base off latest `v7-fast-track` HEAD.** `git fetch && git log -1 origin/v7-fast-track` before branching. Do not branch off a stale commit.
+1. **Work on a sprint branch, NOT `v7-fast-track` (it auto-deploys to prod).** `git fetch && git checkout v7-fast-track && git pull && git checkout -b sprint/pre-pilot-2026-05-28`. Push to that branch only. CTO reviews on the branch, then decides the merge to v7. (Process added 2026-05-28 — see AGENTS.md §5b.0. The original run of this sprint pushed to v7 directly; do not repeat.)
 2. **One concern per commit.** End commit messages with the `Co-Authored-By` trailer per repo convention. Never `--no-verify`, never amend/force-push without asking.
 3. **Generic ORCA branding** in all new copy/strings — not "PTSC".
 4. **Do not touch Stripe files** (`billing_webhooks.py`, `stripe_state_machine.py`, Stripe sections of `billing.py`).
