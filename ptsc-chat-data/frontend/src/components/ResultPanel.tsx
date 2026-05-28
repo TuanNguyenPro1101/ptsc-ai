@@ -163,6 +163,27 @@ function ReadonlyActionCard({ action }: { action: ActionItem }) {
 export function ResultPanel({ data }: { data: QueryResponse }) {
   const [activeTab, setActiveTab] = useState<'overview' | 'data'>('overview');
   const publicDemoMode = PUBLIC_DEMO_MODE;
+
+  // Task 4: Compute data freshness from result rows (max date column value)
+  const dataFreshness = useMemo(() => {
+    const rows = data.rows || [];
+    if (rows.length === 0) return null;
+    const datePatterns = /^\d{4}-\d{2}-\d{2}/;
+    const columns = data.columns || [];
+    const dateCols = columns.filter(col =>
+      /date|period|month|ngay|thang/i.test(col) ||
+      (rows[0] && typeof rows[0][col] === 'string' && datePatterns.test(String(rows[0][col] || '')))
+    );
+    if (dateCols.length === 0) return null;
+    let maxDate = '';
+    for (const row of rows) {
+      for (const col of dateCols) {
+        const val = String(row[col] || '');
+        if (datePatterns.test(val) && val > maxDate) maxDate = val;
+      }
+    }
+    return maxDate ? maxDate.slice(0, 10) : null;
+  }, [data.rows, data.columns]);
   const handleExportPdf = () => {
     const printNow = () => {
       window.requestAnimationFrame(() => {
@@ -279,6 +300,22 @@ export function ResultPanel({ data }: { data: QueryResponse }) {
       </nav>
 
       <div className="result-panel-scroll p-4 sm:p-6 space-y-4 sm:space-y-6 lg:flex-1 lg:overflow-y-auto print:overflow-visible print:h-auto print:p-4">
+        {/* Task 4: Data freshness indicator */}
+        {dataFreshness && (
+          <p className="text-[11px] text-slate-400 -mt-2 mb-0">
+            Dữ liệu đến: {dataFreshness}
+          </p>
+        )}
+
+        {/* Task 5: Empty-state coaching when no rows */}
+        {(!data.rows || data.rows.length === 0) && !data.rag_hits?.length && activeTab === 'overview' && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-center space-y-2">
+            <p className="text-sm font-medium text-amber-800">Không tìm thấy dữ liệu cho truy vấn này</p>
+            <p className="text-xs text-amber-700 leading-relaxed">
+              Bạn có thể chưa tải lên dữ liệu cho chủ đề này. Hãy vào <strong>Quản lý workspace → Thiết lập</strong> để tải dữ liệu Excel hoặc kiểm tra template đã chọn.
+            </p>
+          </div>
+        )}
         {activeTab === 'overview' && (
           <div className="space-y-4 sm:space-y-6">
             {kpiSummary && (
