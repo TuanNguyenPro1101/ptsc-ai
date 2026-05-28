@@ -30,6 +30,9 @@ interface SetupWizardProps {
   onWorkspaceRefresh: () => Promise<void> | void;
   onExit: () => void;
   initialStep?: number;
+  /** When true, ignore org.onboarding_completed_at and force starting at
+   *  initialStep (used for re-import flow in already-ready workspaces). */
+  forceInitialStep?: boolean;
   /** Hide the built-in single-file RAG doc upload (e.g. inside Workspace Hub,
    *  which provides its own multi-file uploader) to avoid a duplicate widget. */
   hideDocUpload?: boolean;
@@ -117,8 +120,8 @@ function renderIssueLocation(issue: DataImportIssue): string {
   return parts.join(' · ');
 }
 
-export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, initialStep = 0, hideDocUpload = false }: SetupWizardProps) {
-  const [currentStep, setCurrentStep] = useState(deriveInitialStep(org, initialStep));
+export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, initialStep = 0, forceInitialStep = false, hideDocUpload = false }: SetupWizardProps) {
+  const [currentStep, setCurrentStep] = useState(forceInitialStep ? initialStep : deriveInitialStep(org, initialStep));
   const [templates, setTemplates] = useState<TemplateCatalogEntry[]>([]);
   const [templatesLoading, setTemplatesLoading] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState(String(org.setup_template || org.industry || '').trim());
@@ -143,8 +146,10 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
     setSelectedTemplate(String(org.setup_template || org.industry || '').trim());
     setImportCommitBatchId(String(org.active_import_batch_id || '').trim());
     setOrgName(String(org.org_name || '').trim());
-    setCurrentStep(deriveInitialStep(org, initialStep));
-  }, [initialStep, org.active_import_batch_id, org.industry, org.onboarding_completed_at, org.org_name, org.setup_step, org.setup_template]);
+    if (!forceInitialStep) {
+      setCurrentStep(deriveInitialStep(org, initialStep));
+    }
+  }, [initialStep, forceInitialStep, org.active_import_batch_id, org.industry, org.onboarding_completed_at, org.org_name, org.setup_step, org.setup_template]);
 
   useEffect(() => {
     let active = true;
@@ -168,6 +173,7 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
   }, []);
 
   useEffect(() => {
+    if (forceInitialStep) return; // skip state sync when forcing a step
     let active = true;
     getCurrentOrgSetupState()
       .then((state) => {
@@ -190,7 +196,7 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
     return () => {
       active = false;
     };
-  }, [org.org_id]);
+  }, [org.org_id, forceInitialStep]);
 
   useEffect(() => {
     safeWritePreview(org.org_id, importPreview);

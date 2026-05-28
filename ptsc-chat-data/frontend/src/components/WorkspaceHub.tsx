@@ -215,6 +215,7 @@ function DataRagTab({ org, usage, onWorkspaceRefresh }: { org: OrgSummaryRespons
               onWorkspaceRefresh();
             }}
             initialStep={showImport ? 1 : undefined}
+            forceInitialStep={showImport}
           />
         </div>
       ) : importSuccess ? (
