@@ -21,6 +21,7 @@ Run:
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 import sys
 import uuid
@@ -135,9 +136,13 @@ _SYNTHETIC_SEED: dict[str, list[str]] = {
                   (2, '2026-05-02', 50, 45, 2200000, 99000000, 'direct'),
                   (2, '2026-05-03', 50, 38, 1800000, 68400000, 'ota')
            ON CONFLICT DO NOTHING""",
+        # Same-store rows in BOTH the current (2026) and comparison (2023) windows
+        # so sss_growth has a non-NULL denominator and returns a real ratio.
         """INSERT INTO fact_revenue (service_id, property_id, customer_id, period_date, amount, revenue_type, cogs, is_same_store)
            VALUES (1, 1, 1, '2026-05-01', 50000000, 'service', 20000000, 1),
-                  (1, 2, 2, '2026-05-05', 80000000, 'rental', 30000000, 1)
+                  (1, 2, 2, '2026-05-05', 80000000, 'rental', 30000000, 1),
+                  (1, 1, 1, '2023-05-01', 40000000, 'service', 18000000, 1),
+                  (1, 2, 2, '2023-05-05', 60000000, 'rental', 25000000, 1)
            ON CONFLICT DO NOTHING""",
     ],
     "mechanical_manufacturing": [
@@ -236,6 +241,14 @@ def _seed_from_sqlite(pg_url: str, schema: str, tables: list[str], db_path: Path
     with psycopg.connect(pg_url, connect_timeout=30) as conn:
         with conn.cursor() as cur:
             cur.execute(f'SET search_path TO "{schema}", public')
+            # Disable FK/trigger enforcement for the seed: the demo rows have
+            # referential gaps and the table list isn't in dependency order, so
+            # FK triggers would abort inserts. This is a test fixture — we only
+            # need the same numbers, not referential perfection. A per-row
+            # SAVEPOINT keeps one bad row (type/NOT NULL) from nuking the rest
+            # (the previous code's conn.rollback() wiped the WHOLE seed on the
+            # first FK error → every fact table ended up empty → PG=0).
+            cur.execute("SET session_replication_role = replica")
             for table in tables:
                 columns, rows = _read_sqlite_table(db_path, table)
                 if not rows:
@@ -246,15 +259,17 @@ def _seed_from_sqlite(pg_url: str, schema: str, tables: list[str], db_path: Path
                 inserted = 0
                 for row in rows:
                     try:
+                        cur.execute("SAVEPOINT sp")
                         cur.execute(
                             f'INSERT INTO "{table}" ({col_list}) VALUES ({placeholders}) ON CONFLICT DO NOTHING',
                             row,
                         )
                         inserted += cur.rowcount
+                        cur.execute("RELEASE SAVEPOINT sp")
                     except Exception:
-                        conn.rollback()
-                        cur.execute(f'SET search_path TO "{schema}", public')
+                        cur.execute("ROLLBACK TO SAVEPOINT sp")
                 counts[table] = inserted
+            cur.execute("SET session_replication_role = DEFAULT")
             conn.commit()
     return counts
 
@@ -266,12 +281,15 @@ def _seed_synthetic(pg_url: str, schema: str, statements: list[str]) -> None:
     with psycopg.connect(pg_url, connect_timeout=30) as conn:
         with conn.cursor() as cur:
             cur.execute(f'SET search_path TO "{schema}", public')
+            cur.execute("SET session_replication_role = replica")  # see _seed_from_sqlite
             for stmt in statements:
                 try:
+                    cur.execute("SAVEPOINT sp")
                     cur.execute(stmt)
+                    cur.execute("RELEASE SAVEPOINT sp")
                 except Exception:
-                    conn.rollback()
-                    cur.execute(f'SET search_path TO "{schema}", public')
+                    cur.execute("ROLLBACK TO SAVEPOINT sp")
+            cur.execute("SET session_replication_role = DEFAULT")
             conn.commit()
 
 
@@ -425,44 +443,50 @@ def test_briefing_metric_parity(pg_mode, seeded_tenants, template, metric):
 # Task 8: Briefing numbers must equal chat/planner numbers
 # ---------------------------------------------------------------------------
 
-# NOTE: This test is a placeholder structure. Full chat-path comparison requires
-# running the planner pipeline for each KPI question, which involves the LLM path
-# for most non-heavy KPIs. For deterministic-path KPIs (heavy), we can compare
-# the briefing SQL output against the builder output for the same semantic question.
+# Heavy revenue uses the deterministic builder path, so we compare the briefing
+# metric against the REAL planner builder output (summed to a total). Non-heavy /
+# LLM-path KPIs are out of scope here (no deterministic builder to diff against).
 
 def test_briefing_vs_chat_heavy_revenue(pg_mode, seeded_tenants):
-    """heavy_industry: briefing 'revenue_recognized' should match chat 'doanh thu' builder."""
+    """heavy_industry: the briefing 'revenue_recognized' total must equal the total
+    produced by the REAL chat deterministic builder (planner output), not a
+    hand-written SQL. The builder returns revenue per project with no date filter,
+    so we sum it to a company total and compare against the briefing metric rendered
+    over an all-time window. Both JOIN dim_project, so orphan rows drop identically."""
     from briefing_defaults import METRIC_SPECS, render_sql
 
     tenant = seeded_tenants["heavy_industry"]
     schema = tenant["schema"]
 
-    # Briefing path
-    payload = {
-        "start_date": "2024-01-01",
-        "end_date": "2027-01-01",
-        "comparison_start": "2023-01-01",
-        "comparison_end": "2024-01-01",
-        "anchor_date": "2026-12-31",
+    # --- Chat path: real deterministic builder for a total-revenue question ---
+    import metric_registry
+    _orig_get_template = metric_registry.get_current_org_template
+    metric_registry.get_current_org_template = lambda: "heavy_industry"  # type: ignore
+    try:
+        from planner import heuristic_plan
+        from planner_sql import build_deterministic_sql
+        chat_builder_sql = build_deterministic_sql(heuristic_plan("tổng doanh thu"), None)
+    finally:
+        metric_registry.get_current_org_template = _orig_get_template  # restore (collection-safe)
+    assert chat_builder_sql, "planner produced no deterministic SQL for a revenue question"
+    # The builder yields a top-N ranking of revenue per project; drop its LIMIT so
+    # the wrapped SUM is the full company total (comparable to the briefing total).
+    chat_builder_sql = re.sub(r"\s+LIMIT\s+\d+\s*;?\s*$", "", chat_builder_sql, flags=re.IGNORECASE)
+    chat_total_sql = f"SELECT COALESCE(SUM(sub.revenue), 0) AS value FROM ({chat_builder_sql}) sub"
+    chat_val = _exec_on_pg(pg_mode, schema, chat_total_sql)
+
+    # --- Briefing path: same metric, all-time window to match the unfiltered builder ---
+    alltime = {
+        "start_date": "1900-01-01", "end_date": "2100-01-01",
+        "comparison_start": "1900-01-01", "comparison_end": "2100-01-01",
+        "anchor_date": "2100-01-01",
     }
-    briefing_sql = render_sql(METRIC_SPECS["revenue_recognized"].value_sql, payload)
+    briefing_sql = render_sql(METRIC_SPECS["revenue_recognized"].value_sql, alltime)
     briefing_val = _exec_on_pg(pg_mode, schema, briefing_sql)
 
-    # Chat path: the deterministic builder for "doanh thu" should query same tables
-    # The canonical chat SQL for revenue is: SUM(f.revenue) FROM fact_project_finance
-    chat_sql = (
-        "SELECT COALESCE(SUM(f.revenue), 0) AS value "
-        "FROM fact_project_finance f "
-        "JOIN dim_project ON dim_project.project_id = f.project_id "
-        "WHERE f.date >= '2024-01-01' AND f.date < '2027-01-01'"
+    assert briefing_val is not None and chat_val is not None, (
+        f"missing value: briefing={briefing_val}, chat={chat_val}"
     )
-    chat_val = _exec_on_pg(pg_mode, schema, chat_sql)
-
-    if briefing_val is None and chat_val is None:
-        pytest.skip("No data seeded for revenue comparison")
-    if briefing_val is None or chat_val is None:
-        pytest.fail(f"Divergence: briefing={briefing_val}, chat={chat_val}")
-
     assert _compare_numeric(briefing_val, chat_val), (
-        f"revenue_recognized: briefing={briefing_val}, chat={chat_val}"
+        f"revenue_recognized briefing={briefing_val} != chat builder total={chat_val}"
     )
