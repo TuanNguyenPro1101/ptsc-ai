@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   applyCurrentOrgTemplate,
   buildAbsoluteApiUrl,
@@ -126,6 +126,12 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
   const [templatesLoading, setTemplatesLoading] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState(String(org.setup_template || org.industry || '').trim());
   const [importFile, setImportFile] = useState<File | null>(null);
+  const importFileRef = useRef<File | null>(null);
+  // Keep ref in sync with state so async handlers always have the latest File
+  const setImportFileAndRef = (file: File | null) => {
+    setImportFile(file);
+    importFileRef.current = file;
+  };
   const [importPreview, setImportPreview] = useState<DataImportPreviewResponse | null>(safeReadPreview(org.org_id));
   const [importCommitBatchId, setImportCommitBatchId] = useState(String(org.active_import_batch_id || '').trim());
   const [replaceConfirmed, setReplaceConfirmed] = useState(false);
@@ -293,7 +299,7 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
       await persistSetupStep('upload');
       await Promise.resolve(onWorkspaceRefresh());
       setImportPreview(null);
-      setImportFile(null);
+      setImportFileAndRef(null);
       setReplaceConfirmed(false);
       setActionMessage('Đã lưu tên workspace, áp dụng template và lưu trạng thái onboarding.');
       setCurrentStep(STEP_INDEX_BY_ID.upload);
@@ -351,9 +357,9 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
       setActionError('Cần xác nhận replace toàn bộ dữ liệu trước khi import.');
       return;
     }
-    if (!importFile) {
-      // File reference lost (browser GC'd it or component remounted).
-      // Redirect back to upload step instead of showing a confusing error.
+    // Use ref for the file — state may be stale due to React batching
+    const file = importFileRef.current || importFile;
+    if (!file) {
       setActionError('');
       setActionMessage('File cần được chọn lại. Vui lòng chọn lại file Excel ở bước upload.');
       setCurrentStep(STEP_INDEX_BY_ID.upload);
@@ -364,11 +370,11 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
     setActionError('');
     setActionMessage('');
     try {
-      const result = await commitCurrentOrgImport(importFile);
+      const result = await commitCurrentOrgImport(file);
       setImportCommitBatchId(result.batch_id);
       setLastCommitResult(result);
       setImportPreview(null);
-      setImportFile(null);
+      setImportFileAndRef(null);
       setReplaceConfirmed(false);
       safeWritePreview(org.org_id, null);
       await persistSetupStep('done', true);
@@ -566,7 +572,7 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
                   type="file"
                   accept=".csv,.xlsx,.xlsm"
                   onChange={(event) => {
-                    setImportFile(event.target.files?.[0] || null);
+                    setImportFileAndRef(event.target.files?.[0] || null);
                     setImportPreview(null);
                     setReplaceConfirmed(false);
                     setActionMessage('');

@@ -259,6 +259,6 @@ describe('SetupWizard', () => {
     );
 
     expect(await screen.findByText('Xác nhận replace toàn bộ dữ liệu')).toBeInTheDocument();
-    expect(screen.getByText(/File upload không còn trong phiên hiện tại/i)).toBeInTheDocument();
+    expect(screen.getByText(/File đã bị mất khỏi phiên trình duyệt/i)).toBeInTheDocument();
   });
 });
