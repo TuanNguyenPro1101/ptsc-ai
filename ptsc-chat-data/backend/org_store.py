@@ -460,8 +460,37 @@ def create_org_with_admin(
     }
 
 
+_ORG_CACHE: dict[str, tuple[dict[str, Any], float]] = {}
+_ORG_CACHE_TTL = 30.0  # seconds — org profile changes rarely; safe to cache per-process
+
+
+def _org_cache_get(org_id: str) -> dict[str, Any] | None:
+    import time
+    entry = _ORG_CACHE.get(org_id)
+    if entry and (time.monotonic() - entry[1]) < _ORG_CACHE_TTL:
+        return dict(entry[0])
+    return None
+
+
+def _org_cache_set(org_id: str, record: dict[str, Any]) -> None:
+    import time
+    _ORG_CACHE[org_id] = (dict(record), time.monotonic())
+
+
+def org_cache_invalidate(org_id: str) -> None:
+    """Call after any update to org profile (plan change, template switch, import)."""
+    _ORG_CACHE.pop(org_id, None)
+
+
 def get_org(org_id: str | None = None) -> dict[str, Any] | None:
     resolved_org_id = str(org_id or get_current_org_id() or "").strip() or "default"
+
+    # Fast path: in-process cache (30s TTL) — avoids 4-5 redundant DB round-trips
+    # per request that all call get_org() for the same org_id.
+    cached = _org_cache_get(resolved_org_id)
+    if cached is not None:
+        return cached
+
     ensure_org_tables()
     result: dict[str, Any] | None = None
     if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
@@ -492,6 +521,7 @@ def get_org(org_id: str | None = None) -> dict[str, Any] | None:
     if result is not None:
         result = _normalize_record_values(result)
         result["trial_query_count"] = get_trial_query_count(resolved_org_id)
+        _org_cache_set(resolved_org_id, result)
     return result
 
 
@@ -1043,6 +1073,7 @@ def update_org_profile(
                 f"UPDATE public.orgs SET {', '.join(assignments)} WHERE org_id = %s",
                 tuple(params),
             )
+        org_cache_invalidate(org_id)
         return get_org(org_id)
 
     conn = _sqlite_connect()
@@ -1071,6 +1102,7 @@ def update_org_profile(
         conn.commit()
     finally:
         conn.close()
+    org_cache_invalidate(org_id)
     return get_org(org_id)
 
 
@@ -1252,6 +1284,7 @@ def update_org_billing_state(
                 f"UPDATE public.orgs SET {', '.join(assignments)} WHERE org_id = %s",
                 tuple(params),
             )
+        org_cache_invalidate(org_id)
         return get_org(org_id)
 
     conn = _sqlite_connect()
@@ -1276,6 +1309,7 @@ def update_org_billing_state(
         conn.commit()
     finally:
         conn.close()
+    org_cache_invalidate(org_id)
     return get_org(org_id)
 
 
@@ -1370,6 +1404,7 @@ def update_org_dataset_state(
                 f"UPDATE public.orgs SET {', '.join(assignments)} WHERE org_id = %s",
                 tuple(params),
             )
+        org_cache_invalidate(org_id)
         return get_org(org_id)
 
     conn = _sqlite_connect()
@@ -1394,6 +1429,7 @@ def update_org_dataset_state(
         conn.commit()
     finally:
         conn.close()
+    org_cache_invalidate(org_id)
     return get_org(org_id)
 
 
@@ -1414,6 +1450,7 @@ def reset_org_dataset_state(*, org_id: str) -> dict[str, Any] | None:
                 """,
                 (org_id,),
             )
+        org_cache_invalidate(org_id)
         return get_org(org_id)
 
     conn = _sqlite_connect()
@@ -1434,6 +1471,7 @@ def reset_org_dataset_state(*, org_id: str) -> dict[str, Any] | None:
         conn.commit()
     finally:
         conn.close()
+    org_cache_invalidate(org_id)
     return get_org(org_id)
 
 
@@ -1511,6 +1549,7 @@ def update_org_vn_tax(
                 f"UPDATE public.orgs SET {', '.join(assignments)} WHERE org_id = %s",
                 tuple(params),
             )
+        org_cache_invalidate(org_id)
         return get_org(org_id)
 
     conn = _sqlite_connect()
@@ -1535,4 +1574,5 @@ def update_org_vn_tax(
         conn.commit()
     finally:
         conn.close()
+    org_cache_invalidate(org_id)
     return get_org(org_id)
