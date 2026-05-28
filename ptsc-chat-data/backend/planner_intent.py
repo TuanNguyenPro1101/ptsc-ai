@@ -152,6 +152,7 @@ TEMPLATE_KPI_KEYWORDS = {
         ("cost_per_delivery", re.compile(r"(chi\s*ph[ií]\s*giao|delivery\s*cost|cost\s*per\s*order)", flags=re.IGNORECASE)),
     ],
     "real_estate_services": [
+        ("new_customers", re.compile(r"(kh[aá]ch\s*m[oớ]i|kh[aá]ch\s*h[aà]ng\s*m[oớ]i|new\s*customer|bao\s*nhi[eê]u\s*kh[aá]ch\s*m[oớ]i)", flags=re.IGNORECASE)),
         ("occupancy_rate", re.compile(r"(c[oô]ng\s*su[aấ]t\s*ph[oò]ng|occupancy|\bocc\b|t[yỷ]\s*l[eệ]\s*l[aấ]p\s*[dđ][aầ]y)", flags=re.IGNORECASE)),
         ("revpar", re.compile(r"(revpar|doanh\s*thu.*ph[oò]ng\s*kh[aả]\s*d[uụ]ng|revenue\s*per\s*available\s*room)", flags=re.IGNORECASE)),
         ("adr", re.compile(r"(\badr\b|average\s*daily\s*rate|gi[aá]\s*ph[oò]ng\s*trung\s*b[iì]nh)", flags=re.IGNORECASE)),

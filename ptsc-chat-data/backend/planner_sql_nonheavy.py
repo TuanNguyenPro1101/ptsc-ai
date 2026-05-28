@@ -528,6 +528,30 @@ def _real_estate_adr_units(
     return None
 
 
+def _real_estate_new_customers(
+    plan: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+    limit: int,
+) -> str | None:
+    """Count new customers (first purchase in the current month)."""
+    metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
+
+    if metric not in ("new_customers",):
+        return None
+
+    # "New customer" = customer whose earliest contract_date is in the same
+    # month as the latest data point (i.e. their first-ever purchase was this month).
+    mb_first = month_bucket("MIN(fs.contract_date)")
+    mb_max = month_bucket("(SELECT MAX(fs2.contract_date) FROM fact_sales fs2)")
+    return (
+        "SELECT COUNT(*) AS new_customers "
+        "FROM (SELECT fs.customer_id "
+        "FROM fact_sales fs "
+        "GROUP BY fs.customer_id "
+        f"HAVING {mb_first} = {mb_max}) sub"
+    )
+
+
 # ---------------------------------------------------------------------------
 # Main dispatcher — called from build_deterministic_sql
 # ---------------------------------------------------------------------------
@@ -574,6 +598,9 @@ def build_nonheavy_deterministic_sql(
             return result
 
     elif template == "real_estate_services":
+        result = _real_estate_new_customers(plan, conversation_context, limit)
+        if result:
+            return result
         result = _real_estate_revenue(plan, conversation_context, limit)
         if result:
             return result
