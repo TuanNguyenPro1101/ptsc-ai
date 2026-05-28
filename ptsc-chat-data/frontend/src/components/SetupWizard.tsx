@@ -574,6 +574,11 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
                   Đã chọn: <span className="font-semibold text-slate-900">{importFile.name}</span>
                 </p>
               )}
+              {!importFile && onboardingDone && (
+                <p className="mt-2 text-xs text-slate-500">
+                  Workspace đã có dữ liệu{org.active_import_source_path ? ` (${org.active_import_source_path.split('/').pop()})` : ''}. Chọn file mới để thay thế.
+                </p>
+              )}
               <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <button
                   type="button"
