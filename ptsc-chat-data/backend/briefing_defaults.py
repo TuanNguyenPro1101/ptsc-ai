@@ -355,7 +355,7 @@ METRIC_SPECS: dict[str, BriefingMetricSpec] = {
             "), 0) / NULLIF(("
             "SELECT SUM(r.amount) FROM fact_revenue r "
             "WHERE r.is_same_store = 1 AND r.period_date >= '{comparison_start}' AND r.period_date < '{comparison_end}'"
-            "), 0), 0)::numeric, 4) AS value"
+            "), 0), 4) AS value"
         ),
         data_as_of_sql="SELECT MAX(r.period_date) AS data_as_of FROM fact_revenue r",
         target=0.05,
