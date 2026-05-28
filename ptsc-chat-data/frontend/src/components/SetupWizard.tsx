@@ -352,7 +352,12 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
       return;
     }
     if (!importFile) {
-      setActionError('Phiên review này chưa giữ file upload. Hãy quay lại bước upload và chọn lại file.');
+      // File reference lost (browser GC'd it or component remounted).
+      // Redirect back to upload step instead of showing a confusing error.
+      setActionError('');
+      setActionMessage('File cần được chọn lại. Vui lòng chọn lại file Excel ở bước upload.');
+      setCurrentStep(STEP_INDEX_BY_ID.upload);
+      setReplaceConfirmed(false);
       return;
     }
     setStepLoading('commit');
@@ -739,7 +744,7 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
                     <p className="mt-2 text-xs text-slate-500">File sẵn sàng để commit: {importFile.name}</p>
                   ) : (
                     <p className="mt-2 text-xs text-amber-700">
-                      File upload không còn trong phiên hiện tại. Nếu vừa resume wizard, hãy quay lại bước upload và chọn lại file trước khi commit.
+                      File đã bị mất khỏi phiên trình duyệt. Bấm "Quay lại bước upload" để chọn lại.
                     </p>
                   )}
                 </div>
