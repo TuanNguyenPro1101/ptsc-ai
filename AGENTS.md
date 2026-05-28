@@ -59,12 +59,18 @@ Trước khi implement bất cứ thứ gì không hiển nhiên:
 - Baseline test suite phải xanh trước khi submit:
   ```bash
   cd ptsc-chat-data
-  pytest tests/backend -q                 # 1238 pass / 33 skip baseline (needs sqlglot==25.34.1)
+  pytest tests/backend -q                 # ~1272 pass / 33 skip baseline (SQLite-only; needs sqlglot==25.34.1)
   cd frontend && npm run test:run         # ~109 pass baseline
   python scripts/verify_demo_9q_local.py  # 9/9 PASS (heavy regression)
   python scripts/check_schema_sync.py --all   # 4-template drift guard
   python scripts/eval_sql_accuracy.py --strict # SQL accuracy + non-heavy deterministic_rate
   ```
+- **Nếu đụng SQL chạy trên prod** (deterministic builders, `briefing_defaults.py`, `sql_dialect.py`/`_adapt_sql`): chạy thêm **lane Postgres** vì suite mặc định chỉ SQLite nên giấu lỗi Postgres-only (vd `round(double precision, integer)`):
+  ```bash
+  docker compose up -d postgres
+  DATABASE_URL=postgresql://ptsc:ptsc@localhost:5432/ptsc_ai pytest tests/backend -m postgres -q
+  ```
+  Lane tự skip nếu không có Docker. Chi tiết: `docs/TESTING.md`.
 
 ---
 
@@ -118,8 +124,9 @@ Nếu task liên quan đến bất kỳ mục nào trên mà chưa có explicit 
 - Không join trực tiếp `fact_contract_billing` với `dim_contract` khi dùng `SUM(contract_value)` — xem pattern trong `planner.py`
 - Personas chỉ ảnh hưởng narrative tone, không ảnh hưởng SQL/numbers
 - Migrations phải tương thích với `orgs.industry` per-tenant model — không UNION ALL across templates
+- SQL chạy trên prod là **Postgres**, nhưng test mặc định là SQLite → viết `ROUND(expr, n)` thường (không tự thêm `::numeric`; `_adapt_sql` cast giúp), và chạy lane Postgres khi đụng SQL builder/briefing/dialect
 
-**Done khi:** `pytest tests/backend -q` pass + `verify_demo_9q_local.py` 9/9 PASS + `check_schema_sync.py` không báo drift.
+**Done khi:** `pytest tests/backend -q` pass + `verify_demo_9q_local.py` 9/9 PASS + `check_schema_sync.py` không báo drift. **Nếu đụng SQL prod:** thêm `pytest tests/backend -m postgres` (lane Postgres).
 
 ---
 

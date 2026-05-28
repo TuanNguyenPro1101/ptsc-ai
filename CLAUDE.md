@@ -31,6 +31,7 @@ FastAPI · Python 3.10+ · aiosqlite · OpenAI SDK · Redis (optional, prod) · 
 - **Bump `CACHE_KEY_VERSION`** in [ptsc-chat-data/backend/cache.py](ptsc-chat-data/backend/cache.py) whenever planner/SQL semantics, KPI formulas, or prompt versions change. Otherwise cached answers will hide the change.
 - **SQL allowlist is in [ptsc-chat-data/backend/semantic.py](ptsc-chat-data/backend/semantic.py)** (`ALLOWED_TABLES` + `SCHEMA_DDL`). Adding a column to a template `schema.sql` without also updating `SCHEMA_DDL` will trip the validator. Run `python scripts/check_schema_sync.py` to detect drift.
 - **`templates/*/schema.sql` is the source of truth.** `mock_data.py` and Excel importers seed data INTO these tables; they no longer declare structure.
+- **The default test suite is SQLite-only** (`conftest.py` pins `DATA_CONNECTOR=sqlite`), so Postgres-only SQL bugs slip through. The canonical example: Postgres has no `round(double precision, integer)` (template `REAL` columns become `DOUBLE PRECISION` on provision). `data_connector._adapt_sql` auto-casts via `sql_dialect.postgres_round_to_numeric`, so write plain `ROUND(expr, n)` in builders/briefings — don't hand-roll `::numeric`. **When you touch prod-executed SQL (deterministic builders, `briefing_defaults.py`, the dialect adapter), run the Postgres lane:** `docker compose up -d postgres && DATABASE_URL=...:5432/ptsc_ai pytest tests/backend -m postgres`. See [docs/TESTING.md](ptsc-chat-data/docs/TESTING.md).
 - **Pre-aggregate billing per contract/project** before joining `fact_contract_billing` to `dim_contract` — the direct join multiplies `SUM(contract_value)` by the number of installments. See `_build_business_unit_comparison_sql` in [ptsc-chat-data/backend/planner.py](ptsc-chat-data/backend/planner.py) for the canonical pattern.
 - **VAS overlay is per-tenant.** Migration 011 inspects `orgs.industry` and creates only the matching `v_journal_entry_<industry>` view + `v_journal_entry_active` alias. UNION ALL across all 3 templates would fail under the single-tenant-per-DB model (missing tables).
 - **Personas modulate narrative tone only, never SQL or numbers.** The persona hint flows into the insight prompt via `personas.persona_scope()` ContextVar set in the query handlers.
@@ -59,7 +60,9 @@ URLs: frontend http://localhost:5173 · backend health http://localhost:8000/api
 
 ```bash
 cd ptsc-chat-data
-pytest tests/backend -q                    # backend (1238 pass + 33 skip baseline)
+pytest tests/backend -q                    # backend (~1272 pass + 33 skip baseline; SQLite-only)
+docker compose up -d postgres && DATABASE_URL=postgresql://ptsc:ptsc@localhost:5432/ptsc_ai \
+  pytest tests/backend -m postgres -q      # Postgres SQL-path lane (opt-in; auto-skips w/o Docker) — see docs/TESTING.md
 cd frontend && npm run test:run            # frontend (~109 pass baseline)
 python scripts/verify_demo_9q_local.py     # 9-question heavy demo regression (9/9)
 python scripts/check_schema_sync.py --all  # template vs SCHEMA_DDL drift guard (4 templates)
@@ -78,6 +81,7 @@ python scripts/seed_curated_few_shots.py --all --dry-run   # preview few-shot se
 | Frontend can't reach backend | Check `VITE_API_BASE_URL` in `frontend/.env` and `CORS_ORIGINS` in backend `.env` |
 | `Disallowed table access` from validator | Either add to `ALLOWED_TABLES` in `semantic.py`, or fix the CTE name extraction regex in `validate_sql_or_raise` |
 | Schema drift between template and runtime | Run `python scripts/check_schema_sync.py`; reconcile `semantic.py` SCHEMA_DDL with `templates/heavy_industry/schema.sql` |
+| `function round(double precision, integer) does not exist` (Postgres only; works on SQLite) | Two-arg `ROUND` over a float column. `data_connector._adapt_sql` auto-casts via `sql_dialect.postgres_round_to_numeric`; if it slips through, write plain `ROUND(expr, n)` (not `::numeric`) and run `pytest tests/backend -m postgres`. See [docs/TESTING.md](ptsc-chat-data/docs/TESTING.md). |
 | Persona dropdown empty in chat header | `/api/templates/{industry}/personas` returns `[]` only when `templates/<industry>/personas.yml` has `personas: []`. Persona selection is narrative-only; neutral mode is represented by an empty `persona_id`. |
 
 More: [ptsc-chat-data/docs/troubleshooting/common-errors.md](ptsc-chat-data/docs/troubleshooting/common-errors.md).

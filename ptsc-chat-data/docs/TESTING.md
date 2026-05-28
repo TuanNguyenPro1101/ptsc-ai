@@ -12,6 +12,11 @@ pip install -r requirements-dev.txt
 pytest tests/backend -q
 ```
 
+> **The default suite runs on SQLite.** `tests/backend/conftest.py` force-pins
+> `DATA_CONNECTOR=sqlite` before every test (prod `.env` sets postgres). This is
+> intentional, but it means **Postgres-only SQL bugs are invisible to the default
+> suite** — see the Postgres lane below.
+
 Test files (current):
 
 - `test_api_query_flow.py` — end-to-end query API
@@ -38,7 +43,39 @@ npm run test:run     # CI / one-shot
 
 Test files include `api.test.ts` and component tests under `src/components/` (`MessageBubble.test.tsx`, `phase2-ui.test.tsx`, `error-boundary.test.tsx`, `table-view.test.tsx`, `HistoryDropdown.test.tsx`, `SessionBar.test.tsx`, `PersonaSelector.test.tsx`).
 
-Baselines: 670 pytest pass + 23 skipped; 60 vitest pass.
+Baselines (2026-05): ~1272 pytest pass + 33 skipped (default `-m "not load and not postgres"`); ~109 vitest pass.
+
+## Postgres SQL-path lane (opt-in)
+
+Because the default suite is SQLite-only, **Postgres-specific SQL errors do not
+fail it** — e.g. `round(double precision, integer) does not exist` (Postgres has
+no two-arg ROUND over floats) and unbalanced-paren `value_sql`. Two such bugs
+(briefing ROUND casts + a malformed `sss_growth`) shipped before this lane existed.
+
+The lane provisions a throwaway `org_*` schema per template against a **real
+Postgres** and runs briefing/builder SQL through the live
+`PostgreSQLConnector._adapt_sql` path:
+
+```bash
+cd ptsc-chat-data
+docker compose up -d postgres            # pgvector/pg16 on :5432, runs infra/postgres/init/*.sql
+DATABASE_URL=postgresql://ptsc:ptsc@localhost:5432/ptsc_ai \
+  pytest tests/backend -m postgres -q
+docker compose down                       # stop when done
+```
+
+- Marked with `@pytest.mark.postgres`; **excluded from the default `-m`** and
+  **auto-skips** when no reachable `DATABASE_URL`, so dev/CI without Docker stay green.
+- Marked tests opt OUT of the conftest sqlite-pin (they manage DATA_CONNECTOR themselves).
+- Lives in `tests/backend/test_postgres_sql_path.py`.
+
+**Run this lane whenever you touch SQL that executes on prod** — deterministic
+builders (`planner_sql_nonheavy.py`, `planner_sql.py`), briefing metrics
+(`briefing_defaults.py`), or the dialect adapter (`sql_dialect.py`,
+`data_connector._adapt_sql`). The dialect rule: Postgres needs `round(numeric, n)`
+not `round(double precision, n)`; `_adapt_sql` casts automatically via
+`sql_dialect.postgres_round_to_numeric`, so prefer plain `ROUND(expr, n)` in
+builders over hand-rolled `::numeric`.
 
 ## Demo Smoke Scripts
 

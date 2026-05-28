@@ -24,7 +24,7 @@ URLs: frontend http://localhost:5173 · backend http://127.0.0.1:8010/api/health
 
 ```bash
 cd ptsc-chat-data
-pytest tests/backend -q                    # backend (1238 pass + 33 skip baseline; needs sqlglot)
+pytest tests/backend -q                    # backend (~1272 pass + 33 skip baseline; SQLite-only; needs sqlglot)
 cd frontend && npm run test:run            # frontend (~109 pass baseline)
 python scripts/verify_demo_9q_local.py     # V4 demo (9q)
 python scripts/verify_regression_15q.py    # quality gate regression (15q)
