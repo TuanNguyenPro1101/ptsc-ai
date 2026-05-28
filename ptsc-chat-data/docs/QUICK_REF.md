@@ -34,6 +34,24 @@ python scripts/production_smoke.py --base-url http://127.0.0.1:8010
 python scripts/check_schema_sync.py        # drift: templates ↔ semantic.py SCHEMA_DDL
 ```
 
+### Postgres SQL-path lane (opt-in)
+
+The default backend suite pins `DATA_CONNECTOR=sqlite`, so Postgres-only SQL
+errors (e.g. `round(double precision, integer)`) are invisible. Run the lane
+against a real Postgres to catch them:
+
+```bash
+cd ptsc-chat-data
+docker compose up -d postgres                  # pgvector/pg16 on :5432, init 001–015
+DATABASE_URL=postgresql://ptsc:ptsc@localhost:5432/ptsc_ai \
+  .venv/bin/python -m pytest tests/backend -m postgres -q
+```
+
+Auto-skips when no reachable `DATABASE_URL` (machines without Docker stay green).
+Tests live in `tests/backend/test_postgres_sql_path.py`; they provision a
+throwaway `org_*` schema per template and execute briefing/builder SQL through
+`PostgreSQLConnector._adapt_sql`.
+
 ## Build
 
 ```bash

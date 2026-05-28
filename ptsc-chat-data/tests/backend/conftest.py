@@ -24,7 +24,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 
 @pytest.fixture(autouse=True)
-def _default_stores_to_sqlite():
+def _default_stores_to_sqlite(request):
     """Reset OPERATIONS_STORE / LEARNING_STORE / DATA_CONNECTOR to sqlite before each
     backend test.
 
@@ -35,7 +35,15 @@ def _default_stores_to_sqlite():
     tests failing because `.env` sets DATA_CONNECTOR=postgres for the live
     deployment, causing the per-tenant SELECT in org_store.get_org to query a
     Postgres `orgs` table that hadn't been migrated for new columns.
+
+    Tests marked ``@pytest.mark.postgres`` opt OUT of the sqlite pin — they
+    drive a real Postgres (see tests/backend/test_postgres_sql_path.py) and manage
+    DATA_CONNECTOR/DATABASE_URL themselves.
     """
+    if request.node.get_closest_marker("postgres") is not None:
+        yield
+        return
+
     from config import settings
 
     original_operations_store = settings.OPERATIONS_STORE

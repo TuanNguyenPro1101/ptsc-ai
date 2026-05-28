@@ -82,16 +82,33 @@ def test_briefing_default_metric_sets_only_reference_reconciled_metrics() -> Non
 
 
 def test_briefing_round_is_postgres_safe(monkeypatch) -> None:
-    """Postgres has no round(double precision, integer); every two-arg ROUND in a
-    briefing metric must cast its first arg to ::numeric. Existing API tests run on
-    SQLite (where render_sql strips ::numeric) so they cannot catch this — guard the
-    Postgres render here. Regression for the revenue_net/aov/revpar miss."""
+    """Postgres has no round(double precision, integer); after the connector's
+    central adapt step every two-arg ROUND must carry exactly one ::numeric cast.
+    Existing API tests run on SQLite (render_sql strips ::numeric) so they cannot
+    catch this. Regression for the revenue_net/aov/revpar miss + the sss_growth
+    double-cast. (See also the live-Postgres lane in test_postgres_sql_path.py.)"""
     import config
+    from sql_dialect import postgres_round_to_numeric
 
     monkeypatch.setattr(config.settings, "DATA_CONNECTOR", "postgres", raising=False)
     for metric_name, spec in METRIC_SPECS.items():
-        rendered = render_sql(spec.value_sql, _RENDER_PAYLOAD)
-        assert rendered.count("ROUND(") == rendered.count("::numeric"), (
-            f"{metric_name}: every ROUND() must cast its first arg ::numeric for Postgres "
-            f"(found {rendered.count('ROUND(')} ROUND vs {rendered.count('::numeric')} ::numeric)"
+        adapted = postgres_round_to_numeric(render_sql(spec.value_sql, _RENDER_PAYLOAD))
+        assert adapted.count("ROUND(") == adapted.count("::numeric"), (
+            f"{metric_name}: after adapt every ROUND() must carry one ::numeric cast "
+            f"(found {adapted.count('ROUND(')} ROUND vs {adapted.count('::numeric')} ::numeric)"
         )
+
+
+def test_briefing_value_sql_parens_balanced() -> None:
+    """value_sql must have balanced parentheses in BOTH render dialects. The
+    sss_growth metric shipped with a stray `, 0)` (depth -1) that only surfaced
+    when its real_estate briefing actually ran on Postgres — guard it in the
+    default suite where no DB is needed."""
+    import config
+
+    for mode in ("sqlite", "postgres"):
+        config.settings.DATA_CONNECTOR = mode
+        for metric_name, spec in METRIC_SPECS.items():
+            rendered = render_sql(spec.value_sql, _RENDER_PAYLOAD)
+            depth = sum((c == "(") - (c == ")") for c in rendered)
+            assert depth == 0, f"{metric_name} ({mode}): unbalanced parens (depth {depth})"
