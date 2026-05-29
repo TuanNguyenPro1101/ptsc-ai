@@ -22,9 +22,11 @@ const DIMENSION_COPY: Record<string, { title: string; detail: (u: OrgUsageRespon
 
 interface Props {
   usage: OrgUsageResponse;
+  /** Opens the activation-key modal (upgrade path in the activation-key model). */
+  onUpgrade?: () => void;
 }
 
-export function UpgradeBanner({ usage }: Props) {
+export function UpgradeBanner({ usage, onUpgrade }: Props) {
   const [dismissed, setDismissed] = useState(false);
 
   const dims = usage.near_limit_dimensions;
@@ -45,12 +47,15 @@ export function UpgradeBanner({ usage }: Props) {
         <p className="text-xs text-amber-700 mt-0.5">{copy.detail(usage)}</p>
       </div>
       <div className="flex-none flex items-center gap-2">
-        <a
-          href="/dashboard/billing/upgrade"
-          className="rounded-md bg-amber-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-700 transition-colors whitespace-nowrap"
-        >
-          Nâng cấp ngay
-        </a>
+        {onUpgrade && (
+          <button
+            type="button"
+            onClick={onUpgrade}
+            className="rounded-md bg-amber-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-700 transition-colors whitespace-nowrap"
+          >
+            Nâng cấp ngay
+          </button>
+        )}
         <button
           type="button"
           onClick={() => setDismissed(true)}

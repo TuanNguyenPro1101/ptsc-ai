@@ -88,9 +88,17 @@ export function WorkspaceStatusCard({ org, usage, loading = false, error = '', p
         </button>
       </div>
 
+      {/* Persona is always visible (not gated behind the collapse) so the
+          analysis lens stays discoverable. */}
+      {org.industry && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-medium uppercase tracking-wide text-slate-400">Góc nhìn</span>
+          <PersonaSelector templateSlug={String(org.industry || '')} storageKey={personaStorageKey} />
+        </div>
+      )}
+
       {!collapsed && (
         <div className="mt-2 border-t border-slate-100 pt-2">
-          {/* Trial-ends / billing + persona — relaid out as a single toolbar row */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11px] text-slate-500">
               {isTrial ? 'Dùng thử đến ' : 'Hạn '}
@@ -98,7 +106,6 @@ export function WorkspaceStatusCard({ org, usage, loading = false, error = '', p
               <span className="mx-1 text-slate-300">·</span>
               {org.billing_status || 'trialing'}
             </span>
-            {org.industry && <PersonaSelector templateSlug={String(org.industry || '')} storageKey={personaStorageKey} />}
           </div>
           <UsageDashboard usage={usage} org={org} embedded />
         </div>

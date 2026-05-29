@@ -58,25 +58,27 @@
 }
 
 :root {
-  /* Legacy CSS vars — keep for backward compat with existing components */
-  --bg-canvas: #f3efe7;
-  --bg-panel: #ffffff;
-  --bg-soft: #faf7f1;
-  --border-subtle: #e3dccf;
-  --text-primary: #0c1a2c;
-  --text-secondary: #3a4a60;
-  --accent-navy: #0c1e33;
-  --accent-cyan: #0b8da8;
-  --accent-emerald: #0f8a5b;
-  --accent-amber: #c08a2a;
-  --accent-red: #c44a3f;
+  /* Legacy CSS vars — kept for backward compat with existing components, but
+     now aliased to the @theme tokens above so there is a single source of
+     truth per colour (no more drift between the two palettes). */
+  --bg-canvas: var(--color-canvas);
+  --bg-panel: var(--color-paper);
+  --bg-soft: var(--color-paper-soft);
+  --border-subtle: var(--color-line);
+  --text-primary: var(--color-ink);
+  --text-secondary: var(--color-ink-mid);
+  --accent-navy: var(--color-rail);
+  --accent-cyan: var(--color-cyan);
+  --accent-emerald: var(--color-emerald);
+  --accent-amber: var(--color-viz-4);
+  --accent-red: var(--color-coral);
   --radius-card: 8px;
   --shadow-soft: 0 6px 18px -14px rgba(16, 36, 59, 0.45);
-  --chart-1: #0c1e33;
-  --chart-2: #0b8da8;
-  --chart-3: #0f8a5b;
-  --chart-4: #c08a2a;
-  --chart-5: #c44a3f;
+  --chart-1: var(--color-viz-1);
+  --chart-2: var(--color-viz-2);
+  --chart-3: var(--color-viz-3);
+  --chart-4: var(--color-viz-4);
+  --chart-5: var(--color-viz-5);
 }
 
 body {

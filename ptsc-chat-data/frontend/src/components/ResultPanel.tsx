@@ -4,6 +4,7 @@ import { LayoutDashboard, Table as TableIcon } from 'lucide-react';
 import { ErrorBoundary } from './ErrorBoundary';
 import { RagAnswerCard } from './RagAnswerCard';
 import { EvidenceCard } from './EvidenceCard';
+import { ExplainPanel } from './ExplainPanel';
 import { InvestigationTrigger } from './InvestigationTrigger';
 import { PUBLIC_DEMO_MODE } from '../publicDemo';
 
@@ -220,39 +221,48 @@ export function ResultPanel({ data, isAdmin = false }: { data: QueryResponse; is
 
     const rows = data.rows || [];
     const columns = data.columns || [];
-    const numericColumns = columns.filter((col) => rows.some((row) => typeof row[col] === 'number'));
+    const unitMeta = data.unit_metadata || {};
 
-    const sumByPattern = (patterns: RegExp[]) => {
-      const matchedCols = numericColumns.filter((col) => patterns.some((pattern) => pattern.test(col)));
-      const total = rows.reduce((acc, row) => {
-        return acc + matchedCols.reduce((sub, col) => sub + (typeof row[col] === 'number' ? Number(row[col]) : 0), 0);
-      }, 0);
-      return { total, matchedCols };
+    // Only additive currency columns may be summed into a headline KPI.
+    // unit_metadata.family is the authority; when a column carries no metadata
+    // we fall back to a name heuristic but never treat a ratio/percentage
+    // column as money (summing those produced misleading totals before).
+    const RATIO_NAME = /(pct|percent|ratio|margin|growth|yoy|mom|tỷ|tỉ|biên|bình\s*quân)/i;
+    const isCurrencyColumn = (col: string): boolean => {
+      const meta = unitMeta[col];
+      if (meta) return meta.family === 'currency_vnd';
+      if (RATIO_NAME.test(col)) return false;
+      return rows.some((row) => typeof row[col] === 'number');
     };
 
-    const revenue = sumByPattern([/revenue/i, /doanh.?thu/i]);
-    const cost = sumByPattern([/cost/i, /chi.?phi/i]);
-    const profit = sumByPattern([/profit/i, /loi.?nhuan/i, /lợi.?nhuận/i]);
-    const margin = sumByPattern([/margin/i, /ty.?suat/i, /tỷ.?suất/i]);
+    const sumColumn = (col: string) =>
+      rows.reduce((acc, row) => acc + (typeof row[col] === 'number' ? Number(row[col]) : 0), 0);
 
-    if (revenue.matchedCols.length === 0 && cost.matchedCols.length === 0 && profit.matchedCols.length === 0) {
+    const firstCurrencyMatch = (patterns: RegExp[]): string | null => {
+      for (const col of columns) {
+        if (!isCurrencyColumn(col)) continue;
+        if (patterns.some((pattern) => pattern.test(col))) return col;
+      }
       return null;
-    }
+    };
 
-    const profitValue = profit.matchedCols.length > 0 ? profit.total : revenue.total - cost.total;
-    const marginValue = margin.matchedCols.length > 0
-      ? margin.total / Math.max(rows.length, 1)
-      : (revenue.total !== 0 ? profitValue / revenue.total : 0);
+    const revenueCol = firstCurrencyMatch([/revenue/i, /doanh.?thu/i]);
+    const costCol = firstCurrencyMatch([/cost/i, /chi.?phi/i, /chi.?phí/i]);
+    const profitCol = firstCurrencyMatch([/profit/i, /loi.?nhuan/i, /lợi.?nhuận/i]);
 
-    const items = [];
-    if (revenue.matchedCols.length > 0)
-      items.push({ key: 'revenue', label: 'Tổng doanh thu', value: formatWithUnit(revenue.total, data.unit_metadata?.[revenue.matchedCols[0]]), tone: 'text-emerald-700 bg-emerald-50 border-emerald-100' });
-    if (cost.matchedCols.length > 0)
-      items.push({ key: 'cost', label: 'Tổng chi phí', value: formatWithUnit(cost.total, data.unit_metadata?.[cost.matchedCols[0]]), tone: 'text-amber-700 bg-amber-50 border-amber-100' });
-    if (profit.matchedCols.length > 0 || (revenue.matchedCols.length > 0 && cost.matchedCols.length > 0))
-      items.push({ key: 'profit', label: 'Lợi nhuận', value: formatWithUnit(profitValue, data.unit_metadata?.[profit.matchedCols[0]] || data.unit_metadata?.[revenue.matchedCols[0]]), tone: 'text-cyan-700 bg-cyan-50 border-cyan-100' });
-    if (margin.matchedCols.length > 0 || items.length >= 3)
-      items.push({ key: 'margin', label: 'Biên lợi nhuận', value: formatWithUnit(marginValue, data.unit_metadata?.[margin.matchedCols[0]] || { family: 'ratio', display_value: '', raw_display_value: '', unit: '%', scale: 0.01, precision: 2 }), tone: 'text-sky-700 bg-sky-50 border-sky-100' });
+    if (!revenueCol && !costCol && !profitCol) return null;
+
+    const items: Array<{ key: string; label: string; value: string; tone: string }> = [];
+    if (revenueCol)
+      items.push({ key: 'revenue', label: 'Tổng doanh thu', value: formatWithUnit(sumColumn(revenueCol), unitMeta[revenueCol]), tone: 'text-emerald-700 bg-emerald-50 border-emerald-100' });
+    if (costCol)
+      items.push({ key: 'cost', label: 'Tổng chi phí', value: formatWithUnit(sumColumn(costCol), unitMeta[costCol]), tone: 'text-amber-700 bg-amber-50 border-amber-100' });
+    // Profit: a real profit column wins; otherwise derive from revenue − cost
+    // (sound arithmetic on two additive currency columns, not a guess).
+    if (profitCol)
+      items.push({ key: 'profit', label: 'Lợi nhuận', value: formatWithUnit(sumColumn(profitCol), unitMeta[profitCol]), tone: 'text-cyan-700 bg-cyan-50 border-cyan-100' });
+    else if (revenueCol && costCol)
+      items.push({ key: 'profit', label: 'Lợi nhuận', value: formatWithUnit(sumColumn(revenueCol) - sumColumn(costCol), unitMeta[revenueCol]), tone: 'text-cyan-700 bg-cyan-50 border-cyan-100' });
 
     return items.length > 0 ? items : null;
   }, [data.columns, data.rows, data.query_mode, data.planner?.query_mode, data.unit_metadata]);
@@ -429,6 +439,9 @@ export function ResultPanel({ data, isAdmin = false }: { data: QueryResponse; is
                 />
               </div>
             )}
+
+            {/* "How I got this" — transparency disclosure (intent → plan → SQL → sources) */}
+            <ExplainPanel data={data} isAdmin={isAdmin} />
 
             {/* F-TRUST.1: Evidence package */}
             {data.evidence && (

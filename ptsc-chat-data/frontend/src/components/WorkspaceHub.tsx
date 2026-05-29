@@ -5,10 +5,21 @@ import { ArtifactsPanel } from './ArtifactsPanel';
 import { OrgGlossaryPanel } from './OrgGlossaryPanel';
 import { BriefingsPanel } from './BriefingsPanel';
 import { DataHealthCard } from './DataHealthCard';
+import { FileDropzone } from './FileDropzone';
 import { uploadOrgDocument, getOrgDocuments, deleteOrgDocument, listCurrentOrgMembers, inviteCurrentOrgMember } from '../api';
 import type { OrgSummaryResponse, OrgUsageResponse, OrgDocumentRecord, OrgMemberRecord } from '../types';
 
 type HubTab = 'overview' | 'data' | 'members' | 'glossary' | 'reports';
+
+// RAG document formats (matched by extension regardless of MIME).
+const DOC_ACCEPT = {
+  'application/pdf': ['.pdf'],
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'],
+  'application/msword': ['.doc'],
+  'text/plain': ['.txt'],
+  'text/markdown': ['.md'],
+  'text/csv': ['.csv'],
+};
 
 interface WorkspaceHubProps {
   open: boolean;
@@ -63,6 +74,42 @@ export function WorkspaceHub({ open, onClose, isAdmin, org, usage, userEmail, on
     return () => { document.body.style.overflow = ''; };
   }, [open]);
 
+  // Focus management: trap Tab within the modal, focus it on open, and
+  // restore focus to the trigger on close.
+  useEffect(() => {
+    if (!open) return;
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const node = modalRef.current;
+    const getFocusable = () =>
+      node
+        ? Array.from(
+            node.querySelectorAll<HTMLElement>(
+              'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+            ),
+          ).filter((el) => el.offsetParent !== null)
+        : [];
+    (getFocusable()[0] || node)?.focus();
+    const handleTab = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab') return;
+      const items = getFocusable();
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', handleTab);
+    return () => {
+      document.removeEventListener('keydown', handleTab);
+      previouslyFocused?.focus?.();
+    };
+  }, [open]);
+
   if (!open) return null;
 
   const templateLabel = TEMPLATE_LABELS[org.industry] || org.industry;
@@ -71,7 +118,7 @@ export function WorkspaceHub({ open, onClose, isAdmin, org, usage, userEmail, on
     <div className="fixed inset-0 z-50 flex items-center justify-center" role="dialog" aria-modal="true" aria-label="Workspace Settings" data-testid="workspace-hub">
       <div className="absolute inset-0 bg-slate-900/50 backdrop-blur-sm" onClick={onClose} aria-hidden="true" />
 
-      <div ref={modalRef} className="relative z-10 flex flex-col w-full h-full sm:h-[92vh] sm:max-h-[860px] sm:w-[92vw] sm:max-w-[1080px] sm:rounded-2xl bg-slate-50 shadow-2xl overflow-hidden">
+      <div ref={modalRef} tabIndex={-1} className="relative z-10 flex flex-col w-full h-full sm:h-[92vh] sm:max-h-[860px] sm:w-[92vw] sm:max-w-[1080px] sm:rounded-2xl bg-slate-50 shadow-2xl overflow-hidden outline-none">
         {/* Fixed Header */}
         <header className="flex items-center justify-between bg-slate-900 text-white px-5 py-3.5 flex-none">
           <div className="flex items-center gap-3 min-w-0">
@@ -393,7 +440,6 @@ function RagDocManager({ ragDocLimit }: { ragDocLimit: number }) {
   const [uploading, setUploading] = useState<UploadingFile[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const ragUnavailable = ragDocLimit <= 0;
   const currentCount = docs.length;
@@ -408,10 +454,10 @@ function RagDocManager({ ragDocLimit }: { ragDocLimit: number }) {
 
   useEffect(() => { if (!ragUnavailable) loadDocs(); else setLoading(false); }, [ragUnavailable, loadDocs]);
 
-  const handleFiles = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
+  const handleFiles = async (files: File[]) => {
+    if (!files.length) return;
     const remaining = ragDocLimit - currentCount;
-    const toUpload = Array.from(files).slice(0, remaining);
+    const toUpload = files.slice(0, remaining);
     if (toUpload.length < files.length) setError(`Chỉ upload được ${remaining} tệp nữa (giới hạn ${ragDocLimit}).`);
 
     const batch: UploadingFile[] = toUpload.map((f, i) => ({ id: `${Date.now()}-${i}`, name: f.name, status: 'uploading' as const }));
@@ -443,17 +489,22 @@ function RagDocManager({ ragDocLimit }: { ragDocLimit: number }) {
           <p className="text-sm font-semibold text-slate-800">Tài liệu RAG</p>
           <p className="text-[11px] text-slate-400">{currentCount}/{ragDocLimit} tệp · ORCA dùng để trả lời câu hỏi về tài liệu</p>
         </div>
-        {!atLimit && (
-          <button onClick={() => fileInputRef.current?.click()}
-            className="px-3 py-1.5 text-xs font-medium rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition-colors">
-            Tải lên
-          </button>
-        )}
-        <input ref={fileInputRef} type="file" multiple accept=".pdf,.docx,.doc,.txt,.md,.csv" className="hidden" onChange={(e) => handleFiles(e.target.files)} />
       </div>
 
       {error && <ErrorBanner message={error} onDismiss={() => setError('')} />}
       {atLimit && <div className="px-4 py-2 text-xs text-amber-700 bg-amber-50 border-b border-amber-100">Đã đạt giới hạn. Xóa bớt để upload thêm.</div>}
+
+      {!atLimit && (
+        <div className="border-b border-slate-100 px-4 py-3">
+          <FileDropzone
+            multiple
+            accept={DOC_ACCEPT}
+            onFiles={handleFiles}
+            label="Kéo thả hoặc bấm để tải tài liệu"
+            hint="PDF, DOCX, TXT, MD, CSV"
+          />
+        </div>
+      )}
 
       {/* Upload progress */}
       {uploading.length > 0 && (

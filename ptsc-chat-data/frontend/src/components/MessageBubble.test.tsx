@@ -67,7 +67,7 @@ describe('MessageBubble', () => {
       />
     );
 
-    await userEvent.click(screen.getByRole('button', { name: 'Danh gia cau tra loi chua dung' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Đánh giá câu trả lời chưa đúng' }));
     await userEvent.click(screen.getByRole('button', { name: 'Sai số liệu' }));
     await userEvent.click(screen.getByRole('button', { name: 'Gửi góp ý' }));
 

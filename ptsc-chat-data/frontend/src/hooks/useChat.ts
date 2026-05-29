@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { ChatSessionSummary, ClarifyOption, InsightResponse, Message, QueryResponse, QueryStreamEvent } from '../types';
+import { ChatSessionSummary, ClarifyOption, InsightResponse, Message, QueryResponse, QueryStreamEvent, StreamStage } from '../types';
 import {
   askQuestion,
   askQuestionStream,
@@ -333,6 +333,29 @@ export function buildAssistantBubbleContent(data: QueryResponse): string {
   return data.direct_response || 'Đã phân tích xong dữ liệu.';
 }
 
+/**
+ * Map a live stream event to the pipeline stage that is now in progress.
+ * Driven by real backend events so the loading stepper no longer has to
+ * guess the stage by string-matching Vietnamese status text.
+ */
+function streamEventToStage(event: QueryStreamEvent['event']): StreamStage {
+  switch (event) {
+    case 'request_intent':
+      return 'sql';
+    case 'table':
+    case 'rag_sources':
+    case 'message':
+      return 'insight';
+    case 'insight':
+    case 'charts':
+      return 'charts';
+    case 'done':
+      return 'done';
+    default:
+      return 'planning';
+  }
+}
+
 interface UseChatOptions {
   personaStorageKey?: string;
   seedSuggestions?: string[];
@@ -565,7 +588,7 @@ export function useChat(options: UseChatOptions = {}) {
     const now = new Date().toISOString();
     const userMsg: Message = { id: Date.now().toString(), role: 'user', content: text, createdAt: now };
     const assistMsgId = (Date.now() + 1).toString();
-    const assistMsg: Message = { id: assistMsgId, role: 'assistant', content: '', isLoading: true, requestText: text, createdAt: now };
+    const assistMsg: Message = { id: assistMsgId, role: 'assistant', content: '', isLoading: true, requestText: text, createdAt: now, stage: 'planning' };
 
     const isFirstMessage = messagesRef.current.length === 0;
     if (isFirstMessage) {
@@ -619,7 +642,7 @@ export function useChat(options: UseChatOptions = {}) {
 
         setMessages(prev => prev.map(m =>
           m.id === assistMsgId
-            ? { ...m, data: currentData, content: statusText, isLoading: event.event !== 'done' }
+            ? { ...m, data: currentData, content: statusText, isLoading: event.event !== 'done', stage: streamEventToStage(event.event) }
             : m
         ));
         markFirstResponseVisible();
@@ -687,7 +710,7 @@ export function useChat(options: UseChatOptions = {}) {
 
     setMessages(prev => prev.map(m =>
       m.id === messageId
-        ? { ...m, isLoading: true, error: undefined, data: undefined, content: '' }
+        ? { ...m, isLoading: true, error: undefined, data: undefined, content: '', stage: 'planning' }
         : m
     ));
     setIsAwaitingFirstResponse(true);
@@ -710,7 +733,7 @@ export function useChat(options: UseChatOptions = {}) {
         currentData = mergeStreamEvent(currentData, event);
         setMessages(prev => prev.map(m =>
           m.id === messageId
-            ? { ...m, data: currentData, isLoading: event.event !== 'done', content: 'Đang cập nhật kết quả...' }
+            ? { ...m, data: currentData, isLoading: event.event !== 'done', content: 'Đang cập nhật kết quả...', stage: streamEventToStage(event.event) }
             : m
         ));
         markFirstResponseVisible();

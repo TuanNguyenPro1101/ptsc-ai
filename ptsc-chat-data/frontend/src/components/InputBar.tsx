@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { Loader2, Send } from 'lucide-react';
 
-export function InputBar({ onSend, disabled }: { onSend: (val: string) => void, disabled?: boolean }) {
+export function InputBar({ onSend, disabled, placeholder }: { onSend: (val: string) => void, disabled?: boolean, placeholder?: string }) {
   const [val, setVal] = useState('');
   const textRef = useRef<HTMLTextAreaElement>(null);
 
@@ -33,7 +33,7 @@ export function InputBar({ onSend, disabled }: { onSend: (val: string) => void, 
             handleSend();
           }
         }}
-        placeholder="Hỏi về dự án, hợp đồng hoặc KPI..."
+        placeholder={placeholder || 'Hỏi về doanh thu, chi phí, vận hành hoặc KPI...'}
         disabled={disabled}
         aria-label="Ô nhập câu hỏi phân tích dữ liệu"
         className="w-full min-h-[52px] bg-slate-50 border border-slate-200 rounded-lg py-3 pl-4 pr-12 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-200 focus:border-cyan-400 resize-none disabled:opacity-60 transition-colors"

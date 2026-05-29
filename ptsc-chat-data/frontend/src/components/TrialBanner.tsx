@@ -127,12 +127,16 @@ export function TrialBanner({ org, onActivateClick }: Props) {
           </div>
         )}
       </div>
-      <a
-        href="/dashboard/billing/upgrade"
-        className="flex-none rounded-md border border-current px-2.5 py-1 text-xs font-semibold hover:opacity-80 transition-opacity whitespace-nowrap"
-      >
-        Thêm thanh toán
-      </a>
+      {onActivateClick && (
+        <button
+          type="button"
+          onClick={onActivateClick}
+          className="flex-none flex items-center gap-1 rounded-md border border-current px-2.5 py-1 text-xs font-semibold hover:opacity-80 transition-opacity whitespace-nowrap"
+        >
+          <KeyRound className="h-3.5 w-3.5" />
+          Nhập key →
+        </button>
+      )}
       <button
         type="button"
         onClick={() => setDismissed(true)}

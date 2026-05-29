@@ -167,7 +167,7 @@ describe('SetupWizard', () => {
     await user.click(screen.getByRole('button', { name: /Khóa template và tiếp tục/i }));
 
     const file = new File(['demo'], 'heavy.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-    await user.upload(screen.getByLabelText(/2. Chọn file Excel để kiểm tra/i), file);
+    await user.upload(screen.getByLabelText(/Chọn file Excel để kiểm tra/i), file);
     await user.click(screen.getByRole('button', { name: /Kiểm tra file/i }));
 
     expect(await screen.findByText('Thiếu dữ liệu bắt buộc.')).toBeInTheDocument();
@@ -204,7 +204,7 @@ describe('SetupWizard', () => {
     expect(downloadLink).toHaveAttribute('href', expect.stringContaining(':8010/api/templates/heavy_industry/excel'));
 
     const file = new File(['demo'], 'heavy.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-    await user.upload(screen.getByLabelText(/2. Chọn file Excel để kiểm tra/i), file);
+    await user.upload(screen.getByLabelText(/Chọn file Excel để kiểm tra/i), file);
     await user.click(screen.getByRole('button', { name: /Kiểm tra file/i }));
 
     expect(await screen.findByText(/0 block/i)).toBeInTheDocument();
@@ -258,7 +258,8 @@ describe('SetupWizard', () => {
       />,
     );
 
-    expect(await screen.findByText('Xác nhận replace toàn bộ dữ liệu')).toBeInTheDocument();
+    // First-run org (no prior import) → softened first-import framing.
+    expect(await screen.findByText('Xác nhận nạp dữ liệu lần đầu')).toBeInTheDocument();
     expect(screen.getByText(/File đã bị mất khỏi phiên trình duyệt/i)).toBeInTheDocument();
   });
 });
