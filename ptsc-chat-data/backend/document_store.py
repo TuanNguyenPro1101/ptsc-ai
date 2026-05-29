@@ -85,7 +85,8 @@ def ensure_document_tables() -> None:
         doc_id TEXT NOT NULL REFERENCES documents(doc_id) ON DELETE CASCADE,
         chunk_index INTEGER NOT NULL,
         content TEXT NOT NULL,
-        content_tsv tsvector GENERATED ALWAYS AS (to_tsvector('simple', content)) STORED,
+        content_search TEXT,
+        content_tsv tsvector GENERATED ALWAYS AS (to_tsvector('simple', COALESCE(content_search, content))) STORED,
         page INTEGER,
         section TEXT,
         embedding vector({dim}) NOT NULL,
@@ -103,6 +104,42 @@ def ensure_document_tables() -> None:
     """
     with _connect() as conn:
         conn.execute(ddl)
+        # R2 migration: add content_search column and migrate content_tsv generated expression
+        # for existing tables that were created before this change.
+        # content_tsv was previously: GENERATED ALWAYS AS (to_tsvector('simple', content))
+        # Now it must be:             GENERATED ALWAYS AS (to_tsvector('simple', COALESCE(content_search, content)))
+        # Postgres does not support ALTER COLUMN on generated columns — must DROP + ADD.
+        # This migration is idempotent: checks column existence before acting.
+        try:
+            # Step 1: add content_search if missing
+            conn.execute("""
+                ALTER TABLE document_chunks
+                ADD COLUMN IF NOT EXISTS content_search TEXT
+            """)
+            # Step 2: check if content_tsv still uses the old expression (no content_search ref)
+            row = conn.execute("""
+                SELECT generation_expression
+                FROM information_schema.columns
+                WHERE table_name = 'document_chunks'
+                  AND column_name = 'content_tsv'
+                  AND table_schema = current_schema()
+            """).fetchone()
+            if row:
+                expr = str(row.get("generation_expression") or "").lower()
+                if "content_search" not in expr:
+                    # Old expression — migrate: drop generated column, re-add with new expression
+                    conn.execute("ALTER TABLE document_chunks DROP COLUMN content_tsv")
+                    conn.execute("""
+                        ALTER TABLE document_chunks
+                        ADD COLUMN content_tsv tsvector
+                        GENERATED ALWAYS AS (to_tsvector('simple', COALESCE(content_search, content))) STORED
+                    """)
+                    conn.execute("""
+                        CREATE INDEX IF NOT EXISTS idx_document_chunks_tsv
+                        ON document_chunks USING gin (content_tsv)
+                    """)
+        except Exception:
+            pass  # table may not exist yet (first run) — CREATE TABLE above handles it
 
 
 def _doc_id_for_path(path: Path) -> str:
@@ -370,12 +407,15 @@ def ingest_document(
         )
         for index, (chunk, vector) in enumerate(zip(chunks, chunk_vectors)):
             chunk_id = f"{resolved_doc_id}_chunk_{index:04d}"
+            # R2: segment content for symmetric BM25 matching
+            content_search = _segment_for_search(chunk.content)
             conn.execute(
                 """
                 INSERT INTO document_chunks (
-                    chunk_id, tenant_id, doc_id, chunk_index, content, page, section, embedding, embedding_model, metadata
+                    chunk_id, tenant_id, doc_id, chunk_index, content, content_search,
+                    page, section, embedding, embedding_model, metadata
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s::vector, %s, %s::jsonb)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::vector, %s, %s::jsonb)
                 """,
                 (
                     chunk_id,
@@ -383,6 +423,7 @@ def ingest_document(
                     resolved_doc_id,
                     index,
                     chunk.content,
+                    content_search,
                     chunk.page,
                     chunk.section,
                     to_pgvector(vector),
@@ -501,7 +542,7 @@ def _segment_vietnamese(text: str) -> list[str]:
 
     Falls back to whitespace splitting if underthesea is not installed.
     Vietnamese compound words like "báo giá", "hợp đồng", "doanh thu" are
-    preserved as single tokens for better BM25 matching.
+    preserved as single tokens (joined with _) for better BM25 matching.
     """
     try:
         from underthesea import word_tokenize
@@ -511,6 +552,17 @@ def _segment_vietnamese(text: str) -> list[str]:
         return text.split()
     except Exception:
         return text.split()
+
+
+def _segment_for_search(text: str) -> str:
+    """Return a space-joined segmented string suitable for tsvector indexing.
+
+    Segments Vietnamese compound words so that the tsvector index and the
+    tsquery are symmetric — both use the same tokenisation. Without this,
+    a query for 'hợp_đồng' never matches an index built from raw 'hợp đồng'.
+    """
+    tokens = _segment_vietnamese(text)
+    return " ".join(tokens) if tokens else text
 
 
 def _build_tsquery_or(query: str) -> str:
@@ -571,27 +623,56 @@ def search_documents(
 
     where_clause = " AND ".join(filters)
 
-    # Hybrid scoring: 70% vector cosine + 30% BM25 (OR-token tsquery).
-    # ts_rank_cd normalization=1 → rank/(rank+1), bounded [0,1].
-    # OR-token query gives partial BM25 credit when only some query words appear.
+    # R3: Reciprocal Rank Fusion (RRF, k=60) replaces linear 70/30 weighted scoring.
+    # RRF is rank-based (not score-based) so it's robust to scale differences between
+    # cosine similarity [0,1] and ts_rank_cd (unbounded). Formula: 1/(k+rank).
+    # Two subqueries rank each leg independently, then RRF scores are summed.
+    # k=60 is the standard value from the original RRF paper (Cormack et al. 2009).
+    _RRF_K = 60
     if tsquery_or:
         sql = f"""
+            WITH vector_ranked AS (
+                SELECT
+                    c.chunk_id,
+                    ROW_NUMBER() OVER (ORDER BY (c.embedding <=> %s::vector) ASC) AS rank_v,
+                    (1 - (c.embedding <=> %s::vector)) AS vector_score
+                FROM document_chunks c
+                JOIN documents d ON d.doc_id = c.doc_id
+                WHERE {where_clause}
+            ),
+            bm25_ranked AS (
+                SELECT
+                    c.chunk_id,
+                    ROW_NUMBER() OVER (ORDER BY ts_rank_cd(c.content_tsv, to_tsquery('simple', %s), 1) DESC) AS rank_b,
+                    ts_rank_cd(c.content_tsv, to_tsquery('simple', %s), 1) AS text_score
+                FROM document_chunks c
+                JOIN documents d ON d.doc_id = c.doc_id
+                WHERE {where_clause}
+            ),
+            rrf AS (
+                SELECT
+                    COALESCE(vr.chunk_id, br.chunk_id) AS chunk_id,
+                    COALESCE(vr.vector_score, 0.0) AS vector_score,
+                    COALESCE(br.text_score, 0.0) AS text_score,
+                    (1.0 / ({_RRF_K} + COALESCE(vr.rank_v, 9999)))
+                    + (1.0 / ({_RRF_K} + COALESCE(br.rank_b, 9999))) AS hybrid_score
+                FROM vector_ranked vr
+                FULL OUTER JOIN bm25_ranked br ON br.chunk_id = vr.chunk_id
+            )
             SELECT
                 d.doc_id, d.title, d.doc_type, d.source_path, d.doc_date,
                 c.chunk_id, c.chunk_index, c.content, c.page, c.section,
-                (1 - (c.embedding <=> %s::vector)) AS vector_score,
-                ts_rank_cd(c.content_tsv, to_tsquery('simple', %s), 1) AS text_score,
-                (1 - (c.embedding <=> %s::vector)) * 0.7
-                    + LEAST(ts_rank_cd(c.content_tsv, to_tsquery('simple', %s), 1), 1.0) * 0.3
-                    AS hybrid_score
-            FROM document_chunks c
+                rrf.vector_score, rrf.text_score, rrf.hybrid_score
+            FROM rrf
+            JOIN document_chunks c ON c.chunk_id = rrf.chunk_id
             JOIN documents d ON d.doc_id = c.doc_id
-            WHERE {where_clause}
-            ORDER BY hybrid_score DESC
+            ORDER BY rrf.hybrid_score DESC
             LIMIT %s
         """
-        params: list[Any] = [query_vector, tsquery_or, query_vector, tsquery_or, *where_params, limit]
+        # where_params used twice (once per subquery)
+        params: list[Any] = [query_vector, query_vector, *where_params, tsquery_or, tsquery_or, *where_params, limit]
     else:
+        # Pure vector search when query has no meaningful BM25 tokens
         sql = f"""
             SELECT
                 d.doc_id, d.title, d.doc_type, d.source_path, d.doc_date,

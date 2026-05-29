@@ -22,3 +22,7 @@ sentry-sdk[fastapi]>=2.0
 resend>=2.0
 inngest>=0.4
 sqlglot==25.34.1
+# Vietnamese NLP — word segmentation for BM25 symmetry (R1/W2)
+# underthesea is ~50MB installed; document_store.py falls back to whitespace
+# split if ImportError, so this is optional but strongly recommended for prod.
+underthesea>=6.8.4

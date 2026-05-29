@@ -39,10 +39,15 @@ def test_ensure_document_tables_creates_hnsw_index(monkeypatch) -> None:
     import document_store as ds
 
     class _Conn:
-        sql = ""
+        def __init__(self) -> None:
+            self.statements: list[str] = []
 
         def execute(self, sql, params=None):
-            self.sql = sql
+            self.statements.append(sql)
+            return self  # support .fetchone() on the W2 migration probe
+
+        def fetchone(self):
+            return None  # migration's information_schema probe → skip DROP/ADD branch
 
         def __enter__(self):
             return self
@@ -56,8 +61,11 @@ def test_ensure_document_tables_creates_hnsw_index(monkeypatch) -> None:
 
     ds.ensure_document_tables()
 
-    assert "USING hnsw" in conn.sql
-    assert "idx_document_chunks_embedding_hnsw" in conn.sql
+    # The W2 content_search migration appends extra execute() calls after the
+    # main DDL, so assert HNSW is among ALL executed statements (not just last).
+    all_sql = "\n".join(conn.statements)
+    assert "USING hnsw" in all_sql
+    assert "idx_document_chunks_embedding_hnsw" in all_sql
 
 
 # ── delete_sample_corpus_docs (activation clears trial sample docs) ──────────────
