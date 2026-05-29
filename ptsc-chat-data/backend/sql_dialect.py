@@ -73,11 +73,16 @@ def date_cast(expr: str) -> str:
 def month_offset(column: str, months: int) -> str:
     """Subtract N months from a date, returning start of that month.
 
-    E.g., month_offset('f.date', 3) → date 3 months ago, start of month.
+    E.g., month_offset('f.date', 3) → 3 months ago (start of month);
+    month_offset('f.date', -1) → next month (start of month).
+
+    Sign-safe on both dialects: a negative ``months`` adds months. The SQLite
+    modifier must read ``'-N months'``/``'+N months'`` — building it with
+    ``'-{months} months'`` produced the invalid ``'--1 months'`` for months=-1.
     """
     if current_dialect() == "postgres":
         return f"(date_trunc('month', ({column})::date) - interval '{months} months')::date"
-    return f"date({column}, 'start of month', '-{months} months')"
+    return f"date({column}, 'start of month', '{-months:+d} months')"
 
 
 def date_diff_days(later: str, earlier: str) -> str:

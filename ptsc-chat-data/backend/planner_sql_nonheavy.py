@@ -726,13 +726,14 @@ def _mechanical_channel_mom(
 
     this_start = month_offset("CURRENT_DATE", 0)
     prev_start = month_offset("CURRENT_DATE", 1)
+    next_start = month_offset("CURRENT_DATE", -1)  # start of NEXT month — upper bound of "this month"
     dc = date_cast("so.order_date")
 
     return (
         "WITH this_month AS ("
         "SELECT so.channel AS channel, ROUND(SUM(so.revenue), 0) AS revenue "
         "FROM fact_sales_order so "
-        f"WHERE {dc} >= {this_start} AND {dc} < {month_offset('CURRENT_DATE', -1 + 1)} "
+        f"WHERE {dc} >= {this_start} AND {dc} < {next_start} "
         "AND so.status NOT IN ('cancelled', 'draft') "
         "GROUP BY so.channel"
         "), prev_month AS ("
