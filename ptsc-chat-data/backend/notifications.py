@@ -287,11 +287,19 @@ def _email_shell(*, body_html: str, hero_html: str | None) -> str:
         '<div style="padding:26px 30px 20px 30px;border-radius:28px;'
         'background:radial-gradient(circle at top left, rgba(251,191,36,0.22), transparent 36%),'
         'linear-gradient(135deg,#0f172a 0%,#12354a 52%,#0f766e 100%);">'
-        '<div style="display:flex;align-items:center;gap:12px;">'
-        f'<img src="{logo_url}" alt="ORCA" width="42" height="42" style="display:block;border-radius:14px;" />'
-        '<div><div style="color:#f8fafc;font-size:12px;font-weight:800;letter-spacing:0.16em;text-transform:uppercase;">ORCA</div>'
-        '<div style="color:#dbeafe;font-size:14px;line-height:1.6;">Operational intelligence for modern teams.</div></div>'
-        "</div></div>"
+        # Use table layout instead of flexbox — email clients (Gmail, Outlook) don't
+        # reliably support display:flex, causing logo and text to misalign or overlap.
+        '<table role="presentation" cellspacing="0" cellpadding="0" border="0">'
+        '<tr>'
+        f'<td style="vertical-align:middle;padding-right:12px;">'
+        f'<img src="{logo_url}" alt="ORCA" width="42" height="42" '
+        f'style="display:block;border-radius:14px;width:42px;height:42px;" /></td>'
+        '<td style="vertical-align:middle;">'
+        '<div style="color:#f8fafc;font-size:12px;font-weight:800;letter-spacing:0.16em;text-transform:uppercase;">ORCA</div>'
+        '<div style="color:#dbeafe;font-size:14px;line-height:1.6;">Operational intelligence for modern teams.</div>'
+        '</td>'
+        '</tr></table>'
+        "</div>"
     )
     return (
         "<html><body style=\"margin:0;padding:0;background:#f4efe6;\">"
