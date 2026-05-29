@@ -50,10 +50,19 @@ def _default_stores_to_sqlite(request):
     original_learning_store = settings.LEARNING_STORE
     original_data_connector = settings.DATA_CONNECTOR
     original_redis_url = settings.REDIS_URL
+    # ENABLE_LLM_INTENT_CLASSIFIER defaults to True, so the intent classifier
+    # makes a real generate_text_sync() LLM call. With the fake test key it fails
+    # fast in isolation (graceful heuristic fallback) but can time out / raise
+    # under full-suite load → ValueError → 400 → load-sensitive flakes for ANY
+    # test that mocks the other LLM calls but not intent. Pin it OFF for tests
+    # (deterministic heuristic, no network). Tests that exercise the LLM-intent
+    # path opt back IN via monkeypatch (e.g. test_rag_integration_vi).
+    original_llm_intent_classifier = settings.ENABLE_LLM_INTENT_CLASSIFIER
     settings.OPERATIONS_STORE = "sqlite"
     settings.LEARNING_STORE = "sqlite"
     settings.DATA_CONNECTOR = "sqlite"
     settings.REDIS_URL = ""
+    settings.ENABLE_LLM_INTENT_CLASSIFIER = False
     import billing_webhooks
     import rate_limit
 
@@ -68,6 +77,7 @@ def _default_stores_to_sqlite(request):
         settings.LEARNING_STORE = original_learning_store
         settings.DATA_CONNECTOR = original_data_connector
         settings.REDIS_URL = original_redis_url
+        settings.ENABLE_LLM_INTENT_CLASSIFIER = original_llm_intent_classifier
         rate_limit._redis_client = None
         rate_limit._redis_init_attempted = False
         rate_limit._fallback_buckets.clear()
