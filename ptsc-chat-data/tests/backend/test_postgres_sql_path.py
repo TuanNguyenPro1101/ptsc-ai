@@ -191,3 +191,112 @@ def test_mechanical_oee_combo_builder_runs_on_postgres(pg_mode, tenants):
     schema = f"org_{tenants['mechanical_manufacturing']}"
     rows = _exec(pg_mode, schema, sql)  # must not raise UndefinedFunction
     assert isinstance(rows, list)
+
+
+# ---------------------------------------------------------------------------
+# W1 — New mechanical builders Postgres lane
+# ---------------------------------------------------------------------------
+
+def _mech_plan(**kwargs):
+    from schemas import QueryPlan
+    defaults = dict(intent="generic", query_mode="ranking", strategy="deterministic", kpis=[], dimensions=[], limit=10)
+    defaults.update(kwargs)
+    return QueryPlan(**defaults)
+
+
+def test_mechanical_lead_time_by_product_runs_on_postgres(pg_mode, tenants):
+    """B1: production_lead_time_days by product — date-safe on Postgres."""
+    from planner_sql_nonheavy import _mechanical_lead_time
+
+    plan = _mech_plan(kpis=["production_lead_time_days"], dimensions=["product_name"])
+    sql = _mechanical_lead_time(plan, None, 10)
+    assert sql, "lead time by product must produce SQL"
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    rows = _exec(pg_mode, schema, sql)
+    assert isinstance(rows, list)
+
+
+def test_mechanical_lead_time_aggregate_runs_on_postgres(pg_mode, tenants):
+    """B1: production_lead_time_days aggregate (no dimension)."""
+    from planner_sql_nonheavy import _mechanical_lead_time
+
+    plan = _mech_plan(kpis=["production_lead_time_days"], dimensions=[])
+    sql = _mechanical_lead_time(plan, None, 10)
+    assert sql
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    rows = _exec(pg_mode, schema, sql)
+    assert isinstance(rows, list)
+
+
+def test_mechanical_channel_mom_runs_on_postgres(pg_mode, tenants):
+    """B2: MoM channel comparison — date_cast on TEXT order_date must not raise."""
+    from planner_sql_nonheavy import _mechanical_channel_mom
+
+    plan = _mech_plan(kpis=["sales_by_channel"], dimensions=["channel"], query_mode="comparison", time_grain="month")
+    sql = _mechanical_channel_mom(plan, None, 10)
+    assert sql, "MoM channel builder must produce SQL for comparison plan"
+    assert "::date" in sql or "date(" in sql, "must use date_cast for Postgres safety"
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    rows = _exec(pg_mode, schema, sql)
+    assert isinstance(rows, list)
+
+
+def test_mechanical_production_line_runs_on_postgres(pg_mode, tenants):
+    """B3: production line output vs plan."""
+    from planner_sql_nonheavy import _mechanical_production_line
+
+    plan = _mech_plan(kpis=["production_yield"], dimensions=["production_line"])
+    sql = _mechanical_production_line(plan, None, 10)
+    assert sql
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    rows = _exec(pg_mode, schema, sql)
+    assert isinstance(rows, list)
+
+
+def test_mechanical_shift_breakdown_runs_on_postgres(pg_mode, tenants):
+    """B4: shift breakdown — production metrics."""
+    from planner_sql_nonheavy import _mechanical_shift_breakdown
+
+    plan = _mech_plan(kpis=["production_yield"], dimensions=["shift"])
+    sql = _mechanical_shift_breakdown(plan, None, 10)
+    assert sql
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    rows = _exec(pg_mode, schema, sql)
+    assert isinstance(rows, list)
+
+
+def test_mechanical_customer_margin_runs_on_postgres(pg_mode, tenants):
+    """B5: customer revenue + gross margin composite."""
+    from planner_sql_nonheavy import _mechanical_customer_margin
+
+    plan = _mech_plan(kpis=["gross_margin_by_sku"], dimensions=["customer_name"])
+    sql = _mechanical_customer_margin(plan, None, 10)
+    assert sql
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    rows = _exec(pg_mode, schema, sql)
+    assert isinstance(rows, list)
+
+
+def test_mechanical_trend_6m_sales_runs_on_postgres(pg_mode, tenants):
+    """B6: 6-month sales trend — month_bucket + date_cast on TEXT order_date."""
+    from planner_sql_nonheavy import _mechanical_trend_6m
+
+    plan = _mech_plan(kpis=["sales_revenue"], dimensions=[], query_mode="trend", time_grain="month")
+    sql = _mechanical_trend_6m(plan, None, 12)
+    assert sql, "trend builder must produce SQL for trend plan"
+    assert "::date" in sql or "date(" in sql, "must use date_cast for Postgres safety"
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    rows = _exec(pg_mode, schema, sql)
+    assert isinstance(rows, list)
+
+
+def test_mechanical_trend_6m_oee_runs_on_postgres(pg_mode, tenants):
+    """B6: 6-month OEE trend."""
+    from planner_sql_nonheavy import _mechanical_trend_6m
+
+    plan = _mech_plan(kpis=["oee"], dimensions=[], query_mode="trend", time_grain="month")
+    sql = _mechanical_trend_6m(plan, None, 12)
+    assert sql
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    rows = _exec(pg_mode, schema, sql)
+    assert isinstance(rows, list)

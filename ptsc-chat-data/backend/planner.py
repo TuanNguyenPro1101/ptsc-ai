@@ -99,7 +99,7 @@ _NONHEAVY_DIMENSIONS = {
     # commerce_logistics
     "product_name", "channel", "customer_name", "driver_name", "route_name", "warehouse_name",
     # mechanical_manufacturing
-    "machine_name",
+    "machine_name", "production_line", "shift",
     # real_estate_services
     "property_name", "agent_name",
 }
@@ -447,6 +447,12 @@ def _detect_nonheavy_dimensions(question: str, template: str) -> list[str]:
             return ["customer_name"]
         if re.search(r"(kenh|channel|direct|distributor|oem|export)", text):
             return ["channel"]
+        # B3 — production line
+        if re.search(r"(dong\s*san\s*xuat|production\s*line|day\s*chuyen|line\b)", text):
+            return ["production_line"]
+        # B4 — shift
+        if re.search(r"(\bca\b|shift|ngay\s*dem|overtime|ca\s*lam|ca\s*dem|ca\s*ngay)", text):
+            return ["shift"]
         if re.search(r"(san\s*pham|product|sku)", text):
             return ["product_name"]
     elif template == "real_estate_services":
