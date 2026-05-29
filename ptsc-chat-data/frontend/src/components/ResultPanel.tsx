@@ -8,56 +8,6 @@ import { ExplainPanel } from './ExplainPanel';
 import { InvestigationTrigger } from './InvestigationTrigger';
 import { PUBLIC_DEMO_MODE } from '../publicDemo';
 
-/** Open the current result panel as a printable HTML page in a new tab.
- *  Captures the rendered DOM of .result-panel-scroll, injects the page's
- *  stylesheets, and opens a new window so the user can Ctrl+P / Save as PDF.
- */
-function exportResultAsHtml(title: string) {
-  console.log('[ExportPDF] exportResultAsHtml called, title=', title);
-  const el = document.querySelector('.result-panel-scroll');
-  console.log('[ExportPDF] .result-panel-scroll found=', !!el);
-  if (!el) { window.print(); return; }
-
-  const styleLinks = Array.from(document.querySelectorAll('link[rel="stylesheet"]'))
-    .map((l) => l.outerHTML)
-    .join('\n');
-  const styleTags = Array.from(document.querySelectorAll('style'))
-    .map((s) => s.outerHTML)
-    .join('\n');
-
-  const html = `<!DOCTYPE html>
-<html lang="vi">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${title}</title>
-  ${styleLinks}
-  ${styleTags}
-  <style>
-    body { background: #fff; margin: 0; padding: 16px; font-family: sans-serif; }
-    .print\\:hidden { display: none !important; }
-    @media print { .print\\:hidden { display: none !important; } }
-  </style>
-</head>
-<body>
-  ${el.innerHTML}
-</body>
-</html>`;
-
-  const blob = new Blob([html], { type: 'text/html' });
-  const url = URL.createObjectURL(blob);
-
-  // Use <a target="_blank"> instead of window.open to bypass popup blockers
-  const a = document.createElement('a');
-  a.href = url;
-  a.target = '_blank';
-  a.rel = 'noopener noreferrer';
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
-
 const InsightView = lazy(async () => {
   const mod = await import('./InsightView');
   return { default: mod.InsightView };
@@ -239,16 +189,12 @@ export function ResultPanel({ data, isAdmin = false }: { data: QueryResponse; is
     document.body.style.overflow = '';
     window.dispatchEvent(new CustomEvent('orca:before-print'));
 
-    const title = `ORCA Report — ${data.question?.slice(0, 60) || 'Analytics'}`;
-
-    console.log('[ExportPDF] clicked, activeTab=', activeTab, 'title=', title);
-
     if (activeTab !== 'overview') {
       setActiveTab('overview');
-      window.setTimeout(() => exportResultAsHtml(title), 200);
+      window.setTimeout(() => window.print(), 200);
       return;
     }
-    exportResultAsHtml(title);
+    window.print();
   };
 
   const chartsToRender = useMemo(() => {
