@@ -29,8 +29,9 @@ logger = logging.getLogger(__name__)
 
 
 def _effective_max_output_tokens() -> int:
-    configured = max(int(getattr(settings, "RAG_SYNTHESIS_MAX_TOKENS", 800) or 800), 1)
-    return min(configured, 800)
+    # Honour the configured budget — no artificial latency clamp. The
+    # anti-truncation budget (>= 1000) is deliberate; see commit e4ac3e0.
+    return max(int(getattr(settings, "RAG_SYNTHESIS_MAX_TOKENS", 1200) or 1200), 1)
 
 
 def _format_chunks_for_synthesis(hits: list[dict[str, Any]]) -> str:

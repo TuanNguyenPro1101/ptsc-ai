@@ -188,21 +188,26 @@ def test_cache_key_version_bumped():
     assert match and int(match.group(1)) >= 33
 
 
-def test_rag_synthesis_budget_is_bounded_for_pilot_latency():
+def test_rag_synthesis_budget_allows_detailed_document_answers():
+    """Anti-truncation budget (see e4ac3e0): detailed document answers must not
+    be cut short. The pilot-latency clamp was reverted by CTO — streaming the
+    sources first is the UX win, not shrinking the answer (Accuracy > Speed)."""
     from config import settings
     from rag_synthesis import _effective_max_output_tokens
 
-    assert 600 <= settings.RAG_SYNTHESIS_MAX_TOKENS <= 900
-    assert _effective_max_output_tokens() <= 800
-    assert settings.RAG_SYNTHESIS_SOURCE_LIMIT <= 4
-    assert settings.RAG_SYNTHESIS_CHUNK_CHAR_LIMIT <= 1000
+    assert settings.RAG_SYNTHESIS_MAX_TOKENS >= 1000
+    assert _effective_max_output_tokens() >= 1000
+    assert settings.RAG_SYNTHESIS_SOURCE_LIMIT >= 5
+    assert settings.RAG_SYNTHESIS_CHUNK_CHAR_LIMIT >= 1000
     assert settings.RAG_SYNTHESIS_TIMEOUT_SECONDS >= 10
 
 
-def test_rag_synthesis_effective_token_cap_clamps_prod_override():
+def test_rag_synthesis_effective_tokens_honour_config_no_clamp():
+    """The 800-token latency clamp was removed: the effective cap must honour
+    the configured budget so long answers are not silently truncated."""
     import rag_synthesis
 
     with patch("rag_synthesis.settings") as mock_settings:
         mock_settings.RAG_SYNTHESIS_MAX_TOKENS = 1200
 
-        assert rag_synthesis._effective_max_output_tokens() == 800
+        assert rag_synthesis._effective_max_output_tokens() == 1200

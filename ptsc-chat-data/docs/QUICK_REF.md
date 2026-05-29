@@ -69,7 +69,7 @@ cd ptsc-chat-data/backend && python -c "import asyncio; from mock_data import in
 
 ## Bust Query Cache
 
-Bump `CACHE_KEY_VERSION` in [backend/cache.py](../backend/cache.py) (current: `sql-v42-latency-streaming-mechanical`), or delete `ptsc-chat-data/.cache/`. The insight prompt has its own version (`INSIGHT_PROMPT_VERSION` in `backend/insight.py`, currently `insight-v7-persona-hint`) — bump when you change the system prompt.
+Bump `CACHE_KEY_VERSION` in [backend/cache.py](../backend/cache.py) (current: `sql-v43-streaming-mechanical-rag-restore`), or delete `ptsc-chat-data/.cache/`. The insight prompt has its own version (`INSIGHT_PROMPT_VERSION` in `backend/insight.py`, currently `insight-v7-persona-hint`) — bump when you change the system prompt.
 
 ## Templates, KPIs, VAS, Personas
 

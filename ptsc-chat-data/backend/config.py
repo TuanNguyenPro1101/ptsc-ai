@@ -92,9 +92,9 @@ class Settings(BaseSettings):
     RAG_CONFIDENCE_GATE: float = 0.0
     RAG_SYNTHESIS_ENABLED: bool = True
     RAG_SYNTHESIS_MODEL: str = "gpt-5.4-nano-2026-03-17"
-    RAG_SYNTHESIS_MAX_TOKENS: int = 800
-    RAG_SYNTHESIS_CHUNK_CHAR_LIMIT: int = 900
-    RAG_SYNTHESIS_SOURCE_LIMIT: int = 4
+    RAG_SYNTHESIS_MAX_TOKENS: int = 1200
+    RAG_SYNTHESIS_CHUNK_CHAR_LIMIT: int = 1200
+    RAG_SYNTHESIS_SOURCE_LIMIT: int = 5
     RAG_SYNTHESIS_TIMEOUT_SECONDS: float = 12.0
     # Embedding backend for RAG. One of:
     #   - "local-hash-v1"           : 256-dim deterministic hash; offline, weak Vietnamese recall.

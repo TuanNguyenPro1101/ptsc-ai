@@ -24,7 +24,7 @@ from planner_sql import (
 )
 from planner_text import sql_safe, time_bucket
 from schemas import QueryPlan
-from sql_dialect import month_bucket, month_offset, string_agg
+from sql_dialect import date_cast, month_bucket, month_offset, string_agg
 
 
 # ---------------------------------------------------------------------------
@@ -254,13 +254,13 @@ def _mechanical_production_ranking(
             "ROUND(SUM(pr.defect_qty) * 1.0 / NULLIF(SUM(pr.actual_qty), 0), 4) AS defect_rate "
             "FROM fact_production_run pr "
             "JOIN dim_machine m ON m.machine_id = pr.machine_id "
-            f"WHERE pr.run_date >= {start_prev_month} AND pr.run_date < {start_this_month} "
+            f"WHERE {date_cast('pr.run_date')} >= {start_prev_month} AND {date_cast('pr.run_date')} < {start_this_month} "
             "GROUP BY pr.machine_id ORDER BY oee ASC LIMIT 1"
             "), downtime_reasons AS ("
             "SELECT dt.machine_id, dt.reason_code, ROUND(SUM(dt.duration_minutes) / 60.0, 2) AS downtime_hours "
             "FROM fact_downtime dt "
             "WHERE dt.machine_id = (SELECT machine_id FROM oee_calc) "
-            f"AND dt.incident_date >= {start_prev_month} AND dt.incident_date < {start_this_month} "
+            f"AND {date_cast('dt.incident_date')} >= {start_prev_month} AND {date_cast('dt.incident_date')} < {start_this_month} "
             "GROUP BY dt.machine_id, dt.reason_code ORDER BY downtime_hours DESC LIMIT 3"
             ") "
             "SELECT m.machine_name AS machine_name, oc.oee AS oee, oc.defect_rate AS defect_rate, "

@@ -165,3 +165,29 @@ def test_round_over_double_precision_needs_adapt(pg_mode, tenants):
     assert "::numeric" in PostgreSQLConnector._adapt_sql(raw)
     rows = _exec(pg_mode, schema, raw)
     assert len(rows) == 1
+
+
+def test_mechanical_oee_combo_builder_runs_on_postgres(pg_mode, tenants):
+    """Deterministic builder regression: the mechanical OEE+defect+downtime
+    builder filters TEXT date columns against month_offset() (a DATE on
+    Postgres). Without date_cast() the WHERE raises ``text >= date`` on
+    Postgres while passing on SQLite — exactly the class the default suite
+    cannot see. Empty tables are enough: the bug is at plan-resolution time."""
+    from schemas import QueryPlan
+    from planner_sql_nonheavy import _mechanical_production_ranking
+
+    plan = QueryPlan(
+        intent="generic",
+        query_mode="ranking",
+        strategy="deterministic",
+        kpis=["oee", "defect_rate", "downtime_hours_by_reason"],
+        dimensions=["machine_name"],
+        limit=10,
+    )
+    sql = _mechanical_production_ranking(plan, None, 10)
+    assert sql, "OEE combo builder must produce SQL for the trigger plan"
+    assert "::date" in sql, "date columns must be date_cast for Postgres"
+
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    rows = _exec(pg_mode, schema, sql)  # must not raise UndefinedFunction
+    assert isinstance(rows, list)
