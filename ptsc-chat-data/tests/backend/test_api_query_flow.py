@@ -28,10 +28,19 @@ def reset_demo_runtime_settings():
     original_feedback_rate_limit_max = main.settings.FEEDBACK_RATE_LIMIT_MAX_REQUESTS
     original_feedback_sheet_url = main.settings.FEEDBACK_SHEET_WEBHOOK_URL
     original_feedback_sheet_secret = main.settings.FEEDBACK_SHEET_WEBHOOK_SECRET
+    # ENABLE_LLM_INTENT_CLASSIFIER defaults to True → the intent classifier makes
+    # a real generate_text_sync() LLM call. With the fake test key this fails;
+    # in isolation it fails fast (graceful heuristic fallback → 200) but under
+    # full-suite load it can time out / raise → ValueError → 400, making this
+    # file's tests load-flaky. These tests already mock every other LLM call
+    # (generate_sql/insight/charts), so disable LLM intent too → deterministic
+    # heuristic, no network.
+    original_llm_intent_classifier = main.settings.ENABLE_LLM_INTENT_CLASSIFIER
 
     main.settings.PUBLIC_DEMO_MODE = False
     main.settings.PUBLIC_DEMO_BLOCK_ADMIN_ENDPOINTS = True
     main.settings.INTERNAL_CRON_SECRET = ""
+    main.settings.ENABLE_LLM_INTENT_CLASSIFIER = False
     main.settings.FEEDBACK_SHEET_WEBHOOK_URL = ""
     main.settings.FEEDBACK_SHEET_WEBHOOK_SECRET = ""
     main._RATE_LIMIT_EVENTS.clear()
@@ -51,6 +60,7 @@ def reset_demo_runtime_settings():
         main.settings.FEEDBACK_RATE_LIMIT_MAX_REQUESTS = original_feedback_rate_limit_max
         main.settings.FEEDBACK_SHEET_WEBHOOK_URL = original_feedback_sheet_url
         main.settings.FEEDBACK_SHEET_WEBHOOK_SECRET = original_feedback_sheet_secret
+        main.settings.ENABLE_LLM_INTENT_CLASSIFIER = original_llm_intent_classifier
         main._RATE_LIMIT_EVENTS.clear()
         rate_limit._fallback_buckets.clear()
 

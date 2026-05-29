@@ -178,4 +178,19 @@ Examples:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        _code = main()
+    finally:
+        # Py3.14 + psycopg_pool: if the Postgres control-plane path opened a
+        # pool, close it here so its background worker thread is joined BEFORE
+        # interpreter shutdown. Otherwise ConnectionPool.__del__ raises
+        # PythonFinalizationError ("cannot join thread at interpreter shutdown")
+        # and the process exits non-zero even after the key was issued.
+        # No-op in SQLite mode (no pool was opened).
+        try:
+            from postgres_pool import close_all_pools
+
+            close_all_pools()
+        except Exception:
+            pass
+    sys.exit(_code)
