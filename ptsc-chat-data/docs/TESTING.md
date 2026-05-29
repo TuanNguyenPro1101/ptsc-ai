@@ -43,7 +43,7 @@ npm run test:run     # CI / one-shot
 
 Test files include `api.test.ts` and component tests under `src/components/` (`MessageBubble.test.tsx`, `phase2-ui.test.tsx`, `error-boundary.test.tsx`, `table-view.test.tsx`, `HistoryDropdown.test.tsx`, `SessionBar.test.tsx`, `PersonaSelector.test.tsx`).
 
-Baselines (2026-05): ~1272 pytest pass + 33 skipped (default `-m "not load and not postgres"`); ~109 vitest pass.
+Baselines (2026-05): ~1292 pytest pass + 33 skipped (default `-m "not load and not postgres"`); ~137 vitest pass.
 
 ## Postgres SQL-path lane (opt-in)
 

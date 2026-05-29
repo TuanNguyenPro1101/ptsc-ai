@@ -59,8 +59,8 @@ Trước khi implement bất cứ thứ gì không hiển nhiên:
 - Baseline test suite phải xanh trước khi submit:
   ```bash
   cd ptsc-chat-data
-  pytest tests/backend -q                 # ~1272 pass / 33 skip baseline (SQLite-only; needs sqlglot==25.34.1)
-  cd frontend && npm run test:run         # ~109 pass baseline
+  pytest tests/backend -q                 # ~1292 pass / 33 skip baseline (SQLite-only; needs sqlglot==25.34.1)
+  cd frontend && npm run test:run         # ~137 pass baseline
   python scripts/verify_demo_9q_local.py  # 9/9 PASS (heavy regression)
   python scripts/check_schema_sync.py --all   # 4-template drift guard
   python scripts/eval_sql_accuracy.py --strict # SQL accuracy + non-heavy deterministic_rate

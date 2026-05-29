@@ -61,10 +61,10 @@ URLs: frontend http://localhost:5173 · backend health http://localhost:8000/api
 
 ```bash
 cd ptsc-chat-data
-pytest tests/backend -q                    # backend (~1272 pass + 33 skip baseline; SQLite-only)
+pytest tests/backend -q                    # backend (~1292 pass + 33 skip baseline; SQLite-only)
 docker compose up -d postgres && DATABASE_URL=postgresql://ptsc:ptsc@localhost:5432/ptsc_ai \
   pytest tests/backend -m postgres -q      # Postgres SQL-path lane (opt-in; auto-skips w/o Docker) — see docs/TESTING.md
-cd frontend && npm run test:run            # frontend (~109 pass baseline)
+cd frontend && npm run test:run            # frontend (~137 pass baseline)
 python scripts/verify_demo_9q_local.py     # 9-question heavy demo regression (9/9)
 python scripts/check_schema_sync.py --all  # template vs SCHEMA_DDL drift guard (4 templates)
 python scripts/eval_sql_accuracy.py --strict   # SQL accuracy + non-heavy deterministic_rate
@@ -107,7 +107,8 @@ Detailed docs are split out — do not duplicate their content here.
 ## Current State
 
 - Branch: `v7-fast-track` — production work: template-enrichment v2 (VAS + KPI + personas) **plus the paid self-serve flow** (activation key → tier limits → Excel onboarding → RAG). The `v6` branch holds a locked demo; do not touch it. Prod = Railway service `orca-ai` (api.orca.thegeng.com), auto-deploys on push; `DATA_CONNECTOR=postgres`, `ENABLE_RAG=true`.
-- Cache key version: `sql-v37-briefing-pg-round` ([backend/cache.py](ptsc-chat-data/backend/cache.py:9))
+- Cache key version: `sql-v41-mechanical-labels` ([backend/cache.py](ptsc-chat-data/backend/cache.py:9))
+- **Pre-pilot hardening landed (2026-05-28, v7 head `c3b7fb1`):** briefing `ROUND()` Postgres-safety (`::numeric`) + an opt-in **Postgres SQL-path lane** + **numeric-parity harness** (`pytest -m postgres`, see TESTING.md); mechanical_manufacturing template routing + builder fixes (investigation multi-tenant template, OEE/channel/inventory builders, correct table names); the incomplete VAS metric `doanh_thu_vas_vs_dieu_hanh` **hidden on all templates** until its ops binding is built; per-query cost readout **admin-only** (+ hidden in PDF); **request-scoped `get_org()` cache** (ContextVar tied to the request middleware — collapses ~8 reads/request to 1, zero cross-request staleness) + skipping the redundant `trial_query_count` read on `get_current_org_template`. Dominant request latency is LLM (planner + insight), not DB.
 - Prompt package: [backend/prompts/](ptsc-chat-data/backend/prompts/) (one prompt per file, each with its own `*_PROMPT_VERSION` — see ADR-011)
 - Planner: cohesive modules — [planner.py](ptsc-chat-data/backend/planner.py) (coordinator) · [planner_text.py](ptsc-chat-data/backend/planner_text.py) (pure utils) · [planner_intent.py](ptsc-chat-data/backend/planner_intent.py) (detection + `TEMPLATE_KPI_KEYWORDS`) · [planner_sql.py](ptsc-chat-data/backend/planner_sql.py) (heavy SQL gen) · [planner_sql_nonheavy.py](ptsc-chat-data/backend/planner_sql_nonheavy.py) (deterministic builders for commerce/mechanical/real_estate common questions). Was 2882 LOC monolith. See ADR-012.
 - SQL portability/safety (v8): [sql_dialect.py](ptsc-chat-data/backend/sql_dialect.py) (SQLite⇄Postgres helpers) · [sql_ast_validator.py](ptsc-chat-data/backend/sql_ast_validator.py) (`sqlglot` AST check, `SQL_AST_MODE=shadow`) · injection-pattern + LIMIT clamp in `validate_sql_or_raise` · template-aware column validator (`_validate_sql_column_references` scopes to the current template's schema). Query decomposition + semantic SQL cache exist but are **flag-OFF for pilot** (`ENABLE_QUERY_DECOMPOSITION=False`, `ENABLE_SEMANTIC_SQL_CACHE=False`).
