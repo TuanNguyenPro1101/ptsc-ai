@@ -503,15 +503,20 @@ def org_cache_invalidate(org_id: str) -> None:
         rc.pop(org_id, None)
 
 
-def get_org(org_id: str | None = None) -> dict[str, Any] | None:
+def get_org(org_id: str | None = None, *, include_trial_count: bool = True) -> dict[str, Any] | None:
+    """Return the org record. trial_query_count is a dynamic field fetched fresh
+    by default. Callers that only need static fields (e.g. industry/plan, like
+    get_current_org_template which runs ~8×/request) should pass
+    include_trial_count=False to skip a redundant per-call DB round-trip."""
     resolved_org_id = str(org_id or get_current_org_id() or "").strip() or "default"
 
     # Fast path: request-scoped cache (None outside a request → no caching).
-    # trial_query_count is NOT cached (dynamic) — always fetched fresh below.
+    # trial_query_count is NOT cached (dynamic) — fetched fresh only when requested.
     rc = _request_org_cache.get()
     if rc is not None and resolved_org_id in rc:
         cached = dict(rc[resolved_org_id])
-        cached["trial_query_count"] = get_trial_query_count(resolved_org_id)
+        if include_trial_count:
+            cached["trial_query_count"] = get_trial_query_count(resolved_org_id)
         return cached
 
     ensure_org_tables()
@@ -547,7 +552,8 @@ def get_org(org_id: str | None = None) -> dict[str, Any] | None:
         rc = _request_org_cache.get()
         if rc is not None:
             rc[resolved_org_id] = {k: v for k, v in result.items() if k != "trial_query_count"}
-        result["trial_query_count"] = get_trial_query_count(resolved_org_id)
+        if include_trial_count:
+            result["trial_query_count"] = get_trial_query_count(resolved_org_id)
     return result
 
 

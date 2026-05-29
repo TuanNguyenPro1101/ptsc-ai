@@ -23,7 +23,8 @@ def _set_template(monkeypatch, industry: str) -> None:
     monkeypatch.setattr(
         org_store,
         "get_org",
-        lambda oid: {"org_id": oid, "industry": industry, "plan": "active"},
+        # mirror the real get_org signature (accepts include_trial_count kwarg)
+        lambda oid=None, **_kw: {"org_id": oid, "industry": industry, "plan": "active"},
     )
     rc.set_request_context(rc.RequestContext(org_id="test-org"))
 

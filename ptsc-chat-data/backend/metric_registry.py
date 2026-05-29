@@ -114,7 +114,9 @@ def get_current_org_template() -> str:
     try:
         from org_store import get_org
 
-        org = get_org(org_id)
+        # Only need industry — skip the trial_query_count DB round-trip (this runs
+        # ~8×/request via the various builders/planner paths).
+        org = get_org(org_id, include_trial_count=False)
         industry = str((org or {}).get("industry") or "").strip()
         if industry in known:
             return industry
