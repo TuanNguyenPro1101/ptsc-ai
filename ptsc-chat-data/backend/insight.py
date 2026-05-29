@@ -1581,9 +1581,9 @@ def _build_deterministic_summary(
     if dim_col and n > 1:
         top_row = max(rows, key=lambda r: _coerce_number(r.get(metric_col)) or 0.0)
         top_name = str(top_row.get(dim_col) or "")
-        from unit_metadata import format_value_with_unit
         try:
-            top_display = format_value_with_unit(top_val, metric_col)
+            from units import format_value_for_column
+            top_display = format_value_for_column(metric_col, top_val)
         except Exception:
             top_display = f"{top_val:,.0f}"
         return (
@@ -1593,8 +1593,8 @@ def _build_deterministic_summary(
         )
 
     try:
-        from unit_metadata import format_value_with_unit
-        total_display = format_value_with_unit(total, metric_col)
+        from units import format_value_for_column
+        total_display = format_value_for_column(metric_col, total)
     except Exception:
         total_display = f"{total:,.0f}"
     return f"Tổng {metric_label}: {total_display} từ {n} kết quả. Đang tổng hợp phân tích chi tiết..."
