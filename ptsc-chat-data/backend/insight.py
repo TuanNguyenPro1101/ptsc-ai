@@ -1547,6 +1547,59 @@ def _skill_insight_context_for_request() -> str:
     return ""
 
 
+def _build_deterministic_summary(
+    question: str,
+    rows: list[dict[str, Any]],
+    columns: list[str],
+    tables: list[str],
+) -> str:
+    """W3b: Build a lightweight deterministic summary string for streaming.
+
+    Returns a short Vietnamese summary sentence based on the query result shape.
+    Used to stream word-by-word via insight_summary_delta SSE events while the
+    full LLM insight resolves in the background. No LLM call — instant.
+    """
+    if not rows or not columns:
+        return "Truy vấn đã chạy thành công nhưng không có dữ liệu để phân tích."
+
+    n = len(rows)
+    numeric_cols = _numeric_columns(rows, columns)
+    if not numeric_cols:
+        return f"Đã tìm thấy {n} kết quả. Đang phân tích chi tiết..."
+
+    metric_col = _pick_primary_metric(numeric_cols)
+    metric_label = field_label(metric_col)
+    values = [_coerce_number(r.get(metric_col)) for r in rows if _coerce_number(r.get(metric_col)) is not None]
+    if not values:
+        return f"Đã tìm thấy {n} kết quả. Đang phân tích chi tiết..."
+
+    total = sum(values)
+    top_val = max(values)
+    dim_col = _pick_dimension_column(columns, rows, numeric_cols)
+    dim_label = field_label(dim_col) if dim_col else ""
+
+    if dim_col and n > 1:
+        top_row = max(rows, key=lambda r: _coerce_number(r.get(metric_col)) or 0.0)
+        top_name = str(top_row.get(dim_col) or "")
+        from unit_metadata import format_value_with_unit
+        try:
+            top_display = format_value_with_unit(top_val, metric_col)
+        except Exception:
+            top_display = f"{top_val:,.0f}"
+        return (
+            f"Đã phân tích {n} {dim_label or 'mục'}. "
+            f"{dim_label.capitalize() or 'Mục'} dẫn đầu: {top_name} với {metric_label} {top_display}. "
+            "Đang tổng hợp phân tích chi tiết..."
+        )
+
+    try:
+        from unit_metadata import format_value_with_unit
+        total_display = format_value_with_unit(total, metric_col)
+    except Exception:
+        total_display = f"{total:,.0f}"
+    return f"Tổng {metric_label}: {total_display} từ {n} kết quả. Đang tổng hợp phân tích chi tiết..."
+
+
 def _insight_system_prompt_for_request() -> tuple[str, str]:
   skill_context = _skill_insight_context_for_request()
   if not skill_context:

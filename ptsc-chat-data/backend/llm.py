@@ -203,6 +203,11 @@ def _build_response_kwargs(
         "input": _build_response_input(system_prompt, user_prompt),
         "temperature": temperature,
         "timeout": timeout or settings.SQL_TIMEOUT_SECONDS,
+        # W3a: enable OpenAI prompt caching — the API automatically caches
+        # prefixes >1024 tokens. SQL system prompt (schema+KPIs) is ~2-4k tokens
+        # and is identical across requests for the same template, so cache hits
+        # are expected on repeated queries. cached_tokens tracked in _normalize_usage.
+        "store": True,
     }
     if max_output_tokens is not None:
         kwargs["max_output_tokens"] = max(int(max_output_tokens), 1)
