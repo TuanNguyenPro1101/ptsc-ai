@@ -326,6 +326,7 @@ async def _resolve_postprocess_results(
     rows: list[dict[str, Any]],
     columns: list[str],
     tables_used: list[str],
+    planner: dict[str, Any] | None = None,
 ):
     import routers._query_pipeline as query_pipeline
 
@@ -336,7 +337,7 @@ async def _resolve_postprocess_results(
     try:
         return await _pipeline_resolve_postprocess_results(
             question=question, sql=sql, rows=rows,
-            columns=columns, tables_used=tables_used,
+            columns=columns, tables_used=tables_used, planner=planner,
         )
     finally:
         query_pipeline.generate_insight_payload = original_insight

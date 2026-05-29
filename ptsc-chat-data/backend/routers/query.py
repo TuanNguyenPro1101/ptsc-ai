@@ -56,18 +56,24 @@ from routers._public import (
 from routers._query_pipeline import (
     _build_debug_metadata,
     _build_direct_query_response,
+    _build_rag_sources_payload,
     _build_missing_data_insight,
     _clarification_detail_from_ambiguity,
     _clarification_prompt_from_ambiguity,
     _compute_postprocess_quality,
+    _finalize_document_lookup_from_hits,
     _resolve_query_db_path,
+    _search_rag_hits,
     _sse_envelope,
+    _strip_markdown_artifacts,
 )
 from schemas import (
+    InsightResponse,
     ObservabilitySummary,
     PublicQueryResponse,
     QueryRequest,
     QueryResponse,
+    RagSearchHit,
     RagSearchRequest,
     RagSearchResponse,
     TaskRequest,
@@ -75,6 +81,7 @@ from schemas import (
 from semantic import field_labels
 from units import build_unit_metadata
 from org_store import get_org
+from fusion import FusionResult, fuse_responses
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -122,6 +129,60 @@ def _resolve_followup_context(
         if structured_context:
             return structured_context
     return session_store.get_followup_context(session_id, question)
+
+
+def _build_stream_table_payload(
+    *,
+    query_id: str,
+    res: dict[str, Any],
+    request_intent: Any,
+    sanitized_request_intent: Any,
+    followup_context: dict[str, Any] | None,
+    access_context: dict[str, Any],
+    latency_ms: int,
+    trace_id: str | None = None,
+) -> dict[str, Any]:
+    if settings.PUBLIC_DEMO_MODE:
+        return {
+            "query_id": query_id,
+            "question": _mask_public_identifier_text(res["question"]),
+            "columns": _sanitize_public_columns(res["columns"]),
+            "column_labels": _sanitize_public_column_labels(res.get("column_labels") or field_labels(res["columns"])),
+            "rows": _sanitize_public_rows(res["rows"]),
+            "cached": res.get("cached", False),
+            "latency_ms": latency_ms,
+            "query_mode": res.get("query_mode"),
+            "request_intent": sanitized_request_intent.model_dump() if sanitized_request_intent else request_intent.model_dump(),
+            "response_type": "analytics",
+        }
+
+    payload = {
+        "query_id": query_id,
+        "question": res["question"],
+        "columns": res["columns"],
+        "column_labels": res.get("column_labels") or field_labels(res["columns"]),
+        "rows": res["rows"],
+        "cached": res.get("cached", False),
+        "latency_ms": latency_ms,
+        "query_mode": res.get("query_mode"),
+        "request_intent": request_intent.model_dump(),
+        "response_type": "analytics",
+    }
+    payload.update(
+        {
+            "sql": res["sql"],
+            "entity_resolutions": res["entity_resolutions"],
+            "planner": res.get("planner"),
+            "debug_metadata": _build_debug_metadata(followup_context, res["sql"]),
+            "observability": get_trace_summary(trace_id, total_latency_ms=latency_ms).model_dump() if trace_id else None,
+            "unit_metadata": {key: unit.model_dump() for key, unit in build_unit_metadata(res["rows"], res["columns"]).items()},
+            "user_id": str(access_context.get("user_id") or ""),
+            "user_role": str(access_context.get("role") or ""),
+            "rbac_filters_applied": res.get("rbac_filters_applied", []),
+            "decision": res.get("decision"),
+        }
+    )
+    return payload
 
 
 @router.post("/api/rag/search", response_model=RagSearchResponse)
@@ -233,6 +294,7 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
             rows=res["rows"],
             columns=res["columns"],
             tables_used=res.get("tables_used", []),
+            planner=res.get("planner"),
         )
         data_gap = res.get("data_gap") if isinstance(res.get("data_gap"), dict) else None
         if data_gap:
@@ -375,6 +437,7 @@ async def query_stream(req: QueryRequest, request: Request):
             request_intent = _classify_request_intent_for_workspace(_main, req.question, template_slug)
             record_stage_latency("intent", int((time.perf_counter() - intent_started) * 1000))
             sanitized_request_intent = _sanitize_public_request_intent(request_intent)
+            record_stage_latency("time_to_first_sse", int((time.time() - start) * 1000))
             yield _sse_envelope(
                 "request_intent",
                 {
@@ -396,19 +459,257 @@ async def query_stream(req: QueryRequest, request: Request):
             if request_intent.hybrid_mode and request_intent.request_intent in {"analytics_query", "document_lookup"}:
                 query_db_path = _resolve_query_db_path(access_context)
                 await mdm_resolver.load_from_db(query_db_path)
-                response = await _main._handle_hybrid_query(
-                    req=req, request_intent=request_intent, start=start, trace_id=trace_id,
-                    query_id=query_id, access_context=access_context,
-                    followup_context=followup_context, query_db_path=query_db_path,
+                sql_timeout = max(float(settings.SQL_PIPELINE_TIMEOUT_SECONDS), 1.0)
+
+                async def _sql_leg() -> dict[str, Any]:
+                    sql_leg_started = time.perf_counter()
+                    try:
+                        return await asyncio.wait_for(
+                            _main._run_pipeline_with_access(req.question, query_db_path, followup_context, access_context),
+                            timeout=sql_timeout,
+                        )
+                    finally:
+                        record_stage_latency("fusion_sql", int((time.perf_counter() - sql_leg_started) * 1000))
+
+                async def _rag_leg() -> list[dict[str, Any]]:
+                    rag_leg_started = time.perf_counter()
+                    try:
+                        return await _search_rag_hits(
+                            req=req,
+                            access_context=access_context,
+                            session_context_store=_main.session_context_store,
+                        )
+                    finally:
+                        record_stage_latency("fusion_rag", int((time.perf_counter() - rag_leg_started) * 1000))
+
+                sql_task = asyncio.create_task(_sql_leg())
+                rag_task = asyncio.create_task(_rag_leg())
+                pending: set[asyncio.Task[Any]] = {sql_task, rag_task}
+                sql_result: dict[str, Any] | None = None
+                rag_hits: list[dict[str, Any]] = []
+                sql_error = ""
+                rag_error = ""
+
+                while pending:
+                    done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                    for task in done:
+                        if task is sql_task:
+                            try:
+                                sql_result = task.result()
+                                table_latency = int((time.time() - start) * 1000)
+                                record_stage_latency("time_to_table", table_latency)
+                                table_payload = _build_stream_table_payload(
+                                    query_id=query_id,
+                                    res=sql_result,
+                                    request_intent=request_intent,
+                                    sanitized_request_intent=sanitized_request_intent,
+                                    followup_context=followup_context,
+                                    access_context=access_context,
+                                    latency_ms=table_latency,
+                                    trace_id=trace_id,
+                                )
+                                table_payload["query_mode"] = "hybrid_sql_rag"
+                                yield _sse_envelope("table", table_payload)
+                            except asyncio.TimeoutError:
+                                sql_error = "sql_timeout"
+                            except Exception as exc:
+                                sql_error = str(exc)
+                        elif task is rag_task:
+                            try:
+                                rag_hits = task.result()
+                                sources_latency = int((time.time() - start) * 1000)
+                                record_stage_latency("time_to_rag_sources", sources_latency)
+                                yield _sse_envelope(
+                                    "rag_sources",
+                                    _build_rag_sources_payload(
+                                        req=req,
+                                        request_intent=request_intent,
+                                        query_id=query_id,
+                                        hits=rag_hits,
+                                        latency_ms=sources_latency,
+                                        access_context=access_context,
+                                    ),
+                                )
+                            except Exception as exc:
+                                rag_error = str(exc)
+
+                if not sql_result:
+                    response = await _finalize_document_lookup_from_hits(
+                        req=req,
+                        request_intent=request_intent,
+                        start=start,
+                        trace_id=trace_id,
+                        query_id=query_id,
+                        access_context=access_context,
+                        session_context_store=_main.session_context_store,
+                        hits=rag_hits,
+                    )
+                    yield _sse_envelope("message", {"message": response.direct_response or ""})
+                    yield _sse_envelope("done", {"response": _serialize_query_response(response).model_dump()})
+                    return
+
+                fusion = FusionResult(
+                    sql_answer=sql_result,
+                    rag_answer={
+                        "hits": rag_hits,
+                        "passages": [
+                            {
+                                "source": h.get("citation", h.get("title", "")),
+                                "content": h.get("content", ""),
+                                "doc_id": h.get("doc_id", ""),
+                            }
+                            for h in rag_hits
+                        ],
+                    } if rag_hits else None,
+                    sql_error=sql_error,
+                    rag_error=rag_error,
+                    has_result=True,
                 )
+                if fusion.sql_answer and fusion.rag_answer:
+                    synthesis_started = time.perf_counter()
+                    fusion = await asyncio.to_thread(fuse_responses, req.question, fusion)
+                    record_stage_latency("fusion_synthesis", int((time.perf_counter() - synthesis_started) * 1000))
+                if fusion.narrative:
+                    fusion.narrative = _strip_markdown_artifacts(fusion.narrative)
+
+                res = sql_result
+                insight, charts = await _main._resolve_postprocess_results(
+                    question=req.question,
+                    sql=res["sql"],
+                    rows=res["rows"],
+                    columns=res["columns"],
+                    tables_used=res.get("tables_used", []),
+                    planner=res.get("planner"),
+                )
+                data_gap = res.get("data_gap") if isinstance(res.get("data_gap"), dict) else None
+                if data_gap:
+                    insight = _build_missing_data_insight(data_gap)
+                    charts = []
+                if fusion.narrative and insight:
+                    rag_sources = [h.get("citation", "") for h in rag_hits[:3] if h.get("citation")]
+                    insight = InsightResponse(
+                        summary=fusion.narrative,
+                        trends=insight.trends,
+                        anomalies=insight.anomalies,
+                        causes=insight.causes,
+                        actions=insight.actions,
+                        confidence=insight.confidence,
+                        data_sources=list(insight.data_sources) + rag_sources,
+                    )
+
+                rag_hit_models: list[RagSearchHit] = []
+                for hit in rag_hits:
+                    try:
+                        rag_hit_models.append(RagSearchHit(**hit))
+                    except Exception:
+                        continue
+                latency = int((time.time() - start) * 1000)
+                record_stage_latency("time_to_final_answer", latency)
+                observability = finalize_trace(trace_id, total_latency_ms=latency)
+                response = QueryResponse(
+                    query_id=query_id,
+                    question=res["question"],
+                    sql=res["sql"],
+                    columns=res["columns"],
+                    column_labels=res.get("column_labels") or field_labels(res["columns"]),
+                    rows=res["rows"],
+                    charts=charts,
+                    chart_config=charts[0] if charts else None,
+                    entity_resolutions=res.get("entity_resolutions", []),
+                    cached=res.get("cached", False),
+                    latency_ms=latency,
+                    insight=insight,
+                    query_mode="hybrid_sql_rag",
+                    planner=res.get("planner"),
+                    observability=ObservabilitySummary(**observability) if isinstance(observability, dict) else observability,
+                    debug_metadata=_build_debug_metadata(followup_context, res["sql"]),
+                    request_intent=request_intent,
+                    unit_metadata=build_unit_metadata(res["rows"], res["columns"]),
+                    user_id=str(access_context.get("user_id") or ""),
+                    user_role=str(access_context.get("role") or ""),
+                    rbac_filters_applied=res.get("rbac_filters_applied", []),
+                    decision=res.get("decision"),
+                    rag_hits=rag_hit_models,
+                    response_type="analytics",
+                )
+                _main.session_context_store.record_turn(
+                    session_id=req.session_id,
+                    question=res["question"],
+                    sql=res["sql"],
+                    columns=res["columns"],
+                    rows=res["rows"],
+                    resolved_reference=(followup_context or {}).get("resolved_reference") if followup_context else None,
+                    planner=res.get("planner") or {},
+                )
+                _append_query_log(
+                    req,
+                    res.get("tables_used", []),
+                    latency,
+                    res.get("cached", False),
+                    query_id=query_id,
+                    sql=res.get("sql", ""),
+                    query_mode="hybrid_sql_rag",
+                    planner_profile=res.get("planner_profile"),
+                    plan_violations=res.get("plan_violations", []),
+                    correction_attempts=int(res.get("correction_attempts", 0) or 0),
+                    correction_reasons=res.get("correction_reasons", []),
+                    sql_generation_attempts=int(res.get("sql_generation_attempts", 0) or 0),
+                    observability=observability,
+                    request_intent=request_intent,
+                    postprocess_quality=_compute_postprocess_quality(
+                        insight=insight, charts=charts, request_intent=request_intent, data_gap=data_gap,
+                    ),
+                )
+                _append_audit_log(
+                    query_id=query_id,
+                    access_context=access_context,
+                    session_id=req.session_id,
+                    question=req.question,
+                    sql=res.get("sql", ""),
+                    tables_used=res.get("tables_used", []),
+                    row_count=len(res.get("rows", []) or []),
+                    duration_ms=latency,
+                    status="success",
+                    observability=observability,
+                    decision=res.get("decision"),
+                )
+                _emit_runtime_alerts(
+                    correction_attempts=int(res.get("correction_attempts", 0) or 0),
+                    correction_reasons=res.get("correction_reasons", []),
+                )
+                await asyncio.to_thread(_record_trial_query_success, access_context, trial_snapshot)
                 yield _sse_envelope("message", {"message": response.direct_response or (response.insight.summary if response.insight else "")})
                 yield _sse_envelope("done", {"response": _serialize_query_response(response).model_dump()})
                 return
 
             if request_intent.request_intent == "document_lookup":
-                response = await _main._handle_document_lookup(
-                    req=req, request_intent=request_intent, start=start, trace_id=trace_id,
-                    query_id=query_id, access_context=access_context,
+                hits = await _search_rag_hits(
+                    req=req,
+                    access_context=access_context,
+                    session_context_store=_main.session_context_store,
+                )
+                sources_latency = int((time.time() - start) * 1000)
+                record_stage_latency("time_to_rag_sources", sources_latency)
+                yield _sse_envelope(
+                    "rag_sources",
+                    _build_rag_sources_payload(
+                        req=req,
+                        request_intent=request_intent,
+                        query_id=query_id,
+                        hits=hits,
+                        latency_ms=sources_latency,
+                        access_context=access_context,
+                    ),
+                )
+                response = await _finalize_document_lookup_from_hits(
+                    req=req,
+                    request_intent=request_intent,
+                    start=start,
+                    trace_id=trace_id,
+                    query_id=query_id,
+                    access_context=access_context,
+                    session_context_store=_main.session_context_store,
+                    hits=hits,
                 )
                 yield _sse_envelope("message", {"message": response.direct_response or ""})
                 yield _sse_envelope("done", {"response": _serialize_query_response(response).model_dump()})
@@ -417,6 +718,7 @@ async def query_stream(req: QueryRequest, request: Request):
                 message = build_direct_response(request_intent, template_slug=template_slug)
                 yield _sse_envelope("message", {"message": message})
                 latency = int((time.time() - start) * 1000)
+                record_stage_latency("time_to_final_answer", latency)
                 observability = finalize_trace(trace_id, total_latency_ms=latency)
                 response = _build_direct_query_response(req, request_intent, message, latency, query_id, access_context)
                 response.observability = ObservabilitySummary(**observability) if isinstance(observability, dict) else observability
@@ -456,6 +758,7 @@ async def query_stream(req: QueryRequest, request: Request):
                 raise RuntimeError("sql_pipeline_timeout") from exc
             record_stage_latency("sql_pipeline", int((time.perf_counter() - sql_started) * 1000))
             sql_stage_latency = int((time.time() - start) * 1000)
+            record_stage_latency("time_to_table", sql_stage_latency)
 
             _main.session_context_store.record_turn(
                 session_id=req.session_id,
@@ -465,51 +768,22 @@ async def query_stream(req: QueryRequest, request: Request):
                 planner=res.get("planner") or {},
             )
 
-            if settings.PUBLIC_DEMO_MODE:
-                table_payload: dict[str, Any] = {
-                    "query_id": query_id,
-                    "question": _mask_public_identifier_text(res["question"]),
-                    "columns": _sanitize_public_columns(res["columns"]),
-                    "column_labels": _sanitize_public_column_labels(res.get("column_labels") or field_labels(res["columns"])),
-                    "rows": _sanitize_public_rows(res["rows"]),
-                    "cached": res.get("cached", False),
-                    "latency_ms": sql_stage_latency,
-                    "query_mode": res.get("query_mode"),
-                    "request_intent": sanitized_request_intent.model_dump() if sanitized_request_intent else request_intent.model_dump(),
-                    "response_type": "analytics",
-                }
-            else:
-                table_payload = {
-                    "query_id": query_id,
-                    "question": res["question"],
-                    "columns": res["columns"],
-                    "column_labels": res.get("column_labels") or field_labels(res["columns"]),
-                    "rows": res["rows"],
-                    "cached": res.get("cached", False),
-                    "latency_ms": sql_stage_latency,
-                    "query_mode": res.get("query_mode"),
-                    "request_intent": request_intent.model_dump(),
-                    "response_type": "analytics",
-                }
-                table_payload.update(
-                    {
-                        "sql": res["sql"],
-                        "entity_resolutions": res["entity_resolutions"],
-                        "planner": res.get("planner"),
-                        "debug_metadata": _build_debug_metadata(followup_context, res["sql"]),
-                        "observability": get_trace_summary(trace_id, total_latency_ms=sql_stage_latency).model_dump(),
-                        "unit_metadata": {key: unit.model_dump() for key, unit in build_unit_metadata(res["rows"], res["columns"]).items()},
-                        "user_id": str(access_context.get("user_id") or ""),
-                        "user_role": str(access_context.get("role") or ""),
-                        "rbac_filters_applied": res.get("rbac_filters_applied", []),
-                        "decision": res.get("decision"),
-                    }
-                )
+            table_payload = _build_stream_table_payload(
+                query_id=query_id,
+                res=res,
+                request_intent=request_intent,
+                sanitized_request_intent=sanitized_request_intent,
+                followup_context=followup_context,
+                access_context=access_context,
+                latency_ms=sql_stage_latency,
+                trace_id=trace_id,
+            )
             yield _sse_envelope("table", table_payload)
 
             insight, charts = await _main._resolve_postprocess_results(
                 question=req.question, sql=res["sql"], rows=res["rows"],
                 columns=res["columns"], tables_used=res.get("tables_used", []),
+                planner=res.get("planner"),
             )
             data_gap = res.get("data_gap") if isinstance(res.get("data_gap"), dict) else None
             if data_gap:
@@ -525,6 +799,7 @@ async def query_stream(req: QueryRequest, request: Request):
             yield _sse_envelope("charts", chart_payload)
 
             latency = int((time.time() - start) * 1000)
+            record_stage_latency("time_to_final_answer", latency)
             observability = finalize_trace(trace_id, total_latency_ms=latency)
             _append_query_log(
                 req, res.get("tables_used", []), latency, res.get("cached", False),

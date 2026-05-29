@@ -18,7 +18,7 @@ from typing import Any
 
 from config import settings
 from document_store import search_documents
-from fusion import fuse_responses, run_hybrid_pipelines
+from fusion import FusionResult, fuse_responses, run_hybrid_pipelines
 from insight import (
     _fallback_chart_configs,
     build_deterministic_insight_payload,
@@ -308,11 +308,23 @@ async def _resolve_postprocess_results(
     rows: list[dict[str, Any]],
     columns: list[str],
     tables_used: list[str],
+    planner: dict[str, Any] | None = None,
 ) -> tuple[InsightResponse, list[ChartConfig]]:
     labels_map = field_labels(columns)
     fallback_charts = _fallback_chart_configs(question, rows, columns, labels_map)
     fallback_insight = build_deterministic_insight_payload(question, rows, columns, tables_used)
     timeout = max(float(settings.STREAM_POSTPROCESS_TIMEOUT_SECONDS), 1.0)
+    planner_payload = planner if isinstance(planner, dict) else {}
+    fast_postprocess = (
+        bool(getattr(settings, "ENABLE_FAST_DETERMINISTIC_POSTPROCESS", True))
+        and str(planner_payload.get("strategy") or "").strip().lower() == "deterministic"
+        and str(planner_payload.get("complexity") or "").strip().lower() != "hard"
+        and len(rows or []) <= int(getattr(settings, "FAST_POSTPROCESS_MAX_ROWS", 25) or 25)
+    )
+    if fast_postprocess:
+        record_stage_latency("insight", 0)
+        record_stage_latency("charts", 0)
+        return fallback_insight, fallback_charts
 
     async def _resolve_insight() -> InsightResponse:
         started = time.perf_counter()
@@ -674,17 +686,70 @@ def _build_debug_metadata(followup_context: dict[str, Any] | None, sql: str) -> 
     }
 
 
-async def _handle_document_lookup(
+def _rag_hits_payload(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    payload: list[dict[str, Any]] = []
+    for hit in hits:
+        try:
+            payload.append(RagSearchHit(**hit).model_dump())
+        except Exception:
+            continue
+    return payload
+
+
+def _rag_stream_message(hits: list[dict[str, Any]]) -> str:
+    if hits:
+        return f"Đã tìm thấy {len(hits)} nguồn tài liệu liên quan, đang tổng hợp câu trả lời."
+    return "Chưa tìm thấy tài liệu phù hợp trong kho hiện tại."
+
+
+def _build_rag_sources_payload(
     *,
     req: QueryRequest,
     request_intent: RequestIntentDecision,
-    start: float,
-    trace_id: str,
     query_id: str,
+    hits: list[dict[str, Any]],
+    latency_ms: int,
+    access_context: dict[str, Any] | None,
+) -> dict[str, Any]:
+    message = _rag_stream_message(hits)
+    return {
+        "query_id": query_id,
+        "question": req.question,
+        "sql": "",
+        "columns": [],
+        "column_labels": {},
+        "rows": [],
+        "charts": [],
+        "chart_config": None,
+        "entity_resolutions": [],
+        "cached": False,
+        "latency_ms": latency_ms,
+        "insight": InsightResponse(
+            summary=message,
+            trends=[],
+            anomalies=[],
+            causes=[],
+            actions=[],
+            confidence=request_intent.confidence,
+            data_sources=[str(h.get("title") or "") for h in hits[:3]],
+        ).model_dump(),
+        "query_mode": "document_lookup",
+        "request_intent": request_intent.model_dump(),
+        "direct_response": message,
+        "unit_metadata": {},
+        "user_id": str((access_context or {}).get("user_id") or ""),
+        "user_role": str((access_context or {}).get("role") or ""),
+        "rag_hits": _rag_hits_payload(hits),
+        "response_type": "rag",
+    }
+
+
+async def _search_rag_hits(
+    *,
+    req: QueryRequest,
     access_context: dict[str, Any] | None,
     session_context_store: Any,
-) -> QueryResponse:
-    """Phase 2 RAG branch — retrieval + rerank + synthesis with timing."""
+) -> list[dict[str, Any]]:
     department = ""
     scoped_projects: list[str] = []
     if isinstance(access_context, dict):
@@ -693,17 +758,13 @@ async def _handle_document_lookup(
         if isinstance(policy, dict):
             scoped_projects = [str(v) for v in (policy.get("project") or [])]
 
-    # B3: thread previous RAG doc ids to bias follow-ups like
-    # "trong hợp đồng đó, điều 5 nói gì?" toward the prior document set.
     last_rag_ids: list[str] = []
     try:
         last_rag_ids = list(session_context_store.get_last_rag_doc_ids(req.session_id) or [])
     except Exception:
         last_rag_ids = []
 
-    # --- RAG search with timing ---
-    import time as _time
-    search_started = _time.perf_counter()
+    search_started = time.perf_counter()
     hits = await asyncio.to_thread(
         search_documents,
         req.question,
@@ -712,9 +773,6 @@ async def _handle_document_lookup(
         department=department,
         project_ids=scoped_projects,
     )
-    # If a follow-up has prior RAG doc ids and the new search didn't hit any of
-    # them, fall back to those documents (Phase 2 carve-out: chunk-level RBAC
-    # is Phase 3; we trust that prior hits already passed the access filter).
     if last_rag_ids and not any(h.get("doc_id") in last_rag_ids for h in hits):
         prior = await asyncio.to_thread(
             search_documents,
@@ -726,26 +784,36 @@ async def _handle_document_lookup(
             threshold=0.0,
         )
         hits = [h for h in prior if h.get("doc_id") in last_rag_ids][: settings.RAG_TOP_K] or hits
-    record_stage_latency("rag_search", int((_time.perf_counter() - search_started) * 1000))
+    record_stage_latency("rag_search", int((time.perf_counter() - search_started) * 1000))
 
-    # --- Rerank with timing ---
-    rerank_started = _time.perf_counter()
+    rerank_started = time.perf_counter()
     if hits:
         hits = await asyncio.to_thread(rag_rerank, req.question, hits)
-    record_stage_latency("rag_rerank", int((_time.perf_counter() - rerank_started) * 1000))
+    record_stage_latency("rag_rerank", int((time.perf_counter() - rerank_started) * 1000))
 
-    hits = _select_rag_hits_for_answer(hits)
+    return _select_rag_hits_for_answer(hits)
 
-    # --- Synthesis with timing ---
-    synthesis_started = _time.perf_counter()
+
+async def _finalize_document_lookup_from_hits(
+    *,
+    req: QueryRequest,
+    request_intent: RequestIntentDecision,
+    start: float,
+    trace_id: str,
+    query_id: str,
+    access_context: dict[str, Any] | None,
+    session_context_store: Any,
+    hits: list[dict[str, Any]],
+) -> QueryResponse:
+    synthesis_started = time.perf_counter()
     synthesized_answer = await asyncio.to_thread(_synthesize_rag_answer, req.question, hits)
-    record_stage_latency("rag_synthesis", int((_time.perf_counter() - synthesis_started) * 1000))
+    record_stage_latency("rag_synthesis", int((time.perf_counter() - synthesis_started) * 1000))
 
-    # Strip markdown artifacts from synthesis
     if synthesized_answer:
         synthesized_answer = _strip_markdown_artifacts(synthesized_answer)
 
     latency = int((time.time() - start) * 1000)
+    record_stage_latency("time_to_final_answer", latency)
     observability = finalize_trace(trace_id, total_latency_ms=latency)
     response = _build_rag_query_response(
         req,
@@ -758,8 +826,6 @@ async def _handle_document_lookup(
     )
     response.observability = ObservabilitySummary(**observability) if isinstance(observability, dict) else observability
 
-    # Persist RAG context for follow-ups (CTO-compliant: store doc/chunk IDs only,
-    # never raw chunk content).
     try:
         session_context_store.record_rag_turn(
             session_id=req.session_id,
@@ -792,6 +858,34 @@ async def _handle_document_lookup(
         status="success",
     )
     return response
+
+
+async def _handle_document_lookup(
+    *,
+    req: QueryRequest,
+    request_intent: RequestIntentDecision,
+    start: float,
+    trace_id: str,
+    query_id: str,
+    access_context: dict[str, Any] | None,
+    session_context_store: Any,
+) -> QueryResponse:
+    """Phase 2 RAG branch — retrieval + rerank + synthesis with timing."""
+    hits = await _search_rag_hits(
+        req=req,
+        access_context=access_context,
+        session_context_store=session_context_store,
+    )
+    return await _finalize_document_lookup_from_hits(
+        req=req,
+        request_intent=request_intent,
+        start=start,
+        trace_id=trace_id,
+        query_id=query_id,
+        access_context=access_context,
+        session_context_store=session_context_store,
+        hits=hits,
+    )
 
 
 async def _run_pipeline_with_access(
@@ -847,22 +941,21 @@ async def _handle_hybrid_query(
 
     async def rag_runner(_q: str) -> dict[str, Any]:
         rag_started = _time.perf_counter()
-        department = str((access_context or {}).get("department") or "")
-        hits = await asyncio.to_thread(
-            search_documents, _q,
-            top_k=settings.RAG_TOP_K, doc_types=[], department=department, project_ids=[],
-        )
-        if hits:
-            hits = await asyncio.to_thread(rag_rerank, _q, hits)
-        hits = _select_rag_hits_for_answer(hits)
-        record_stage_latency("fusion_rag", int((_time.perf_counter() - rag_started) * 1000))
-        return {
-            "hits": hits,
-            "passages": [
-                {"source": h.get("citation", h.get("title", "")), "content": h.get("content", ""), "doc_id": h.get("doc_id", "")}
-                for h in hits
-            ],
-        }
+        try:
+            hits = await _search_rag_hits(
+                req=req,
+                access_context=access_context,
+                session_context_store=session_context_store,
+            )
+            return {
+                "hits": hits,
+                "passages": [
+                    {"source": h.get("citation", h.get("title", "")), "content": h.get("content", ""), "doc_id": h.get("doc_id", "")}
+                    for h in hits
+                ],
+            }
+        finally:
+            record_stage_latency("fusion_rag", int((_time.perf_counter() - rag_started) * 1000))
 
     fusion = await run_hybrid_pipelines(
         req.question, sql_runner=sql_runner, rag_runner=rag_runner,
@@ -879,14 +972,14 @@ async def _handle_hybrid_query(
     if fusion.narrative:
         fusion.narrative = _strip_markdown_artifacts(fusion.narrative)
 
-    latency = int((time.time() - start) * 1000)
-    observability = finalize_trace(trace_id, total_latency_ms=latency)
-
     # Degrade: SQL failed → RAG-only
     if not fusion.sql_answer:
         rag_hits_raw = (fusion.rag_answer or {}).get("hits", [])
         rag_hits_raw = _select_rag_hits_for_answer(rag_hits_raw)
         synthesized_answer = await asyncio.to_thread(_synthesize_rag_answer, req.question, rag_hits_raw)
+        latency = int((time.time() - start) * 1000)
+        record_stage_latency("time_to_final_answer", latency)
+        observability = finalize_trace(trace_id, total_latency_ms=latency)
         response = _build_rag_query_response(
             req,
             request_intent,
@@ -926,12 +1019,14 @@ async def _handle_hybrid_query(
             insight, charts = await _resolve_postprocess_results(
                 question=req.question, sql=res["sql"], rows=res["rows"],
                 columns=res["columns"], tables_used=res.get("tables_used", []),
+                planner=res.get("planner"),
             )
             data_gap = res.get("data_gap") if isinstance(res.get("data_gap"), dict) else None
     else:
         insight, charts = await _resolve_postprocess_results(
             question=req.question, sql=res["sql"], rows=res["rows"],
             columns=res["columns"], tables_used=res.get("tables_used", []),
+            planner=res.get("planner"),
         )
         data_gap = res.get("data_gap") if isinstance(res.get("data_gap"), dict) else None
     if data_gap:
@@ -949,6 +1044,10 @@ async def _handle_hybrid_query(
             confidence=insight.confidence,
             data_sources=list(insight.data_sources) + rag_sources,
         )
+
+    latency = int((time.time() - start) * 1000)
+    record_stage_latency("time_to_final_answer", latency)
+    observability = finalize_trace(trace_id, total_latency_ms=latency)
 
     rag_hits_raw = (fusion.rag_answer or {}).get("hits", []) if fusion.rag_answer else []
     rag_hits = [RagSearchHit(**h) for h in rag_hits_raw]

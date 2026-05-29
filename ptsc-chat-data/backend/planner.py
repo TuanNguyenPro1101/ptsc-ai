@@ -722,6 +722,20 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
     _current_tpl = get_current_org_template()
     if _current_tpl != "heavy_industry" and intent == "generic":
         _nonheavy_dimensions = _detect_nonheavy_dimensions(question, _current_tpl)
+    if _current_tpl == "mechanical_manufacturing":
+        normalized_for_template = match_text(question)
+        mechanical_kpis = set(kpis)
+        deterministic_mechanical_hard_pattern = (
+            (
+                "downtime_hours_by_reason" in mechanical_kpis
+                and any(token in normalized_for_template for token in ("reason", "nguyen nhan", "dung may", "downtime"))
+            )
+            or {"oee", "defect_rate", "downtime_hours_by_reason"}.issubset(mechanical_kpis)
+        )
+        if deterministic_mechanical_hard_pattern:
+            hard_reasoning = False
+            complexity = "medium"
+            strategy = "deterministic"
 
     return _sanitize_plan(
         QueryPlan(
@@ -758,6 +772,12 @@ def _heuristic_confidence(plan: QueryPlan, question: str) -> float:
         confidence += 0.05
     if plan.kpis:
         confidence += 0.05
+    if (
+        get_current_org_template() == "mechanical_manufacturing"
+        and plan.strategy == "deterministic"
+        and any(kpi in {"oee", "defect_rate", "downtime_hours_by_reason"} for kpi in plan.kpis)
+    ):
+        confidence += 0.1
     if detect_limit(question) != 20:
         confidence += 0.03
 

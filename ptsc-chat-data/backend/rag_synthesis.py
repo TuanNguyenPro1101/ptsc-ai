@@ -28,15 +28,22 @@ from prompts.rag import (  # noqa: F401
 logger = logging.getLogger(__name__)
 
 
+def _effective_max_output_tokens() -> int:
+    configured = max(int(getattr(settings, "RAG_SYNTHESIS_MAX_TOKENS", 800) or 800), 1)
+    return min(configured, 800)
+
+
 def _format_chunks_for_synthesis(hits: list[dict[str, Any]]) -> str:
     """Format retrieved chunks into a numbered text block for the LLM."""
     parts = []
-    for i, h in enumerate(hits, 1):
+    chunk_char_limit = max(int(getattr(settings, "RAG_SYNTHESIS_CHUNK_CHAR_LIMIT", 900) or 900), 1)
+    source_limit = max(int(getattr(settings, "RAG_SYNTHESIS_SOURCE_LIMIT", 4) or 4), 1)
+    for i, h in enumerate(hits[:source_limit], 1):
         title = h.get("title", "Tài liệu")
         page = h.get("page")
         section = h.get("section") or ""
         loc = f"trang {page}" if page else (section if section else "")
-        content = str(h.get("content") or "").strip()[:1200]
+        content = str(h.get("content") or "").strip()[:chunk_char_limit]
         header = f"[{i}] {title}"
         if loc:
             header += f" ({loc})"
@@ -65,6 +72,9 @@ def _synthesis_cache_key(question: str, hits: list[dict[str, Any]]) -> dict[str,
         "question": normalized_q,
         "sources": source_fingerprints,
         "prompt_version": RAG_SYNTHESIS_PROMPT_VERSION,
+        "max_tokens": _effective_max_output_tokens(),
+        "chunk_char_limit": max(int(getattr(settings, "RAG_SYNTHESIS_CHUNK_CHAR_LIMIT", 900) or 900), 1),
+        "source_limit": max(int(getattr(settings, "RAG_SYNTHESIS_SOURCE_LIMIT", 4) or 4), 1),
     }
 
 
@@ -87,7 +97,8 @@ def synthesize_answer(question: str, hits: list[dict[str, Any]]) -> str | None:
         return cached
 
     try:
-        chunks_text = _format_chunks_for_synthesis(hits[:5])
+        source_limit = max(int(getattr(settings, "RAG_SYNTHESIS_SOURCE_LIMIT", 4) or 4), 1)
+        chunks_text = _format_chunks_for_synthesis(hits[:source_limit])
         user_prompt = _SYNTHESIS_USER_TEMPLATE.format(
             question=_pii_mask(question),
             chunks_text=chunks_text,
@@ -99,7 +110,7 @@ def synthesize_answer(question: str, hits: list[dict[str, Any]]) -> str | None:
             user_prompt=user_prompt,
             temperature=0.1,
             force_model=settings.RAG_SYNTHESIS_MODEL,
-            max_output_tokens=settings.RAG_SYNTHESIS_MAX_TOKENS,
+            max_output_tokens=_effective_max_output_tokens(),
             timeout=settings.RAG_SYNTHESIS_TIMEOUT_SECONDS,
         ).strip()
 

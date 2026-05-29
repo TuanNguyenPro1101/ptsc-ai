@@ -40,6 +40,8 @@ class Settings(BaseSettings):
     PRODUCTION_MODE: bool = False
     ENABLE_PRODUCTION_UPGRADES: bool = False
     ENABLE_INSIGHT_FALLBACK_FORCE_MODE: bool = False
+    ENABLE_FAST_DETERMINISTIC_POSTPROCESS: bool = True
+    FAST_POSTPROCESS_MAX_ROWS: int = 25
     ENABLE_FLEXIBLE_MODEL_PRICING: bool = False
     ENABLE_ATOMIC_SEED_ENRICHMENT: bool = False
     DEMO_SCRIPT_MODE: bool = False
@@ -90,7 +92,9 @@ class Settings(BaseSettings):
     RAG_CONFIDENCE_GATE: float = 0.0
     RAG_SYNTHESIS_ENABLED: bool = True
     RAG_SYNTHESIS_MODEL: str = "gpt-5.4-nano-2026-03-17"
-    RAG_SYNTHESIS_MAX_TOKENS: int = 1200
+    RAG_SYNTHESIS_MAX_TOKENS: int = 800
+    RAG_SYNTHESIS_CHUNK_CHAR_LIMIT: int = 900
+    RAG_SYNTHESIS_SOURCE_LIMIT: int = 4
     RAG_SYNTHESIS_TIMEOUT_SECONDS: float = 12.0
     # Embedding backend for RAG. One of:
     #   - "local-hash-v1"           : 256-dim deterministic hash; offline, weak Vietnamese recall.
@@ -274,6 +278,10 @@ class Settings(BaseSettings):
             raise ValueError("RAG_CONFIDENCE_GATE must be between 0 and 1")
         if self.RAG_SYNTHESIS_MAX_TOKENS <= 0:
             raise ValueError("RAG_SYNTHESIS_MAX_TOKENS must be greater than 0")
+        if self.RAG_SYNTHESIS_CHUNK_CHAR_LIMIT <= 0:
+            raise ValueError("RAG_SYNTHESIS_CHUNK_CHAR_LIMIT must be greater than 0")
+        if self.RAG_SYNTHESIS_SOURCE_LIMIT <= 0:
+            raise ValueError("RAG_SYNTHESIS_SOURCE_LIMIT must be greater than 0")
         if self.RAG_SYNTHESIS_TIMEOUT_SECONDS <= 0:
             raise ValueError("RAG_SYNTHESIS_TIMEOUT_SECONDS must be greater than 0")
         if not 0 <= self.LLM_INTENT_CONFIDENCE_THRESHOLD <= 1:

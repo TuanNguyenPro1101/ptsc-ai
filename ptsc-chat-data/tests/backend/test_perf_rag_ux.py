@@ -188,8 +188,21 @@ def test_cache_key_version_bumped():
     assert match and int(match.group(1)) >= 33
 
 
-def test_rag_synthesis_budget_allows_detailed_document_answers():
+def test_rag_synthesis_budget_is_bounded_for_pilot_latency():
     from config import settings
+    from rag_synthesis import _effective_max_output_tokens
 
-    assert settings.RAG_SYNTHESIS_MAX_TOKENS >= 1000
+    assert 600 <= settings.RAG_SYNTHESIS_MAX_TOKENS <= 900
+    assert _effective_max_output_tokens() <= 800
+    assert settings.RAG_SYNTHESIS_SOURCE_LIMIT <= 4
+    assert settings.RAG_SYNTHESIS_CHUNK_CHAR_LIMIT <= 1000
     assert settings.RAG_SYNTHESIS_TIMEOUT_SECONDS >= 10
+
+
+def test_rag_synthesis_effective_token_cap_clamps_prod_override():
+    import rag_synthesis
+
+    with patch("rag_synthesis.settings") as mock_settings:
+        mock_settings.RAG_SYNTHESIS_MAX_TOKENS = 1200
+
+        assert rag_synthesis._effective_max_output_tokens() == 800

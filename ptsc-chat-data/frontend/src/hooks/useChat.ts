@@ -290,7 +290,13 @@ function hasRenderableInsight(data: QueryResponse): boolean {
 }
 
 function hasUsablePartialResponse(data: QueryResponse): boolean {
-  return Boolean(data.sql || data.columns.length || data.rows.length || (data.entity_resolutions?.length ?? 0));
+  return Boolean(
+    data.sql ||
+    data.columns.length ||
+    data.rows.length ||
+    (data.entity_resolutions?.length ?? 0) ||
+    (data.rag_hits?.length ?? 0)
+  );
 }
 
 export function normalizeCompletedResponse(data: QueryResponse): QueryResponse {
@@ -492,6 +498,26 @@ export function useChat(options: UseChatOptions = {}) {
       };
     }
 
+    if (event.event === 'rag_sources') {
+      const nextInsight = event.data.insight || base.insight || { ...emptyInsight };
+      return {
+        ...base,
+        query_id: event.data.query_id || base.query_id,
+        question: event.data.question || base.question,
+        direct_response: event.data.direct_response || base.direct_response,
+        request_intent: event.data.request_intent || base.request_intent,
+        latency_ms: event.data.latency_ms ?? base.latency_ms,
+        columns: base.columns?.length ? base.columns : (event.data.columns || []),
+        rows: base.rows?.length ? base.rows : (event.data.rows || []),
+        charts: base.charts?.length ? base.charts : (event.data.charts || []),
+        chart_config: base.chart_config || event.data.chart_config,
+        insight: nextInsight,
+        rag_hits: event.data.rag_hits || base.rag_hits || [],
+        response_type: base.response_type === 'analytics' ? base.response_type : (event.data.response_type || 'rag'),
+        query_mode: base.query_mode === 'hybrid_sql_rag' ? base.query_mode : (event.data.query_mode || base.query_mode),
+      } as QueryResponse;
+    }
+
     if (event.event === 'charts') {
       return {
         ...base,
@@ -581,6 +607,8 @@ export function useChat(options: UseChatOptions = {}) {
         const statusText =
           event.event === 'table'
             ? 'Đã có bảng dữ liệu, đang sinh insight và biểu đồ...'
+            : event.event === 'rag_sources'
+              ? buildAssistantBubbleContent(currentData)
             : event.event === 'insight'
               ? 'Đã có insight, đang hoàn thiện biểu đồ...'
               : event.event === 'charts'

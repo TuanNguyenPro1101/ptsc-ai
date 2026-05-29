@@ -24,7 +24,7 @@ from planner_sql import (
 )
 from planner_text import sql_safe, time_bucket
 from schemas import QueryPlan
-from sql_dialect import month_bucket, string_agg
+from sql_dialect import month_bucket, month_offset, string_agg
 
 
 # ---------------------------------------------------------------------------
@@ -240,6 +240,35 @@ def _mechanical_production_ranking(
     """Production output and efficiency rankings."""
     dimension = plan.dimensions[0] if plan.dimensions else ""
     metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
+
+    if metric == "oee" and {"defect_rate", "downtime_hours_by_reason"}.issubset(set(plan.kpis)):
+        start_prev_month = month_offset("CURRENT_DATE", 1)
+        start_this_month = month_offset("CURRENT_DATE", 0)
+        return (
+            "WITH oee_calc AS ("
+            "SELECT pr.machine_id, "
+            "ROUND(AVG(CASE WHEN pr.run_time_minutes > 0 AND m.capacity_per_hour > 0 THEN "
+            "((pr.run_time_minutes - pr.downtime_minutes) / NULLIF(pr.run_time_minutes, 0)) "
+            "* (pr.actual_qty / NULLIF(m.capacity_per_hour * pr.run_time_minutes / 60.0, 0)) "
+            "* ((pr.actual_qty - pr.defect_qty) / NULLIF(pr.actual_qty, 0)) END), 4) AS oee, "
+            "ROUND(SUM(pr.defect_qty) * 1.0 / NULLIF(SUM(pr.actual_qty), 0), 4) AS defect_rate "
+            "FROM fact_production_run pr "
+            "JOIN dim_machine m ON m.machine_id = pr.machine_id "
+            f"WHERE pr.run_date >= {start_prev_month} AND pr.run_date < {start_this_month} "
+            "GROUP BY pr.machine_id ORDER BY oee ASC LIMIT 1"
+            "), downtime_reasons AS ("
+            "SELECT dt.machine_id, dt.reason_code, ROUND(SUM(dt.duration_minutes) / 60.0, 2) AS downtime_hours "
+            "FROM fact_downtime dt "
+            "WHERE dt.machine_id = (SELECT machine_id FROM oee_calc) "
+            f"AND dt.incident_date >= {start_prev_month} AND dt.incident_date < {start_this_month} "
+            "GROUP BY dt.machine_id, dt.reason_code ORDER BY downtime_hours DESC LIMIT 3"
+            ") "
+            "SELECT m.machine_name AS machine_name, oc.oee AS oee, oc.defect_rate AS defect_rate, "
+            "dr.reason_code AS reason_code, dr.downtime_hours AS downtime_hours "
+            "FROM oee_calc oc "
+            "JOIN dim_machine m ON m.machine_id = oc.machine_id "
+            "LEFT JOIN downtime_reasons dr ON dr.machine_id = oc.machine_id"
+        )
 
     # OEE by machine — Availability × Performance × Quality per metrics.yml
     if dimension in ("machine_name", "") and metric == "oee":

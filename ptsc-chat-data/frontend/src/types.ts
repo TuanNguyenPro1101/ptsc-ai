@@ -33,11 +33,13 @@ export interface ChartConfig {
 }
 
 export interface RequestIntentDecision {
-  request_intent: "analytics_query" | "greeting_or_help" | "out_of_scope";
+  request_intent: "analytics_query" | "document_lookup" | "mixed_sql_rag_unsupported" | "greeting_or_help" | "out_of_scope";
   confidence: number;
   reason: string;
   blocked: boolean;
   suggested_questions: string[];
+  secondary_intent?: string | null;
+  hybrid_mode?: boolean;
 }
 
 export interface MetricUnit {
@@ -226,6 +228,7 @@ export type FeedbackRating = "up" | "down";
 export type QueryStreamEvent =
   | { event: "request_intent"; data: { request_intent: RequestIntentDecision } }
   | { event: "message"; data: { message: string } }
+  | { event: "rag_sources"; data: Partial<QueryResponse> }
   | { event: "table"; data: Partial<QueryResponse> }
   | { event: "insight"; data: { insight: InsightResponse } }
   | { event: "charts"; data: { charts: ChartConfig[]; chart_config?: ChartConfig } }
