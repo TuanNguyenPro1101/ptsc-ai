@@ -105,3 +105,34 @@ def test_core_questions_route_deterministic(template: str) -> None:
         f"{template}: deterministic core coverage {rate:.0%} "
         f"< {MIN_CORE_COVERAGE:.0%}; missed={missed}"
     )
+
+
+def _mechanical_w1_golden_questions() -> list[tuple[str, str]]:
+    """W1 builder questions live in eval_golden_set.jsonl, which the CLI eval
+    tool (eval_sql_accuracy.py reads few_shot_examples.jsonl) does NOT cover.
+    Gate them here so the B1-B7 builders stay deterministic + valid."""
+    import json
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "templates" / "mechanical_manufacturing" / "eval_golden_set.jsonl"
+    )
+    out: list[tuple[str, str]] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        row = json.loads(line)
+        if str(row.get("source", "")).startswith("w1"):
+            out.append((row["id"], row["q"]))
+    return out
+
+
+@pytest.mark.parametrize("qid,question", _mechanical_w1_golden_questions())
+def test_mechanical_w1_builders_route_deterministic(qid: str, question: str) -> None:
+    """Every W1 (B1-B7) golden question must route to a deterministic builder
+    whose SQL passes the template-aware validator. Protects the new builders
+    since the CLI eval tool does not read eval_golden_set.jsonl."""
+    with request_context_scope(RequestContext(org_id="mechanical_manufacturing")):
+        assert _fires_deterministic(question), (
+            f"{qid} no longer routes deterministic: {question!r}"
+        )

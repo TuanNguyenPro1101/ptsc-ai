@@ -126,10 +126,15 @@ KPI_PRIORITY = {
 
 TEMPLATE_KPI_KEYWORDS = {
     "mechanical_manufacturing": [
+        # Narrow patterns first — prevent over-broad matches hijacking routing
         ("oee", re.compile(r"(\boee\b|hi[eệ]u\s*su[aấ]t\s*thi[eế]t\s*b[iị]|overall\s*equipment|availability|performance|quality)", flags=re.IGNORECASE)),
         ("defect_rate", re.compile(r"(t[yỷ]\s*l[eệ]\s*l[oỗ]i|defect|ph[eế]\s*ph[aẩ]m|\bng\b|scrap)", flags=re.IGNORECASE)),
+        # B1 — lead time (narrow: must mention time/lead/cycle explicitly)
+        ("production_lead_time_days", re.compile(r"(lead\s*time|th[oờ]i\s*gian\s*s[aả]n\s*xu[aấ]t|cycle\s*time|th[oờ]i\s*gian\s*ho[aà]n\s*th[aà]nh|s[aả]n\s*xu[aấ]t\s*m[aấ]t\s*bao\s*l[aâ]u)", flags=re.IGNORECASE)),
         ("production_yield", re.compile(r"(s[aả]n\s*l[uư][oợ]ng|output|s[oố]\s*l[uư][oợ]ng\s*s[aả]n\s*xu[aấ]t|yield|good\s*qty|t[yỷiỉ]\s*l[eệ]\s*[đd][aạ]t|m[aá]y.*ch[aạ]y\s*nhi[eề]u|ch[aạ]y\s*nhi[eề]u\s*nh[aấ]t|ho[aạ]t\s*[đd][oộ]ng\s*nhi[eề]u)", flags=re.IGNORECASE)),
         ("downtime_hours_by_reason", re.compile(r"(downtime|d[uừ]ng\s*m[aá]y|gi[oờ]\s*d[uừ]ng\s*m[aá]y|th[oờ]i\s*gian\s*d[uừ]ng|breakdown)", flags=re.IGNORECASE)),
+        # B2 — channel MoM (narrow: channel + comparison/growth signal)
+        ("sales_by_channel", re.compile(r"(k[eê]nh.*(t[aă]ng\s*tr[uư][oở]ng|so\s*v[oớ]i|mom|t[aă]ng|gi[aả]m)|(t[aă]ng\s*tr[uư][oở]ng|so\s*s[aá]nh|mom).*k[eê]nh)", flags=re.IGNORECASE)),
         ("sales_revenue", re.compile(r"(doanh\s*thu|revenue|doanh\s*s[oố]|sales|b[aá]n\s*h[aà]ng)", flags=re.IGNORECASE)),
         ("ar_days_outstanding", re.compile(r"(c[oô]ng\s*n[oợ]|\bdso\b|days\s*outstanding|receivables|thu\s*h[oồ]i\s*c[oô]ng\s*n[oợ])", flags=re.IGNORECASE)),
         ("gross_margin_by_sku", re.compile(r"(gross\s*margin|bi[eê]n\s*l[oợ]i\s*nhu[aậ]n|margin|l[oợ]i\s*nhu[aậ]n|profit)", flags=re.IGNORECASE)),

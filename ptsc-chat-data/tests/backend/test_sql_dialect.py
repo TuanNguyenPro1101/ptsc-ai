@@ -52,6 +52,21 @@ class TestSQLiteDialect:
         assert "start of month" in result
         assert "-3 months" in result
 
+    def test_month_offset_sign_safe(self):
+        """Negative months must ADD months (next month), not emit '--1 months'.
+        Regression: B2 channel-MoM needs start-of-next-month as the upper bound."""
+        import sqlite3
+        from sql_dialect import month_offset
+        assert "+1 months" in month_offset("f.date", -1)
+        assert "--" not in month_offset("f.date", -1)
+        # And it must actually evaluate in SQLite to the next-month start.
+        con = sqlite3.connect(":memory:")
+        d = "'2026-05-15'"
+        this_start = con.execute("SELECT " + month_offset(d, 0)).fetchone()[0]
+        next_start = con.execute("SELECT " + month_offset(d, -1)).fetchone()[0]
+        prev_start = con.execute("SELECT " + month_offset(d, 1)).fetchone()[0]
+        assert (prev_start, this_start, next_start) == ("2026-04-01", "2026-05-01", "2026-06-01")
+
     def test_date_diff_days(self):
         from sql_dialect import date_diff_days
         result = date_diff_days("MAX(f.date)", "MIN(f.date)")

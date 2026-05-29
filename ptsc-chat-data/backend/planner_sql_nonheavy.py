@@ -632,6 +632,367 @@ def _mechanical_inventory(
     return None
 
 
+# ---------------------------------------------------------------------------
+# B1 — production_lead_time_days
+# ---------------------------------------------------------------------------
+
+def _mechanical_lead_time(
+    plan: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+    limit: int,
+) -> str | None:
+    """B1: Lead time sản xuất trung bình per metrics.yml formula.
+
+    Formula (source of truth — metrics.yml):
+        AVG((run_time_minutes + setup_minutes) / 60.0 / 8.0)
+        FROM fact_production_run WHERE actual_qty > 0
+
+    Dimensions: product_name, customer_name, or aggregate.
+    """
+    metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
+    dimension = plan.dimensions[0] if plan.dimensions else ""
+
+    if metric not in ("production_lead_time_days", "lead_time", "cycle_time"):
+        return None
+
+    lead_time_expr = "ROUND(AVG((pr.run_time_minutes + pr.setup_minutes) / 60.0 / 8.0), 2)"
+
+    if dimension == "product_name":
+        sql = (
+            "SELECT p.product_name AS product_name, "
+            "p.category AS category, "
+            f"{lead_time_expr} AS lead_time_days, "
+            "COUNT(pr.id) AS run_count "
+            "FROM fact_production_run pr "
+            "JOIN dim_product p ON p.product_id = pr.product_id "
+            "WHERE pr.actual_qty > 0"
+        )
+        sql = apply_where_clause(
+            sql,
+            build_followup_where_clause(conversation_context, {"product_name": "p.product_name", "category": "p.category"}),
+        )
+        return f"{sql} GROUP BY p.product_name, p.category ORDER BY lead_time_days DESC LIMIT {limit}"
+
+    if dimension == "customer_name":
+        # Lead time per customer: join via fact_sales_order → dim_customer
+        sql = (
+            "SELECT c.customer_name AS customer_name, "
+            f"{lead_time_expr} AS lead_time_days, "
+            "COUNT(pr.id) AS run_count "
+            "FROM fact_production_run pr "
+            "JOIN dim_product p ON p.product_id = pr.product_id "
+            "JOIN fact_sales_order so ON so.product_id = pr.product_id "
+            "JOIN dim_customer c ON c.customer_id = so.customer_id "
+            "WHERE pr.actual_qty > 0 AND so.status NOT IN ('cancelled', 'draft')"
+        )
+        sql = apply_where_clause(
+            sql,
+            build_followup_where_clause(conversation_context, {"customer_name": "c.customer_name"}),
+        )
+        return f"{sql} GROUP BY c.customer_name ORDER BY lead_time_days DESC LIMIT {limit}"
+
+    # Aggregate (no dimension)
+    return (
+        f"SELECT {lead_time_expr} AS lead_time_days, "
+        "COUNT(pr.id) AS run_count, "
+        "SUM(pr.actual_qty) AS total_qty "
+        "FROM fact_production_run pr "
+        "WHERE pr.actual_qty > 0"
+    )
+
+
+# ---------------------------------------------------------------------------
+# B2 — MoM channel revenue comparison
+# ---------------------------------------------------------------------------
+
+def _mechanical_channel_mom(
+    plan: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+    limit: int,
+) -> str | None:
+    """B2: Doanh thu kênh tháng này vs tháng trước (MoM growth).
+
+    Uses date_cast() on order_date (TEXT column) for Postgres safety.
+    month_offset returns start-of-month date; filter: [start, start+1month).
+    """
+    metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
+    dimension = plan.dimensions[0] if plan.dimensions else ""
+
+    if metric not in ("sales_by_channel", "sales_revenue", "revenue", "") or dimension != "channel":
+        return None
+    # Only trigger MoM variant when time_grain is month or query_mode is comparison/trend
+    if plan.query_mode not in ("comparison", "trend") and plan.time_grain not in ("month",):
+        return None
+
+    this_start = month_offset("CURRENT_DATE", 0)
+    prev_start = month_offset("CURRENT_DATE", 1)
+    next_start = month_offset("CURRENT_DATE", -1)  # start of NEXT month — upper bound of "this month"
+    dc = date_cast("so.order_date")
+
+    return (
+        "WITH this_month AS ("
+        "SELECT so.channel AS channel, ROUND(SUM(so.revenue), 0) AS revenue "
+        "FROM fact_sales_order so "
+        f"WHERE {dc} >= {this_start} AND {dc} < {next_start} "
+        "AND so.status NOT IN ('cancelled', 'draft') "
+        "GROUP BY so.channel"
+        "), prev_month AS ("
+        "SELECT so.channel AS channel, ROUND(SUM(so.revenue), 0) AS revenue "
+        "FROM fact_sales_order so "
+        f"WHERE {dc} >= {prev_start} AND {dc} < {this_start} "
+        "AND so.status NOT IN ('cancelled', 'draft') "
+        "GROUP BY so.channel"
+        ") "
+        "SELECT COALESCE(t.channel, p.channel) AS channel, "
+        "COALESCE(t.revenue, 0) AS revenue_this_month, "
+        "COALESCE(p.revenue, 0) AS revenue_prev_month, "
+        "ROUND((COALESCE(t.revenue, 0) - COALESCE(p.revenue, 0)) * 100.0 "
+        "/ NULLIF(COALESCE(p.revenue, 0), 0), 1) AS growth_pct "
+        "FROM this_month t "
+        "FULL OUTER JOIN prev_month p ON p.channel = t.channel "
+        f"ORDER BY growth_pct DESC LIMIT {limit}"
+    )
+
+
+# ---------------------------------------------------------------------------
+# B3 — Production line output vs plan
+# ---------------------------------------------------------------------------
+
+def _mechanical_production_line(
+    plan: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+    limit: int,
+) -> str | None:
+    """B3: Sản lượng thực vs kế hoạch theo dây chuyền sản xuất."""
+    metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
+    dimension = plan.dimensions[0] if plan.dimensions else ""
+
+    if dimension != "production_line":
+        return None
+    if metric not in ("production_yield", "production_output", "oee", "defect_rate", ""):
+        return None
+
+    sql = (
+        "SELECT m.production_line AS production_line, "
+        "SUM(pr.actual_qty) AS output_actual, "
+        "SUM(pr.planned_qty) AS output_planned, "
+        "ROUND(SUM(pr.actual_qty) * 100.0 / NULLIF(SUM(pr.planned_qty), 0), 1) AS yield_pct, "
+        "SUM(pr.defect_qty) AS defect_qty, "
+        "ROUND(SUM(pr.defect_qty) * 100.0 / NULLIF(SUM(pr.actual_qty), 0), 2) AS defect_rate_pct "
+        "FROM fact_production_run pr "
+        "JOIN dim_machine m ON m.machine_id = pr.machine_id"
+    )
+    sql = apply_where_clause(
+        sql,
+        build_followup_where_clause(conversation_context, {"production_line": "m.production_line"}),
+    )
+    return f"{sql} GROUP BY m.production_line ORDER BY output_actual DESC LIMIT {limit}"
+
+
+# ---------------------------------------------------------------------------
+# B4 — Shift breakdown
+# ---------------------------------------------------------------------------
+
+def _mechanical_shift_breakdown(
+    plan: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+    limit: int,
+) -> str | None:
+    """B4: Sản lượng + defect rate + downtime theo ca (day/night/overtime)."""
+    metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
+    dimension = plan.dimensions[0] if plan.dimensions else ""
+
+    if dimension != "shift":
+        return None
+
+    # Production metrics by shift
+    if metric in ("production_yield", "production_output", "defect_rate", "oee", ""):
+        sql = (
+            "SELECT pr.shift AS shift, "
+            "SUM(pr.actual_qty) AS actual_qty, "
+            "SUM(pr.planned_qty) AS planned_qty, "
+            "SUM(pr.defect_qty) AS defect_qty, "
+            "ROUND(SUM(pr.defect_qty) * 100.0 / NULLIF(SUM(pr.actual_qty), 0), 2) AS defect_rate_pct, "
+            "ROUND(SUM(pr.downtime_minutes) / 60.0, 2) AS downtime_hours "
+            "FROM fact_production_run pr"
+        )
+        sql = apply_where_clause(
+            sql,
+            build_followup_where_clause(conversation_context, {"shift": "pr.shift"}),
+        )
+        return f"{sql} GROUP BY pr.shift ORDER BY actual_qty DESC LIMIT {limit}"
+
+    # Downtime by shift
+    if metric in ("downtime_hours_by_reason", "downtime_hours", "downtime"):
+        sql = (
+            "SELECT dt.shift AS shift, "
+            "dt.reason_code AS reason_code, "
+            "ROUND(SUM(dt.duration_minutes) / 60.0, 2) AS downtime_hours, "
+            "COUNT(dt.id) AS incident_count "
+            "FROM fact_downtime dt "
+            "WHERE dt.shift IS NOT NULL"
+        )
+        sql = apply_where_clause(
+            sql,
+            build_followup_where_clause(conversation_context, {"shift": "dt.shift", "reason_code": "dt.reason_code"}),
+        )
+        return f"{sql} GROUP BY dt.shift, dt.reason_code ORDER BY downtime_hours DESC LIMIT {limit}"
+
+    return None
+
+
+# ---------------------------------------------------------------------------
+# B5 — Customer revenue + gross margin composite
+# ---------------------------------------------------------------------------
+
+def _mechanical_customer_margin(
+    plan: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+    limit: int,
+) -> str | None:
+    """B5: Top KH theo doanh thu kèm gross margin (pre-aggregated, no row duplication)."""
+    metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
+    dimension = plan.dimensions[0] if plan.dimensions else ""
+
+    if dimension != "customer_name":
+        return None
+    if metric not in ("gross_margin_by_sku", "gross_margin_pct", "gross_profit", "sales_revenue", "revenue", ""):
+        return None
+    # Only trigger when margin is explicitly requested (not plain revenue ranking)
+    if metric not in ("gross_margin_by_sku", "gross_margin_pct", "gross_profit"):
+        return None
+
+    sql = (
+        "SELECT c.customer_name AS customer_name, "
+        "c.channel AS channel, "
+        "ROUND(SUM(so.revenue), 0) AS sales_revenue, "
+        "ROUND(SUM(so.revenue - so.cogs), 0) AS gross_profit, "
+        "ROUND((SUM(so.revenue - so.cogs)) * 100.0 / NULLIF(SUM(so.revenue), 0), 1) AS gross_margin_pct, "
+        "COUNT(DISTINCT so.order_id) AS order_count "
+        "FROM fact_sales_order so "
+        "JOIN dim_customer c ON c.customer_id = so.customer_id "
+        "WHERE so.status NOT IN ('cancelled', 'draft')"
+    )
+    sql = apply_where_clause(
+        sql,
+        build_followup_where_clause(conversation_context, {"customer_name": "c.customer_name", "channel": "c.channel"}),
+    )
+    return f"{sql} GROUP BY c.customer_name, c.channel ORDER BY sales_revenue DESC LIMIT {limit}"
+
+
+# ---------------------------------------------------------------------------
+# B6 — Time-series trend (6 months)
+# ---------------------------------------------------------------------------
+
+def _mechanical_trend_6m(
+    plan: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+    limit: int,
+) -> str | None:
+    """B6: Xu hướng 6 tháng cho oee / defect_rate / sales_revenue.
+
+    Groups by month_bucket(date_col). Uses date_cast() for Postgres safety.
+    """
+    metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
+
+    if plan.query_mode not in ("trend",) and plan.time_grain not in ("month",):
+        return None
+
+    six_months_ago = month_offset("CURRENT_DATE", 6)
+
+    if metric in ("sales_revenue", "revenue", "sales_by_channel"):
+        dc = date_cast("so.order_date")
+        mb = month_bucket("so.order_date")
+        return (
+            f"SELECT {mb} AS period, "
+            "ROUND(SUM(so.revenue), 0) AS sales_revenue, "
+            "ROUND(SUM(so.revenue - so.cogs), 0) AS gross_profit, "
+            "COUNT(DISTINCT so.order_id) AS order_count "
+            "FROM fact_sales_order so "
+            f"WHERE {dc} >= {six_months_ago} "
+            "AND so.status NOT IN ('cancelled', 'draft') "
+            f"GROUP BY {mb} ORDER BY period ASC LIMIT {limit}"
+        )
+
+    if metric in ("oee", "production_yield", "defect_rate"):
+        dc = date_cast("pr.run_date")
+        mb = month_bucket("pr.run_date")
+        return (
+            f"SELECT {mb} AS period, "
+            "ROUND(AVG(CASE WHEN pr.run_time_minutes > 0 AND m.capacity_per_hour > 0 THEN "
+            "((pr.run_time_minutes - pr.downtime_minutes) / NULLIF(pr.run_time_minutes, 0)) "
+            "* (pr.actual_qty / NULLIF(m.capacity_per_hour * pr.run_time_minutes / 60.0, 0)) "
+            "* ((pr.actual_qty - pr.defect_qty) / NULLIF(pr.actual_qty, 0)) END), 4) AS oee, "
+            "ROUND(SUM(pr.defect_qty) * 100.0 / NULLIF(SUM(pr.actual_qty), 0), 2) AS defect_rate_pct, "
+            "SUM(pr.actual_qty) AS actual_qty "
+            "FROM fact_production_run pr "
+            "JOIN dim_machine m ON m.machine_id = pr.machine_id "
+            f"WHERE {dc} >= {six_months_ago} "
+            f"GROUP BY {mb} ORDER BY period ASC LIMIT {limit}"
+        )
+
+    if metric in ("downtime_hours_by_reason", "downtime_hours"):
+        dc = date_cast("dt.incident_date")
+        mb = month_bucket("dt.incident_date")
+        return (
+            f"SELECT {mb} AS period, "
+            "ROUND(SUM(dt.duration_minutes) / 60.0, 2) AS downtime_hours, "
+            "COUNT(dt.id) AS incident_count "
+            "FROM fact_downtime dt "
+            f"WHERE {dc} >= {six_months_ago} "
+            f"GROUP BY {mb} ORDER BY period ASC LIMIT {limit}"
+        )
+
+    return None
+
+
+# ---------------------------------------------------------------------------
+# B7 — Follow-up drill: machine → downtime reasons via conversation_context
+# ---------------------------------------------------------------------------
+
+def _mechanical_followup_downtime_drill(
+    plan: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+    limit: int,
+) -> str | None:
+    """B7: Follow-up drill — sau 'máy nào OEE thấp nhất' → 'máy đó dừng vì lý do gì'.
+
+    Detects machine_name in conversation_context.focus_values and routes
+    deterministically to downtime-by-reason for that specific machine.
+    """
+    if not conversation_context:
+        return None
+
+    metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
+    if metric not in ("downtime_hours_by_reason", "downtime_hours", "downtime", ""):
+        return None
+
+    # Extract machine focus from conversation context
+    focus_values = conversation_context.get("focus_values") or {}
+    machine_name = None
+    if isinstance(focus_values, dict):
+        machine_name = focus_values.get("machine_name") or focus_values.get("machine")
+    if not machine_name:
+        # Also check previous_columns for machine context
+        prev_cols = conversation_context.get("previous_columns") or []
+        if "machine_name" not in prev_cols:
+            return None
+        # machine_name in previous result but no focus_value → let LLM handle
+        return None
+
+    safe_machine = sql_safe(str(machine_name))
+    sql = (
+        "SELECT m.machine_name AS machine_name, "
+        "dt.reason_code AS reason_code, "
+        "ROUND(SUM(dt.duration_minutes) / 60.0, 2) AS downtime_hours, "
+        "COUNT(dt.id) AS incident_count "
+        "FROM fact_downtime dt "
+        "JOIN dim_machine m ON m.machine_id = dt.machine_id "
+        f"WHERE m.machine_name = '{safe_machine}'"
+    )
+    return f"{sql} GROUP BY m.machine_name, dt.reason_code ORDER BY downtime_hours DESC LIMIT {limit}"
+
+
 def _real_estate_adr_units(
     plan: QueryPlan,
     conversation_context: dict[str, Any] | None,
@@ -723,6 +1084,30 @@ def build_nonheavy_deterministic_sql(
             return result
 
     elif template == "mechanical_manufacturing":
+        # B7 first — follow-up drill takes priority over generic builders
+        result = _mechanical_followup_downtime_drill(plan, conversation_context, limit)
+        if result:
+            return result
+        # B6 — time-series trend
+        result = _mechanical_trend_6m(plan, conversation_context, limit)
+        if result:
+            return result
+        # B2 — MoM channel comparison (before single-period channel builder)
+        result = _mechanical_channel_mom(plan, conversation_context, limit)
+        if result:
+            return result
+        # B3 — production line
+        result = _mechanical_production_line(plan, conversation_context, limit)
+        if result:
+            return result
+        # B4 — shift breakdown
+        result = _mechanical_shift_breakdown(plan, conversation_context, limit)
+        if result:
+            return result
+        # B1 — lead time
+        result = _mechanical_lead_time(plan, conversation_context, limit)
+        if result:
+            return result
         result = _mechanical_production_ranking(plan, conversation_context, limit)
         if result:
             return result
@@ -730,6 +1115,10 @@ def build_nonheavy_deterministic_sql(
         if result:
             return result
         result = _mechanical_inventory(plan, conversation_context, limit)
+        if result:
+            return result
+        # B5 — customer + margin (after plain customer builder)
+        result = _mechanical_customer_margin(plan, conversation_context, limit)
         if result:
             return result
         result = _mechanical_customer_ar_defect(plan, conversation_context, limit)
