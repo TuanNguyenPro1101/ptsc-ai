@@ -393,7 +393,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
           {workspaceOrg && (
             <div className="hidden lg:flex items-center justify-between border-b border-slate-200 bg-white px-4 py-2.5 flex-none print:hidden">
               <div className="flex min-w-0 items-center gap-2">
-                <span className="truncate text-sm font-semibold text-slate-800">
+                <span className="truncate text-sm font-bold text-slate-900 tracking-tight">
                   {workspaceOrg.org_name || 'Workspace'}
                 </span>
                 {workspaceOrg.industry && workspaceOrg.industry !== 'loading' && (

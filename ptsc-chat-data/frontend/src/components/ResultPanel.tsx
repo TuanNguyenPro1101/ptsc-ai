@@ -448,11 +448,12 @@ export function ResultPanel({ data, isAdmin = false }: { data: QueryResponse; is
               <EvidenceCard evidence={data.evidence} />
             )}
 
-            {/* F3: Investigation trigger — shown on analytics results */}
+            {/* F3: Investigation trigger — shown on analytics results when fully loaded */}
             {data.planner && (
               <InvestigationTrigger
                 metric={data.planner.kpis?.[0] || ''}
                 period={data.planner.time_grain || ''}
+                ready={data.latency_ms > 0}
               />
             )}
           </div>
