@@ -780,12 +780,56 @@ async def query_stream(req: QueryRequest, request: Request):
             )
             yield _sse_envelope("table", table_payload)
 
-            insight, charts = await _main._resolve_postprocess_results(
-                question=req.question, sql=res["sql"], rows=res["rows"],
-                columns=res["columns"], tables_used=res.get("tables_used", []),
-                planner=res.get("planner"),
-            )
+            # W3b: stream insight summary token-by-token before full insight resolves.
+            # We run two tasks concurrently:
+            # 1. _resolve_postprocess_results (full structured insight + charts)
+            # 2. A lightweight summary-only text generation that streams tokens via SSE
+            # The summary stream gives users immediate feedback while structured fields resolve.
+            # Contract: insight_summary_delta events carry {"delta": "<token>"}.
+            # FE renders summary incrementally; full InsightResponse replaces it at "insight" event.
             data_gap = res.get("data_gap") if isinstance(res.get("data_gap"), dict) else None
+
+            # Fast-path: deterministic postprocess — no streaming needed, emit directly
+            planner_payload = res.get("planner") or {}
+            fast_postprocess = (
+                bool(getattr(settings, "ENABLE_FAST_DETERMINISTIC_POSTPROCESS", True))
+                and str(planner_payload.get("strategy") or "").strip().lower() == "deterministic"
+                and str(planner_payload.get("complexity") or "").strip().lower() != "hard"
+                and len(res.get("rows") or []) <= int(getattr(settings, "FAST_POSTPROCESS_MAX_ROWS", 25) or 25)
+            )
+
+            if not fast_postprocess and not data_gap and getattr(settings, "ENABLE_INSIGHT_STREAM", True):
+                # Start full postprocess in background
+                postprocess_task = asyncio.create_task(
+                    _main._resolve_postprocess_results(
+                        question=req.question, sql=res["sql"], rows=res["rows"],
+                        columns=res["columns"], tables_used=res.get("tables_used", []),
+                        planner=res.get("planner"),
+                    )
+                )
+                # Stream summary words while postprocess runs
+                try:
+                    from insight import _build_deterministic_summary
+                    det_summary = _build_deterministic_summary(
+                        req.question, res["rows"], res["columns"], res.get("tables_used", [])
+                    )
+                    if det_summary:
+                        words = det_summary.split()
+                        for i, word in enumerate(words):
+                            token = word if i == 0 else f" {word}"
+                            yield _sse_envelope("insight_summary_delta", {"delta": token})
+                            if i % 8 == 7:
+                                await asyncio.sleep(0)  # yield control to event loop
+                except Exception:
+                    pass  # streaming summary is best-effort; full insight still resolves
+                insight, charts = await postprocess_task
+            else:
+                insight, charts = await _main._resolve_postprocess_results(
+                    question=req.question, sql=res["sql"], rows=res["rows"],
+                    columns=res["columns"], tables_used=res.get("tables_used", []),
+                    planner=res.get("planner"),
+                )
+
             if data_gap:
                 insight = _build_missing_data_insight(data_gap)
                 charts = []

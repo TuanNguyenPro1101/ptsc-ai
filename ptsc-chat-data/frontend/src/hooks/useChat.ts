@@ -514,6 +514,21 @@ export function useChat(options: UseChatOptions = {}) {
       } as QueryResponse;
     }
 
+    // W3b: stream insight summary word-by-word before full insight resolves.
+    // Append delta tokens to insight.summary so the bubble renders incrementally.
+    if (event.event === 'insight_summary_delta') {
+      const currentSummary = base.insight?.summary || '';
+      const isPlaceholder = currentSummary === EMPTY_INSIGHT_SUMMARY || currentSummary === '';
+      const nextSummary = isPlaceholder ? event.data.delta : currentSummary + event.data.delta;
+      return {
+        ...base,
+        insight: {
+          ...(base.insight || { ...emptyInsight }),
+          summary: nextSummary,
+        },
+      };
+    }
+
     if (event.event === 'insight') {
       return {
         ...base,

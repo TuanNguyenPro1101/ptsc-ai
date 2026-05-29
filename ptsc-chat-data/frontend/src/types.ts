@@ -231,6 +231,7 @@ export type QueryStreamEvent =
   | { event: "rag_sources"; data: Partial<QueryResponse> }
   | { event: "table"; data: Partial<QueryResponse> }
   | { event: "insight"; data: { insight: InsightResponse } }
+  | { event: "insight_summary_delta"; data: { delta: string } }
   | { event: "charts"; data: { charts: ChartConfig[]; chart_config?: ChartConfig } }
   | { event: "done"; data: { response: QueryResponse } }
   | { event: "error"; data: { status_code?: number; detail: string; options?: Array<{ id: string; label: string; entity_type?: string; confidence?: number }> } };

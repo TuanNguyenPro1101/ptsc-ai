@@ -203,6 +203,12 @@ def _build_response_kwargs(
         "input": _build_response_input(system_prompt, user_prompt),
         "temperature": temperature,
         "timeout": timeout or settings.SQL_TIMEOUT_SECONDS,
+        # W3a note: OpenAI prompt caching is AUTOMATIC for stable prefixes >1024
+        # tokens — it needs no flag. The SQL/insight system prompt (schema+KPIs,
+        # ~2-4k tokens, identical per template) already benefits; verify via
+        # cached_tokens in _normalize_usage. `store=True` was dropped here: it
+        # controls OpenAI's 30-day RESPONSE retention (tenant data), not caching,
+        # and is a separate data-governance decision (see CTO review of W3).
     }
     if max_output_tokens is not None:
         kwargs["max_output_tokens"] = max(int(max_output_tokens), 1)
