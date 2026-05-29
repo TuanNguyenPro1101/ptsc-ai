@@ -6,7 +6,7 @@ from typing import Any, Callable
 from config import settings
 
 cache = diskcache.Cache(settings.CACHE_DIR)
-CACHE_KEY_VERSION = "sql-v44-mech-builders-w1"
+CACHE_KEY_VERSION = "sql-v45-mech-builders-rag-rrf"
 
 # Per-org in-process cache version. Bumped when semantic overrides change so old
 # query-cache entries for that org become unreachable (different key).
