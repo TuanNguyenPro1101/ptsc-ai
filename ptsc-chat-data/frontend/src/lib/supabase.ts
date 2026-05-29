@@ -1,15 +1,24 @@
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = String(import.meta.env.VITE_SUPABASE_URL || '');
-const supabaseAnonKey = String(import.meta.env.VITE_SUPABASE_ANON_KEY || '');
+const supabaseUrl = String(import.meta.env.VITE_SUPABASE_URL || '').trim();
+const supabaseAnonKey = String(import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
-  auth: {
-    autoRefreshToken: true,
-    persistSession: true,
-    detectSessionInUrl: true,
+export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+
+// Supabase client — only functional when both URL and key are provided.
+// In local dev without Supabase, we pass placeholder values so createClient
+// doesn't throw; the client is never actually called (isSupabaseConfigured=false).
+export const supabase = createClient(
+  supabaseUrl || 'https://placeholder.supabase.co',
+  supabaseAnonKey || 'placeholder-anon-key',
+  {
+    auth: {
+      autoRefreshToken: true,
+      persistSession: true,
+      detectSessionInUrl: true,
+    },
   },
-});
+);
 
 let _accessToken: string | null = null;
 
@@ -42,5 +51,3 @@ export async function refreshAccessToken(): Promise<string | null> {
     return null;
   }
 }
-
-export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
