@@ -23,6 +23,15 @@ import type {
   OrgUsageResponse,
   TemplateCatalogEntry,
 } from '../types';
+import { FileDropzone } from './FileDropzone';
+
+// Accepted by extension (react-dropzone matches the listed extensions
+// regardless of the browser-reported MIME).
+const EXCEL_ACCEPT = {
+  'text/csv': ['.csv'],
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
+  'application/vnd.ms-excel.sheet.macroEnabled.12': ['.xlsm'],
+};
 
 interface SetupWizardProps {
   org: OrgSummaryResponse;
@@ -147,6 +156,9 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
   const [docError, setDocError] = useState('');
 
   const onboardingDone = Boolean(org.onboarding_completed_at);
+  // First import = empty workspace with nothing to replace yet. Used to soften
+  // the destructive "replace all" framing on first run (it only matters on re-import).
+  const isFirstImport = !onboardingDone && !org.active_imported_at && !org.active_import_batch_id;
 
   useEffect(() => {
     setSelectedTemplate(String(org.setup_template || org.industry || '').trim());
@@ -544,13 +556,22 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
               </div>
 
               <div className="space-y-4">
-                <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-                  <p className="font-semibold">Lưu ý import</p>
-                  <p className="mt-2 leading-relaxed">
-                    Tải lên sẽ <span className="font-bold">XÓA &amp; THAY TOÀN BỘ</span> dữ liệu hiện có của workspace.
-                    Hãy chuẩn bị file đầy đủ trước khi commit.
-                  </p>
-                </div>
+                {isFirstImport ? (
+                  <div className="rounded-2xl border border-cyan-200 bg-cyan-50 p-4 text-sm text-cyan-900">
+                    <p className="font-semibold">Nạp dữ liệu lần đầu</p>
+                    <p className="mt-2 leading-relaxed">
+                      Tải mẫu đã điền lên để nạp dữ liệu đầu tiên cho workspace. Bạn có thể kiểm tra trước và import lại bất kỳ lúc nào.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                    <p className="font-semibold">Lưu ý import</p>
+                    <p className="mt-2 leading-relaxed">
+                      Tải lên sẽ <span className="font-bold">XÓA &amp; THAY TOÀN BỘ</span> dữ liệu hiện có của workspace.
+                      Hãy chuẩn bị file đầy đủ trước khi commit.
+                    </p>
+                  </div>
+                )}
 
                 <div className="rounded-2xl border border-cyan-200 bg-cyan-50 p-4 text-sm text-cyan-900">
                   <p className="font-semibold">Tài liệu cho RAG</p>
@@ -566,20 +587,20 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
             </div>
 
             <div className="rounded-2xl border border-slate-200 bg-white p-4">
-              <label className="block text-sm font-medium text-slate-700">
-                2. Chọn file Excel để kiểm tra
-                <input
-                  type="file"
-                  accept=".csv,.xlsx,.xlsm"
-                  onChange={(event) => {
-                    setImportFileAndRef(event.target.files?.[0] || null);
-                    setImportPreview(null);
-                    setReplaceConfirmed(false);
-                    setActionMessage('');
-                  }}
-                  className="mt-2 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
-                />
-              </label>
+              <p className="block text-sm font-medium text-slate-700">2. Chọn file Excel để kiểm tra</p>
+              <FileDropzone
+                className="mt-2"
+                accept={EXCEL_ACCEPT}
+                onFiles={(files) => {
+                  setImportFileAndRef(files[0] || null);
+                  setImportPreview(null);
+                  setReplaceConfirmed(false);
+                  setActionMessage('');
+                }}
+                label="Kéo thả hoặc bấm để chọn file Excel"
+                hint="CSV, XLSX, XLSM"
+                inputAriaLabel="Chọn file Excel để kiểm tra"
+              />
               {importFile && (
                 <p className="mt-2 text-sm text-slate-600">
                   Đã chọn: <span className="font-semibold text-slate-900">{importFile.name}</span>
@@ -718,13 +739,22 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
 
         {currentStep === STEP_INDEX_BY_ID.review && (
           <div className="space-y-5">
-            <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-4 text-sm text-rose-900">
-              <p className="font-semibold">Xác nhận replace toàn bộ dữ liệu</p>
-              <p className="mt-2 leading-relaxed">
-                Lần import này sẽ xóa sạch dữ liệu hiện có của workspace và thay bằng nội dung trong file upload.
-                Chỉ tiếp tục khi bạn chắc chắn đây là file đầy đủ.
-              </p>
-            </div>
+            {isFirstImport ? (
+              <div className="rounded-2xl border border-cyan-200 bg-cyan-50 px-4 py-4 text-sm text-cyan-900">
+                <p className="font-semibold">Xác nhận nạp dữ liệu lần đầu</p>
+                <p className="mt-2 leading-relaxed">
+                  File này sẽ được nạp vào workspace để bắt đầu. Hãy đảm bảo file đầy đủ trước khi import — bạn vẫn có thể import lại sau này.
+                </p>
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-4 text-sm text-rose-900">
+                <p className="font-semibold">Xác nhận replace toàn bộ dữ liệu</p>
+                <p className="mt-2 leading-relaxed">
+                  Lần import này sẽ xóa sạch dữ liệu hiện có của workspace và thay bằng nội dung trong file upload.
+                  Chỉ tiếp tục khi bạn chắc chắn đây là file đầy đủ.
+                </p>
+              </div>
+            )}
 
             <div className="grid gap-4 lg:grid-cols-[minmax(0,1.05fr),minmax(0,0.95fr)]">
               <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
@@ -765,7 +795,11 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
                     className="mt-1 h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-400"
                   />
                   <span>
-                    Tôi hiểu rằng thao tác này sẽ <span className="font-bold text-slate-900">XÓA &amp; THAY TOÀN BỘ</span> dữ liệu hiện có của workspace bằng file import này.
+                    {isFirstImport ? (
+                      <>Tôi xác nhận đây là file dữ liệu chính thức để nạp vào workspace.</>
+                    ) : (
+                      <>Tôi hiểu rằng thao tác này sẽ <span className="font-bold text-slate-900">XÓA &amp; THAY TOÀN BỘ</span> dữ liệu hiện có của workspace bằng file import này.</>
+                    )}
                   </span>
                 </label>
 

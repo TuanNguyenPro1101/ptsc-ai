@@ -65,8 +65,8 @@ function LoadingStepper({ stage }: { stage: StreamStage }) {
                   )}
                 </div>
                 <span
-                  className={`text-[9px] font-medium whitespace-nowrap ${
-                    isDone ? 'text-emerald-600' : isActive ? 'text-rail' : 'text-slate-400'
+                  className={`text-[10px] font-medium whitespace-nowrap ${
+                    isDone ? 'text-emerald-600' : isActive ? 'text-rail' : 'text-slate-500'
                   }`}
                 >
                   {s.label}
@@ -122,8 +122,10 @@ export function MessageBubble({
 
   const stage = useMemo(() => {
     if (isUser || !message.isLoading) return 'done' as StreamStage;
-    return detectStage(message.content || '', true);
-  }, [isUser, message.content, message.isLoading]);
+    // Prefer the stage set from real stream events; fall back to content
+    // parsing only for legacy messages that predate event-driven stages.
+    return (message.stage as StreamStage | undefined) ?? detectStage(message.content || '', true);
+  }, [isUser, message.isLoading, message.stage, message.content]);
 
   const entitiesToShow = useMemo(() => {
     const data = message.data;
@@ -175,7 +177,7 @@ export function MessageBubble({
       setDislikeOpen(false);
       setDislikeReason('');
     } catch (error) {
-      setFeedbackError(error instanceof Error ? error.message : 'Khong luu duoc feedback.');
+      setFeedbackError(error instanceof Error ? error.message : 'Không lưu được góp ý.');
     } finally {
       setSubmittingFeedback(false);
     }
@@ -277,8 +279,8 @@ export function MessageBubble({
                       ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
                       : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
                   }`}
-                  aria-label="Danh gia cau tra loi huu ich"
-                  title="Huu ich"
+                  aria-label="Đánh giá câu trả lời hữu ích"
+                  title="Hữu ích"
                 >
                   <ThumbsUp className="h-3.5 w-3.5" />
                 </button>
@@ -291,8 +293,8 @@ export function MessageBubble({
                       ? 'border-red-300 bg-red-50 text-red-700'
                       : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
                   }`}
-                  aria-label="Danh gia cau tra loi chua dung"
-                  title="Chua dung"
+                  aria-label="Đánh giá câu trả lời chưa đúng"
+                  title="Chưa đúng"
                 >
                   <ThumbsDown className="h-3.5 w-3.5" />
                 </button>

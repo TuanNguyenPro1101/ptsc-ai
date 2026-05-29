@@ -134,7 +134,7 @@ describe('App responsive shell', () => {
     await screen.findByTestId('result-panel');
 
     const mobileOrcaBadge = screen.getByText('ORCA');
-    expect(mobileOrcaBadge.className).toContain('bg-[#FBBF24]');
+    expect(mobileOrcaBadge.className).toContain('bg-orca-amber');
     expect(mobileOrcaBadge.className).toContain('font-extrabold');
   });
 

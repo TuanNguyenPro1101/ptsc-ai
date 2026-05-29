@@ -84,12 +84,17 @@ export function PersonaSelector({ templateSlug, storageKey = DEFAULT_PERSONA_STO
           </option>
         ))}
       </select>
-      {/* Hover bubble explaining what the selected persona does */}
-      <span className="group relative inline-flex">
+      {/* Bubble explaining what the selected persona does — opens on hover or keyboard focus */}
+      <span
+        className="group relative inline-flex"
+        tabIndex={0}
+        role="button"
+        aria-label="Giải thích góc nhìn đang chọn"
+      >
         <Info className="h-3.5 w-3.5 cursor-help text-slate-400 hover:text-slate-600" aria-hidden="true" />
         <span
           role="tooltip"
-          className="pointer-events-none absolute right-0 top-full z-20 mt-1.5 hidden w-64 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] leading-relaxed text-slate-600 shadow-lg group-hover:block"
+          className="pointer-events-none absolute right-0 top-full z-20 mt-1.5 hidden w-64 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] leading-relaxed text-slate-600 shadow-lg group-hover:block group-focus:block"
         >
           {selectedPersona && <span className="block font-semibold text-slate-800">{selectedPersona.label}</span>}
           {meaning}

@@ -242,6 +242,8 @@ export interface ClarifyOption {
   preview?: string[];
 }
 
+export type StreamStage = "planning" | "sql" | "insight" | "charts" | "done";
+
 export interface Message {
   id: string;
   role: "user" | "assistant";
@@ -252,6 +254,8 @@ export interface Message {
   clarifyOptions?: ClarifyOption[];
   requestText?: string;
   createdAt: string;
+  /** Pipeline stage derived from the live stream events (not parsed from content). */
+  stage?: StreamStage;
 }
 
 export interface ChatSessionSummary {

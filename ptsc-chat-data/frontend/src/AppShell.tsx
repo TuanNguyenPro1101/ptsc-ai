@@ -12,7 +12,7 @@ import { InviteAcceptModal } from './components/InviteAcceptModal';
 import { getCurrentOrg, getCurrentOrgReadiness, getCurrentOrgUsage, getPendingInvites, getStoredWorkspaceOrgId, listTemplates } from './api';
 import { supabase } from './lib/supabase';
 import type { OrgReadinessResponse, OrgSummaryResponse, OrgUsageResponse, PendingInviteDetail } from './types';
-import { Activity, Database, Loader2, MessageSquare, Sparkles, X } from 'lucide-react';
+import { Activity, Database, Loader2, MessageSquare, Settings, Sparkles, X } from 'lucide-react';
 import { useBackendStatus } from './hooks/useBackendStatus';
 import { useOfflineCache } from './hooks/useOfflineCache';
 import { OfflineBanner } from './components/OfflineBanner';
@@ -33,6 +33,13 @@ interface StarterCard {
   label: string;
   text: string;
 }
+
+const TEMPLATE_INPUT_PLACEHOLDERS: Record<string, string> = {
+  heavy_industry: 'Hỏi về dự án, hợp đồng, doanh thu hoặc tiến độ...',
+  commerce_logistics: 'Hỏi về doanh thu, tồn kho, đơn hàng hoặc SKU...',
+  real_estate_services: 'Hỏi về doanh thu, lấp đầy, dịch vụ hoặc dự án...',
+  mechanical_manufacturing: 'Hỏi về sản lượng, OEE, đơn hàng hoặc tồn kho...',
+};
 
 const DEFAULT_STARTER_CARDS: StarterCard[] = [
   { icon: <Database className="h-4 w-4" />, label: 'Hiệu quả dự án', text: 'Top 5 dự án có lợi nhuận cao nhất trong năm nay?' },
@@ -126,11 +133,11 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
     : isPilotEnded
     ? 'Pilot đã kết thúc — Nâng cấp để tiếp tục truy vấn.'
     : isTrialEnded
-    ? 'Subscription Required — Thời gian dùng thử đã hết. Vui lòng thêm phương thức thanh toán để tiếp tục chat.'
+    ? 'Thời gian dùng thử đã hết — Nhập key kích hoạt để tiếp tục.'
     : isTrialCardBlocked
-    ? 'Trial đã hết hạn — Thêm card để tiếp tục.'
+    ? 'Thời gian dùng thử đã hết — Nhập key kích hoạt để tiếp tục.'
     : isTrialQueryBlocked
-    ? 'Bạn đã dùng hết 50 câu trial. Thêm phương thức thanh toán để tiếp tục.'
+    ? 'Bạn đã dùng hết 50 câu dùng thử — Nhập key kích hoạt để tiếp tục.'
     : undefined;
   const hasWorkspaceContext = Boolean(
     String(import.meta.env.VITE_APP_ORG_ID || '').trim() ||
@@ -339,6 +346,9 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
             onDeleteSession={deleteSession}
             onNewChat={newChat}
             lockedReason={effectiveLockReason}
+            placeholder={TEMPLATE_INPUT_PLACEHOLDERS[String(workspaceOrg?.industry || '')]}
+            isOffline={isOffline}
+            onActivate={() => setShowActivateModal(true)}
           />
         </aside>
 
@@ -346,7 +356,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
           <div className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3 lg:hidden">
             <div className="min-w-0">
               <p>
-                <span className="inline-flex items-center rounded bg-[#FBBF24] px-2.5 py-[2px] text-[14px] font-extrabold uppercase tracking-[0.12em] leading-tight text-slate-900 shadow-sm">
+                <span className="inline-flex items-center rounded bg-orca-amber px-2.5 py-[2px] text-[14px] font-extrabold uppercase tracking-[0.12em] leading-tight text-slate-900 shadow-sm">
                   ORCA
                 </span>
               </p>
@@ -377,6 +387,30 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
               )}
             </button>
           </div>
+
+          {/* Desktop workspace top bar: identity + primary navigation into the hub.
+              Mobile uses the bar above + the status-card manage button instead. */}
+          {workspaceOrg && (
+            <div className="hidden lg:flex items-center justify-between border-b border-slate-200 bg-white px-4 py-2.5 flex-none print:hidden">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="truncate text-sm font-semibold text-slate-800">
+                  {workspaceOrg.org_name || 'Workspace'}
+                </span>
+                {workspaceOrg.industry && workspaceOrg.industry !== 'loading' && (
+                  <span className="inline-flex flex-none rounded-full bg-cyan-50 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-cyan-800">
+                    {workspaceOrg.industry.replace(/_/g, ' ')}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowHub(true)}
+                className="inline-flex flex-none items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+              >
+                <Settings className="h-3.5 w-3.5" /> Quản lý workspace
+              </button>
+            </div>
+          )}
 
           {/* Scrollable content region: on mobile the banners + status card scroll
               away with the results (one scroll); on desktop they stay fixed and
@@ -412,7 +446,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
               onActivateClick={() => setShowActivateModal(true)}
             />
           )}
-          {workspaceUsage && isAdminRole && <UpgradeBanner usage={workspaceUsage} />}
+          {workspaceUsage && isAdminRole && <UpgradeBanner usage={workspaceUsage} onUpgrade={() => setShowActivateModal(true)} />}
 
           {(workspaceLoading || workspaceError || (workspaceOrg && workspaceUsage)) && (
             <div className="border-b border-slate-200 bg-white/80 px-4 py-3 backdrop-blur print:hidden">
