@@ -3,13 +3,21 @@ import { render, screen, waitFor, fireEvent, cleanup } from '@testing-library/re
 
 vi.mock('../api', () => ({
   runDataQualityAgent: vi.fn(),
-  getArtifactExportUrl: (id: string) => `/api/artifacts/${id}/export`,
+  exportArtifactAsHtml: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { runDataQualityAgent } from '../api';
+import { runDataQualityAgent, exportArtifactAsHtml } from '../api';
 import { DataHealthCard } from './DataHealthCard';
 
 const mockRun = runDataQualityAgent as unknown as ReturnType<typeof vi.fn>;
+const mockExport = exportArtifactAsHtml as unknown as ReturnType<typeof vi.fn>;
+
+// Agent run returns the artifact to_dict() shape (id + nested content).
+const dq = (summary: string, findings: string[] = []) => ({
+  id: 'a1', type: 'data_health', title: 'Health', status: 'saved', summary,
+  content: { findings, checks_run: 1, issues_found: findings.length },
+  evidence: [], lineage: {},
+});
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -26,7 +34,7 @@ describe('DataHealthCard', () => {
   });
 
   it('auto-runs when autoRun is true', async () => {
-    mockRun.mockResolvedValue({ artifact_id: 'a1', title: 'Health', summary: '2 vấn đề phát hiện', findings: {} });
+    mockRun.mockResolvedValue(dq('2 vấn đề phát hiện'));
     render(<DataHealthCard autoRun={true} />);
     await waitFor(() => {
       expect(mockRun).toHaveBeenCalled();
@@ -35,7 +43,7 @@ describe('DataHealthCard', () => {
   });
 
   it('handles manual trigger click', async () => {
-    mockRun.mockResolvedValue({ artifact_id: 'a1', title: 'Health', summary: 'OK', findings: {} });
+    mockRun.mockResolvedValue(dq('OK'));
     const { container } = render(<DataHealthCard />);
     const btn = container.querySelector('button');
     fireEvent.click(btn!);
@@ -43,6 +51,15 @@ describe('DataHealthCard', () => {
       expect(mockRun).toHaveBeenCalled();
       expect(screen.getByText('OK')).toBeInTheDocument();
     });
+  });
+
+  it('exports via the backend artifact endpoint (same path as Reports tab)', async () => {
+    mockRun.mockResolvedValue(dq('OK'));
+    const { container } = render(<DataHealthCard />);
+    fireEvent.click(container.querySelector('button')!);
+    await waitFor(() => expect(screen.getByText('Xuất PDF')).toBeInTheDocument());
+    fireEvent.click(screen.getByText('Xuất PDF'));
+    expect(mockExport).toHaveBeenCalledWith('a1');
   });
 
   it('shows error state with retry', async () => {

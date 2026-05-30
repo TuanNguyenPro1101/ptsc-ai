@@ -1,15 +1,23 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, cleanup } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, cleanup } from '@testing-library/react';
 
 vi.mock('../api', () => ({
   runInvestigationAgent: vi.fn(),
-  getArtifactExportUrl: (id: string) => `/api/artifacts/${id}/export`,
+  exportArtifactAsHtml: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { runInvestigationAgent } from '../api';
+// Agent run returns the artifact to_dict() shape (id + nested content + evidence).
+const inv = (narrative: string, extra: Record<string, unknown> = {}) => ({
+  id: 'a1', type: 'investigation', title: 'Rev', status: 'saved', summary: narrative,
+  content: { narrative, contributors: [], findings: [], recommendations: [], ...extra },
+  evidence: [], lineage: {},
+});
+
+import { runInvestigationAgent, exportArtifactAsHtml } from '../api';
 import { InvestigationCard } from './InvestigationCard';
 
 const mockRun = runInvestigationAgent as unknown as ReturnType<typeof vi.fn>;
+const mockExport = exportArtifactAsHtml as unknown as ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -27,10 +35,9 @@ describe('InvestigationCard', () => {
   });
 
   it('auto-runs when metric and period are pre-filled', async () => {
-    mockRun.mockResolvedValue({
-      artifact_id: 'a1', title: 'Rev', summary: '', narrative: 'Revenue decreased 15%',
-      variance: {}, top_contributors: [{ dim: 'region', value: 'North' }], rag_evidence: [],
-    });
+    mockRun.mockResolvedValue(inv('Revenue decreased 15%', {
+      contributors: [{ dim: 'region', value: 'North' }],
+    }));
     render(<InvestigationCard defaultMetric="revenue" defaultPeriod="Q1 2024" />);
     await waitFor(() => {
       expect(mockRun).toHaveBeenCalledWith({ metric: 'revenue', period: 'Q1 2024' });
@@ -39,10 +46,7 @@ describe('InvestigationCard', () => {
   });
 
   it('shows toast on successful result', async () => {
-    mockRun.mockResolvedValue({
-      artifact_id: 'a1', title: 'T', summary: '', narrative: 'ok',
-      variance: {}, top_contributors: [], rag_evidence: [],
-    });
+    mockRun.mockResolvedValue(inv('ok'));
     render(<InvestigationCard defaultMetric="cost" defaultPeriod="Q2 2024" />);
     await waitFor(() => {
       expect(screen.getByText('Đã lưu vào Báo cáo')).toBeInTheDocument();
@@ -58,14 +62,20 @@ describe('InvestigationCard', () => {
   });
 
   it('has export PDF button on result', async () => {
-    mockRun.mockResolvedValue({
-      artifact_id: 'a1', title: 'T', summary: '', narrative: 'done',
-      variance: {}, top_contributors: [], rag_evidence: [],
-    });
+    mockRun.mockResolvedValue(inv('done'));
     render(<InvestigationCard defaultMetric="revenue" defaultPeriod="Q1 2024" />);
     await waitFor(() => {
       expect(screen.getByText('done')).toBeInTheDocument();
     });
     expect(screen.getAllByText('Xuất PDF').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('exports via the backend artifact endpoint (same path as Reports tab)', async () => {
+    mockRun.mockResolvedValue(inv('done'));
+    render(<InvestigationCard defaultMetric="revenue" defaultPeriod="Q1 2024" />);
+    await waitFor(() => expect(screen.getByText('Xuất PDF')).toBeInTheDocument());
+    fireEvent.click(screen.getByText('Xuất PDF'));
+    // Must funnel through exportArtifactAsHtml(artifact.id) — no client-side fallback HTML.
+    expect(mockExport).toHaveBeenCalledWith('a1');
   });
 });

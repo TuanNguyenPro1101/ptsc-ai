@@ -729,20 +729,14 @@ export interface OrgMemoryListResponse {
   count: number;
 }
 
-export interface DataHealthResult {
-  artifact_id: string;
-  title: string;
-  summary: string;
-  findings: Record<string, unknown>;
+// Agent-run responses are the artifact's to_dict() shape (id + nested content +
+// evidence + lineage) — identical to GET /api/artifacts/{id}. Cards read
+// `result.id` so the inline "Xuất PDF" funnels through the same backend export
+// as the Reports tab (no client-side divergence).
+export interface DataHealthResult extends ArtifactDetail {
+  error?: string;
 }
 
-export interface InvestigationResult {
-  artifact_id: string;
-  title: string;
-  summary: string;
-  variance: Record<string, unknown>;
-  top_contributors: Array<Record<string, unknown>>;
-  rag_evidence: Array<Record<string, unknown>>;
-  narrative: string;
+export interface InvestigationResult extends ArtifactDetail {
   error?: string;
 }
