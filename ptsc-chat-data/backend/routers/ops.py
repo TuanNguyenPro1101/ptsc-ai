@@ -17,7 +17,7 @@ from data_connector import build_data_connector
 from operational_store import operations_store_type
 from request_intent import classify_request_intent, default_suggested_questions
 from routers._audit import _read_recent_logs
-from routers._deps import _ops_store, _verify_internal_secret
+from routers._deps import _ops_store, _require_superadmin, _verify_internal_secret
 from routers._public import _map_runtime_error
 from schemas import LogsResponse, LogsSummary, QueryLogEntry
 
@@ -230,3 +230,75 @@ async def run_evals_endpoint(request: Request):
     except Exception:
         logger.exception("Failed to run eval suites")
         raise HTTPException(status_code=500, detail="Could not run eval suites")
+
+
+# ─── Superadmin endpoints ─────────────────────────────────────────────────────
+
+@router.get("/api/ops/cohort")
+async def get_cohort(request: Request):
+    """Pilot cohort monitor: returns all orgs with activation/data/query stats."""
+    await _require_superadmin(request)
+    import asyncio
+    from org_store import list_all_orgs_summary
+    rows = await asyncio.to_thread(list_all_orgs_summary)
+    total = len(rows)
+    activated = sum(1 for r in rows if r.get("is_activated"))
+    with_data = sum(1 for r in rows if r.get("has_data"))
+    total_queries = sum(int(r.get("query_count") or 0) for r in rows)
+    return {
+        "summary": {
+            "total_orgs": total,
+            "activated": activated,
+            "with_data": with_data,
+            "total_queries": total_queries,
+        },
+        "orgs": rows,
+    }
+
+
+@router.get("/api/ops/keys")
+async def list_keys(request: Request):
+    """List all issued activation keys (superadmin only)."""
+    await _require_superadmin(request)
+    import asyncio
+    from activation import list_all_keys
+    keys = await asyncio.to_thread(list_all_keys)
+    return {"keys": keys, "total": len(keys)}
+
+
+@router.post("/api/ops/keys")
+async def issue_key(request: Request):
+    """Issue a new activation key (superadmin only)."""
+    await _require_superadmin(request)
+    body = await request.json()
+    tier = str(body.get("tier") or "").strip().lower()
+    email = str(body.get("email") or "").strip().lower() or None
+    notes = str(body.get("notes") or "").strip() or None
+    issuer_email = str((await _require_superadmin(request)).get("email") or "ops")
+
+    valid_tiers = {"starter", "growth", "business"}
+    if tier not in valid_tiers:
+        raise HTTPException(status_code=422, detail=f"tier must be one of {sorted(valid_tiers)}")
+
+    import asyncio
+    from activation import generate_key, persist_key, TIER_SEAT_LIMITS
+    from observability import utcnow_iso
+
+    key = generate_key(tier)  # type: ignore[arg-type]
+    await asyncio.to_thread(
+        persist_key,
+        key=key,
+        tier=tier,
+        seat_limit=TIER_SEAT_LIMITS[tier],
+        issued_to_email=email,
+        issued_by=issuer_email,
+        issued_at=utcnow_iso(),
+        notes=notes,
+    )
+    return {
+        "key": key,
+        "tier": tier,
+        "seat_limit": TIER_SEAT_LIMITS[tier],
+        "issued_to_email": email,
+        "notes": notes,
+    }

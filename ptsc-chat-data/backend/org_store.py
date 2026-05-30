@@ -1604,3 +1604,61 @@ def update_org_vn_tax(
     finally:
         conn.close()
     return get_org(org_id)
+
+
+# ─── Superadmin cohort ops ────────────────────────────────────────────────────
+
+_COHORT_COLS = (
+    "o.org_id, o.org_name, o.industry, o.plan, o.tier, o.seat_limit, "
+    "o.created_at, o.activated_at, o.activation_key, "
+    "o.active_imported_at, o.pilot_expires_at"
+)
+
+_COHORT_SQL_SQLITE = f"""
+    SELECT {_COHORT_COLS},
+           COALESCE(u.trial_query_count, 0) AS query_count,
+           (SELECT user_email FROM org_members
+            WHERE org_id = o.org_id AND role = 'admin'
+            ORDER BY joined_at LIMIT 1) AS admin_email
+    FROM   orgs o
+    LEFT JOIN org_usage_counters u ON u.org_id = o.org_id
+    ORDER  BY o.created_at DESC
+"""
+
+_COHORT_SQL_PG = f"""
+    SELECT {_COHORT_COLS},
+           COALESCE(u.trial_query_count, 0) AS query_count,
+           (SELECT user_email FROM public.org_members
+            WHERE org_id = o.org_id AND role = 'admin'
+            ORDER BY joined_at LIMIT 1) AS admin_email
+    FROM   public.orgs o
+    LEFT JOIN public.org_usage_counters u ON u.org_id = o.org_id
+    ORDER  BY o.created_at DESC
+"""
+
+
+def list_all_orgs_summary() -> list[dict[str, Any]]:
+    """Return lightweight per-org stats for the pilot cohort monitor (superadmin only)."""
+    ensure_org_tables()
+
+    def _row_to_dict(row: Any) -> dict[str, Any]:
+        keys = ["org_id", "org_name", "industry", "plan", "tier", "seat_limit",
+                "created_at", "activated_at", "activation_key", "active_imported_at",
+                "pilot_expires_at", "query_count", "admin_email"]
+        d = {k: v for k, v in zip(keys, row)} if not hasattr(row, "keys") else dict(row)
+        d["is_activated"] = bool(d.get("activation_key") or d.get("activated_at"))
+        d["has_data"] = bool(d.get("active_imported_at"))
+        d.pop("activation_key", None)  # don't leak the raw key
+        return d
+
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        with _postgres_connect() as conn:
+            rows = conn.execute(_COHORT_SQL_PG).fetchall()
+        return [_row_to_dict(r) for r in rows]
+
+    conn = _sqlite_connect()
+    try:
+        rows = conn.execute(_COHORT_SQL_SQLITE).fetchall()
+        return [_row_to_dict(r) for r in rows]
+    finally:
+        conn.close()

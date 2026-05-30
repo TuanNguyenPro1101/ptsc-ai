@@ -1126,4 +1126,68 @@ export async function runInvestigationAgent(body: { metric: string; period: stri
   return normalizeApiPayload(await res.json());
 }
 
+// ─── Superadmin ops ───────────────────────────────────────────────────────────
+
+export interface OrgCohortRow {
+  org_id: string;
+  org_name: string;
+  industry: string;
+  plan: string;
+  tier?: string | null;
+  seat_limit?: number | null;
+  created_at: string;
+  activated_at?: string | null;
+  is_activated: boolean;
+  has_data: boolean;
+  active_imported_at?: string | null;
+  pilot_expires_at?: string | null;
+  query_count: number;
+  admin_email?: string | null;
+}
+
+export interface OrgCohortResponse {
+  summary: { total_orgs: number; activated: number; with_data: number; total_queries: number };
+  orgs: OrgCohortRow[];
+}
+
+export interface OpsKeyRow {
+  key: string;
+  tier: string;
+  seat_limit: number;
+  issued_to_email?: string | null;
+  issued_by: string;
+  issued_at: string;
+  redeemed_by_org_id?: string | null;
+  redeemed_at?: string | null;
+  notes?: string | null;
+}
+
+export interface OpsKeysResponse { keys: OpsKeyRow[]; total: number; }
+
+export async function getOpsCohort(): Promise<OrgCohortResponse> {
+  const res = await apiFetch('/ops/cohort');
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function getOpsKeys(): Promise<OpsKeysResponse> {
+  const res = await apiFetch('/ops/keys');
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function issueOpsKey(payload: {
+  tier: 'starter' | 'growth' | 'business';
+  email?: string;
+  notes?: string;
+}): Promise<OpsKeyRow> {
+  const res = await apiFetch('/ops/keys', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
 export { apiFetch, parseErrorMessage, pilotHeaders };
