@@ -22,6 +22,7 @@ import {
 import { useBackendStatus } from './hooks/useBackendStatus';
 import { useOfflineCache } from './hooks/useOfflineCache';
 import { buildPersonaStorageKey } from './personaStorage';
+import { templateLabel as getTemplateLabel } from './lib/templateLabels';
 
 const ResultPanel = lazy(async () => {
   const mod = await import('./components/ResultPanel');
@@ -375,7 +376,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
                     </span>
                     {workspaceOrg.industry && workspaceOrg.industry !== 'loading' && (
                       <span className="block text-[10px] font-medium text-slate-400 uppercase tracking-wider leading-tight">
-                        {workspaceOrg.industry.replace(/_/g, ' ')}
+                        {getTemplateLabel(workspaceOrg.industry)}
                       </span>
                     )}
                   </div>
@@ -572,14 +573,12 @@ function EmptyState({
         </div>
       ) : (
         <div className="w-full max-w-2xl">
-          {/* Hero card with ambient gradient */}
+          {/* Hero card — pastel gradient background */}
           <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-panel">
-            {/* Ambient background */}
-            <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,_rgba(14,165,198,0.08),_transparent_60%),radial-gradient(ellipse_at_bottom_left,_rgba(242,193,78,0.06),_transparent_60%)] pointer-events-none" />
 
             <div className="relative px-8 pt-8 pb-6 text-center">
-              <div className="mx-auto mb-4 h-16 w-16 rounded-2xl bg-[var(--accent-navy)] flex items-center justify-center shadow-lg">
-                <img src="/assets/logo-orca-512.png" alt="ORCA" className="h-12 w-12 rounded-xl object-cover" />
+              <div className="mx-auto mb-4 h-16 w-16 flex items-center justify-center">
+                <img src="/assets/logo-orca-512.png" alt="ORCA" className="h-16 w-16 object-contain" />
               </div>
               <h3 className="text-xl font-bold text-slate-900 tracking-tight">ORCA Intelligence</h3>
               <p className="mt-1.5 text-sm text-slate-500 leading-relaxed max-w-sm mx-auto">

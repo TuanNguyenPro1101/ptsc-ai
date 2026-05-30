@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronDown, Info, UserCircle2 } from 'lucide-react';
 import { listPersonas, type PersonaItem } from '../api';
 import { DEFAULT_PERSONA_STORAGE_KEY, readPersonaId, writePersonaId } from '../personaStorage';
@@ -16,6 +17,8 @@ export function PersonaSelector({ templateSlug, storageKey = DEFAULT_PERSONA_STO
   const [error, setError] = useState<string>('');
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [dropdownPos, setDropdownPos] = useState<{ top: number; left: number; width: number } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -43,15 +46,36 @@ export function PersonaSelector({ templateSlug, storageKey = DEFAULT_PERSONA_STO
     return () => { cancelled = true; };
   }, [templateSlug, storageKey]);
 
-  // Close on outside click
+  const dropdownRef = useRef<HTMLDivElement>(null);
+
+  // Close on outside click — exclude portal dropdown
   useEffect(() => {
     if (!open) return;
     const handler = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node;
+      // Đóng nếu click ngoài cả trigger lẫn portal dropdown
+      if (
+        containerRef.current && !containerRef.current.contains(target) &&
+        dropdownRef.current && !dropdownRef.current.contains(target)
+      ) {
+        setOpen(false);
+      }
     };
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
   }, [open]);
+
+  const handleToggle = () => {
+    if (!open && triggerRef.current) {
+      const rect = triggerRef.current.getBoundingClientRect();
+      setDropdownPos({
+        top: rect.bottom + 6,
+        left: rect.left,
+        width: Math.max(224, rect.width),
+      });
+    }
+    setOpen((v) => !v);
+  };
 
   const onChange = (value: string) => {
     setSelected(value);
@@ -63,16 +87,19 @@ export function PersonaSelector({ templateSlug, storageKey = DEFAULT_PERSONA_STO
 
   const selectedPersona = personas.find((p) => p.id === selected);
   const displayLabel = selectedPersona?.label ?? 'Neutral';
-  const meaning = selectedPersona
-    ? `${selectedPersona.narrative_style}${selectedPersona.focus?.length ? ` · ${selectedPersona.focus.join(', ')}` : ''}`
-    : 'Insight điều hành trung lập, không thay đổi số liệu.';
+
+  // Tooltip ngắn gọn cho user — dùng label + focus, không dùng narrative_style (prompt text)
+  const tooltipTitle = selectedPersona?.label ?? 'Neutral / Executive';
+  const tooltipDesc = selectedPersona?.focus?.length
+    ? `Tập trung vào: ${selectedPersona.focus.join(', ')}.`
+    : 'Góc nhìn điều hành tổng quát, phù hợp cho mọi câu hỏi.';
 
   const allOptions = [
     { id: '', label: 'Neutral', description: 'Insight điều hành trung lập' },
     ...personas.map((p) => ({
       id: p.id,
       label: p.label,
-      description: p.narrative_style,
+      description: p.focus?.length ? `Tập trung: ${p.focus.join(', ')}` : '',
     })),
   ];
 
@@ -80,8 +107,9 @@ export function PersonaSelector({ templateSlug, storageKey = DEFAULT_PERSONA_STO
     <div ref={containerRef} className="relative inline-flex items-center gap-1.5">
       {/* Custom dropdown trigger */}
       <button
+        ref={triggerRef}
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={handleToggle}
         disabled={loading || personas.length === 0}
         aria-haspopup="listbox"
         aria-expanded={open}
@@ -90,21 +118,23 @@ export function PersonaSelector({ templateSlug, storageKey = DEFAULT_PERSONA_STO
           'inline-flex items-center gap-1.5 h-7 rounded-lg border px-2 text-[11px] font-semibold transition-all',
           'bg-white text-slate-700 border-slate-200',
           'hover:border-slate-300 hover:bg-slate-50 active:scale-95',
-          'focus:outline-none focus:ring-2 focus:ring-cyan-200',
+          'focus:outline-none focus:border-cyan-400',
           'disabled:opacity-50 disabled:cursor-not-allowed',
         )}
       >
         <UserCircle2 className="h-3.5 w-3.5 text-slate-400 flex-none" />
-        <span className="max-w-[100px] truncate">{displayLabel}</span>
+        <span className="max-w-[150px] truncate">{displayLabel}</span>
         <ChevronDown className={cn('h-3 w-3 text-slate-400 flex-none transition-transform', open && 'rotate-180')} />
       </button>
 
       {/* Dropdown panel */}
-      {open && (
+      {open && dropdownPos && createPortal(
         <div
+          ref={dropdownRef}
           role="listbox"
           aria-label="Chọn góc nhìn"
-          className="absolute top-full left-0 mt-1.5 z-30 w-56 rounded-xl border border-slate-200 bg-white shadow-panel overflow-hidden"
+          style={{ position: 'fixed', top: dropdownPos.top, left: dropdownPos.left, width: dropdownPos.width, zIndex: 9999 }}
+          className="rounded-xl border border-slate-200 bg-white shadow-panel overflow-hidden"
         >
           <div className="px-3 py-2 border-b border-slate-100">
             <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Góc nhìn phân tích</p>
@@ -139,7 +169,8 @@ export function PersonaSelector({ templateSlug, storageKey = DEFAULT_PERSONA_STO
               );
             })}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Info tooltip */}
@@ -154,8 +185,8 @@ export function PersonaSelector({ templateSlug, storageKey = DEFAULT_PERSONA_STO
           role="tooltip"
           className="pointer-events-none absolute right-0 top-full z-20 mt-1.5 hidden w-60 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-[11px] leading-relaxed text-slate-600 shadow-panel group-hover:block group-focus:block"
         >
-          {selectedPersona && <span className="block font-bold text-slate-800 mb-0.5">{selectedPersona.label}</span>}
-          {meaning}
+          {selectedPersona && <span className="block font-bold text-slate-800 mb-0.5">{tooltipTitle}</span>}
+          {tooltipDesc}
         </span>
       </span>
 

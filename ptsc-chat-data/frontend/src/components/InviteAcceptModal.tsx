@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Building2, Clock, Shield, Users, X } from 'lucide-react';
 import { acceptPendingInvite, clearWorkspaceIdentity, declinePendingInvite } from '../api';
 import type { PendingInviteDetail } from '../types';
+import { templateLabel } from '../lib/templateLabels';
 
 interface InviteAcceptModalProps {
   invite: PendingInviteDetail;
@@ -20,12 +21,7 @@ function roleLabel(role: string): string {
 }
 
 function industryLabel(industry: string): string {
-  const normalized = String(industry || '').trim();
-  if (normalized === 'heavy_industry') return 'Công nghiệp nặng';
-  if (normalized === 'commerce_logistics') return 'Thương mại & Logistics';
-  if (normalized === 'real_estate_services') return 'Bất động sản & Dịch vụ';
-  if (normalized === 'mechanical_manufacturing') return 'Cơ khí chế tạo';
-  return normalized || 'Chưa xác định';
+  return templateLabel(industry) || industry || 'Chưa xác định';
 }
 
 function timeRemaining(expiresAt: string): string {

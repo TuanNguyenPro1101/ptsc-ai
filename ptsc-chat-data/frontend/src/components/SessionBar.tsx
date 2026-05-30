@@ -64,7 +64,7 @@ export function SessionBar({ title, hasMessages, onRename, onShowHistory, onNewC
             }}
             maxLength={200}
             aria-label="Tên đoạn chat"
-            className="flex-1 min-w-0 text-xs font-semibold text-slate-800 px-1.5 py-0.5 rounded-md border border-cyan-300 bg-white focus:outline-none focus:ring-2 focus:ring-cyan-200"
+            className="flex-1 min-w-0 text-xs font-semibold text-slate-800 px-1.5 py-0.5 rounded-md border border-cyan-400 bg-white focus:outline-none"
           />
         ) : (
           <>

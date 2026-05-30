@@ -55,8 +55,13 @@ export function WorkspaceStatusCard({
   const isTrial =
     String(org.plan || '').toLowerCase() === 'trial' ||
     String(org.role || '').toLowerCase() === 'trial';
-  const planLabel = isTrial ? 'Trial' : (org.plan || 'Free');
-  const queryLimit = isTrial ? 50 : usage.limits.monthly_query_limit;
+  // Đã activate bằng key → không còn là trial dù billing_status vẫn là "trialing"
+  const isActivated = Boolean(org.activation_key || org.activated_at);
+  const effectivelyTrial = isTrial && !isActivated;
+  const planLabel = isActivated
+    ? (org.tier ? org.tier.charAt(0).toUpperCase() + org.tier.slice(1) : 'Active')
+    : effectivelyTrial ? 'Trial' : (org.plan || 'Free');
+  const queryLimit = effectivelyTrial ? 50 : usage.limits.monthly_query_limit;
   const queryUsed = usage.usage.queries_this_month;
   const usagePct = queryLimit > 0 ? Math.min(100, Math.round((queryUsed / queryLimit) * 100)) : 0;
   const nearLimit = usagePct >= 80;
@@ -66,7 +71,7 @@ export function WorkspaceStatusCard({
       {/* Compact single row */}
       <div className="flex items-center gap-2">
         {/* Plan badge — shadcn Badge */}
-        <Badge variant={isTrial ? 'info' : 'default'} className="flex-none text-[10px] tracking-wider uppercase">
+        <Badge variant={effectivelyTrial ? 'info' : 'default'} className="flex-none text-[10px] tracking-wider uppercase">
           {planLabel}
         </Badge>
 
@@ -128,12 +133,19 @@ export function WorkspaceStatusCard({
         <div className="mt-2 border-t border-slate-100 pt-2 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11px] text-slate-500">
-              {isTrial ? 'Dùng thử đến ' : 'Hạn '}
-              <span className="font-semibold text-slate-700">
-                {formatDate(org.trial_ends_at)}
-              </span>
-              <span className="mx-1 text-slate-300">·</span>
-              <span className="text-slate-400">{org.billing_status || 'trialing'}</span>
+              {isActivated ? (
+                org.pilot_expires_at ? (
+                  <>Hạn pilot <span className="font-semibold text-slate-700">{formatDate(org.pilot_expires_at)}</span></>
+                ) : org.activated_at ? (
+                  <>Kích hoạt lúc <span className="font-semibold text-slate-700">{formatDate(org.activated_at)}</span></>
+                ) : (
+                  <span className="text-emerald-600 font-medium">Đã kích hoạt</span>
+                )
+              ) : effectivelyTrial ? (
+                <>Dùng thử đến <span className="font-semibold text-slate-700">{formatDate(org.trial_ends_at)}</span></>
+              ) : (
+                <>Hạn <span className="font-semibold text-slate-700">{formatDate(org.trial_ends_at)}</span></>
+              )}
             </span>
           </div>
           <UsageDashboard usage={usage} org={org} embedded />

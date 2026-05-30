@@ -323,7 +323,7 @@ export function ResultPanel({ data, isAdmin = false }: { data: QueryResponse; is
           </div>
         )}
 
-        {(!data.rows || data.rows.length === 0) && !data.rag_hits?.length && activeTab === 'overview' && (
+        {(!data.rows || data.rows.length === 0) && !data.rag_hits?.length && activeTab === 'overview' && data.latency_ms > 0 && (
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-center space-y-2">
             <p className="text-sm font-semibold text-amber-800">Không tìm thấy dữ liệu cho truy vấn này</p>
             <p className="text-xs text-amber-700 leading-relaxed">

@@ -51,7 +51,7 @@ export function InputBar({
         }
         disabled={disabled}
         aria-label="Ô nhập câu hỏi phân tích dữ liệu"
-        className="flex-1 min-h-[48px] bg-slate-50 border border-slate-200 rounded-xl py-3 pl-4 pr-4 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-200 focus:border-cyan-400 resize-none disabled:opacity-60 transition-all placeholder:text-slate-400"
+        className="flex-1 min-h-[48px] bg-slate-50 border border-slate-200 rounded-xl py-3 pl-4 pr-4 text-sm focus:outline-none focus:border-cyan-400 resize-none disabled:opacity-60 transition-all placeholder:text-slate-400"
       />
       <button
         type="button"

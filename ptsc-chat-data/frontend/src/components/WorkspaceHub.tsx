@@ -8,6 +8,7 @@ import { DataHealthCard } from './DataHealthCard';
 import { FileDropzone } from './FileDropzone';
 import { uploadOrgDocument, getOrgDocuments, deleteOrgDocument, listCurrentOrgMembers, inviteCurrentOrgMember, getOpsCohort, getOpsKeys, issueOpsKey, type OrgCohortRow, type OpsKeyRow } from '../api';
 import type { OrgSummaryResponse, OrgUsageResponse, OrgDocumentRecord, OrgMemberRecord } from '../types';
+import { TEMPLATE_LABELS } from '../lib/templateLabels';
 
 type HubTab = 'overview' | 'data' | 'members' | 'glossary' | 'reports' | 'cohort' | 'keys';
 
@@ -34,13 +35,6 @@ interface WorkspaceHubProps {
   userEmail?: string | null;
   onWorkspaceRefresh: () => Promise<void> | void;
 }
-
-const TEMPLATE_LABELS: Record<string, string> = {
-  heavy_industry: 'Công nghiệp nặng',
-  commerce_logistics: 'Thương mại & Logistics',
-  real_estate_services: 'Bất động sản & Dịch vụ',
-  mechanical_manufacturing: 'Cơ khí & Sản xuất',
-};
 
 const SUPERADMIN_EXTRA_TABS: Array<{ id: HubTab; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'cohort', label: 'Cohort Pilot', icon: BarChart3 },

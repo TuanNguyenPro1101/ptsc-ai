@@ -191,7 +191,7 @@ export function HistoryDropdown({
               }}
               maxLength={200}
               aria-label="Tên đoạn chat"
-              className="w-full text-sm font-semibold text-slate-800 px-1.5 py-0.5 rounded border border-cyan-300 bg-white focus:outline-none focus:ring-2 focus:ring-cyan-200"
+              className="w-full text-sm font-semibold text-slate-800 px-1.5 py-0.5 rounded border border-cyan-400 bg-white focus:outline-none"
             />
           ) : (
             <>
