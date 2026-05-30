@@ -1340,13 +1340,13 @@ def build_deterministic_insight_payload(
   labels_map = field_labels(columns)
   if not rows or not columns:
     return InsightResponse(
-      summary="Truy váº¥n Ä‘Ã£ cháº¡y thÃ nh cÃ´ng nhÆ°ng khÃ´ng cÃ³ dá»¯ liá»‡u Ä‘á»ƒ phÃ¢n tÃ­ch.",
+      summary="Truy vấn đã chạy thành công nhưng không có dữ liệu để phân tích.",
       trends=[],
       anomalies=[],
       causes=[],
       actions=[
         ActionItem(
-          title="RÃ  soÃ¡t láº¡i bá»™ lá»c thá»i gian hoáº·c Ä‘iá»u kiá»‡n truy váº¥n Ä‘á»ƒ bá»• sung dá»¯ liá»‡u.",
+          title="Rà soát lại bộ lọc thời gian hoặc điều kiện truy vấn để bổ sung dữ liệu.",
           type="report",
           priority="low",
         )
@@ -1358,13 +1358,13 @@ def build_deterministic_insight_payload(
   numeric_cols = _numeric_columns(rows, columns)
   if not numeric_cols:
     return InsightResponse(
-      summary=f"ÄÃ£ tráº£ vá» {len(rows)} dÃ²ng káº¿t quáº£, nhÆ°ng chÆ°a cÃ³ chá»‰ sá»‘ sá»‘ Ä‘á»ƒ phÃ¢n tÃ­ch sÃ¢u.",
+      summary=f"Đã trả về {len(rows)} dòng kết quả, nhưng chưa có chỉ số số để phân tích sâu.",
       trends=[],
       anomalies=[],
-      causes=["Káº¿t quáº£ hiá»‡n táº¡i nghiÃªng vá» danh sÃ¡ch thá»±c thá»ƒ hÆ¡n lÃ  chá»‰ sá»‘ Ä‘o lÆ°á»ng."],
+      causes=["Kết quả hiện tại nghiêng về danh sách thực thể hơn là chỉ số đo lường."],
       actions=[
         ActionItem(
-          title="Bá»• sung KPI sá»‘ liá»‡u trong truy váº¥n náº¿u cáº§n Ä‘Ã¡nh giÃ¡ hiá»‡u quáº£ hoáº·c rá»§i ro.",
+          title="Bổ sung KPI số liệu trong truy vấn nếu cần đánh giá hiệu quả hoặc rủi ro.",
           type="report",
           priority="low",
         )
@@ -1387,15 +1387,15 @@ def build_deterministic_insight_payload(
   else:
     top_value, top_row, low_value, low_row, avg_value = 0.0, rows[0], 0.0, rows[-1], 0.0
 
-  top_name = str(top_row.get(dimension_column, "NhÃ³m dáº«n Ä‘áº§u")).strip() or "NhÃ³m dáº«n Ä‘áº§u"
-  low_name = str(low_row.get(dimension_column, "NhÃ³m cuá»‘i")).strip() or "NhÃ³m cuá»‘i"
+  top_name = str(top_row.get(dimension_column, "Nhóm dẫn đầu")).strip() or "Nhóm dẫn đầu"
+  low_name = str(low_row.get(dimension_column, "Nhóm cuối")).strip() or "Nhóm cuối"
 
   summary_parts = [
-    f"Káº¿t quáº£ hiá»‡n cho tháº¥y {top_name} Ä‘ang dáº«n Ä‘áº§u vá» {metric_label.lower()} vá»›i {_format_value_for_column(metric_column, top_value)}."
+    f"Kết quả hiện cho thấy {top_name} đang dẫn đầu về {metric_label.lower()} với {_format_value_for_column(metric_column, top_value)}."
   ]
   if len(metric_values) >= 2:
     summary_parts.append(
-      f"Khoáº£ng cÃ¡ch giá»¯a vá»‹ trÃ­ Ä‘áº§u vÃ  cuá»‘i trong nhÃ³m top {len(rows)} lÃ  {_format_value_for_column(metric_column, top_value - low_value)}."
+      f"Khoảng cách giữa vị trí đầu và cuối trong nhóm top {len(rows)} là {_format_value_for_column(metric_column, top_value - low_value)}."
     )
 
   trends: list[str] = []
@@ -1410,21 +1410,21 @@ def build_deterministic_insight_payload(
       avg_margin = sum(margin_values) / len(margin_values)
       top_margin_row = max(rows, key=lambda row: _coerce_number(row.get("margin")) or float("-inf"))
       low_margin_row = min(rows, key=lambda row: _coerce_number(row.get("margin")) or float("inf"))
-      summary_parts.append(f"BiÃªn lá»£i nhuáº­n trung bÃ¬nh cá»§a nhÃ³m top Ä‘áº¡t {avg_margin * 100:.1f}%.")
+      summary_parts.append(f"Biên lợi nhuận trung bình của nhóm top đạt {avg_margin * 100:.1f}%.")
       trends.append(
-        f"BiÃªn lá»£i nhuáº­n dao Ä‘á»™ng tá»« {_format_value_for_column('margin', low_margin_row.get('margin'))} Ä‘áº¿n {_format_value_for_column('margin', top_margin_row.get('margin'))}."
+        f"Biên lợi nhuận dao động từ {_format_value_for_column('margin', low_margin_row.get('margin'))} đến {_format_value_for_column('margin', top_margin_row.get('margin'))}."
       )
       causes.append(
-        f"ChÃªnh lá»‡ch biÃªn lá»£i nhuáº­n giá»¯a {str(top_margin_row.get(dimension_column, '')).strip() or 'nhÃ³m dáº«n Ä‘áº§u'} vÃ  {low_name} cho tháº¥y cáº¥u trÃºc doanh thu/chi phÃ­ khÃ´ng Ä‘á»“ng Ä‘á»u."
+        f"Chênh lệch biên lợi nhuận giữa {str(top_margin_row.get(dimension_column, '')).strip() or 'nhóm dẫn đầu'} và {low_name} cho thấy cấu trúc doanh thu/chi phí không đồng đều."
       )
       low_margin_value = _coerce_number(low_margin_row.get("margin"))
       if low_margin_value is not None and low_margin_value < avg_margin - 0.03:
         anomalies.append(
-          f"{low_name} cÃ³ biÃªn lá»£i nhuáº­n tháº¥p nháº¥t, chá»‰ Ä‘áº¡t {_format_value_for_column('margin', low_margin_value)}."
+          f"{low_name} có biên lợi nhuận thấp nhất, chỉ đạt {_format_value_for_column('margin', low_margin_value)}."
         )
         actions.append(
           ActionItem(
-            title=f"RÃ  soÃ¡t chi phÃ­ vÃ  cÆ¡ cáº¥u lá»£i nhuáº­n cá»§a {low_name}.",
+            title=f"Rà soát chi phí và cơ cấu lợi nhuận của {low_name}.",
             type="task",
             priority="medium",
             target_id=_pick_target_id(low_margin_row, dimension_column),
@@ -1445,19 +1445,19 @@ def build_deterministic_insight_payload(
 
     if delayed_rows:
       worst_gap, worst_row = max(delayed_rows, key=lambda item: item[0])
-      worst_name = str(worst_row.get(dimension_column, "")).strip() or "má»™t dá»± Ã¡n"
+      worst_name = str(worst_row.get(dimension_column, "")).strip() or "một dự án"
       trends.append(
-        f"CÃ³ {len(delayed_rows)}/{len(rows)} {dimension_label.lower()} Ä‘ang chÆ°a theo ká»‹p káº¿ hoáº¡ch; {worst_name} lá»‡ch {_format_value_for_column('progress_gap', worst_gap)}."
+        f"Có {len(delayed_rows)}/{len(rows)} {dimension_label.lower()} đang chưa theo kịp kế hoạch; {worst_name} lệch {_format_value_for_column('progress_gap', worst_gap)}."
       )
       anomalies.append(
-        f"{worst_name} cÃ³ Ä‘á»™ lá»‡ch káº¿ hoáº¡ch lá»›n nháº¥t: {_format_value_for_column('progress_gap', worst_gap)}."
+        f"{worst_name} có độ lệch kế hoạch lớn nhất: {_format_value_for_column('progress_gap', worst_gap)}."
       )
       causes.append(
-        "Lá»£i nhuáº­n cao chÆ°a Ä‘á»“ng nghÄ©a vá»›i bÃ¡m sÃ¡t káº¿ hoáº¡ch; má»™t sá»‘ hÆ¡p pháº§n Ä‘ang ghi nháº­n táº¡i chÃ­nh tá»‘t hÆ¡n tiáº¿n Ä‘á»™ triá»ƒn khai."
+        "Lợi nhuận cao chưa đồng nghĩa với bám sát kế hoạch; một số hơp phần đang ghi nhận tại chính tốt hơn tiến độ triển khai."
       )
       actions.append(
         ActionItem(
-          title=f"Æ¯u tiÃªn kiá»ƒm tra tiáº¿n Ä‘á»™ vÃ  má»‘c káº¿ hoáº¡ch cá»§a {worst_name}.",
+          title=f"Ưu tiên kiểm tra tiến độ và mốc kế hoạch của {worst_name}.",
           type="alert",
           priority="high",
           target_id=_pick_target_id(worst_row, dimension_column),
@@ -1465,20 +1465,20 @@ def build_deterministic_insight_payload(
       )
     elif ahead_rows:
       best_gap, best_row = min(ahead_rows, key=lambda item: item[0])
-      best_name = str(best_row.get(dimension_column, "")).strip() or "má»™t dá»± Ã¡n"
+      best_name = str(best_row.get(dimension_column, "")).strip() or "một dự án"
       trends.append(
-        f"{best_name} Ä‘ang vá» trÆ°á»›c káº¿ hoáº¡ch {_format_value_for_column('progress_gap', abs(best_gap))}."
+        f"{best_name} đang về trước kế hoạch {_format_value_for_column('progress_gap', abs(best_gap))}."
       )
 
   if metric_values:
     total_metric = sum(value for value, _ in metric_values)
     concentration = (top_value / total_metric * 100.0) if total_metric else 0.0
-    trends.append(f"{top_name} chiáº¿m {concentration:.1f}% tá»•ng {metric_label.lower()} cá»§a nhÃ³m top.")
+    trends.append(f"{top_name} chiếm {concentration:.1f}% tổng {metric_label.lower()} của nhóm top.")
     if concentration >= 30:
-      causes.append(f"Káº¿t quáº£ Ä‘ang táº­p trung nhiá»u vÃ o {top_name}, cho tháº¥y cÆ¡ cáº¥u hiá»‡u quáº£ chÆ°a phÃ¢n táº¡n Ä‘á»u.")
+      causes.append(f"Kết quả đang tập trung nhiều vào {top_name}, cho thấy cơ cấu hiệu quả chưa phân tạn đều.")
       actions.append(
         ActionItem(
-          title=f"Láº­p bÃ¡o cÃ¡o so sÃ¡nh sÃ¢u giá»¯a {top_name} vÃ  cÃ¡c {dimension_label.lower()} cÃ²n láº¡i.",
+          title=f"Lập báo cáo so sánh sâu giữa {top_name} và các {dimension_label.lower()} còn lại.",
           type="report",
           priority="medium" if concentration >= 40 else "low",
           target_id=_pick_target_id(top_row, dimension_column),
@@ -1487,16 +1487,16 @@ def build_deterministic_insight_payload(
 
   if not trends:
     trends.append(
-      f"NhÃ³m káº¿t quáº£ Ä‘ang Ä‘Æ°á»£c sáº¯p xáº¿p theo {metric_label.lower()} vÃ  duy trÃ¬ má»©c trung bÃ¬nh {_format_value_for_column(metric_column, avg_value)}."
+      f"Nhóm kết quả đang được sắp xếp theo {metric_label.lower()} và duy trì mức trung bình {_format_value_for_column(metric_column, avg_value)}."
     )
   if not causes:
     causes.append(
-      f"KhÃ¡c biá»‡t hiá»‡u quáº£ giá»¯a cÃ¡c {dimension_label.lower()} Ä‘áº¿n tá»« quy mÃ´ doanh thu vÃ  biÃªn lá»£i nhuáº­n khÃ´ng Ä‘á»“ng Ä‘á»u."
+      f"Khác biệt hiệu quả giữa các {dimension_label.lower()} đến từ quy mô doanh thu và biên lợi nhuận không đồng đều."
     )
   if not actions:
     actions.append(
       ActionItem(
-        title=f"Theo dÃµi Ä‘á»‹nh ká»³ nhÃ³m top {len(rows)} {dimension_label.lower()} theo {metric_label.lower()} Ä‘á»ƒ pháº£n á»©ng sá»›m khi xu hÆ°á»›ng Ä‘áº£o chiá»u.",
+        title=f"Theo dõi định kỳ nhóm top {len(rows)} {dimension_label.lower()} theo {metric_label.lower()} để phản ứng sớm khi xu hướng đảo chiều.",
         type="report",
         priority="low",
         target_id=_pick_target_id(top_row, dimension_column),
