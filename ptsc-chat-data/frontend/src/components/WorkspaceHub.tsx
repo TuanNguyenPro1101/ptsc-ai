@@ -1,15 +1,15 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { X, LayoutDashboard, Database, Users, BookOpen, FileBarChart, Trash2, AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
+import { X, LayoutDashboard, Database, Users, BookOpen, FileBarChart, Trash2, AlertCircle, CheckCircle2, Loader2, KeyRound, BarChart3 } from 'lucide-react';
 import { SetupWizard } from './SetupWizard';
 import { ArtifactsPanel } from './ArtifactsPanel';
 import { OrgGlossaryPanel } from './OrgGlossaryPanel';
 import { BriefingsPanel } from './BriefingsPanel';
 import { DataHealthCard } from './DataHealthCard';
 import { FileDropzone } from './FileDropzone';
-import { uploadOrgDocument, getOrgDocuments, deleteOrgDocument, listCurrentOrgMembers, inviteCurrentOrgMember } from '../api';
+import { uploadOrgDocument, getOrgDocuments, deleteOrgDocument, listCurrentOrgMembers, inviteCurrentOrgMember, getOpsCohort, getOpsKeys, issueOpsKey, type OrgCohortRow, type OpsKeyRow } from '../api';
 import type { OrgSummaryResponse, OrgUsageResponse, OrgDocumentRecord, OrgMemberRecord } from '../types';
 
-type HubTab = 'overview' | 'data' | 'members' | 'glossary' | 'reports';
+type HubTab = 'overview' | 'data' | 'members' | 'glossary' | 'reports' | 'cohort' | 'keys';
 
 // RAG document formats (matched by extension regardless of MIME).
 const DOC_ACCEPT = {
@@ -20,6 +20,10 @@ const DOC_ACCEPT = {
   'text/markdown': ['.md'],
   'text/csv': ['.csv'],
 };
+
+const SUPERADMIN_EMAILS = new Set(
+  String(import.meta.env.VITE_SUPERADMIN_EMAILS || '').split(',').map((e: string) => e.trim().toLowerCase()).filter(Boolean)
+);
 
 interface WorkspaceHubProps {
   open: boolean;
@@ -38,6 +42,11 @@ const TEMPLATE_LABELS: Record<string, string> = {
   mechanical_manufacturing: 'Cơ khí & Sản xuất',
 };
 
+const SUPERADMIN_EXTRA_TABS: Array<{ id: HubTab; label: string; icon: typeof LayoutDashboard }> = [
+  { id: 'cohort', label: 'Cohort Pilot', icon: BarChart3 },
+  { id: 'keys', label: 'Key Management', icon: KeyRound },
+];
+
 const ADMIN_TABS: Array<{ id: HubTab; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'overview', label: 'Tổng quan', icon: LayoutDashboard },
   { id: 'data', label: 'Dữ liệu & RAG', icon: Database },
@@ -53,7 +62,11 @@ const MEMBER_TABS: Array<{ id: HubTab; label: string; icon: typeof LayoutDashboa
 ];
 
 export function WorkspaceHub({ open, onClose, isAdmin, org, usage, userEmail, onWorkspaceRefresh }: WorkspaceHubProps) {
-  const tabs = isAdmin ? ADMIN_TABS : MEMBER_TABS;
+  const isSuperAdmin = SUPERADMIN_EMAILS.has(String(userEmail || '').trim().toLowerCase());
+  const tabs = [
+    ...(isAdmin ? ADMIN_TABS : MEMBER_TABS),
+    ...(isSuperAdmin ? SUPERADMIN_EXTRA_TABS : []),
+  ];
   const [activeTab, setActiveTab] = useState<HubTab>('overview');
   const modalRef = useRef<HTMLDivElement>(null);
 
@@ -178,6 +191,8 @@ export function WorkspaceHub({ open, onClose, isAdmin, org, usage, userEmail, on
             {activeTab === 'members' && <MembersTab isAdmin={isAdmin} usage={usage} org={org} />}
             {activeTab === 'glossary' && isAdmin && <GlossaryTab />}
             {activeTab === 'reports' && <ReportsBriefingsTab org={org} userEmail={userEmail} />}
+            {activeTab === 'cohort' && isSuperAdmin && <CohortTab />}
+            {activeTab === 'keys' && isSuperAdmin && <KeysTab />}
           </main>
         </div>
       </div>
@@ -539,6 +554,221 @@ function RagDocManager({ ragDocLimit }: { ragDocLimit: number }) {
         </div>
       ) : (
         <div className="p-6 text-center text-sm text-slate-400">Chưa có tài liệu. Tải lên PDF, DOCX hoặc TXT để ORCA tham chiếu khi trả lời.</div>
+      )}
+    </div>
+  );
+}
+
+/* ─── Cohort Monitor Tab (superadmin) ─── */
+const INDUSTRY_SHORT: Record<string, string> = {
+  heavy_industry: 'Heavy', commerce_logistics: 'Commerce',
+  real_estate_services: 'RealEst.', mechanical_manufacturing: 'Mechanic.',
+};
+
+function CohortTab() {
+  const [data, setData] = useState<{ summary: { total_orgs: number; activated: number; with_data: number; total_queries: number }; orgs: OrgCohortRow[] } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    getOpsCohort()
+      .then(setData)
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Không tải được cohort.'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  if (loading) return <div className="p-6 text-sm text-slate-500">Đang tải cohort...</div>;
+  if (error) return <div className="p-6 text-sm text-red-600">{error}</div>;
+  if (!data) return null;
+
+  const { summary, orgs } = data;
+
+  return (
+    <div className="p-5 sm:p-6 max-w-5xl space-y-5">
+      <div>
+        <h3 className="text-base font-bold text-slate-900">Pilot Cohort Monitor</h3>
+        <p className="text-xs text-slate-500 mt-0.5">Theo dõi trạng thái toàn bộ org trong pilot.</p>
+      </div>
+
+      {/* Summary row */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        {[
+          { label: 'Tổng org', value: summary.total_orgs },
+          { label: 'Đã kích hoạt', value: `${summary.activated} / ${summary.total_orgs}` },
+          { label: 'Có data', value: `${summary.with_data} / ${summary.total_orgs}` },
+          { label: 'Tổng query', value: summary.total_queries.toLocaleString('vi-VN') },
+        ].map(s => (
+          <div key={s.label} className="rounded-xl border border-slate-200 bg-white p-3">
+            <p className="text-[11px] font-medium text-slate-400 uppercase tracking-wide">{s.label}</p>
+            <p className="mt-1 text-lg font-bold text-slate-900">{s.value}</p>
+          </div>
+        ))}
+      </div>
+
+      {/* Org table */}
+      <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm min-w-[640px]">
+            <thead className="bg-slate-50 border-b border-slate-100">
+              <tr>
+                {['Org', 'Template', 'Admin', 'Joined', 'Kích hoạt', 'Data', 'Queries', 'Plan'].map(h => (
+                  <th key={h} className="text-left px-3 py-2 text-[11px] font-semibold text-slate-500 uppercase tracking-wide whitespace-nowrap">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {orgs.map(org => (
+                <tr key={org.org_id} className="hover:bg-slate-50/50">
+                  <td className="px-3 py-2 font-medium text-slate-800 max-w-[140px] truncate" title={org.org_id}>{org.org_name || org.org_id}</td>
+                  <td className="px-3 py-2 text-slate-500 whitespace-nowrap">{INDUSTRY_SHORT[org.industry] || org.industry}</td>
+                  <td className="px-3 py-2 text-slate-600 max-w-[160px] truncate text-xs">{org.admin_email || '—'}</td>
+                  <td className="px-3 py-2 text-slate-400 whitespace-nowrap text-xs">{org.created_at ? org.created_at.slice(0, 10) : '—'}</td>
+                  <td className="px-3 py-2 whitespace-nowrap">
+                    {org.is_activated
+                      ? <span className="text-xs text-emerald-600 font-semibold">✓ {org.activated_at?.slice(0, 10)}</span>
+                      : <span className="text-xs text-slate-400">—</span>}
+                  </td>
+                  <td className="px-3 py-2 whitespace-nowrap">
+                    {org.has_data
+                      ? <span className="text-xs text-cyan-600 font-semibold">✓ {org.active_imported_at?.slice(0, 10)}</span>
+                      : <span className="text-xs text-slate-400">—</span>}
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums text-slate-700">{Number(org.query_count || 0).toLocaleString('vi-VN')}</td>
+                  <td className="px-3 py-2 whitespace-nowrap">
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                      {org.tier || org.plan}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+              {orgs.length === 0 && (
+                <tr><td colSpan={8} className="px-3 py-6 text-center text-sm text-slate-400">Chưa có org nào.</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ─── Key Management Tab (superadmin) ─── */
+function KeysTab() {
+  const [keys, setKeys] = useState<OpsKeyRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [tier, setTier] = useState<'starter' | 'growth' | 'business'>('growth');
+  const [email, setEmail] = useState('');
+  const [notes, setNotes] = useState('');
+  const [issuing, setIssuing] = useState(false);
+  const [newKey, setNewKey] = useState('');
+
+  const loadKeys = useCallback(async () => {
+    setLoading(true); setError('');
+    try { setKeys((await getOpsKeys()).keys); }
+    catch (e: unknown) { setError(e instanceof Error ? e.message : 'Không tải được keys.'); }
+    finally { setLoading(false); }
+  }, []);
+
+  useEffect(() => { loadKeys(); }, [loadKeys]);
+
+  const handleIssue = async () => {
+    setIssuing(true); setError(''); setNewKey('');
+    try {
+      const result = await issueOpsKey({ tier, email: email.trim() || undefined, notes: notes.trim() || undefined });
+      setNewKey(result.key);
+      setEmail(''); setNotes('');
+      await loadKeys();
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Không tạo được key.');
+    } finally { setIssuing(false); }
+  };
+
+  return (
+    <div className="p-5 sm:p-6 max-w-3xl space-y-5">
+      <div>
+        <h3 className="text-base font-bold text-slate-900">Key Management</h3>
+        <p className="text-xs text-slate-500 mt-0.5">Phát và theo dõi activation key cho khách hàng pilot.</p>
+      </div>
+
+      {/* Issue form */}
+      <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+        <p className="text-sm font-semibold text-slate-800">Phát key mới</p>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div>
+            <label className="text-xs font-medium text-slate-600 block mb-1">Tier</label>
+            <select value={tier} onChange={e => setTier(e.target.value as typeof tier)}
+              className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-200">
+              <option value="starter">Starter</option>
+              <option value="growth">Growth</option>
+              <option value="business">Business</option>
+            </select>
+          </div>
+          <div>
+            <label className="text-xs font-medium text-slate-600 block mb-1">Email khách (tuỳ chọn)</label>
+            <input type="email" value={email} onChange={e => setEmail(e.target.value)}
+              placeholder="khach@congty.com"
+              className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-200" />
+          </div>
+          <div>
+            <label className="text-xs font-medium text-slate-600 block mb-1">Ghi chú</label>
+            <input type="text" value={notes} onChange={e => setNotes(e.target.value)}
+              placeholder="Tên cty · ngày ký"
+              className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-200" />
+          </div>
+        </div>
+        <div className="flex items-center gap-3">
+          <button type="button" onClick={handleIssue} disabled={issuing}
+            className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50">
+            {issuing ? 'Đang tạo...' : 'Tạo key'}
+          </button>
+          {newKey && (
+            <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2">
+              <code className="text-sm font-mono font-bold text-emerald-800 tracking-wider select-all">{newKey}</code>
+              <button type="button" onClick={() => navigator.clipboard.writeText(newKey)}
+                className="text-[11px] text-emerald-700 hover:underline shrink-0">Copy</button>
+            </div>
+          )}
+        </div>
+        {error && <p className="text-xs text-red-600">{error}</p>}
+      </div>
+
+      {/* Keys list */}
+      {loading ? (
+        <div className="text-sm text-slate-400">Đang tải...</div>
+      ) : (
+        <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm min-w-[540px]">
+              <thead className="bg-slate-50 border-b border-slate-100">
+                <tr>
+                  {['Key', 'Tier', 'Email', 'Ghi chú', 'Ngày phát', 'Trạng thái'].map(h => (
+                    <th key={h} className="text-left px-3 py-2 text-[11px] font-semibold text-slate-500 uppercase tracking-wide whitespace-nowrap">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {keys.map(k => (
+                  <tr key={k.key} className="hover:bg-slate-50/50">
+                    <td className="px-3 py-2 font-mono text-xs text-slate-800 select-all">{k.key}</td>
+                    <td className="px-3 py-2 capitalize text-slate-600">{k.tier}</td>
+                    <td className="px-3 py-2 text-xs text-slate-500 max-w-[140px] truncate">{k.issued_to_email || '—'}</td>
+                    <td className="px-3 py-2 text-xs text-slate-400 max-w-[120px] truncate">{k.notes || '—'}</td>
+                    <td className="px-3 py-2 text-xs text-slate-400 whitespace-nowrap">{k.issued_at?.slice(0, 10)}</td>
+                    <td className="px-3 py-2 whitespace-nowrap">
+                      {k.redeemed_at
+                        ? <span className="text-xs text-emerald-600 font-semibold">✓ Đã dùng {k.redeemed_at.slice(0, 10)}</span>
+                        : <span className="text-xs text-amber-600 font-medium">○ Chưa dùng</span>}
+                    </td>
+                  </tr>
+                ))}
+                {keys.length === 0 && (
+                  <tr><td colSpan={6} className="px-3 py-6 text-center text-sm text-slate-400">Chưa có key nào được phát.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
       )}
     </div>
   );

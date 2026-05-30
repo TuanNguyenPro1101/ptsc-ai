@@ -419,6 +419,16 @@ def _enforce_trial_query_access(access_context: dict[str, Any]) -> dict[str, Any
     return snapshot
 
 
+async def _require_superadmin(request: Request) -> dict[str, Any]:
+    """Gate: authenticated user whose email is in settings.SUPERADMIN_EMAILS."""
+    access_context = await _require_authenticated_access(request)
+    email = str(access_context.get("email") or "").strip().lower()
+    allowed = {e.strip().lower() for e in str(settings.SUPERADMIN_EMAILS or "").split(",") if e.strip()}
+    if not allowed or email not in allowed:
+        raise HTTPException(status_code=403, detail="Superadmin access required")
+    return access_context
+
+
 def _reject_public_demo_admin_access() -> None:
     if settings.PUBLIC_DEMO_MODE and settings.PUBLIC_DEMO_BLOCK_ADMIN_ENDPOINTS:
         raise HTTPException(status_code=404, detail="Not found")

@@ -145,6 +145,8 @@ class Settings(BaseSettings):
     SUPPORT_ADDRESS: str = "ORCA AI · Hồ Chí Minh, Việt Nam"
     EMAIL_BRIEFINGS_ENABLED: bool = False
     INTERNAL_CRON_SECRET: str = ""
+    # Comma-separated emails with cross-tenant superadmin access (cohort monitor, key management).
+    SUPERADMIN_EMAILS: str = ""
     UNSUBSCRIBE_TOKEN_SECRET: str = ""
     INNGEST_SIGNING_KEY: str = ""
     # MCP gateway (F-MCP.1)
