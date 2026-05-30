@@ -8,7 +8,6 @@ import { AlertCircle, KeyRound, TrendingUp, WifiOff, X } from 'lucide-react';
 import type { OrgSummaryResponse, OrgUsageResponse } from '../types';
 
 const TRIAL_DAYS = 14;
-const PILOT_BYPASS = 'PILOT6MO';
 
 function daysSince(iso?: string | null): number {
   if (!iso) return 0;
@@ -16,11 +15,6 @@ function daysSince(iso?: string | null): number {
   return Math.max(0, Math.floor(ms / 86_400_000));
 }
 
-function daysUntil(iso?: string | null): number {
-  if (!iso) return 0;
-  const ms = new Date(iso).getTime() - Date.now();
-  return Math.max(0, Math.ceil(ms / 86_400_000));
-}
 
 interface Props {
   org?: OrgSummaryResponse | null;
@@ -115,11 +109,8 @@ function resolveMessage(props: Props): StatusMessage | null {
 
   const isActivated = Boolean(org.activation_key || org.activated_at);
   const isTrialRole = String(org.role || '').toLowerCase() === 'trial';
-  const hasPilotBypass = String(org.discount_code || '').toUpperCase() === PILOT_BYPASS;
-  const isPilotEnded = org.plan === 'pilot_ended';
-  const isTrialEnded = org.billing_status === 'trial_ended' || org.plan === 'trial_ended';
 
-  // 2. Trial-role (activation key model)
+  // 2. Trial-role not yet activated (activation key model)
   if (isTrialRole && !isActivated) {
     const elapsed = daysSince(org.created_at);
     const daysLeft = Math.max(0, TRIAL_DAYS - elapsed);
@@ -136,41 +127,7 @@ function resolveMessage(props: Props): StatusMessage | null {
     };
   }
 
-  // 3. Pilot / trial ended
-  if (isPilotEnded || isTrialEnded) {
-    return {
-      variant: 'error',
-      icon: <AlertCircle className="h-4 w-4" />,
-      text: isPilotEnded ? 'Pilot đã kết thúc' : 'Thời gian dùng thử đã kết thúc',
-      detail: 'Nâng cấp để tiếp tục truy vấn.',
-      cta: onActivate ? { label: 'Nâng cấp →', onClick: onActivate } : undefined,
-    };
-  }
-
-  // 4. Stripe trial — card blocked
-  const isTrialing = org.billing_status === 'trialing' || org.billing_status === 'trial';
-  if (isTrialing && !hasPilotBypass && !org.payment_method_added_at) {
-    const elapsed = daysSince(org.created_at);
-    if (elapsed >= 11) {
-      return {
-        variant: 'error',
-        icon: <AlertCircle className="h-4 w-4" />,
-        text: 'Trial đã hết hạn — Thêm card để tiếp tục.',
-        cta: onActivate ? { label: 'Nâng cấp →', onClick: onActivate } : undefined,
-      };
-    }
-    if (elapsed >= 7) {
-      return {
-        variant: 'warning',
-        icon: <AlertCircle className="h-4 w-4" />,
-        text: `Dùng thử — còn ${daysUntil(org.trial_ends_at)} ngày`,
-        detail: 'Thêm phương thức thanh toán trước Day 11.',
-        dismissible: true,
-      };
-    }
-  }
-
-  // 5. Near-limit upgrade nudge
+  // 3. Near-limit upgrade nudge
   if (usage?.near_limit_dimensions?.length) {
     const dim = usage.near_limit_dimensions[0];
     const dimLabel: Record<string, string> = {
