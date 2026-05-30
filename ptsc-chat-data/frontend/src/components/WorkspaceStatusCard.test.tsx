@@ -58,26 +58,16 @@ describe('WorkspaceStatusCard', () => {
     render(<WorkspaceStatusCard org={ORG_FIXTURE} usage={USAGE_FIXTURE} />);
 
     expect(screen.queryByTestId('usage-dashboard')).not.toBeInTheDocument();
-    expect(screen.getByText('0/2000 truy vấn')).toBeInTheDocument();
+    expect(screen.getByText('0/2000')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /Mở rộng chi tiết sử dụng/i }));
 
     expect(screen.getByTestId('usage-dashboard')).toBeInTheDocument();
   });
 
-  it('shows a "Quản lý workspace" button that calls onManage', async () => {
-    const user = userEvent.setup();
-    const onManage = vi.fn();
-    render(
-      <WorkspaceStatusCard org={ORG_FIXTURE} usage={USAGE_FIXTURE} onManage={onManage} />,
-    );
-
-    const btn = screen.getByRole('button', { name: 'Quản lý workspace' });
-    await user.click(btn);
-    expect(onManage).toHaveBeenCalled();
-  });
-
-  it('hides the manage button when onManage is not provided', () => {
+  // The "Quản lý workspace" button moved to the AppShell top bar — the card no
+  // longer renders it (PersonaSelector now occupies the header row).
+  it('does not render a "Quản lý workspace" button (moved to top bar)', () => {
     render(
       <WorkspaceStatusCard org={ORG_FIXTURE} usage={USAGE_FIXTURE} />,
     );

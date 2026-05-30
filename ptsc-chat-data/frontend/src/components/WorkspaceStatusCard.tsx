@@ -21,7 +21,7 @@ function formatDate(value?: string | null): string {
   return parsed.toLocaleDateString('vi-VN', { year: 'numeric', month: '2-digit', day: '2-digit' });
 }
 
-export function WorkspaceStatusCard({ org, usage, loading = false, error = '', personaStorageKey, onManage }: WorkspaceStatusCardProps) {
+export function WorkspaceStatusCard({ org, usage, loading = false, error = '', personaStorageKey }: WorkspaceStatusCardProps) {
   const [collapsed, setCollapsed] = useState(true);
 
   if (loading) {
@@ -48,34 +48,29 @@ export function WorkspaceStatusCard({ org, usage, loading = false, error = '', p
 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white/95 px-3 py-2 shadow-sm backdrop-blur sm:px-4 sm:py-2.5">
-      {/* Header: badges (left) + compact query count + collapse chevron (right) */}
+      {/* Single row: plan badge + persona selector + query count + collapse */}
       <div className="flex items-center gap-2">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-          <span className="inline-flex rounded-full bg-slate-900 px-2.5 py-1 text-[11px] font-bold uppercase tracking-[0.12em] text-white">
-            {planLabel}
+        <span className="inline-flex flex-none rounded-full bg-slate-900 px-2.5 py-1 text-[11px] font-bold uppercase tracking-[0.12em] text-white">
+          {planLabel}
+        </span>
+        {usage.upgrade_recommended && (
+          <span className="inline-flex flex-none rounded-full bg-amber-100 px-2 py-1 text-[10px] font-semibold text-amber-800">
+            Sắp giới hạn
           </span>
-          <span className="hidden rounded-full bg-cyan-50 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.1em] text-cyan-800 sm:inline-flex">
-            {org.industry.replace(/_/g, ' ')}
+        )}
+
+        {/* Persona selector replaces the old "Quản lý workspace" button */}
+        {org.industry && (
+          <div className="flex min-w-0 flex-1 items-center gap-1">
+            <span className="hidden text-[11px] font-medium uppercase tracking-wide text-slate-400 sm:inline">Góc nhìn</span>
+            <PersonaSelector templateSlug={String(org.industry || '')} storageKey={personaStorageKey} />
+          </div>
+        )}
+
+        {collapsed && (
+          <span className="flex-none text-xs font-medium text-slate-500">
+            {usage.usage.queries_this_month}/{queryLimit}
           </span>
-          {usage.upgrade_recommended && (
-            <span className="inline-flex rounded-full bg-amber-100 px-2 py-1 text-[10px] font-semibold text-amber-800">
-              Sắp giới hạn
-            </span>
-          )}
-          {collapsed && (
-            <span className="text-xs font-medium text-slate-500">
-              {usage.usage.queries_this_month}/{queryLimit} truy vấn
-            </span>
-          )}
-        </div>
-        {onManage && (
-          <button
-            type="button"
-            onClick={onManage}
-            className="inline-flex items-center rounded-lg border border-cyan-200 bg-cyan-50 px-2.5 py-1 text-[11px] font-semibold text-cyan-800 transition-colors hover:bg-cyan-100"
-          >
-            Quản lý workspace
-          </button>
         )}
         <button
           type="button"
@@ -87,15 +82,6 @@ export function WorkspaceStatusCard({ org, usage, loading = false, error = '', p
           {collapsed ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
         </button>
       </div>
-
-      {/* Persona is always visible (not gated behind the collapse) so the
-          analysis lens stays discoverable. */}
-      {org.industry && (
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] font-medium uppercase tracking-wide text-slate-400">Góc nhìn</span>
-          <PersonaSelector templateSlug={String(org.industry || '')} storageKey={personaStorageKey} />
-        </div>
-      )}
 
       {!collapsed && (
         <div className="mt-2 border-t border-slate-100 pt-2">

@@ -186,21 +186,15 @@ export function ResultPanel({ data, isAdmin = false }: { data: QueryResponse; is
     return maxDate ? maxDate.slice(0, 10) : null;
   }, [data.rows, data.columns]);
   const handleExportPdf = () => {
-    const printNow = () => {
-      window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(() => {
-          window.print();
-        });
-      });
-    };
+    document.body.style.overflow = '';
+    window.dispatchEvent(new CustomEvent('orca:before-print'));
 
     if (activeTab !== 'overview') {
       setActiveTab('overview');
-      window.setTimeout(printNow, 180);
+      window.setTimeout(() => window.print(), 200);
       return;
     }
-
-    printNow();
+    window.print();
   };
 
   const chartsToRender = useMemo(() => {
@@ -448,11 +442,12 @@ export function ResultPanel({ data, isAdmin = false }: { data: QueryResponse; is
               <EvidenceCard evidence={data.evidence} />
             )}
 
-            {/* F3: Investigation trigger — shown on analytics results */}
+            {/* F3: Investigation trigger — shown on analytics results when fully loaded */}
             {data.planner && (
               <InvestigationTrigger
                 metric={data.planner.kpis?.[0] || ''}
                 period={data.planner.time_grain || ''}
+                ready={data.latency_ms > 0}
               />
             )}
           </div>
