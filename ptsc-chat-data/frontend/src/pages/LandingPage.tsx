@@ -142,15 +142,11 @@ export default function LandingPage({ onCta, initialLang = 'vi', initialSection 
       {/* ── HERO ── */}
       <section className="mx-auto flex max-w-7xl flex-col items-center gap-10 px-5 py-12 sm:py-16 lg:flex-row lg:gap-16 lg:py-28">
         <div className="flex-1 text-center lg:text-left">
-          <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-            {lang === 'vi' ? 'FAST TRACK · SELF-SERVE PILOT' : 'FAST TRACK · SELF-SERVE PILOT'}
-          </div>
-          <h1 className="mx-auto mt-3 max-w-3xl text-[2.55rem] font-extrabold leading-[1.08] tracking-tight text-ink sm:text-5xl lg:mx-0 lg:text-6xl">
+          <h1 className="mx-auto max-w-3xl text-[2.55rem] font-extrabold leading-[1.08] tracking-tight text-ink sm:text-5xl lg:mx-0 lg:text-6xl">
             {lang === 'vi' ? (
-              <>Hỏi dữ liệu bằng <em className="not-italic text-orca-amber">tiếng Việt</em>.</>
+              <>Hỏi dữ liệu bằng <em className="not-italic text-orca-amber">tiếng Việt</em></>
             ) : (
-              <>Ask your data in <em className="not-italic text-orca-amber">plain language</em>.</>
+              <>Ask your data in <em className="not-italic text-orca-amber">plain language</em></>
             )}
           </h1>
           <p className="mx-auto mt-5 max-w-xl text-base leading-relaxed text-slate-600 lg:mx-0 lg:text-lg">
@@ -180,7 +176,13 @@ export default function LandingPage({ onCta, initialLang = 'vi', initialSection 
           </div>
         </div>
         <div className="w-full max-w-md flex-shrink-0">
-          {prefersStatic ? <HeroStatic lang={lang} /> : <HeroAnimation lang={lang} />}
+          {/* Static on mobile — animation causes layout reflow/jump while scrolling */}
+          <div className="lg:hidden">
+            <HeroStatic lang={lang} />
+          </div>
+          <div className="hidden lg:block">
+            {prefersStatic ? <HeroStatic lang={lang} /> : <HeroAnimation lang={lang} />}
+          </div>
         </div>
       </section>
 
@@ -389,7 +391,7 @@ export default function LandingPage({ onCta, initialLang = 'vi', initialSection 
           {lang === 'vi' ? 'GIÁ MINH BẠCH' : 'TRANSPARENT PRICING'}
         </p>
         <h2 className="mt-2 text-center text-3xl font-bold text-ink sm:text-4xl">
-          {lang === 'vi' ? 'Tính theo seat, có overage. Không tier ẩn.' : 'Per seat with overage. No hidden tiers.'}
+          {lang === 'vi' ? 'Trả theo số người dùng thực tế. Không phí ẩn.' : 'Pay for the seats you use. No hidden fees.'}
         </h2>
         <p className="mx-auto mt-3 max-w-xl text-center text-base text-slate-600">
           {lang === 'vi'
