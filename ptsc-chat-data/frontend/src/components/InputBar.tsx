@@ -39,7 +39,7 @@ export function InputBar({
       <textarea
         id="ptsc-chat-input"
         ref={textRef}
-        rows={2}
+        rows={1}
         value={val}
         onChange={(e) => setVal(e.target.value)}
         onKeyDown={(e) => {
