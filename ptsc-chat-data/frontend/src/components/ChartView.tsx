@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+﻿import { useEffect, useState } from 'react';
 import { ChartConfig, MetricUnit } from '../types';
 import { 
   ResponsiveContainer, BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
@@ -41,7 +41,7 @@ export function ChartView({
   type MetricKind = 'ratio' | 'currency' | 'days' | 'count';
 
   if (!data || data.length === 0 || !config.x_key || !config.y_keys.length) {
-    return <div className="h-full min-h-[280px] flex items-center justify-center text-ink-faint">Không đủ dữ liệu để vẽ biểu đồ</div>;
+    return <div className="h-full min-h-[280px] flex items-center justify-center text-ink-faint">Kh├┤ng ─æß╗º dß╗» liß╗çu ─æß╗â vß║╜ biß╗âu ─æß╗ô</div>;
   }
 
   const formatYAxis = (val: number) => {
@@ -57,7 +57,7 @@ export function ChartView({
     if (family === 'count') return 'count';
     const normalized = String(field || '').toLowerCase();
     if (/(margin|progress|rate|ratio|spi)/i.test(normalized)) return 'ratio';
-    if (/(man_days|ngày công|days)/i.test(normalized)) return 'days';
+    if (/(man_days|ng├áy c├┤ng|days)/i.test(normalized)) return 'days';
     if (/(revenue|cost|profit|value|billing|gap|billed)/i.test(normalized)) return 'currency';
     return 'count';
   };
@@ -74,7 +74,7 @@ export function ChartView({
     const unit = unitMetadata?.[field];
     if (unit?.family === 'currency_vnd') {
       const scale = unit.scale || 1;
-      const suffix = unit.unit === 'tỷ đồng' ? ' tỷ' : unit.unit === 'triệu đồng' ? ' tr' : unit.unit === 'nghìn đồng' ? 'k' : 'đ';
+      const suffix = unit.unit === 'tß╗╖ ─æß╗ông' ? ' tß╗╖' : unit.unit === 'triß╗çu ─æß╗ông' ? ' tr' : unit.unit === 'ngh├¼n ─æß╗ông' ? 'k' : '─æ';
       return `${(value / scale).toLocaleString('vi-VN', { maximumFractionDigits: unit.precision ?? 1 })}${suffix}`;
     }
     const kind = metricKind(field);
@@ -106,7 +106,7 @@ export function ChartView({
     const unit = unitMetadata?.[name];
     if (unit?.family === 'currency_vnd') {
       const scale = unit.scale || 1;
-      return `${(value / scale).toLocaleString('vi-VN', { maximumFractionDigits: unit.precision ?? 2 })} ${unit.unit || 'đồng'}`;
+      return `${(value / scale).toLocaleString('vi-VN', { maximumFractionDigits: unit.precision ?? 2 })} ${unit.unit || '─æß╗ông'}`;
     }
     if (unit?.family === 'ratio' || unit?.family === 'percentage') {
       const percentValue = unit.family === 'percentage' || unit.already_scaled ? value : (Math.abs(value) <= 1.5 ? value * 100 : value);
@@ -116,11 +116,11 @@ export function ChartView({
     if (/(margin|progress|rate|ratio|spi)/i.test(normalized)) {
       return `${(value * 100).toLocaleString('vi-VN', { maximumFractionDigits: 2 })}%`;
     }
-    if (/(man_days|ngày công|days)/i.test(normalized)) {
-      return `${value.toLocaleString('vi-VN', { maximumFractionDigits: 2 })} ngày`;
+    if (/(man_days|ng├áy c├┤ng|days)/i.test(normalized)) {
+      return `${value.toLocaleString('vi-VN', { maximumFractionDigits: 2 })} ng├áy`;
     }
     if (/(revenue|cost|profit|value|billing|gap|billed)/i.test(normalized)) {
-      return `${value.toLocaleString('vi-VN', { maximumFractionDigits: 2 })} đ`;
+      return `${value.toLocaleString('vi-VN', { maximumFractionDigits: 2 })} ─æ`;
     }
     return value.toLocaleString('vi-VN', { maximumFractionDigits: 3 });
   };
@@ -151,6 +151,7 @@ export function ChartView({
     angle: isCompact ? 0 : -35,
     textAnchor: isCompact ? 'middle' as const : 'end' as const,
     height: isCompact ? 40 : 56,
+    interval: data.length > 12 ? 'preserveStartEnd' as const : 0,
   };
 
   const legendProps = {
@@ -272,7 +273,7 @@ export function ChartView({
       }
       case 'pie':
         if (!config.y_keys[0]) {
-          return <div className="h-full min-h-[280px] flex items-center justify-center text-ink-faint">Không đủ dữ liệu để vẽ biểu đồ</div>;
+          return <div className="h-full min-h-[280px] flex items-center justify-center text-ink-faint">Kh├┤ng ─æß╗º dß╗» liß╗çu ─æß╗â vß║╜ biß╗âu ─æß╗ô</div>;
         }
         return (
           <PieChart margin={isCompact ? { top: 28, right: 8, left: 8, bottom: 12 } : { top: 36, right: 24, left: 24, bottom: 24 }}>
@@ -297,7 +298,7 @@ export function ChartView({
           </PieChart>
         );
       default:
-        return <div className="h-full min-h-[280px] flex items-center justify-center text-ink-faint">Không đủ dữ liệu để vẽ biểu đồ</div>;
+        return <div className="h-full min-h-[280px] flex items-center justify-center text-ink-faint">Kh├┤ng ─æß╗º dß╗» liß╗çu ─æß╗â vß║╜ biß╗âu ─æß╗ô</div>;
     }
   };
 

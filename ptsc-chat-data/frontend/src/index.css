@@ -40,8 +40,8 @@
   /* Legacy — keep to avoid breaking existing components */
   --color-ptsc-navy: #113a5c;
 
-  /* Typography */
-  --font-sans: "Manrope", ui-sans-serif, system-ui, sans-serif;
+  /* Typography — Geist replaces Manrope (more character, better for data UI) */
+  --font-sans: "Geist", "Manrope", ui-sans-serif, system-ui, sans-serif;
   --font-serif: "Newsreader", "Source Serif Pro", "IBM Plex Serif", serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", monospace;
 
@@ -85,6 +85,11 @@ body {
   font-family: var(--font-sans);
   background: var(--bg-canvas);
   color: var(--text-primary);
+}
+
+/* text-wrap balance for all headings */
+h1, h2, h3, h4, h5, h6 {
+  text-wrap: balance;
 }
 
 @keyframes orca-marquee {
@@ -137,6 +142,54 @@ body {
     animation: none;
     transform: translateX(0);
   }
+}
+
+/* ── Phase 3: Micro-interaction animations ── */
+
+/* Staggered fade-up entry for KPI cards and starter cards */
+@keyframes orca-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.orca-fade-up {
+  animation: orca-fade-up 0.3s ease-out both;
+}
+
+/* Sidebar slide transition helper */
+@keyframes orca-slide-in {
+  from { opacity: 0; transform: translateX(-8px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+
+.orca-slide-in {
+  animation: orca-slide-in 0.2s ease-out both;
+}
+
+/* Smooth focus ring — chỉ áp dụng cho buttons/links, không áp dụng cho input/textarea/select */
+button:focus-visible,
+a:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid var(--color-cyan);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+input:focus,
+textarea:focus,
+select:focus {
+  outline: none;
+}
+
+/* Scroll behavior */
+html {
+  scroll-behavior: smooth;
 }
 
 /* Custom scrollbar for webkit */

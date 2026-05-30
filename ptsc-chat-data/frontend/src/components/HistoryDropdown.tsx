@@ -159,7 +159,7 @@ export function HistoryDropdown({
     return (
       <div
         key={session.id}
-        className={`group relative flex items-center gap-2 px-3 py-2 transition-colors ${
+        className={`group relative flex items-center gap-2 px-3 py-2.5 transition-all ${
           isCurrent ? 'bg-cyan-50 border-l-2 border-cyan-500' : 'hover:bg-slate-50 border-l-2 border-transparent'
         }`}
       >
@@ -191,7 +191,7 @@ export function HistoryDropdown({
               }}
               maxLength={200}
               aria-label="Tên đoạn chat"
-              className="w-full text-sm font-semibold text-slate-800 px-1.5 py-0.5 rounded border border-cyan-300 bg-white focus:outline-none focus:ring-2 focus:ring-cyan-200"
+              className="w-full text-sm font-semibold text-slate-800 px-1.5 py-0.5 rounded border border-cyan-400 bg-white focus:outline-none"
             />
           ) : (
             <>
@@ -261,13 +261,13 @@ export function HistoryDropdown({
   return (
     <div
       ref={containerRef}
-      className="absolute top-full right-2 mt-1 w-[340px] max-h-[420px] overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-xl z-40"
+      className="absolute top-full right-2 mt-1.5 w-[340px] max-h-[420px] overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-panel z-40"
       role="menu"
       aria-label="Lịch sử trò chuyện"
     >
-      <div className="sticky top-0 bg-white border-b border-slate-100 px-3 py-2 flex items-center justify-between">
-        <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wide">Lịch sử trò chuyện</h3>
-        <span className="text-[10px] text-slate-400">{sessions.length} đoạn</span>
+      <div className="sticky top-0 bg-white/95 backdrop-blur border-b border-slate-100 px-3 py-2.5 flex items-center justify-between rounded-t-xl">
+        <h3 className="text-[11px] font-bold text-slate-700 uppercase tracking-widest">Lịch sử</h3>
+        <span className="text-[10px] text-slate-400 font-medium">{sessions.length} đoạn</span>
       </div>
 
       {sessions.length === 0 ? (

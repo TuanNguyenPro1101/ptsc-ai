@@ -199,10 +199,10 @@ export function MessageBubble({
     <div className={`flex w-full ${isUser ? 'justify-end' : 'justify-start'}`}>
       <div className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} max-w-[85%]`}>
         <div
-          className={`px-4 py-3 text-sm leading-relaxed ${
+          className={`px-4 py-3 text-sm leading-relaxed transition-all ${
             isUser
-              ? 'bg-rail text-paper rounded-xl rounded-tr-sm shadow-sm'
-              : 'bg-paper border border-line-soft text-ink rounded-xl rounded-tl-sm shadow-sm'
+              ? 'bg-rail text-paper rounded-2xl rounded-tr-sm shadow-sm'
+              : 'bg-paper border border-line-soft text-ink rounded-2xl rounded-tl-sm shadow-sm'
           }`}
         >
           {message.isLoading ? (
@@ -274,10 +274,10 @@ export function MessageBubble({
                   type="button"
                   onClick={() => onFeedback('up')}
                   disabled={submittingFeedback}
-                  className={`rounded border p-1 transition-colors ${
+                  className={`rounded-lg border p-1.5 transition-all active:scale-90 ${
                     feedback === 'up'
                       ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
-                      : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+                      : 'border-slate-200 bg-white text-slate-400 hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-600'
                   }`}
                   aria-label="Đánh giá câu trả lời hữu ích"
                   title="Hữu ích"
@@ -288,10 +288,10 @@ export function MessageBubble({
                   type="button"
                   onClick={() => onFeedback('down')}
                   disabled={submittingFeedback}
-                  className={`rounded border p-1 transition-colors ${
+                  className={`rounded-lg border p-1.5 transition-all active:scale-90 ${
                     feedback === 'down'
                       ? 'border-red-300 bg-red-50 text-red-700'
-                      : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+                      : 'border-slate-200 bg-white text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600'
                   }`}
                   aria-label="Đánh giá câu trả lời chưa đúng"
                   title="Chưa đúng"

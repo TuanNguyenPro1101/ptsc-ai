@@ -53,19 +53,19 @@ export function ExplainPanel({ data, isAdmin = false }: { data: QueryResponse; i
   if (!intentLabel && !planner && !sql && ragHits.length === 0) return null;
 
   return (
-    <div className="rounded-lg border border-line-soft bg-paper shadow-card print:hidden">
+    <div className="rounded-xl border border-line-soft bg-paper shadow-card print:hidden">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left"
+        className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left hover:bg-paper-soft transition-colors rounded-xl"
       >
         <span className="inline-flex items-center gap-2 text-sm font-bold text-ink">
           <ScanSearch className="h-4 w-4 text-cyan" aria-hidden="true" />
           Cách tôi tìm ra kết quả
         </span>
         <span className="inline-flex items-center gap-2">
-          <span className="hidden rounded-full bg-cyan-soft px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-cyan sm:inline">
+          <span className="hidden rounded-full bg-cyan-soft px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-cyan sm:inline">
             Minh bạch
           </span>
           {open ? <ChevronUp className="h-4 w-4 text-ink-soft" /> : <ChevronDown className="h-4 w-4 text-ink-soft" />}
@@ -78,7 +78,7 @@ export function ExplainPanel({ data, isAdmin = false }: { data: QueryResponse; i
             <Row label="Ý định">
               {intentLabel}
               {typeof confidence === 'number' && (
-                <span className="ml-1 text-ink-faint">· độ tin cậy {Math.round(confidence * 100)}%</span>
+                <span className="ml-1 text-ink-faint">· {Math.round(confidence * 100)}%</span>
               )}
             </Row>
           )}
@@ -86,21 +86,21 @@ export function ExplainPanel({ data, isAdmin = false }: { data: QueryResponse; i
           {planner && (
             <Row label="Kế hoạch">
               <div className="flex flex-wrap gap-1.5">
-                <span className="rounded border border-line-soft bg-paper-soft px-1.5 py-0.5">
+                <span className="rounded-md border border-line-soft bg-paper-soft px-2 py-0.5 text-[11px]">
                   {MODE_LABELS[planner.query_mode] || planner.query_mode}
                 </span>
                 {planner.strategy && (
-                  <span className="rounded border border-line-soft bg-paper-soft px-1.5 py-0.5">
+                  <span className="rounded-md border border-line-soft bg-paper-soft px-2 py-0.5 text-[11px]">
                     {STRATEGY_LABELS[planner.strategy] || planner.strategy}
                   </span>
                 )}
                 {planner.time_grain && planner.time_grain !== 'none' && (
-                  <span className="rounded border border-line-soft bg-paper-soft px-1.5 py-0.5">
+                  <span className="rounded-md border border-line-soft bg-paper-soft px-2 py-0.5 text-[11px]">
                     Theo {planner.time_grain}
                   </span>
                 )}
                 {(planner.kpis || []).slice(0, 4).map((kpi) => (
-                  <span key={kpi} className="rounded border border-cyan-soft bg-cyan-soft/40 px-1.5 py-0.5 text-cyan">
+                  <span key={kpi} className="rounded-md border border-cyan-soft bg-cyan-soft/40 px-2 py-0.5 text-[11px] text-cyan">
                     {kpi}
                   </span>
                 ))}
@@ -109,8 +109,8 @@ export function ExplainPanel({ data, isAdmin = false }: { data: QueryResponse; i
           )}
 
           {sql && (
-            <Row label="Truy vấn SQL">
-              <pre className="max-h-56 overflow-auto rounded-md border border-line-soft bg-rail/95 p-3 font-mono text-[11px] leading-relaxed text-paper">
+            <Row label="SQL">
+              <pre className="max-h-56 overflow-auto rounded-lg border border-line-soft bg-rail/95 p-3 font-mono text-[11px] leading-relaxed text-paper">
                 {sql}
               </pre>
             </Row>
@@ -118,15 +118,15 @@ export function ExplainPanel({ data, isAdmin = false }: { data: QueryResponse; i
 
           <Row label="Dữ liệu">
             {(data.rows?.length ?? 0).toLocaleString('vi-VN')} dòng · {(data.columns?.length ?? 0)} cột
-            {data.cached && <span className="ml-1 text-emerald">· phục vụ từ cache</span>}
+            {data.cached && <span className="ml-1.5 text-emerald font-medium">· cache</span>}
           </Row>
 
           {ragHits.length > 0 && (
-            <Row label="Tài liệu trích dẫn">
+            <Row label="Tài liệu">
               <ul className="space-y-1">
                 {ragHits.slice(0, 4).map((hit) => (
-                  <li key={hit.chunk_id} className="truncate">
-                    <span className="text-ink">{hit.citation || hit.title}</span>
+                  <li key={hit.chunk_id} className="truncate text-ink">
+                    {hit.citation || hit.title}
                   </li>
                 ))}
               </ul>
@@ -134,7 +134,7 @@ export function ExplainPanel({ data, isAdmin = false }: { data: QueryResponse; i
           )}
 
           {isAdmin && obs && (
-            <Row label="Chi phí · độ trễ">
+            <Row label="Chi phí">
               ~${obs.estimated_cost_usd?.toFixed(4)} · {obs.total_tokens?.toLocaleString()} tokens · {Math.round(obs.total_latency_ms)}ms
             </Row>
           )}
