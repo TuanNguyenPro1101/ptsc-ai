@@ -53,12 +53,21 @@ function apiBaseCandidates(): string[] {
   if (typeof window !== 'undefined' && window.location) {
     const protocol = window.location.protocol || 'http:';
     const hostname = window.location.hostname || '127.0.0.1';
+    candidates.push(`${protocol}//${hostname}:8000/api`);
     candidates.push(`${protocol}//${hostname}:8010/api`);
 
-    if (hostname === 'localhost') candidates.push(`${protocol}//127.0.0.1:8010/api`);
-    if (hostname === '127.0.0.1') candidates.push(`${protocol}//localhost:8010/api`);
+    if (hostname === 'localhost') {
+      candidates.push(`${protocol}//127.0.0.1:8000/api`);
+      candidates.push(`${protocol}//127.0.0.1:8010/api`);
+    }
+    if (hostname === '127.0.0.1') {
+      candidates.push(`${protocol}//localhost:8000/api`);
+      candidates.push(`${protocol}//localhost:8010/api`);
+    }
   }
 
+  candidates.push('http://127.0.0.1:8000/api');
+  candidates.push('http://localhost:8000/api');
   candidates.push('http://127.0.0.1:8010/api');
   candidates.push('http://localhost:8010/api');
   return unique(candidates.map((item) => item.replace(/\/$/, '')));
@@ -73,12 +82,21 @@ function absoluteApiBaseCandidates(): string[] {
   if (typeof window !== 'undefined' && window.location) {
     const protocol = window.location.protocol || 'http:';
     const hostname = window.location.hostname || '127.0.0.1';
+    candidates.push(`${protocol}//${hostname}:8000/api`);
     candidates.push(`${protocol}//${hostname}:8010/api`);
 
-    if (hostname === 'localhost') candidates.push(`${protocol}//127.0.0.1:8010/api`);
-    if (hostname === '127.0.0.1') candidates.push(`${protocol}//localhost:8010/api`);
+    if (hostname === 'localhost') {
+      candidates.push(`${protocol}//127.0.0.1:8000/api`);
+      candidates.push(`${protocol}//127.0.0.1:8010/api`);
+    }
+    if (hostname === '127.0.0.1') {
+      candidates.push(`${protocol}//localhost:8000/api`);
+      candidates.push(`${protocol}//localhost:8010/api`);
+    }
   }
 
+  candidates.push('http://127.0.0.1:8000/api');
+  candidates.push('http://localhost:8000/api');
   candidates.push('http://127.0.0.1:8010/api');
   candidates.push('http://localhost:8010/api');
   return unique(candidates.map((item) => item.replace(/\/$/, '')));
