@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { Loader2 } from 'lucide-react';
 import TopNav from '../components/marketing/TopNav';
 import { syncPublicSeo } from '../lib/seo';
@@ -113,6 +114,7 @@ function normalizeDocHref(href: string | undefined, publicPrefix: string): strin
 function MarkdownDoc({ content, publicPrefix }: { content: string; publicPrefix: string }) {
   return (
     <ReactMarkdown
+      remarkPlugins={[remarkGfm]}
       components={{
         h1: ({ children }) => (
           <h3 className="mt-0 mb-3 text-2xl font-extrabold tracking-tight text-slate-900">{children}</h3>
