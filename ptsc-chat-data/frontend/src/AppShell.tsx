@@ -8,6 +8,7 @@ import { WorkspaceHub } from './components/WorkspaceHub';
 import { StatusBar } from './components/StatusBar';
 import { ActivateKeyModal } from './components/ActivateKeyModal';
 import { InviteAcceptModal } from './components/InviteAcceptModal';
+import { Sheet, SheetContent } from './components/ui/sheet';
 import {
   getCurrentOrg, getCurrentOrgReadiness, getCurrentOrgUsage,
   getPendingInvites, getStoredWorkspaceOrgId, listTemplates,
@@ -15,8 +16,8 @@ import {
 import { supabase } from './lib/supabase';
 import type { OrgReadinessResponse, OrgSummaryResponse, OrgUsageResponse, PendingInviteDetail } from './types';
 import {
-  Activity, Database, Loader2, MessageSquare,
-  PanelLeftClose, PanelLeftOpen, Settings, Sparkles, X,
+  Activity, Database, Loader2, MessageSquare, X,
+  PanelLeftClose, PanelLeftOpen, Settings, Sparkles,
 } from 'lucide-react';
 import { useBackendStatus } from './hooks/useBackendStatus';
 import { useOfflineCache } from './hooks/useOfflineCache';
@@ -227,7 +228,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   }, [workspaceOrg, isSetupRoute, isAdminRole]);
 
   // ── Sidebar width tokens ──
-  const sidebarW = sidebarOpen ? 'lg:w-[400px] lg:min-w-[380px] lg:max-w-[420px]' : 'lg:w-0 lg:min-w-0 lg:max-w-0';
+  // (desktop sidebar uses CSS transition directly on the aside element)
 
   return (
     <div className="app-shell flex w-full h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] font-sans overflow-hidden print:h-auto print:overflow-visible print:bg-white flex-col">
@@ -253,42 +254,42 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
       )}
 
       <div className="relative flex-1 flex overflow-hidden lg:flex-row flex-col">
-        {/* Mobile overlay */}
-        <button
-          type="button"
-          aria-label="Đóng lớp phủ chat"
-          aria-hidden={!isMobileChatOpen}
-          onClick={() => setIsMobileChatOpen(false)}
-          className={`fixed inset-0 z-30 bg-slate-950/40 backdrop-blur-sm transition-opacity lg:hidden ${
-            isMobileChatOpen ? 'opacity-100' : 'pointer-events-none opacity-0'
-          }`}
-        />
+        {/* Mobile overlay — shadcn Sheet */}
+        <Sheet open={isMobileChatOpen} onOpenChange={setIsMobileChatOpen}>
+          <SheetContent side="left" className="p-0 w-full max-w-[420px] print:hidden">
+            <ChatPanel
+              messages={messages}
+              suggestions={suggestions}
+              onSendMessage={sendMessage}
+              onRetryMessage={retryMessage}
+              onClarifyMessage={clarifyMessage}
+              sessionTitle={sessionTitle}
+              sessions={effectiveSessions}
+              currentSessionId={currentSessionId}
+              onRenameCurrentSession={renameCurrentSession}
+              onLoadSession={loadSession}
+              onRenameSession={renameSession}
+              onDeleteSession={deleteSession}
+              onNewChat={newChat}
+              lockedReason={effectiveLockReason}
+              placeholder={TEMPLATE_INPUT_PLACEHOLDERS[String(workspaceOrg?.industry || '')]}
+              isOffline={isOffline}
+              onActivate={() => setShowActivateModal(true)}
+            />
+          </SheetContent>
+        </Sheet>
 
-        {/* ── Chat sidebar ── */}
+        {/* ── Desktop chat sidebar ── */}
         <aside
-          data-mobile-state={isMobileChatOpen ? 'open' : 'closed'}
           data-sidebar-open={sidebarOpen}
           className={`
-            fixed inset-y-0 left-0 z-40 w-full max-w-[420px] bg-white border-r border-slate-200
-            shadow-xl transition-transform duration-200 ease-out
-            lg:static lg:z-10 lg:h-full lg:shadow-sm
-            lg:overflow-hidden lg:transition-[width,min-width,max-width] lg:duration-300 lg:ease-in-out
-            ${sidebarW}
-            ${isMobileChatOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
+            hidden lg:flex flex-col h-full bg-white border-r border-slate-200 shadow-sm
+            overflow-hidden transition-[width,min-width,max-width] duration-300 ease-in-out
+            ${sidebarOpen ? 'lg:w-[400px] lg:min-w-[380px] lg:max-w-[420px]' : 'lg:w-0 lg:min-w-0 lg:max-w-0'}
             print:hidden
           `}
         >
-          {/* Mobile close button */}
-          <button
-            type="button"
-            onClick={() => setIsMobileChatOpen(false)}
-            aria-label="Đóng khung chat"
-            className="absolute top-3 right-3 z-20 inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-slate-700 shadow-sm transition-colors hover:bg-slate-50 active:scale-95 lg:hidden"
-          >
-            <X className="h-4 w-4" />
-          </button>
-          {/* Only render ChatPanel when sidebar is open (avoids layout thrash) */}
-          {(sidebarOpen || isMobileChatOpen) && (
+          {sidebarOpen && (
             <ChatPanel
               messages={messages}
               suggestions={suggestions}

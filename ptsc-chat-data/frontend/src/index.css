@@ -40,8 +40,8 @@
   /* Legacy — keep to avoid breaking existing components */
   --color-ptsc-navy: #113a5c;
 
-  /* Typography */
-  --font-sans: "Manrope", ui-sans-serif, system-ui, sans-serif;
+  /* Typography — Geist replaces Manrope (more character, better for data UI) */
+  --font-sans: "Geist", "Manrope", ui-sans-serif, system-ui, sans-serif;
   --font-serif: "Newsreader", "Source Serif Pro", "IBM Plex Serif", serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", monospace;
 

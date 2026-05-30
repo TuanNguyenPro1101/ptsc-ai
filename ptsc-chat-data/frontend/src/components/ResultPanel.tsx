@@ -2,20 +2,19 @@ import { lazy, Suspense, useMemo, useState } from 'react';
 import { ActionItem, ChartConfig, MetricUnit, QueryResponse } from '../types';
 import { LayoutDashboard, Table as TableIcon } from 'lucide-react';
 import { ErrorBoundary } from './ErrorBoundary';
+import { Skeleton } from './ui/skeleton';
+import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
+import { Badge } from './ui/badge';
 
-// ── Skeleton loader components ──────────────────────────────────────────────
-function SkeletonBlock({ className = '' }: { className?: string }) {
-  return <div className={`animate-pulse rounded bg-slate-100 ${className}`} />;
-}
-
+// ── Skeleton loader components (using shadcn Skeleton) ──────────────────────
 function InsightSkeleton() {
   return (
     <div className="bg-paper rounded-xl border border-line-soft p-5 space-y-3 shadow-card">
-      <SkeletonBlock className="h-4 w-32" />
-      <SkeletonBlock className="h-16 w-full" />
+      <Skeleton className="h-4 w-32" />
+      <Skeleton className="h-16 w-full" />
       <div className="flex gap-2">
-        <SkeletonBlock className="h-6 w-20" />
-        <SkeletonBlock className="h-6 w-24" />
+        <Skeleton className="h-6 w-20" />
+        <Skeleton className="h-6 w-24" />
       </div>
     </div>
   );
@@ -24,9 +23,9 @@ function InsightSkeleton() {
 function ChartSkeleton() {
   return (
     <div className="bg-paper rounded-xl border border-line-soft p-4 shadow-card">
-      <SkeletonBlock className="h-4 w-40 mb-1" />
-      <SkeletonBlock className="h-3 w-56 mb-4" />
-      <SkeletonBlock className="h-[260px] w-full" />
+      <Skeleton className="h-4 w-40 mb-1" />
+      <Skeleton className="h-3 w-56 mb-4" />
+      <Skeleton className="h-[260px] w-full" />
     </div>
   );
 }
@@ -301,31 +300,27 @@ export function ResultPanel({ data, isAdmin = false }: { data: QueryResponse; is
 
   return (
     <div className="result-panel flex flex-col bg-canvas w-full relative min-w-0 lg:h-full print:h-auto print:bg-white print:overflow-visible">
-      {/* Tabs Navigation */}
-      <nav className="flex overflow-x-auto bg-paper border-b border-line-soft px-3 sm:px-6 flex-none print:hidden gap-1">
-        {tabs.map(tab => (
-          <button
-            type="button"
-            key={tab.id}
-            onClick={() => setActiveTab(tab.id)}
-            className={`my-2 shrink-0 whitespace-nowrap py-2 px-3 sm:py-2 sm:px-4 text-sm font-medium flex items-center gap-2 rounded-lg transition-all ${
-              activeTab === tab.id
-                ? 'bg-rail text-orca-amber font-semibold shadow-sm'
-                : 'text-ink-soft hover:text-ink hover:bg-paper-soft'
-            }`}
-          >
-            {tab.icon}
-            {tab.label}
-          </button>
-        ))}
-      </nav>
+      {/* shadcn Tabs Navigation */}
+      <div className="bg-paper border-b border-line-soft px-4 sm:px-6 py-2.5 flex-none print:hidden">
+        <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as 'overview' | 'data')}>
+          <TabsList>
+            {tabs.map((tab) => (
+              <TabsTrigger key={tab.id} value={tab.id}>
+                {tab.icon}
+                {tab.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+      </div>
 
       <div className="result-panel-scroll p-4 sm:p-6 space-y-4 sm:space-y-6 lg:flex-1 lg:overflow-y-auto print:overflow-visible print:h-auto print:p-4">
-        {/* Task 4: Data freshness indicator */}
         {dataFreshness && (
-          <p className="text-[11px] text-slate-400 -mt-2 mb-0">
-            Dữ liệu đến: {dataFreshness}
-          </p>
+          <div className="-mt-2 mb-0">
+            <Badge variant="secondary" className="text-[10px] font-medium">
+              Dữ liệu đến: {dataFreshness}
+            </Badge>
+          </div>
         )}
 
         {(!data.rows || data.rows.length === 0) && !data.rag_hits?.length && activeTab === 'overview' && (

@@ -1,34 +1,13 @@
 import { InsightResponse } from '../types';
 import { TrendingUp, AlertTriangle, Database, Lightbulb } from 'lucide-react';
 import { MarkdownLite } from './MarkdownLite';
+import { Badge } from './ui/badge';
 
 function ConfidenceBadge({ confidence }: { confidence: number }) {
   const pct = Math.round(confidence * 100);
-
-  if (pct >= 90) {
-    return (
-      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 px-2 py-0.5 bg-emerald-50 border border-emerald-200 rounded-full">
-        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-        Tin cậy cao
-      </span>
-    );
-  }
-  if (pct >= 70) {
-    return (
-      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-600 px-2 py-0.5 bg-slate-100 border border-slate-200 rounded-full">
-        <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
-        Đáng tin cậy
-      </span>
-    );
-  }
-  if (pct >= 50) {
-    return (
-      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-700 px-2 py-0.5 bg-amber-50 border border-amber-200 rounded-full">
-        <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-        Cần kiểm tra
-      </span>
-    );
-  }
+  if (pct >= 90) return <Badge variant="success">Tin cậy cao</Badge>;
+  if (pct >= 70) return <Badge variant="secondary">Đáng tin cậy</Badge>;
+  if (pct >= 50) return <Badge variant="warning">Cần kiểm tra</Badge>;
   return null;
 }
 
@@ -48,7 +27,7 @@ export function InsightView({ insight }: { insight: InsightResponse }) {
 
       <div className="p-5 space-y-4 text-sm">
         {/* Summary */}
-        <div className="rounded-lg bg-[#f0f7ff] border border-blue-100 px-4 py-3">
+        <div className="rounded-lg bg-slate-50 border border-slate-200 px-4 py-3">
           <MarkdownLite
             text={insight.summary}
             className="text-slate-800 font-medium leading-relaxed"

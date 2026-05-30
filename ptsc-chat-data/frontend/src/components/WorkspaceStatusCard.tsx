@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { ChevronDown, ChevronUp, BarChart3 } from 'lucide-react';
 import { PersonaSelector } from './PersonaSelector';
 import { UsageDashboard } from './UsageDashboard';
+import { Badge } from './ui/badge';
+import { Skeleton } from './ui/skeleton';
 import type { OrgSummaryResponse, OrgUsageResponse } from '../types';
 
 interface WorkspaceStatusCardProps {
@@ -36,8 +38,8 @@ export function WorkspaceStatusCard({
   if (loading) {
     return (
       <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm">
-        <div className="h-2 w-2 rounded-full bg-slate-300 animate-pulse" />
-        <span className="text-xs text-slate-400">Đang tải workspace...</span>
+        <Skeleton className="h-2 w-2 rounded-full" />
+        <Skeleton className="h-3 w-32" />
       </div>
     );
   }
@@ -63,16 +65,10 @@ export function WorkspaceStatusCard({
     <section className="rounded-xl border border-slate-200 bg-white/95 px-3 py-2 shadow-sm backdrop-blur">
       {/* Compact single row */}
       <div className="flex items-center gap-2">
-        {/* Plan badge */}
-        <span
-          className={`inline-flex flex-none items-center rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-            isTrial
-              ? 'bg-blue-50 text-blue-700 border border-blue-200'
-              : 'bg-slate-900 text-white'
-          }`}
-        >
+        {/* Plan badge — shadcn Badge */}
+        <Badge variant={isTrial ? 'info' : 'default'} className="flex-none text-[10px] tracking-wider uppercase">
           {planLabel}
-        </span>
+        </Badge>
 
         {/* Persona selector */}
         {org.industry && (
