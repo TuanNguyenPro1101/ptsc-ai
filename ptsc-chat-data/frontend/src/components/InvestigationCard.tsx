@@ -146,7 +146,7 @@ export function InvestigationCard({ defaultMetric, defaultPeriod }: Props) {
                   return;
                 }
                 // Fallback: build HTML matching BE export_artifact_html format
-                const findings = result.contributors?.map((c: Record<string, unknown>) =>
+                const findings = result.top_contributors?.map((c: Record<string, unknown>) =>
                   `${String(c.name || c.dimension || '')}: ${String(c.value ?? '')}${c.delta != null ? ` (${String(c.delta)})` : ''}`
                 ) || [];
                 const findingsHtml = findings.length
