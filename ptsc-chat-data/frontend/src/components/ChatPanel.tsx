@@ -134,20 +134,14 @@ export function ChatPanel({
       </div>
 
       {/* ── Input area ── */}
-      <div className="flex-none p-3.5 border-t border-slate-200 bg-white">
+      <div className="flex-none border-t border-slate-200 bg-white">
         {lockedReason ? (
           <div
-            className={`rounded-lg border px-4 py-3 text-center ${
-              isOffline
-                ? 'border-amber-200 bg-amber-50'
-                : 'border-red-200 bg-red-50'
+            className={`mx-3 my-3 rounded-lg border px-4 py-3 text-center ${
+              isOffline ? 'border-amber-200 bg-amber-50' : 'border-red-200 bg-red-50'
             }`}
           >
-            <p
-              className={`text-sm font-medium ${
-                isOffline ? 'text-amber-800' : 'text-red-800'
-              }`}
-            >
+            <p className={`text-sm font-medium ${isOffline ? 'text-amber-800' : 'text-red-800'}`}>
               {lockedReason}
             </p>
             {!isOffline && onActivate && (
@@ -162,16 +156,16 @@ export function ChatPanel({
             )}
           </div>
         ) : (
-          <>
-            <div className="mb-2.5 pb-2.5 border-b border-slate-100">
-              <SuggestionChips suggestions={suggestions} onSelect={onSendMessage} />
-            </div>
+          <div className="px-3 pt-2.5 pb-3 space-y-2">
+            {/* Suggestion chips */}
+            <SuggestionChips suggestions={suggestions} onSelect={onSendMessage} />
+            {/* Input box */}
             <InputBar
               onSend={onSendMessage}
               disabled={messages[messages.length - 1]?.isLoading}
               placeholder={placeholder}
             />
-          </>
+          </div>
         )}
       </div>
     </div>

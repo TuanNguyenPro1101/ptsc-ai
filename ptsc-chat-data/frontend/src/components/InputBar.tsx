@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { Loader2, Send } from 'lucide-react';
+import { ArrowUp, Loader2 } from 'lucide-react';
 
 export function InputBar({
   onSend,
@@ -25,12 +25,14 @@ export function InputBar({
     if (!val.trim() || disabled) return;
     onSend(val);
     setVal('');
+    // Reset height
+    if (textRef.current) textRef.current.style.height = 'auto';
   };
 
   const canSend = Boolean(val.trim()) && !disabled;
 
   return (
-    <div className="relative flex items-end gap-2">
+    <div className="relative w-full">
       <label htmlFor="ptsc-chat-input" className="sr-only">
         Nhập câu hỏi phân tích dữ liệu
       </label>
@@ -51,25 +53,27 @@ export function InputBar({
         }
         disabled={disabled}
         aria-label="Ô nhập câu hỏi phân tích dữ liệu"
-        className="flex-1 min-h-[48px] bg-slate-50 border border-slate-200 rounded-xl py-3 pl-4 pr-4 text-sm focus:outline-none focus:border-cyan-400 resize-none disabled:opacity-60 transition-all placeholder:text-slate-400"
+        className="w-full min-h-[52px] bg-slate-50 border border-slate-200 rounded-xl py-3 pl-4 pr-12 text-sm focus:outline-none focus:border-cyan-400 resize-none disabled:opacity-60 transition-all placeholder:text-slate-400 leading-relaxed"
       />
+      {/* Send button — inside textarea, bottom-right */}
       <button
         type="button"
         onClick={handleSend}
         disabled={!canSend}
         aria-label="Gửi câu hỏi"
-        className={`flex-none mb-0.5 inline-flex items-center justify-center h-10 w-10 rounded-xl transition-all ${
+        className={`absolute right-2.5 bottom-2.5 inline-flex items-center justify-center h-7 w-7 rounded-lg transition-all ${
           canSend
-            ? 'bg-[var(--accent-navy)] text-white hover:bg-[#0e2d47] active:scale-95 shadow-sm hover:shadow-md'
-            : 'bg-slate-100 text-slate-400 cursor-not-allowed'
+            ? 'bg-[var(--accent-navy)] text-white hover:bg-[#0e2d47] active:scale-90 shadow-sm'
+            : 'bg-slate-200 text-slate-400 cursor-not-allowed'
         }`}
       >
         {disabled ? (
-          <Loader2 className="w-4 h-4 animate-spin" />
+          <Loader2 className="w-3.5 h-3.5 animate-spin" />
         ) : (
-          <Send className="w-4 h-4" />
+          <ArrowUp className="w-3.5 h-3.5" />
         )}
       </button>
     </div>
   );
+
 }
