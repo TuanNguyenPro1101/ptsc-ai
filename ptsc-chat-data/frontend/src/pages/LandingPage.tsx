@@ -1,9 +1,30 @@
 import { useEffect, useState } from 'react';
+import { ArrowUp } from 'lucide-react';
 import TopNav from '../components/marketing/TopNav';
 import HeroAnimation from '../components/marketing/HeroAnimation';
 import HeroStatic from '../components/marketing/HeroStatic';
 import ContactSalesModal from '../components/ContactSalesModal';
 import { syncPublicSeo } from '../lib/seo';
+
+function BackToTop() {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const onScroll = () => setVisible(window.scrollY > 500);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+  if (!visible) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+      aria-label="Về đầu trang"
+      className="fixed bottom-6 right-5 z-50 flex h-11 w-11 items-center justify-center rounded-full bg-slate-900 text-white shadow-lg transition-all hover:bg-slate-700 active:scale-95 print:hidden"
+    >
+      <ArrowUp className="h-4 w-4" />
+    </button>
+  );
+}
 
 interface Props {
   onCta?: () => void;
@@ -176,13 +197,7 @@ export default function LandingPage({ onCta, initialLang = 'vi', initialSection 
           </div>
         </div>
         <div className="w-full max-w-md flex-shrink-0">
-          {/* Static on mobile — animation causes layout reflow/jump while scrolling */}
-          <div className="lg:hidden">
-            <HeroStatic lang={lang} />
-          </div>
-          <div className="hidden lg:block">
-            {prefersStatic ? <HeroStatic lang={lang} /> : <HeroAnimation lang={lang} />}
-          </div>
+          {prefersStatic ? <HeroStatic lang={lang} /> : <HeroAnimation lang={lang} />}
         </div>
       </section>
 
@@ -535,6 +550,7 @@ export default function LandingPage({ onCta, initialLang = 'vi', initialSection 
           <span>{lang === 'vi' ? 'Xây dựng cho team tăng trưởng nhanh' : 'Built for fast-growing teams'}</span>
         </div>
       </footer>
+      <BackToTop />
       {showEnterpriseContact && (
         <ContactSalesModal
           templateName={lang === 'vi' ? 'Enterprise / regulated industries' : 'Enterprise / regulated industries'}
