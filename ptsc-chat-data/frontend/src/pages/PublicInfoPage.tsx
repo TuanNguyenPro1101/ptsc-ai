@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Loader2 } from 'lucide-react';
+import { BookOpen, Loader2, X } from 'lucide-react';
 import TopNav from '../components/marketing/TopNav';
 import { syncPublicSeo } from '../lib/seo';
 
@@ -182,6 +182,103 @@ function MarkdownDoc({ content, publicPrefix }: { content: string; publicPrefix:
   );
 }
 
+const TOC_ITEMS: Array<{ key: LegalSectionKey; labelVi: string; labelEn: string }> = [
+  { key: 'security', labelVi: 'Bảo mật',             labelEn: 'Security' },
+  { key: 'terms',    labelVi: 'Điều khoản',           labelEn: 'Terms' },
+  { key: 'privacy',  labelVi: 'Quyền riêng tư',       labelEn: 'Privacy' },
+  { key: 'dpa',      labelVi: 'DPA',                  labelEn: 'DPA' },
+];
+
+function FloatingToc({ lang, publicPrefix }: { lang: Lang; publicPrefix: string }) {
+  const [open, setOpen] = useState(false);
+  const [visible, setVisible] = useState(false);
+  const [active, setActive] = useState<LegalSectionKey | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  // Show after scrolling past the hero (~300px)
+  useEffect(() => {
+    const onScroll = () => setVisible(window.scrollY > 300);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  // Track active section via IntersectionObserver
+  useEffect(() => {
+    const els = TOC_ITEMS.map(({ key }) => document.getElementById(key)).filter(Boolean) as HTMLElement[];
+    if (!els.length) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries.filter((e) => e.isIntersecting);
+        if (visible.length) setActive(visible[0].target.id as LegalSectionKey);
+      },
+      { rootMargin: '-20% 0px -60% 0px' },
+    );
+    els.forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, []);
+
+  // Close on outside click
+  useEffect(() => {
+    if (!open) return;
+    const handler = (e: MouseEvent) => {
+      if (panelRef.current && !panelRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [open]);
+
+  if (!visible) return null;
+
+  return (
+    <div ref={panelRef} className="fixed bottom-6 right-5 z-50 flex flex-col items-end gap-2 print:hidden">
+      {open && (
+        <div className="mb-1 w-52 rounded-2xl border border-slate-200 bg-white shadow-xl overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-150">
+          <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5">
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              {lang === 'vi' ? 'Mục lục' : 'On this page'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors"
+              aria-label="Đóng"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <nav className="py-1.5">
+            {TOC_ITEMS.map(({ key, labelVi, labelEn }) => (
+              <a
+                key={key}
+                href={`${publicPrefix}/legal#${key}`}
+                onClick={() => setOpen(false)}
+                className={`flex items-center gap-2.5 px-4 py-2 text-sm transition-colors ${
+                  active === key
+                    ? 'bg-slate-900 text-white font-medium'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                }`}
+              >
+                {active === key && <span className="h-1.5 w-1.5 rounded-full bg-amber-400 flex-none" />}
+                {lang === 'vi' ? labelVi : labelEn}
+              </a>
+            ))}
+          </nav>
+        </div>
+      )}
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-label={lang === 'vi' ? 'Mục lục trang' : 'Page contents'}
+        className={`flex h-11 w-11 items-center justify-center rounded-full shadow-lg transition-all active:scale-95 ${
+          open ? 'bg-slate-700 text-white' : 'bg-slate-900 text-white hover:bg-slate-700'
+        }`}
+      >
+        <BookOpen className="h-4.5 w-4.5" />
+      </button>
+    </div>
+  );
+}
+
 export default function PublicInfoPage({ lang, initialSection, onCta }: Props) {
   const [docs, setDocs] = useState<Record<'privacy' | 'terms' | 'dpa', string>>({
     privacy: '',
@@ -339,6 +436,7 @@ export default function PublicInfoPage({ lang, initialSection, onCta }: Props) {
           </div>
         )}
       </main>
+      <FloatingToc lang={lang} publicPrefix={publicPrefix} />
     </div>
   );
 }
