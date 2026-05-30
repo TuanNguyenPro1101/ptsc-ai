@@ -133,35 +133,47 @@ export function WorkspaceHub({ open, onClose, isAdmin, org, usage, userEmail, on
 
       <div ref={modalRef} tabIndex={-1} className="relative z-10 flex flex-col w-full h-full sm:h-[92vh] sm:max-h-[860px] sm:w-[92vw] sm:max-w-[1080px] sm:rounded-2xl bg-slate-50 shadow-2xl overflow-hidden outline-none">
         {/* Fixed Header */}
-        <header className="flex items-center justify-between bg-slate-900 text-white px-5 py-3.5 flex-none">
+        <header className="flex items-center justify-between bg-[var(--accent-navy)] text-white px-5 py-3 flex-none">
           <div className="flex items-center gap-3 min-w-0">
-            <h2 className="text-sm font-bold tracking-wide truncate">Quản lý workspace</h2>
-            <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] text-slate-300 bg-slate-800 px-2 py-0.5 rounded-full">
-              {templateLabel}
-            </span>
-            {usage && (
-              <span className="hidden md:inline-flex items-center gap-1.5 text-[11px] text-slate-400">
-                {usage.usage.queries_this_month}/{usage.limits.monthly_query_limit} queries · {usage.usage.seats_used}/{usage.limits.seat_limit} seats
+            {/* Org avatar */}
+            <div className="flex-none h-8 w-8 rounded-lg bg-orca-amber/20 border border-orca-amber/30 flex items-center justify-center">
+              <span className="text-sm font-bold text-orca-amber leading-none">
+                {(org.org_name || 'W').charAt(0).toUpperCase()}
               </span>
-            )}
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm font-bold tracking-tight truncate leading-tight">{org.org_name || 'Workspace'}</h2>
+              <div className="flex items-center gap-2 mt-0.5">
+                <span className="text-[10px] text-slate-300 font-medium">{templateLabel}</span>
+                {usage && (
+                  <span className="hidden md:inline text-[10px] text-slate-400">
+                    · {usage.usage.queries_this_month}/{usage.limits.monthly_query_limit} queries
+                  </span>
+                )}
+              </div>
+            </div>
           </div>
-          <button type="button" onClick={onClose} aria-label="Đóng" className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center">
-            <X className="h-5 w-5" />
+          <button type="button" onClick={onClose} aria-label="Đóng"
+            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 active:scale-95 transition-all min-h-[40px] min-w-[40px] flex items-center justify-center">
+            <X className="h-4 w-4" />
           </button>
         </header>
 
         {/* Body: sidebar nav + content */}
         <div className="flex flex-1 min-h-0">
           {/* Desktop vertical nav */}
-          <nav className="hidden sm:flex flex-col w-[200px] bg-white border-r border-slate-200 py-2 flex-none" aria-label="Workspace tabs">
+          <nav className="hidden sm:flex flex-col w-[196px] bg-white border-r border-slate-100 py-3 gap-0.5 px-2 flex-none" aria-label="Workspace tabs">
             {tabs.map((tab) => {
               const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
               return (
-                <button key={tab.id} type="button" onClick={() => setActiveTab(tab.id)} role="tab" aria-selected={activeTab === tab.id}
-                  className={`flex items-center gap-2.5 px-4 py-2.5 text-[13px] font-medium transition-colors text-left w-full ${
-                    activeTab === tab.id ? 'bg-slate-100 text-slate-900 border-r-2 border-slate-900' : 'text-slate-500 hover:text-slate-700 hover:bg-slate-50'
+                <button key={tab.id} type="button" onClick={() => setActiveTab(tab.id)} role="tab" aria-selected={isActive}
+                  className={`flex items-center gap-2.5 px-3 py-2 text-[13px] font-medium rounded-lg transition-all text-left w-full ${
+                    isActive
+                      ? 'bg-slate-900 text-white shadow-sm'
+                      : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
                   }`}>
-                  <Icon className="h-4 w-4 flex-none" />
+                  <Icon className={`h-4 w-4 flex-none ${isActive ? 'text-orca-amber' : ''}`} />
                   {tab.label}
                 </button>
               );
@@ -172,10 +184,11 @@ export function WorkspaceHub({ open, onClose, isAdmin, org, usage, userEmail, on
           <div className="sm:hidden flex-none border-b border-slate-200 bg-white px-3 py-2 overflow-x-auto flex gap-1">
             {tabs.map((tab) => {
               const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
               return (
-                <button key={tab.id} type="button" onClick={() => setActiveTab(tab.id)} role="tab" aria-selected={activeTab === tab.id}
-                  className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg whitespace-nowrap min-h-[44px] transition-colors ${
-                    activeTab === tab.id ? 'bg-slate-900 text-white' : 'text-slate-500 hover:bg-slate-100'
+                <button key={tab.id} type="button" onClick={() => setActiveTab(tab.id)} role="tab" aria-selected={isActive}
+                  className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg whitespace-nowrap min-h-[40px] transition-all ${
+                    isActive ? 'bg-slate-900 text-white' : 'text-slate-500 hover:bg-slate-100'
                   }`}>
                   <Icon className="h-3.5 w-3.5" />
                   {tab.label}

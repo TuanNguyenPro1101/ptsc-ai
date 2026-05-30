@@ -362,24 +362,32 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
                 }
               </button>
               {workspaceOrg && (
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="truncate text-sm font-bold text-slate-900 tracking-tight">
-                    {workspaceOrg.org_name || 'Workspace'}
-                  </span>
-                  {workspaceOrg.industry && workspaceOrg.industry !== 'loading' && (
-                    <span className="inline-flex flex-none rounded-full bg-cyan-50 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-cyan-800 border border-cyan-100">
-                      {workspaceOrg.industry.replace(/_/g, ' ')}
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {/* Org avatar */}
+                  <div className="flex-none h-7 w-7 rounded-lg bg-[var(--accent-navy)] flex items-center justify-center shadow-sm">
+                    <span className="text-[11px] font-bold text-orca-amber leading-none">
+                      {(workspaceOrg.org_name || 'W').charAt(0).toUpperCase()}
                     </span>
-                  )}
+                  </div>
+                  <div className="min-w-0">
+                    <span className="block truncate text-sm font-bold text-slate-900 tracking-tight leading-tight">
+                      {workspaceOrg.org_name || 'Workspace'}
+                    </span>
+                    {workspaceOrg.industry && workspaceOrg.industry !== 'loading' && (
+                      <span className="block text-[10px] font-medium text-slate-400 uppercase tracking-wider leading-tight">
+                        {workspaceOrg.industry.replace(/_/g, ' ')}
+                      </span>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
             <button
               type="button"
               onClick={() => setShowHub(true)}
-              className="inline-flex flex-none items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-all hover:bg-slate-50 hover:border-slate-300 active:scale-95 shadow-sm"
+              className="inline-flex flex-none items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition-all hover:bg-slate-800 active:scale-95 shadow-sm"
             >
-              <Settings className="h-3.5 w-3.5" /> Quản lý workspace
+              <Settings className="h-3.5 w-3.5" /> Workspace
             </button>
           </div>
 
