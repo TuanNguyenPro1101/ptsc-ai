@@ -2,6 +2,34 @@ import { lazy, Suspense, useMemo, useState } from 'react';
 import { ActionItem, ChartConfig, MetricUnit, QueryResponse } from '../types';
 import { LayoutDashboard, Table as TableIcon } from 'lucide-react';
 import { ErrorBoundary } from './ErrorBoundary';
+
+// ── Skeleton loader components ──────────────────────────────────────────────
+function SkeletonBlock({ className = '' }: { className?: string }) {
+  return <div className={`animate-pulse rounded bg-slate-100 ${className}`} />;
+}
+
+function InsightSkeleton() {
+  return (
+    <div className="bg-paper rounded-xl border border-line-soft p-5 space-y-3 shadow-card">
+      <SkeletonBlock className="h-4 w-32" />
+      <SkeletonBlock className="h-16 w-full" />
+      <div className="flex gap-2">
+        <SkeletonBlock className="h-6 w-20" />
+        <SkeletonBlock className="h-6 w-24" />
+      </div>
+    </div>
+  );
+}
+
+function ChartSkeleton() {
+  return (
+    <div className="bg-paper rounded-xl border border-line-soft p-4 shadow-card">
+      <SkeletonBlock className="h-4 w-40 mb-1" />
+      <SkeletonBlock className="h-3 w-56 mb-4" />
+      <SkeletonBlock className="h-[260px] w-full" />
+    </div>
+  );
+}
 import { RagAnswerCard } from './RagAnswerCard';
 import { EvidenceCard } from './EvidenceCard';
 import { ExplainPanel } from './ExplainPanel';
@@ -132,24 +160,13 @@ function ReadonlyActionCard({ action }: { action: ActionItem }) {
     low: 'text-slate-500 bg-slate-50 border-slate-200',
   };
 
-  const priorityLabels = {
-    high: 'Cao',
-    medium: 'Trung bình',
-    low: 'Thấp',
-  };
-
-  const categoryLabels = {
-    task: 'Theo dõi',
-    alert: 'Cảnh báo',
-    report: 'Báo cáo',
-  };
+  const priorityLabels = { high: 'Cao', medium: 'Trung bình', low: 'Thấp' };
+  const categoryLabels = { task: 'Theo dõi', alert: 'Cảnh báo', report: 'Báo cáo' };
 
   return (
-    <div className="p-3 border border-slate-100 rounded-md bg-white">
+    <div className="p-3 border border-slate-100 rounded-lg bg-white hover:border-slate-200 hover:shadow-sm transition-all">
       <div className="flex justify-between items-start mb-1.5">
-        <span
-          className={`text-[10px] font-bold px-1.5 py-0.5 rounded border uppercase tracking-wide ${priorityColors[action.priority] || priorityColors.medium}`}
-        >
+        <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md border uppercase tracking-wide ${priorityColors[action.priority] || priorityColors.medium}`}>
           {priorityLabels[action.priority]}
         </span>
         <span className="max-w-[96px] truncate text-[10px] font-semibold uppercase tracking-wide text-slate-400">
@@ -285,16 +302,16 @@ export function ResultPanel({ data, isAdmin = false }: { data: QueryResponse; is
   return (
     <div className="result-panel flex flex-col bg-canvas w-full relative min-w-0 lg:h-full print:h-auto print:bg-white print:overflow-visible">
       {/* Tabs Navigation */}
-      <nav className="flex overflow-x-auto bg-paper border-b border-line-soft px-3 sm:px-6 flex-none print:hidden gap-2">
+      <nav className="flex overflow-x-auto bg-paper border-b border-line-soft px-3 sm:px-6 flex-none print:hidden gap-1">
         {tabs.map(tab => (
           <button
             type="button"
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
-            className={`my-2 shrink-0 whitespace-nowrap py-2 px-3 sm:py-2.5 sm:px-4 text-sm font-medium flex items-center gap-2 rounded-md transition-colors ${
+            className={`my-2 shrink-0 whitespace-nowrap py-2 px-3 sm:py-2 sm:px-4 text-sm font-medium flex items-center gap-2 rounded-lg transition-all ${
               activeTab === tab.id
-                ? 'bg-rail text-orca-amber font-semibold border border-rail'
-                : 'text-ink-soft hover:text-ink hover:bg-paper-soft border border-transparent'
+                ? 'bg-rail text-orca-amber font-semibold shadow-sm'
+                : 'text-ink-soft hover:text-ink hover:bg-paper-soft'
             }`}
           >
             {tab.icon}
@@ -311,10 +328,9 @@ export function ResultPanel({ data, isAdmin = false }: { data: QueryResponse; is
           </p>
         )}
 
-        {/* Task 5: Empty-state coaching when no rows */}
         {(!data.rows || data.rows.length === 0) && !data.rag_hits?.length && activeTab === 'overview' && (
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-center space-y-2">
-            <p className="text-sm font-medium text-amber-800">Không tìm thấy dữ liệu cho truy vấn này</p>
+            <p className="text-sm font-semibold text-amber-800">Không tìm thấy dữ liệu cho truy vấn này</p>
             <p className="text-xs text-amber-700 leading-relaxed">
               Bạn có thể chưa tải lên dữ liệu cho chủ đề này. Hãy vào <strong>Quản lý workspace → Thiết lập</strong> để tải dữ liệu Excel hoặc kiểm tra template đã chọn.
             </p>
@@ -325,9 +341,13 @@ export function ResultPanel({ data, isAdmin = false }: { data: QueryResponse; is
             {kpiSummary && (
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
                 {kpiSummary.map((kpi) => (
-                  <div key={kpi.key} className={`rounded-lg border p-3.5 sm:p-4 shadow-card ${kpi.tone}`}>
-                    <p className="text-xs font-semibold uppercase tracking-wide opacity-80">{kpi.label}</p>
-                    <p className="mt-2 text-lg font-bold leading-tight orca-tabular text-right">{kpi.value}</p>
+                  <div
+                    key={kpi.key}
+                    className={`rounded-xl border p-4 shadow-card transition-shadow hover:shadow-md ${kpi.tone}`}
+                    style={{ animationDelay: `${kpiSummary.indexOf(kpi) * 60}ms` }}
+                  >
+                    <p className="text-[10px] font-bold uppercase tracking-widest opacity-70 mb-2">{kpi.label}</p>
+                    <p className="text-xl font-bold leading-tight orca-tabular">{kpi.value}</p>
                   </div>
                 ))}
               </div>
@@ -336,14 +356,14 @@ export function ResultPanel({ data, isAdmin = false }: { data: QueryResponse; is
             <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 sm:gap-6">
               <div className="xl:col-span-2 flex flex-col h-full">
                 <ErrorBoundary area="insight">
-                  <Suspense fallback={<div className="bg-paper p-5 rounded-lg border border-line-soft text-sm text-ink-soft">Đang tải insight...</div>}>
+                  <Suspense fallback={<InsightSkeleton />}>
                     <InsightView insight={data.insight} />
                   </Suspense>
                 </ErrorBoundary>
               </div>
               
               <div className="flex flex-col gap-4">
-                <div className="bg-paper p-3.5 sm:p-4 rounded-lg border border-line-soft shadow-card space-y-3 flex-1">
+                <div className="bg-paper p-3.5 sm:p-4 rounded-xl border border-line-soft shadow-card space-y-3 flex-1">
                   <h2 className="text-sm font-bold text-ink mb-1">Hành động đề xuất</h2>
                   {data.insight.actions && data.insight.actions.length > 0 ? (
                     data.insight.actions.map((act, i) => (
@@ -360,9 +380,9 @@ export function ResultPanel({ data, isAdmin = false }: { data: QueryResponse; is
                   )}
                 </div>
 
-                <div className="mt-auto p-3.5 sm:p-4 bg-rail text-paper rounded-lg flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="mt-auto p-3.5 sm:p-4 bg-rail text-paper rounded-xl flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="space-y-0.5">
-                    <p className="text-[10px] opacity-70 uppercase tracking-tighter">Trạng thái</p>
+                    <p className="text-[10px] opacity-70 uppercase tracking-widest">Trạng thái</p>
                     <p className="text-sm font-medium">
                       {data.cached
                         ? '⚡ Đã phân tích tức thì'
@@ -379,7 +399,7 @@ export function ResultPanel({ data, isAdmin = false }: { data: QueryResponse; is
                   <button
                     type="button"
                     onClick={handleExportPdf}
-                    className="px-3 py-1.5 bg-white/10 hover:bg-white/20 rounded text-xs font-medium transition-all print:hidden"
+                    className="px-3 py-1.5 bg-white/10 hover:bg-white/20 active:scale-95 rounded-lg text-xs font-medium transition-all print:hidden"
                     aria-label="Xuất báo cáo PDF"
                   >
                     Xuất PDF
@@ -394,10 +414,10 @@ export function ResultPanel({ data, isAdmin = false }: { data: QueryResponse; is
               {chartsToRender.length > 0 ? (
                 <div className="grid grid-cols-1 2xl:grid-cols-2 gap-3 sm:gap-4">
                   {chartsToRender.map((chart, idx) => (
-                    <article key={`${chart.title}-${idx}`} className="bg-paper rounded-lg border border-line-soft p-3 sm:p-4 shadow-card print:shadow-none print:break-inside-avoid print:border-slate-300">
+                    <article key={`${chart.title}-${idx}`} className="bg-paper rounded-xl border border-line-soft p-4 shadow-card hover:shadow-md transition-shadow print:shadow-none print:break-inside-avoid print:border-slate-300">
                       <div className="mb-3">
                         <h3 className="text-sm font-semibold text-ink">{sanitizeDisplayText(chart.title || '', data.column_labels || {})}</h3>
-                        <p className="mt-1 text-xs text-ink-soft leading-relaxed">
+                        <p className="mt-0.5 text-xs text-ink-soft leading-relaxed">
                           {sanitizeDisplayText(
                             (chart.description || '').trim() || buildFallbackChartDescription(chart, data.rows as Record<string, unknown>[], data.column_labels || {}),
                             data.column_labels || {},
@@ -407,7 +427,7 @@ export function ResultPanel({ data, isAdmin = false }: { data: QueryResponse; is
 
                       <div className="min-h-[260px] h-[260px] sm:min-h-[320px] sm:h-[320px]">
                         <ErrorBoundary area="chart">
-                          <Suspense fallback={<div className="h-full flex items-center justify-center text-gray-500">Đang tải biểu đồ...</div>}>
+                          <Suspense fallback={<ChartSkeleton />}>
                             <ChartView config={chart} data={data.rows} columnLabels={data.column_labels} unitMetadata={data.unit_metadata} />
                           </Suspense>
                         </ErrorBoundary>

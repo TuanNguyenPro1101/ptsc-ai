@@ -139,6 +139,46 @@ body {
   }
 }
 
+/* ── Phase 3: Micro-interaction animations ── */
+
+/* Staggered fade-up entry for KPI cards and starter cards */
+@keyframes orca-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.orca-fade-up {
+  animation: orca-fade-up 0.3s ease-out both;
+}
+
+/* Sidebar slide transition helper */
+@keyframes orca-slide-in {
+  from { opacity: 0; transform: translateX(-8px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+
+.orca-slide-in {
+  animation: orca-slide-in 0.2s ease-out both;
+}
+
+/* Smooth focus ring for all interactive elements */
+:focus-visible {
+  outline: 2px solid var(--color-cyan);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* Scroll behavior */
+html {
+  scroll-behavior: smooth;
+}
+
 /* Custom scrollbar for webkit */
 ::-webkit-scrollbar {
   width: 6px;
