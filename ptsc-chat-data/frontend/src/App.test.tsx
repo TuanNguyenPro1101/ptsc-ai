@@ -106,25 +106,27 @@ describe('App responsive shell', () => {
     await vi.dynamicImportSettled();
     await screen.findByTestId('result-panel');
 
+    // Desktop sidebar: always hidden on mobile (lg:flex), open by default (data-sidebar-open=true)
     const aside = container.querySelector('aside');
     expect(aside).not.toBeNull();
     expect(aside?.className).toContain('lg:w-[400px]');
-    expect(aside?.className).toContain('-translate-x-full');
-    expect(aside).toHaveAttribute('data-mobile-state', 'closed');
+    expect(aside?.className).toContain('hidden lg:flex');
+    expect(aside).toHaveAttribute('data-sidebar-open', 'true');
 
+    // Mobile chat is now a Sheet drawer — button tracks isMobileChatOpen via aria-expanded
     const openButton = screen.getByRole('button', { name: 'Mở khung chat' });
     expect(openButton).toHaveAttribute('aria-expanded', 'false');
 
     await user.click(openButton);
 
     expect(openButton).toHaveAttribute('aria-expanded', 'true');
-    expect(aside).toHaveAttribute('data-mobile-state', 'open');
 
-    await user.click(screen.getByRole('button', { name: 'Đóng khung chat' }));
+    // Sheet close button has sr-only text "Đóng"
+    await user.click(screen.getByRole('button', { name: 'Đóng' }));
 
     expect(openButton).toHaveAttribute('aria-expanded', 'false');
-    expect(aside).toHaveAttribute('data-mobile-state', 'closed');
-    expect(aside?.className).toContain('-translate-x-full');
+    // Desktop sidebar state is unaffected by mobile sheet interactions
+    expect(aside?.className).toContain('hidden lg:flex');
   });
 
   it('uses the desktop highlight badge for the mobile ORCA label', async () => {

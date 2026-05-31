@@ -6,3 +6,9 @@ repos:
         language: system
         entry: gitleaks git --pre-commit --redact --config .gitleaks.toml --verbose
         pass_filenames: false
+      - id: check-mojibake
+        name: Check mojibake (Vietnamese UTF-8 corruption)
+        language: python
+        entry: python ptsc-chat-data/scripts/check_mojibake.py
+        pass_filenames: false
+        types_or: [python, ts, tsx]

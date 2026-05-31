@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
 vi.mock('./ChartView', () => ({
   ChartView: function ChartViewCrash() {
@@ -71,6 +72,7 @@ describe('ResultPanel ErrorBoundary', () => {
   });
 
   it('keeps panel mounted when table child throws', async () => {
+    const user = userEvent.setup();
     const { ResultPanel } = await import('./ResultPanel');
 
     render(
@@ -98,7 +100,7 @@ describe('ResultPanel ErrorBoundary', () => {
       />,
     );
 
-    screen.getAllByRole('button', { name: 'Dữ liệu' })[0].click();
+    await user.click(screen.getAllByRole('tab', { name: 'Dữ liệu' })[0]);
     expect(await screen.findByText('Không thể hiển thị bảng dữ liệu.')).toBeInTheDocument();
   });
 });

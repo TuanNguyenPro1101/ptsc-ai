@@ -146,7 +146,7 @@ describe('AppShell setup and readiness gating', () => {
 
     expect(await screen.findByTestId('setup-wizard')).toBeInTheDocument();
     expect(screen.getByText('Hoàn tất cấu hình workspace')).toBeInTheDocument();
-    expect(screen.getByText('Tenant chưa setup xong')).toBeInTheDocument();
+    expect(screen.getByText('Workspace chưa setup xong')).toBeInTheDocument();
     const scrollRegion = screen.getByTestId('workspace-scroll-region');
     expect(scrollRegion?.className).toContain('overflow-y-auto');
     expect(scrollRegion?.className).not.toContain('lg:overflow-hidden');
@@ -159,7 +159,7 @@ describe('AppShell setup and readiness gating', () => {
     render(<AppShell />);
 
     expect(await screen.findByText('Workspace chưa có dữ liệu')).toBeInTheDocument();
-    expect(screen.queryByText('Tenant chưa setup xong')).not.toBeInTheDocument();
+    expect(screen.queryByText('Workspace chưa setup xong')).not.toBeInTheDocument();
     expect(screen.queryByTestId('setup-wizard')).not.toBeInTheDocument();
     expect(screen.queryByTestId('trial-banner')).not.toBeInTheDocument();
     expect(screen.queryByTestId('upgrade-banner')).not.toBeInTheDocument();
@@ -191,7 +191,7 @@ describe('AppShell setup and readiness gating', () => {
     render(<AppShell />);
 
     await screen.findByTestId('workspace-status-card');
-    expect(screen.queryByText('Tenant chưa setup xong')).not.toBeInTheDocument();
+    expect(screen.queryByText('Workspace chưa setup xong')).not.toBeInTheDocument();
   });
 
   it('lets ready members land in chat without readiness warnings', async () => {
@@ -208,7 +208,7 @@ describe('AppShell setup and readiness gating', () => {
     render(<AppShell />);
 
     await screen.findByTestId('chat-panel');
-    expect(screen.queryByText('Tenant chưa setup xong')).not.toBeInTheDocument();
+    expect(screen.queryByText('Workspace chưa setup xong')).not.toBeInTheDocument();
     expect(screen.queryByText('Workspace chưa có dữ liệu')).not.toBeInTheDocument();
   });
 });

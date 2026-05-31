@@ -6,6 +6,13 @@ on:
       - 'ptsc-chat-data/**'
       - '.github/workflows/ptsc-chat-data-ci.yml'
   pull_request:
+    # Explicit: gate every PR that targets v7-fast-track (prod auto-deploy branch).
+    # Branch protection on v7-fast-track MUST require this workflow as a status
+    # check — otherwise a red CI can still be merged. Configure in:
+    # Settings → Branches → Branch protection rules → Require status checks.
+    branches:
+      - v7-fast-track
+      - main
     paths:
       - 'ptsc-chat-data/**'
       - '.github/workflows/ptsc-chat-data-ci.yml'
@@ -30,6 +37,9 @@ jobs:
 
       - name: Lint backend (ruff)
         run: ruff check backend/ tests/ scripts/ --select E,F,W --ignore E501,E402
+
+      - name: Check mojibake (Vietnamese UTF-8 corruption guard)
+        run: python scripts/check_mojibake.py
 
   backend-tests:
     runs-on: ubuntu-latest

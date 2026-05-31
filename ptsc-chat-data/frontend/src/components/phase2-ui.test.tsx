@@ -107,7 +107,7 @@ describe('Phase 2 UI fixes', () => {
       />
     );
 
-    expect(screen.getByText('Gợi ý truy vấn')).toBeInTheDocument();
+    expect(screen.getByText('Gợi ý')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Gửi gợi ý: Gợi ý 1' })).toBeInTheDocument();
     expect(screen.queryByText('Live')).not.toBeInTheDocument();
   });
