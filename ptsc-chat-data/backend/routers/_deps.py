@@ -120,6 +120,10 @@ def _has_admin_role(value: Any) -> bool:
     return _normalized_role(value) in {"admin", "owner"}
 
 
+def _has_admin_or_analyst_role(value: Any) -> bool:
+    return _normalized_role(value) in {"admin", "owner", "analyst"}
+
+
 def _get_user_policy_sync(user_id: str, role: str) -> dict[str, list[str]]:
     return _ops_store().get_user_policy(user_id, role)
 
@@ -178,6 +182,16 @@ async def _require_admin_role(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=402, detail="Activation required")
     if not _has_admin_role(access_context.get("role")):
         raise HTTPException(status_code=403, detail="Admin role required")
+    return access_context
+
+
+async def _require_admin_or_analyst_role(request: Request) -> dict[str, Any]:
+    access_context = await _build_access_context(request)
+    role = _normalized_role(access_context.get("role"))
+    if role == "trial":
+        raise HTTPException(status_code=402, detail="Activation required")
+    if not _has_admin_or_analyst_role(access_context.get("role")):
+        raise HTTPException(status_code=403, detail="Admin or analyst role required")
     return access_context
 
 

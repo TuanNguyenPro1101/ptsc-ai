@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import datetime as _dt
 import hashlib
+import json
 import logging
 import tempfile
 import secrets
@@ -13,13 +14,12 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 
+from artifact_store import create_artifact
 from cache import cache
 from config import settings
-from data_uploader import import_excel, import_excel_to_postgres
 from definitions_store import get_org_definitions, update_org_definitions
-from import_preview import preview_import_source
 from llm import generate_text_sync
 from mdm import mdm_resolver
 from observability import utcnow, utcnow_iso
@@ -38,6 +38,7 @@ from org_store import (
 )
 from plan_enforcement import seat_limit_status
 from privacy_ops import delete_org_bundle, export_org_bundle, prune_audit_log
+from request_context import RequestContext, request_context_scope
 from readiness import build_org_readiness
 from routers._deps import _build_access_context, _ops_store, _raise_plan_limit_http, _require_admin_role
 from activation import TIER_FEATURES, lookup_key, redeem_key, validate_key
@@ -73,9 +74,130 @@ from schemas import (
 from template_catalog import apply_template_to_org
 from usage_metrics import org_usage_summary
 from workspace_dataset import build_dataset_db_path
+from agents.excel_schema_import import build_preview_payload, commit_with_mapping
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+def _coerce_upload_list(
+    *,
+    file: UploadFile | None,
+    files: list[UploadFile] | None,
+) -> list[UploadFile]:
+    uploads: list[UploadFile] = []
+    if file is not None:
+        uploads.append(file)
+    if files:
+        uploads.extend(item for item in files if item is not None)
+    deduped: list[UploadFile] = []
+    seen: set[int] = set()
+    for item in uploads:
+        marker = id(item)
+        if marker in seen:
+            continue
+        seen.add(marker)
+        deduped.append(item)
+    return deduped
+
+
+def _parse_optional_mapping_plan(mapping_plan_json: str | None) -> dict[str, Any] | None:
+    raw = str(mapping_plan_json or "").strip()
+    if not raw:
+        return None
+    parsed = json.loads(raw)
+    if not isinstance(parsed, dict):
+        raise ValueError("mapping_plan_json must be a JSON object")
+    return parsed
+
+
+async def _materialize_upload_entries(uploads: list[UploadFile], *, temp_dir: str) -> tuple[list[dict[str, Any]], str, int]:
+    if not uploads:
+        raise ValueError("At least one import file is required")
+    entries: list[dict[str, Any]] = []
+    total_size = 0
+    for index, upload in enumerate(uploads, start=1):
+        raw = await upload.read()
+        filename = str(upload.filename or f"upload_{index}.xlsx").strip() or f"upload_{index}.xlsx"
+        total_size += len(raw)
+        temp_path = Path(temp_dir) / filename
+        temp_path.write_bytes(raw)
+        entries.append(
+            {
+                "file_name": filename,
+                "file_size_bytes": len(raw),
+                "path": str(temp_path),
+            }
+        )
+    display_name = entries[0]["file_name"] if len(entries) == 1 else f"{len(entries)} files"
+    return entries, display_name, total_size
+
+
+def _data_health_lineage(template_slug: str) -> dict[str, str]:
+    return {
+        "query_id": "",
+        "semantic_version": "",
+        "dataset_version": template_slug,
+        "cache_key": "",
+        "prompt_version": "deterministic-v2",
+    }
+
+
+def _create_pending_data_health_artifact(*, org_id: str, template_slug: str) -> dict[str, Any]:
+    artifact = create_artifact(
+        type="data_health",
+        tenant_id=org_id,
+        title=f"Data Health Report — {template_slug}",
+        status="pending",
+        summary="Data quality scan is running in the background after import.",
+        content_json={
+            "template": template_slug,
+            "status": "pending",
+            "findings": [],
+            "detailed_findings": [],
+        },
+        generated_by_capability="orca.data.quality",
+        model="deterministic",
+        prompt_version="deterministic-v2",
+        evidence=[],
+        lineage=_data_health_lineage(template_slug),
+        created_by="agent:data_quality",
+    )
+    return artifact.to_dict()
+
+
+def _launch_post_import_data_quality(
+    *,
+    org_id: str,
+    template_slug: str,
+    artifact_id: str,
+    sqlite_db_path: str | None = None,
+) -> None:
+    async def _runner() -> None:
+        from agents.data_quality import run_and_create_artifact
+
+        def _work() -> None:
+            with request_context_scope(
+                RequestContext(
+                    org_id=org_id,
+                    user_id="agent:data_quality",
+                    role="admin",
+                    department="",
+                )
+            ):
+                run_and_create_artifact(
+                    db_path=sqlite_db_path,
+                    tenant_id=org_id,
+                    template_slug=template_slug,
+                    artifact_id=artifact_id,
+                )
+
+        try:
+            await asyncio.to_thread(_work)
+        except Exception:
+            logger.exception("Post-import data quality scan failed for org=%s", org_id)
+
+    asyncio.create_task(_runner())
 
 
 def _member_response_payload(member: dict[str, Any]) -> dict[str, Any]:
@@ -422,85 +544,107 @@ async def apply_current_org_template(
 @router.post("/api/orgs/current/data/import-preview", response_model=DataImportPreviewResponse)
 async def current_org_data_import_preview(
     access_context: dict[str, Any] = Depends(_require_admin_role),
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(None),
+    files: list[UploadFile] | None = File(None),
+    description: str = Form(""),
+    mapping_plan_id: str = Form(""),
+    mapping_plan_json: str = Form(""),
 ):
     org = await asyncio.to_thread(get_org, str(access_context.get("org_id") or "default"))
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
 
-    raw = await file.read()
-    filename = str(file.filename or "upload.xlsx").strip() or "upload.xlsx"
+    uploads = _coerce_upload_list(file=file, files=files)
+    if not uploads:
+        raise HTTPException(status_code=400, detail="At least one import file is required")
 
     with tempfile.TemporaryDirectory(prefix="orca-import-preview-") as temp_dir:
-        temp_path = Path(temp_dir) / filename
-        temp_path.write_bytes(raw)
         try:
+            file_entries, _, _ = await _materialize_upload_entries(uploads, temp_dir=temp_dir)
+            edited_plan = _parse_optional_mapping_plan(mapping_plan_json)
             payload = await asyncio.to_thread(
-                preview_import_source,
-                source_path=temp_path,
+                build_preview_payload,
+                file_entries=file_entries,
                 template=str(org.get("industry") or "heavy_industry"),
-                file_name=filename,
-                file_size_bytes=len(raw),
+                org_id=str(access_context.get("org_id") or "default"),
                 plan=str(org.get("plan") or "trial"),
+                description=str(description or ""),
+                provided_plan_id=str(mapping_plan_id or "").strip() or None,
+                edited_plan=edited_plan,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid mapping_plan_json: {exc}") from exc
     return DataImportPreviewResponse(**payload)
 
 
 @router.post("/api/orgs/current/data/import", response_model=DataImportCommitResponse)
 async def current_org_data_import(
     access_context: dict[str, Any] = Depends(_require_admin_role),
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(None),
+    files: list[UploadFile] | None = File(None),
+    mapping_plan_id: str = Form(""),
+    mapping_plan_json: str = Form(""),
 ):
     org_id = str(access_context.get("org_id") or "default")
     org = await asyncio.to_thread(get_org, org_id)
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
 
-    raw = await file.read()
-    filename = str(file.filename or "upload.xlsx").strip() or "upload.xlsx"
+    uploads = _coerce_upload_list(file=file, files=files)
+    if not uploads:
+        raise HTTPException(status_code=400, detail="At least one import file is required")
     template_slug = str(org.get("industry") or "heavy_industry")
     connector = str(settings.DATA_CONNECTOR or "").strip().lower()
     if connector not in {"sqlite", "postgres"}:
         raise HTTPException(status_code=501, detail="Full import commit is currently implemented for SQLite and Postgres workspaces only.")
 
     with tempfile.TemporaryDirectory(prefix="orca-import-commit-") as temp_dir:
-        temp_path = Path(temp_dir) / filename
-        temp_path.write_bytes(raw)
         try:
+            file_entries, filename, total_size = await _materialize_upload_entries(uploads, temp_dir=temp_dir)
             preview = await asyncio.to_thread(
-                preview_import_source,
-                source_path=temp_path,
+                build_preview_payload,
+                file_entries=file_entries,
                 template=template_slug,
-                file_name=filename,
-                file_size_bytes=len(raw),
+                org_id=org_id,
                 plan=str(org.get("plan") or "trial"),
+                description="",
+                provided_plan_id=str(mapping_plan_id or "").strip() or None,
+                edited_plan=_parse_optional_mapping_plan(mapping_plan_json),
             )
             preview_summary = preview.get("summary") if isinstance(preview, dict) else {}
             if int((preview_summary or {}).get("block_count") or 0) > 0:
                 raise HTTPException(status_code=422, detail=preview)
-            if connector == "postgres":
-                result = await asyncio.to_thread(
-                    import_excel_to_postgres,
-                    temp_path,
-                    database_url=str(settings.DATABASE_URL or ""),
-                    org_id=org_id,
-                    template=template_slug,
-                    replace=True,
-                )
-            else:
-                dataset_db_path = build_dataset_db_path(org_id, template_slug, utcnow().strftime("%Y%m%d%H%M%S"))
-                result = await asyncio.to_thread(
-                    import_excel,
-                    temp_path,
-                    dataset_db_path,
-                    template=template_slug,
-                    replace=True,
-                    backup=False,
-                )
+            if bool(preview.get("requires_mapping_confirmation")):
+                raise HTTPException(status_code=422, detail=preview)
+            dataset_db_path = (
+                build_dataset_db_path(org_id, template_slug, utcnow().strftime("%Y%m%d%H%M%S"))
+                if connector == "sqlite"
+                else None
+            )
+            result, applied_plan = await asyncio.to_thread(
+                commit_with_mapping,
+                file_entries=file_entries,
+                template=template_slug,
+                org_id=org_id,
+                plan=str(org.get("plan") or "trial"),
+                connector=connector,
+                mapping_plan_id=str(mapping_plan_id or "").strip() or None,
+                mapping_plan_json=_parse_optional_mapping_plan(mapping_plan_json),
+                database_url=str(settings.DATABASE_URL or ""),
+                sqlite_db_path=dataset_db_path,
+            )
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            detail = str(exc)
+            if detail.startswith("{"):
+                try:
+                    raise HTTPException(status_code=422, detail=json.loads(detail)) from exc
+                except json.JSONDecodeError:
+                    pass
+            raise HTTPException(status_code=400, detail=detail) from exc
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid mapping_plan_json: {exc}") from exc
 
     if connector == "postgres":
         await asyncio.to_thread(reset_org_dataset_state, org_id=org_id)
@@ -520,6 +664,13 @@ async def current_org_data_import(
     )
     if connector == "sqlite":
         await mdm_resolver.load_from_db(result.db_path)
+    pending_data_health = _create_pending_data_health_artifact(org_id=org_id, template_slug=template_slug)
+    _launch_post_import_data_quality(
+        org_id=org_id,
+        template_slug=template_slug,
+        artifact_id=str(pending_data_health.get("id") or ""),
+        sqlite_db_path=result.db_path if connector == "sqlite" else None,
+    )
     from schemas import DataImportDroppedRowsItem
     dropped_rows_payload = [
         DataImportDroppedRowsItem(**item)
@@ -529,7 +680,7 @@ async def current_org_data_import(
         org=OrgSummaryResponse(**(updated_org or org)),
         batch_id=result.batch_id,
         file_name=filename,
-        file_size_bytes=len(raw),
+        file_size_bytes=total_size,
         template_slug=template_slug,
         imported_tables=result.tables,
         warnings=result.warnings,
@@ -545,6 +696,9 @@ async def current_org_data_import(
         ],
         dropped_rows=dropped_rows_payload,
         dropped_total=result.dropped_total,
+        mapping_plan_id=str(applied_plan.get("plan_id") or "") or None,
+        data_health_status="pending",
+        data_health_artifact_id=str(pending_data_health.get("id") or "") or None,
     )
 
 

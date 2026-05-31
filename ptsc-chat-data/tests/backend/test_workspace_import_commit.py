@@ -2,6 +2,7 @@ import sqlite3
 import sys
 import os
 import asyncio
+import json
 from io import BytesIO
 from pathlib import Path
 
@@ -14,7 +15,10 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import main
+from agents.excel_schema_import import build_preview_payload, commit_with_mapping
+from artifact_store import get_artifact
 from data_connector import build_data_connector
+from import_mapping_store import get_mapping_plan
 from org_store import create_org_with_admin, get_org
 from postgres_pool import close_all_pools
 from request_context import RequestContext, request_context_scope
@@ -22,12 +26,8 @@ from tenant_provisioner import drop_tenant
 from workspace_dataset import resolve_workspace_db_path
 
 
-def _commerce_workbook_bytes() -> bytes:
-    workbook = Workbook()
-    default = workbook.active
-    workbook.remove(default)
-
-    sheets = {
+def _commerce_sheet_rows() -> dict[str, list[list[object]]]:
+    return {
         "dim_product": [
             ["sku", "product_name", "category", "brand", "unit_cost", "unit_price", "unit_of_measure"],
             ["SKU-001", "Safety Helmet", "PPE", "ORCA", 10, 15, "piece"],
@@ -54,7 +54,17 @@ def _commerce_workbook_bytes() -> bytes:
         ],
     }
 
-    for sheet_name, rows in sheets.items():
+
+def _commerce_workbook_bytes(sheet_names: list[str] | None = None) -> bytes:
+    workbook = Workbook()
+    default = workbook.active
+    workbook.remove(default)
+
+    sheets = _commerce_sheet_rows()
+    ordered_sheet_names = sheet_names or list(sheets.keys())
+
+    for sheet_name in ordered_sheet_names:
+        rows = sheets[sheet_name]
         sheet = workbook.create_sheet(title=sheet_name)
         for row in rows:
             sheet.append(row)
@@ -294,6 +304,155 @@ def test_workspace_import_commit_returns_422_when_preview_has_block_errors(tmp_p
         main.settings.OPENAI_API_KEY = original_api_key
         main.settings.APP_API_KEY = original_ptsc_key
         main.settings.DATA_CONNECTOR = original_connector
+
+
+def test_multifile_mapping_preview_and_commit_mark_plan_applied(tmp_path) -> None:
+    original_db_path = main.DB_PATH
+    original_settings_db_path = main.settings.DB_PATH
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_ptsc_key = main.settings.APP_API_KEY
+    original_connector = main.settings.DATA_CONNECTOR
+    original_dataset_dir = main.settings.TENANT_DATASET_DIR
+
+    main.DB_PATH = str(tmp_path / "workspace_import_commit_multifile.db")
+    main.settings.DB_PATH = main.DB_PATH
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.APP_API_KEY = "local-secret"
+    main.settings.DATA_CONNECTOR = "sqlite"
+    main.settings.TENANT_DATASET_DIR = str(tmp_path / "tenant_datasets")
+
+    try:
+        with TestClient(main.app) as client:
+            create_res = client.post(
+                "/api/auth/post-signup",
+                headers={"X-App-Key": "local-secret"},
+                json={
+                    "user_id": "owner@commerce.com",
+                    "email": "owner@commerce.com",
+                    "org_name": "Commerce Org",
+                    "org_id": "commerce-org",
+                    "industry": "commerce_logistics",
+                    "role": "admin",
+                    "plan": "trial",
+                },
+            )
+            assert create_res.status_code == 200
+
+        dims_path = tmp_path / "commerce-dims.xlsx"
+        facts_path = tmp_path / "commerce-facts.xlsx"
+        dims_path.write_bytes(_commerce_workbook_bytes(["dim_product", "dim_customer", "dim_warehouse"]))
+        facts_path.write_bytes(_commerce_workbook_bytes(["fact_sales", "fact_inventory", "fact_shipment"]))
+        file_entries = [
+            {"file_name": dims_path.name, "file_size_bytes": dims_path.stat().st_size, "path": str(dims_path)},
+            {"file_name": facts_path.name, "file_size_bytes": facts_path.stat().st_size, "path": str(facts_path)},
+        ]
+
+        preview_payload = build_preview_payload(
+            file_entries=file_entries,
+            template="commerce_logistics",
+            org_id="commerce-org",
+            plan="trial",
+        )
+        assert preview_payload["file_name"] == "2 files"
+        assert preview_payload["mapping_plan_id"]
+        assert preview_payload["requires_mapping_confirmation"] is True
+        assert len(preview_payload["mapping_plan"]["files"]) == 2
+        assert preview_payload["summary"]["block_count"] == 0
+        assert preview_payload["summary"]["can_commit"] is False
+
+        confirmed_plan = dict(preview_payload["mapping_plan"])
+        confirmed_plan["requires_mapping_confirmation"] = False
+        dataset_path = tmp_path / "tenant_datasets" / "commerce-org-confirmed.db"
+        result, applied_plan = commit_with_mapping(
+            file_entries=file_entries,
+            template="commerce_logistics",
+            org_id="commerce-org",
+            plan="trial",
+            connector="sqlite",
+            mapping_plan_id=preview_payload["mapping_plan_id"],
+            mapping_plan_json=confirmed_plan,
+            sqlite_db_path=dataset_path,
+        )
+        assert result.tables["fact_sales"] == 1
+        assert applied_plan["plan_id"] == preview_payload["mapping_plan_id"]
+
+        stored_plan = get_mapping_plan(preview_payload["mapping_plan_id"], org_id="commerce-org")
+        assert stored_plan is not None
+        assert stored_plan["status"] == "applied"
+        assert stored_plan["applied_at"] is not None
+    finally:
+        main.DB_PATH = original_db_path
+        main.settings.DB_PATH = original_settings_db_path
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.APP_API_KEY = original_ptsc_key
+        main.settings.DATA_CONNECTOR = original_connector
+        main.settings.TENANT_DATASET_DIR = original_dataset_dir
+
+
+def test_workspace_import_route_creates_pending_data_health_artifact(tmp_path, monkeypatch) -> None:
+    import routers.orgs as orgs_router
+
+    original_db_path = main.DB_PATH
+    original_settings_db_path = main.settings.DB_PATH
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_ptsc_key = main.settings.APP_API_KEY
+    original_connector = main.settings.DATA_CONNECTOR
+    original_dataset_dir = main.settings.TENANT_DATASET_DIR
+
+    main.DB_PATH = str(tmp_path / "workspace_import_route_data_health.db")
+    main.settings.DB_PATH = main.DB_PATH
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.APP_API_KEY = "local-secret"
+    main.settings.DATA_CONNECTOR = "sqlite"
+    main.settings.TENANT_DATASET_DIR = str(tmp_path / "tenant_datasets")
+    monkeypatch.setattr(orgs_router, "_launch_post_import_data_quality", lambda **_: None)
+
+    try:
+        with TestClient(main.app) as client:
+            create_res = client.post(
+                "/api/auth/post-signup",
+                headers={"X-App-Key": "local-secret"},
+                json={
+                    "user_id": "owner@commerce.com",
+                    "email": "owner@commerce.com",
+                    "org_name": "Commerce Org",
+                    "org_id": "commerce-org",
+                    "industry": "commerce_logistics",
+                    "role": "admin",
+                    "plan": "trial",
+                },
+            )
+            assert create_res.status_code == 200
+
+            import_res = client.post(
+                "/api/orgs/current/data/import",
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "commerce-org", "X-PTSC-Role": "Admin"},
+                files={
+                    "file": (
+                        "commerce.xlsx",
+                        _commerce_workbook_bytes(),
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    )
+                },
+            )
+            assert import_res.status_code == 200, import_res.text
+            payload = import_res.json()
+            assert payload["activated"] is True
+            assert payload["data_health_status"] == "pending"
+            assert payload["data_health_artifact_id"]
+
+            artifact = get_artifact(payload["data_health_artifact_id"], tenant_id="commerce-org")
+            assert artifact is not None
+            assert artifact.type == "data_health"
+            assert artifact.status == "pending"
+            assert artifact.content["status"] == "pending"
+    finally:
+        main.DB_PATH = original_db_path
+        main.settings.DB_PATH = original_settings_db_path
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.APP_API_KEY = original_ptsc_key
+        main.settings.DATA_CONNECTOR = original_connector
+        main.settings.TENANT_DATASET_DIR = original_dataset_dir
 
 
 @pytest.mark.skipif(

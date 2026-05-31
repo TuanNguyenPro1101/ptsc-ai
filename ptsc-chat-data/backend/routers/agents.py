@@ -1,14 +1,14 @@
-"""Agent endpoints — trigger Data Quality and Investigation agents.
-
-RBAC: org member can trigger agents; results are artifacts scoped to tenant.
-"""
+"""Agent endpoints — trigger Data Quality and Investigation agents."""
 
 from __future__ import annotations
+
+import asyncio
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from routers._deps import _require_authenticated_access
+from org_store import get_org
+from routers._deps import _require_admin_or_analyst_role, _require_authenticated_access
 
 router = APIRouter(prefix="/api/agents", tags=["agents"])
 
@@ -26,9 +26,16 @@ async def _require_member(request: Request) -> dict:
 @router.post("/data-quality/run")
 async def run_data_quality(request: Request):
     """Run Data Quality agent — produces a data_health artifact."""
-    await _require_member(request)
+    access_context = await _require_admin_or_analyst_role(request)
     from agents.data_quality import run_and_create_artifact
-    result = run_and_create_artifact()
+    org_id = str(access_context.get("org_id") or "default")
+    org = await asyncio.to_thread(get_org, org_id)
+    template_slug = str((org or {}).get("industry") or (org or {}).get("setup_template") or "heavy_industry")
+    result = await asyncio.to_thread(
+        run_and_create_artifact,
+        tenant_id=org_id,
+        template_slug=template_slug,
+    )
     return result
 
 
