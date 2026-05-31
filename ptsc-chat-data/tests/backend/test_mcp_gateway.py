@@ -17,11 +17,11 @@ import pytest
 # Registry tests
 # ---------------------------------------------------------------------------
 
-def test_load_capabilities_returns_5_entries():
+def test_load_capabilities_returns_expected_entries():
     from mcp.registry import load_capabilities
     load_capabilities.cache_clear()
     caps = load_capabilities()
-    assert len(caps) == 5
+    assert len(caps) == 8
 
 
 def test_load_capabilities_contains_expected_tools():
@@ -32,6 +32,9 @@ def test_load_capabilities_contains_expected_tools():
     assert "orca.rag.search" in caps
     assert "orca.semantic.lookup" in caps
     assert "orca.data.import" in caps
+    assert "orca.data.schema_import" in caps
+    assert "orca.data.quality" in caps
+    assert "orca.web_company_fusion" in caps
     assert "orca.org.export" in caps
 
 
@@ -62,7 +65,7 @@ def test_mcp_tool_schema_format():
 def test_all_mcp_tool_schemas_count():
     from mcp.registry import all_mcp_tool_schemas
     schemas = all_mcp_tool_schemas()
-    assert len(schemas) == 5
+    assert len(schemas) == 8
 
 
 # ---------------------------------------------------------------------------
@@ -112,7 +115,7 @@ def test_tools_endpoint_returns_schemas(mcp_client):
     assert r.status_code == 200
     data = r.json()
     assert "tools" in data
-    assert len(data["tools"]) == 5
+    assert len(data["tools"]) == 8
 
 
 def test_call_requires_bearer(mcp_client):

@@ -185,6 +185,58 @@ def _build_stream_table_payload(
     return payload
 
 
+def _build_web_fusion_response(
+    *,
+    query_id: str,
+    question: str,
+    request_intent: Any,
+    payload: dict[str, Any],
+    access_context: dict[str, Any],
+    latency_ms: int,
+    trace_id: str | None = None,
+) -> QueryResponse:
+    summary = str(payload.get("answer") or "").strip()
+    external_sources = list(payload.get("external_sources") or [])
+    insight = InsightResponse(
+        summary=summary,
+        trends=[],
+        anomalies=[],
+        causes=[],
+        actions=[],
+        confidence=0.7 if external_sources else 0.3,
+        data_sources=[str(item.get("url") or "") for item in external_sources if str(item.get("url") or "").strip()],
+    )
+    observability = get_trace_summary(trace_id, total_latency_ms=latency_ms) if trace_id else None
+    return QueryResponse(
+        query_id=query_id,
+        question=question,
+        sql="",
+        columns=[],
+        column_labels={},
+        rows=[],
+        charts=[],
+        chart_config=None,
+        insight=insight,
+        entity_resolutions=[],
+        cached=False,
+        latency_ms=latency_ms,
+        query_mode="web_company_fusion",
+        planner=None,
+        observability=observability,
+        debug_metadata=None,
+        request_intent=request_intent,
+        direct_response=summary,
+        unit_metadata={},
+        user_id=str(access_context.get("user_id") or ""),
+        user_role=str(access_context.get("role") or ""),
+        rbac_filters_applied=[],
+        decision=None,
+        rag_hits=[],
+        external_sources=external_sources,
+        response_type="web_fusion",
+    )
+
+
 @router.post("/api/rag/search", response_model=RagSearchResponse)
 async def rag_search(req: RagSearchRequest, request: Request):
     if not settings.ENABLE_RAG:
@@ -252,6 +304,55 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
                 trace_id=trace_id,
                 query_id=query_id,
                 access_context=access_context,
+            )
+            return _serialize_query_response(response)
+        if request_intent.request_intent == "web_company_fusion":
+            from agents.web_company_fusion import run_web_company_fusion
+
+            fusion_started = time.perf_counter()
+            fusion_payload = await asyncio.to_thread(
+                run_web_company_fusion,
+                req.question,
+                tenant_id=str(access_context.get("org_id") or "default"),
+            )
+            record_stage_latency("web_fusion", int((time.perf_counter() - fusion_started) * 1000))
+            latency = int((time.time() - start) * 1000)
+            observability = finalize_trace(trace_id, total_latency_ms=latency)
+            response = _build_web_fusion_response(
+                query_id=query_id,
+                question=req.question,
+                request_intent=request_intent,
+                payload=fusion_payload,
+                access_context=access_context,
+                latency_ms=latency,
+                trace_id=trace_id,
+            )
+            _append_query_log(
+                req,
+                [],
+                latency,
+                False,
+                query_id=query_id,
+                query_mode="web_company_fusion",
+                observability=observability,
+                request_intent=request_intent,
+                postprocess_quality=_compute_postprocess_quality(
+                    insight=response.insight,
+                    charts=response.charts,
+                    request_intent=request_intent,
+                ),
+            )
+            _append_audit_log(
+                query_id=query_id,
+                access_context=access_context,
+                session_id=req.session_id,
+                question=req.question,
+                sql="",
+                tables_used=[],
+                row_count=0,
+                duration_ms=latency,
+                status="success",
+                observability=observability,
             )
             return _serialize_query_response(response)
         if request_intent.request_intent != "analytics_query":
@@ -710,6 +811,58 @@ async def query_stream(req: QueryRequest, request: Request):
                     access_context=access_context,
                     session_context_store=_main.session_context_store,
                     hits=hits,
+                )
+                yield _sse_envelope("message", {"message": response.direct_response or ""})
+                yield _sse_envelope("done", {"response": _serialize_query_response(response).model_dump()})
+                return
+            if request_intent.request_intent == "web_company_fusion":
+                from agents.web_company_fusion import run_web_company_fusion
+
+                fusion_started = time.perf_counter()
+                fusion_payload = await asyncio.to_thread(
+                    run_web_company_fusion,
+                    req.question,
+                    tenant_id=str(access_context.get("org_id") or "default"),
+                )
+                record_stage_latency("web_fusion", int((time.perf_counter() - fusion_started) * 1000))
+                latency = int((time.time() - start) * 1000)
+                record_stage_latency("time_to_final_answer", latency)
+                observability = finalize_trace(trace_id, total_latency_ms=latency)
+                response = _build_web_fusion_response(
+                    query_id=query_id,
+                    question=req.question,
+                    request_intent=request_intent,
+                    payload=fusion_payload,
+                    access_context=access_context,
+                    latency_ms=latency,
+                    trace_id=trace_id,
+                )
+                _append_query_log(
+                    req,
+                    [],
+                    latency,
+                    False,
+                    query_id=query_id,
+                    query_mode="web_company_fusion",
+                    observability=observability,
+                    request_intent=request_intent,
+                    postprocess_quality=_compute_postprocess_quality(
+                        insight=response.insight,
+                        charts=response.charts,
+                        request_intent=request_intent,
+                    ),
+                )
+                _append_audit_log(
+                    query_id=query_id,
+                    access_context=access_context,
+                    session_id=req.session_id,
+                    question=req.question,
+                    sql="",
+                    tables_used=[],
+                    row_count=0,
+                    duration_ms=latency,
+                    status="success",
+                    observability=observability,
                 )
                 yield _sse_envelope("message", {"message": response.direct_response or ""})
                 yield _sse_envelope("done", {"response": _serialize_query_response(response).model_dump()})

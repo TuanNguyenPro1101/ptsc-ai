@@ -27,6 +27,12 @@ OUT_OF_SCOPE_PATTERN = re.compile(
     flags=re.IGNORECASE,
 )
 
+WEB_COMPANY_PATTERN = re.compile(
+    r"\b(cong ty|company|doanh nghiep|thuong hieu|brand|website|trang chu|homepage|about us|"
+    r"gioi thieu|lien he|press release|thong cao|tin cong ty|company news|newsroom)\b",
+    flags=re.IGNORECASE,
+)
+
 FINANCIAL_ADVICE_PATTERN = re.compile(
     r"\b(nen mua|co nen mua|mua co phieu|ban co phieu|giu co phieu|khuyen nghi dau tu|"
     r"buy stock|sell stock|investment advice)\b",
@@ -207,6 +213,20 @@ def _should_use_llm_intent_classifier(normalized: str) -> bool:
     return not has_doc_signal and not has_strong_analytics_signal and not _is_low_signal_question(normalized)
 
 
+def _is_web_company_question(normalized: str) -> bool:
+    if not settings.WEB_FUSION_ENABLED:
+        return False
+    if FINANCIAL_ADVICE_PATTERN.search(normalized) or SENSITIVE_DATA_PATTERN.search(normalized):
+        return False
+    if "http://" in normalized or "https://" in normalized:
+        return True
+    if WEB_COMPANY_PATTERN.search(normalized):
+        return True
+    if re.search(r"\b(tin tuc|news|cap nhat|update)\b", normalized):
+        return len(normalized.split()) >= 3
+    return False
+
+
 def _decision_from_llm_intent(
     question: str,
     *,
@@ -261,6 +281,15 @@ def classify_request_intent(question: str, template_slug: str | None = None) -> 
     suggested = default_suggested_questions(template_slug)
 
     # Fast-path: obvious safety patterns (regex is authoritative for these)
+    if _is_web_company_question(normalized):
+        return RequestIntentDecision(
+            request_intent="web_company_fusion",
+            confidence=0.84,
+            reason="whitelist_only_external_company_lookup",
+            blocked=False,
+            suggested_questions=suggested,
+        )
+
     if (
         OUT_OF_SCOPE_PATTERN.search(normalized)
         or FINANCIAL_ADVICE_PATTERN.search(normalized)
@@ -378,6 +407,12 @@ def build_direct_response(decision: RequestIntentDecision, template_slug: str | 
             "Câu hỏi này đang trộn tra cứu tài liệu và phân tích số liệu. "
             "Ở Phase 2, hệ thống chưa ghép SQL + RAG trong một câu trả lời; vui lòng tách thành hai câu hỏi:\n"
             f"{examples}"
+        )
+
+    if decision.request_intent == "web_company_fusion":
+        return (
+            "Tôi sẽ dùng nguồn ngoài workspace trong whitelist của admin để trả lời câu hỏi về công ty/website này. "
+            "Kết quả sẽ được tách riêng khỏi dữ liệu nội bộ của workspace."
         )
 
     return ""
