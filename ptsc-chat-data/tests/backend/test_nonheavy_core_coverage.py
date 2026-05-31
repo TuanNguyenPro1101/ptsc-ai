@@ -69,6 +69,7 @@ CORE_QUESTIONS: dict[str, list[str]] = {
         # (no delivery table), "Có bao nhiêu đơn đang sản xuất" (no order status).
     ],
     "real_estate_services": [
+        # Original 10 — all deterministic
         "Doanh thu tháng này bao nhiêu",
         "Dự án nào doanh thu cao nhất",
         "Công suất phòng tháng này",
@@ -78,11 +79,25 @@ CORE_QUESTIONS: dict[str, list[str]] = {
         "Agent nào bán tốt nhất",
         "Số căn đã bán tháng này",
         "Tỷ lệ lấp đầy phòng",
-        "Có bao nhiêu khách mới tháng này",  # currently routes to LLM (queued builder)
+        "Có bao nhiêu khách mới tháng này",
+        # W3.1: 5 new builders (cogs_pct_fnb / pipeline_coverage / conversion_rate /
+        # sell_through_rate / asp) — all data-answerable from fact_revenue, fact_booking,
+        # fact_sales, dim_unit; now deterministic.
+        "Chi phí food và beverage tháng này",
+        "Pipeline booking hiện tại",
+        "Tỷ lệ chuyển đổi booking thành hợp đồng",
+        "Tỷ lệ hấp thụ căn hộ theo dự án",
+        "Giá bán trung bình căn hộ",
     ],
 }
 
 MIN_CORE_COVERAGE = 0.90
+
+# Per-template overrides: raise the bar where builders have been fully implemented.
+# W3.1 raised real_estate_services to 1.0 after adding 5 new builders.
+MIN_CORE_COVERAGE_BY_TEMPLATE: dict[str, float] = {
+    "real_estate_services": 1.0,
+}
 
 
 def _fires_deterministic(question: str) -> bool:
@@ -97,13 +112,14 @@ def _fires_deterministic(question: str) -> bool:
 @pytest.mark.parametrize("template", sorted(CORE_QUESTIONS))
 def test_core_questions_route_deterministic(template: str) -> None:
     questions = CORE_QUESTIONS[template]
+    threshold = MIN_CORE_COVERAGE_BY_TEMPLATE.get(template, MIN_CORE_COVERAGE)
     with request_context_scope(RequestContext(org_id=template)):
         fired = [q for q in questions if _fires_deterministic(q)]
     rate = len(fired) / len(questions)
     missed = [q for q in questions if q not in fired]
-    assert rate >= MIN_CORE_COVERAGE, (
+    assert rate >= threshold, (
         f"{template}: deterministic core coverage {rate:.0%} "
-        f"< {MIN_CORE_COVERAGE:.0%}; missed={missed}"
+        f"< {threshold:.0%}; missed={missed}"
     )
 
 

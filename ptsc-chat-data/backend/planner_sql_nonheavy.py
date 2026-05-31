@@ -1049,6 +1049,123 @@ def _real_estate_new_customers(
     )
 
 
+def _real_estate_pipeline_asp_cogs(
+    plan: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+    limit: int,
+) -> str | None:
+    """W3.1: Five missing real_estate builders.
+
+    cogs_pct_fnb     — F&B / service cost-of-goods % from fact_revenue
+    pipeline_coverage — pending/confirmed bookings count + value
+    conversion_rate  — booking-to-sale conversion rate
+    sell_through_rate — % units sold per property (dim_unit.status)
+    asp              — average selling price from fact_sales
+    """
+    dimension = plan.dimensions[0] if plan.dimensions else ""
+    metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
+
+    # cogs_pct_fnb: F&B/service cost % (fact_revenue.cogs / fact_revenue.amount)
+    if metric == "cogs_pct_fnb":
+        sql = (
+            "SELECT sl.service_name AS service_name, "
+            "sl.service_type AS service_type, "
+            "ROUND(SUM(fr.cogs), 0) AS total_cogs, "
+            "ROUND(SUM(fr.amount), 0) AS total_revenue, "
+            "ROUND(SUM(fr.cogs) * 100.0 / NULLIF(SUM(fr.amount), 0), 1) AS cogs_pct "
+            "FROM fact_revenue fr "
+            "JOIN dim_service_line sl ON sl.service_id = fr.service_id "
+            "WHERE sl.service_type = 'fnb'"
+        )
+        sql = apply_where_clause(
+            sql,
+            build_followup_where_clause(
+                conversation_context,
+                {"service_name": "sl.service_name", "service_type": "sl.service_type"},
+            ),
+        )
+        return f"{sql} GROUP BY sl.service_name, sl.service_type ORDER BY cogs_pct DESC LIMIT {limit}"
+
+    # pipeline_coverage: pending/confirmed bookings (not yet converted to sale)
+    if metric == "pipeline_coverage":
+        sql = (
+            "SELECT prop.property_name AS property_name, "
+            "COUNT(fb.booking_id) AS booking_count, "
+            "ROUND(SUM(fb.booking_amount), 0) AS booking_value "
+            "FROM fact_booking fb "
+            "JOIN dim_property prop ON prop.property_id = fb.property_id "
+            "WHERE fb.status IN ('pending', 'confirmed')"
+        )
+        sql = apply_where_clause(
+            sql,
+            build_followup_where_clause(
+                conversation_context,
+                {"property_name": "prop.property_name"},
+            ),
+        )
+        return f"{sql} GROUP BY prop.property_name ORDER BY booking_value DESC LIMIT {limit}"
+
+    # conversion_rate: bookings converted to actual sales
+    if metric == "conversion_rate":
+        return (
+            "SELECT "
+            "COUNT(DISTINCT fb.booking_id) AS total_bookings, "
+            "COUNT(DISTINCT fs.sale_id) AS converted_sales, "
+            "ROUND(COUNT(DISTINCT fs.sale_id) * 100.0 / "
+            "    NULLIF(COUNT(DISTINCT fb.booking_id), 0), 1) AS conversion_rate_pct "
+            "FROM fact_booking fb "
+            "LEFT JOIN fact_sales fs ON fs.booking_id = fb.booking_id"
+        )
+
+    # sell_through_rate: % units sold per property (dim_unit.status = 'sold')
+    if metric == "sell_through_rate":
+        sql = (
+            "SELECT prop.property_name AS property_name, "
+            "COUNT(u.unit_id) AS total_units, "
+            "SUM(CASE WHEN u.status = 'sold' THEN 1 ELSE 0 END) AS units_sold, "
+            "ROUND(SUM(CASE WHEN u.status = 'sold' THEN 1 ELSE 0 END) * 100.0 / "
+            "    NULLIF(COUNT(u.unit_id), 0), 1) AS sell_through_rate_pct "
+            "FROM dim_unit u "
+            "JOIN dim_property prop ON prop.property_id = u.property_id"
+        )
+        sql = apply_where_clause(
+            sql,
+            build_followup_where_clause(
+                conversation_context,
+                {"property_name": "prop.property_name", "property_type": "prop.property_type"},
+            ),
+        )
+        return f"{sql} GROUP BY prop.property_name ORDER BY sell_through_rate_pct DESC LIMIT {limit}"
+
+    # asp: average selling price per property (or overall)
+    if metric == "asp":
+        if dimension == "property_name":
+            sql = (
+                "SELECT prop.property_name AS property_name, "
+                "COUNT(fs.sale_id) AS units_sold, "
+                "ROUND(AVG(fs.sale_price), 0) AS asp "
+                "FROM fact_sales fs "
+                "JOIN dim_unit u ON u.unit_id = fs.unit_id "
+                "JOIN dim_property prop ON prop.property_id = u.property_id"
+            )
+            sql = apply_where_clause(
+                sql,
+                build_followup_where_clause(
+                    conversation_context,
+                    {"property_name": "prop.property_name"},
+                ),
+            )
+            return f"{sql} GROUP BY prop.property_name ORDER BY asp DESC LIMIT {limit}"
+        return (
+            "SELECT ROUND(AVG(fs.sale_price), 0) AS asp, "
+            "COUNT(fs.sale_id) AS units_sold, "
+            "ROUND(SUM(fs.sale_price), 0) AS total_sales_value "
+            "FROM fact_sales fs"
+        )
+
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Main dispatcher — called from build_deterministic_sql
 # ---------------------------------------------------------------------------
@@ -1136,6 +1253,10 @@ def build_nonheavy_deterministic_sql(
         if result:
             return result
         result = _real_estate_adr_units(plan, conversation_context, limit)
+        if result:
+            return result
+        # W3.1: cogs_pct_fnb / pipeline_coverage / conversion_rate / sell_through_rate / asp
+        result = _real_estate_pipeline_asp_cogs(plan, conversation_context, limit)
         if result:
             return result
 
