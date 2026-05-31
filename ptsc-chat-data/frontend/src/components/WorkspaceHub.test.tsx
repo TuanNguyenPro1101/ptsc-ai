@@ -64,7 +64,7 @@ describe('WorkspaceHub', () => {
   it('default tab is overview showing org name', () => {
     render(<WorkspaceHub open={true} onClose={onClose} isAdmin={true} org={baseOrg} usage={baseUsage} onWorkspaceRefresh={onRefresh} />);
     const hub = getHub();
-    expect(within(hub).getByText('Test Org')).toBeInTheDocument();
+    expect(within(hub).getAllByText('Test Org')[0]).toBeInTheDocument();
   });
 
   it('calls onClose when X clicked', () => {
