@@ -4,9 +4,9 @@
 CREATE TABLE IF NOT EXISTS artifacts (
     id TEXT PRIMARY KEY,
     tenant_id TEXT NOT NULL,
-    type TEXT NOT NULL CHECK (type IN ('investigation', 'data_health')),
+    type TEXT NOT NULL CHECK (type IN ('investigation', 'data_health', 'import_plan', 'web_fusion')),
     title TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'saved' CHECK (status IN ('saved', 'archived')),
+    status TEXT NOT NULL DEFAULT 'saved' CHECK (status IN ('pending', 'saved', 'failed', 'archived')),
     summary TEXT,
     created_by TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS artifact_content (
 CREATE TABLE IF NOT EXISTS artifact_evidence (
     id SERIAL PRIMARY KEY,
     artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
-    source_type TEXT NOT NULL CHECK (source_type IN ('sql', 'rag', 'metric')),
+    source_type TEXT NOT NULL CHECK (source_type IN ('sql', 'rag', 'metric', 'web')),
     source_ref TEXT NOT NULL DEFAULT '',
     citation TEXT NOT NULL DEFAULT '',
     confidence REAL

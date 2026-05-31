@@ -709,6 +709,29 @@ def _m026_org_memory(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_org_memory_tenant_status ON org_memory(tenant_id, status)")
 
 
+def _m027_import_mapping_plans(conn: sqlite3.Connection) -> None:
+    """Schema-import mapping plans (control-plane, tenant-scoped)."""
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS import_mapping_plans (
+            id TEXT PRIMARY KEY,
+            org_id TEXT NOT NULL,
+            template_slug TEXT NOT NULL,
+            file_hashes_json TEXT NOT NULL DEFAULT '[]',
+            plan_json TEXT NOT NULL DEFAULT '{}',
+            status TEXT NOT NULL DEFAULT 'draft',
+            created_by TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            expires_at TEXT NOT NULL,
+            applied_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_import_mapping_plans_org ON import_mapping_plans(org_id);
+        CREATE INDEX IF NOT EXISTS idx_import_mapping_plans_org_status ON import_mapping_plans(org_id, status);
+        CREATE INDEX IF NOT EXISTS idx_import_mapping_plans_org_template ON import_mapping_plans(org_id, template_slug);
+        """
+    )
+
+
 _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_tenant_id", _m001_tenant_id),
     ("002_org_identity", _m002_org_identity),
@@ -736,6 +759,7 @@ _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("024_chat_sessions_owner_scope", _m024_chat_sessions_owner_scope),
     ("025_artifacts", _m025_artifacts),
     ("026_org_memory", _m026_org_memory),
+    ("027_import_mapping_plans", _m027_import_mapping_plans),
 ]
 
 

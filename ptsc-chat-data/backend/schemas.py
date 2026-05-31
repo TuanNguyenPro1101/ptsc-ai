@@ -115,6 +115,7 @@ class RequestIntentDecision(BaseModel):
         "analytics_query",
         "mixed_sql_rag_unsupported",
         "document_lookup",
+        "web_company_fusion",
         "greeting_or_help",
         "out_of_scope",
     ]
@@ -152,6 +153,16 @@ class RagSearchHit(BaseModel):
 class RagSearchResponse(BaseModel):
     question: str
     hits: list[RagSearchHit]
+
+
+class ExternalSourceHit(BaseModel):
+    title: str
+    url: str
+    domain: str
+    excerpt: str = ""
+    confidence: float = 0.0
+    published_at: Optional[str] = None
+    source_type: Literal["web"] = "web"
 
 
 class MetricUnit(BaseModel):
@@ -401,7 +412,8 @@ class QueryResponse(BaseModel):
     rbac_filters_applied: list[dict[str, Any]] = Field(default_factory=list)
     decision: Optional[DecisionLayerMetadata] = None
     rag_hits: list[RagSearchHit] = Field(default_factory=list)
-    response_type: Literal["analytics", "rag", "direct"] = "analytics"
+    external_sources: list[ExternalSourceHit] = Field(default_factory=list)
+    response_type: Literal["analytics", "rag", "direct", "web_fusion"] = "analytics"
     evidence: Optional[EvidencePackage] = None
 
 
@@ -431,7 +443,8 @@ class PublicQueryResponse(BaseModel):
     request_intent: Optional[RequestIntentDecision] = None
     direct_response: Optional[str] = None
     rag_hits: list[PublicRagSearchHit] = Field(default_factory=list)
-    response_type: Literal["analytics", "rag", "direct"] = "analytics"
+    external_sources: list[ExternalSourceHit] = Field(default_factory=list)
+    response_type: Literal["analytics", "rag", "direct", "web_fusion"] = "analytics"
 
 
 class StreamEnvelope(BaseModel):
@@ -894,6 +907,62 @@ class DataImportInspectionSummary(BaseModel):
     can_commit: bool = True
 
 
+class DataImportCandidateTargetTable(BaseModel):
+    table_name: str
+    confidence: float = 0.0
+
+
+class DataImportCandidateTargetColumn(BaseModel):
+    target_column: str
+    label_vi: str = ""
+    confidence: float = 0.0
+    required: bool = False
+    data_type: str = "text"
+
+
+class DataImportColumnMapping(BaseModel):
+    source_column: str
+    target_column: Optional[str] = None
+    confidence: float = 0.0
+    transform_type: str = "text"
+    required: bool = False
+    decision_status: Literal["suggested", "needs_confirmation", "confirmed"] = "suggested"
+    candidate_target_columns: list[DataImportCandidateTargetColumn] = Field(default_factory=list)
+
+
+class DataImportSheetMapping(BaseModel):
+    source_sheet: str
+    target_table: Optional[str] = None
+    confidence: float = 0.0
+    header_row_index: int = 1
+    row_count: int = 0
+    sample_rows: list[dict[str, Any]] = Field(default_factory=list)
+    source_headers: list[str] = Field(default_factory=list)
+    column_mappings: list[DataImportColumnMapping] = Field(default_factory=list)
+    ignored_columns: list[str] = Field(default_factory=list)
+    issues: list[DataImportIssue] = Field(default_factory=list)
+    candidate_target_tables: list[DataImportCandidateTargetTable] = Field(default_factory=list)
+
+
+class DataImportFileMapping(BaseModel):
+    file_name: str
+    file_sha256: str
+    file_size_bytes: int
+    description: str = ""
+    sheets: list[DataImportSheetMapping] = Field(default_factory=list)
+
+
+class DataImportMappingPlan(BaseModel):
+    plan_id: str = ""
+    org_id: str = ""
+    template_slug: str
+    description: str = ""
+    requires_mapping_confirmation: bool = False
+    generated_at: str = ""
+    prompt_version: str = ""
+    files: list[DataImportFileMapping] = Field(default_factory=list)
+
+
 class DataImportPreviewResponse(BaseModel):
     file_name: str
     file_size_bytes: int
@@ -907,6 +976,9 @@ class DataImportPreviewResponse(BaseModel):
     ai_summary: Optional[str] = None
     predicted_dropped_rows: dict[str, int] = Field(default_factory=dict)
     summary: DataImportInspectionSummary = Field(default_factory=DataImportInspectionSummary)
+    mapping_plan_id: Optional[str] = None
+    mapping_plan: Optional[DataImportMappingPlan] = None
+    requires_mapping_confirmation: bool = False
 
 
 class DataImportDroppedRowsItem(BaseModel):
@@ -928,6 +1000,9 @@ class DataImportCommitResponse(BaseModel):
     notes: list[str] = Field(default_factory=list)
     dropped_rows: list[DataImportDroppedRowsItem] = Field(default_factory=list)
     dropped_total: int = 0
+    mapping_plan_id: Optional[str] = None
+    data_health_status: Literal["pending", "saved", "failed", "skipped"] = "skipped"
+    data_health_artifact_id: Optional[str] = None
 
 
 class OrgMetricDefinition(BaseModel):
