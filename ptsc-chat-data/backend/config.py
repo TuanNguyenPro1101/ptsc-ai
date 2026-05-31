@@ -119,6 +119,11 @@ class Settings(BaseSettings):
     LLM_INTENT_MODEL: str = "gpt-5.4-nano-2026-03-17"
     LLM_INTENT_CONFIDENCE_THRESHOLD: float = 0.80
     LLM_INTENT_TIMEOUT_SECONDS: float = 3.0
+    WEB_FUSION_ENABLED: bool = False
+    WEB_FUSION_ALLOWED_DOMAINS: str = ""
+    WEB_FUSION_MAX_RESULTS: int = 4
+    WEB_FUSION_TIMEOUT_SECONDS: float = 6.0
+    WEB_FUSION_MODEL: str = "gpt-5.4-nano-2026-03-17"
     BILLING_TRIAL_DAYS: int = 14
     APP_BASE_URL: str = "http://localhost:5173"
     BILLING_SUCCESS_URL: str = ""
@@ -178,6 +183,14 @@ class Settings(BaseSettings):
     @property
     def production_upgrades_enabled(self) -> bool:
         return bool(self.PRODUCTION_MODE or self.ENABLE_PRODUCTION_UPGRADES)
+
+    @property
+    def web_fusion_allowed_domains_list(self) -> list[str]:
+        return [
+            domain.strip().lower()
+            for domain in str(self.WEB_FUSION_ALLOWED_DOMAINS or "").split(",")
+            if domain.strip()
+        ]
 
     def validate_required_settings(self) -> None:
         if not self.OPENAI_API_KEY:
@@ -293,6 +306,12 @@ class Settings(BaseSettings):
             raise ValueError("LLM_INTENT_CONFIDENCE_THRESHOLD must be between 0 and 1")
         if self.LLM_INTENT_TIMEOUT_SECONDS <= 0:
             raise ValueError("LLM_INTENT_TIMEOUT_SECONDS must be greater than 0")
+
+        if self.WEB_FUSION_MAX_RESULTS <= 0:
+            raise ValueError("WEB_FUSION_MAX_RESULTS must be greater than 0")
+
+        if self.WEB_FUSION_TIMEOUT_SECONDS <= 0:
+            raise ValueError("WEB_FUSION_TIMEOUT_SECONDS must be greater than 0")
 
         if self.BILLING_TRIAL_DAYS <= 0:
             raise ValueError("BILLING_TRIAL_DAYS must be greater than 0")
