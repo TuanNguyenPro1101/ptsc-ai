@@ -12,7 +12,22 @@ export function ArtifactDetailView({ artifact, onBack, onExport, onArchive }: Pr
   const [showLineage, setShowLineage] = useState(false);
 
   const typeLabel =
-    artifact.type === 'data_health' ? 'Sức khỏe dữ liệu' : 'Điều tra';
+    artifact.type === 'data_health'
+      ? 'Sức khỏe dữ liệu'
+      : artifact.type === 'web_fusion'
+        ? 'Nguồn web'
+        : artifact.type === 'import_plan'
+          ? 'Kế hoạch import'
+          : 'Điều tra';
+
+  const typeTone =
+    artifact.type === 'data_health'
+      ? 'bg-emerald-100 text-emerald-800'
+      : artifact.type === 'web_fusion'
+        ? 'bg-violet-100 text-violet-800'
+        : artifact.type === 'import_plan'
+          ? 'bg-amber-100 text-amber-800'
+          : 'bg-blue-100 text-blue-800';
 
   return (
     <div className="p-4 max-w-4xl mx-auto space-y-4">
@@ -30,11 +45,7 @@ export function ArtifactDetailView({ artifact, onBack, onExport, onArchive }: Pr
         <div className="flex items-start justify-between">
           <div>
             <span
-              className={`inline-block px-2 py-0.5 text-[11px] font-medium rounded ${
-                artifact.type === 'data_health'
-                  ? 'bg-emerald-100 text-emerald-800'
-                  : 'bg-blue-100 text-blue-800'
-              }`}
+              className={`inline-block px-2 py-0.5 text-[11px] font-medium rounded ${typeTone}`}
             >
               {typeLabel}
             </span>

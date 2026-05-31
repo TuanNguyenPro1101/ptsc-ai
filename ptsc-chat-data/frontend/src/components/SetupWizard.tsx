@@ -17,6 +17,7 @@ import type {
   DataCoverageResponse,
   DataImportCommitResponse,
   DataImportIssue,
+  DataImportMappingPlan,
   DataImportPreviewResponse,
   OrgDocumentRecord,
   OrgSummaryResponse,
@@ -129,19 +130,45 @@ function renderIssueLocation(issue: DataImportIssue): string {
   return parts.join(' · ');
 }
 
+function cloneMappingPlan(plan: DataImportMappingPlan | null): DataImportMappingPlan | null {
+  if (!plan) return null;
+  return JSON.parse(JSON.stringify(plan)) as DataImportMappingPlan;
+}
+
+function summarizeSelectedFiles(files: File[]): string {
+  if (files.length === 0) return '';
+  if (files.length === 1) return files[0].name;
+  return `${files.length} file · ${files.map((file) => file.name).join(', ')}`;
+}
+
+function hasImportOptions(options: {
+  description?: string;
+  mappingPlanId?: string;
+  mappingPlanJson?: DataImportMappingPlan | null;
+}): boolean {
+  return Boolean(
+    options.description?.trim()
+    || options.mappingPlanId?.trim()
+    || options.mappingPlanJson,
+  );
+}
+
 export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, initialStep = 0, forceInitialStep = false, hideDocUpload = false }: SetupWizardProps) {
   const [currentStep, setCurrentStep] = useState(forceInitialStep ? initialStep : deriveInitialStep(org, initialStep));
   const [templates, setTemplates] = useState<TemplateCatalogEntry[]>([]);
   const [templatesLoading, setTemplatesLoading] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState(String(org.setup_template || org.industry || '').trim());
-  const [importFile, setImportFile] = useState<File | null>(null);
-  const importFileRef = useRef<File | null>(null);
-  // Keep ref in sync with state so async handlers always have the latest File
-  const setImportFileAndRef = (file: File | null) => {
-    setImportFile(file);
-    importFileRef.current = file;
+  const [importFiles, setImportFiles] = useState<File[]>([]);
+  const importFilesRef = useRef<File[]>([]);
+  const setImportFilesAndRef = (files: File[]) => {
+    setImportFiles(files);
+    importFilesRef.current = files;
   };
   const [importPreview, setImportPreview] = useState<DataImportPreviewResponse | null>(safeReadPreview(org.org_id));
+  const [editedMappingPlan, setEditedMappingPlan] = useState<DataImportMappingPlan | null>(
+    cloneMappingPlan(safeReadPreview(org.org_id)?.mapping_plan || null),
+  );
+  const [importDescription, setImportDescription] = useState('');
   const [importCommitBatchId, setImportCommitBatchId] = useState(String(org.active_import_batch_id || '').trim());
   const [replaceConfirmed, setReplaceConfirmed] = useState(false);
   const [stepLoading, setStepLoading] = useState('');
@@ -220,6 +247,71 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
     safeWritePreview(org.org_id, importPreview);
   }, [org.org_id, importPreview]);
 
+  function updateEditedPlan(
+    updater: (current: DataImportMappingPlan) => DataImportMappingPlan,
+  ) {
+    setEditedMappingPlan((current) => {
+      if (!current) return current;
+      const next = updater(cloneMappingPlan(current) || current);
+      return next;
+    });
+    setReplaceConfirmed(false);
+  }
+
+  function handleTargetTableChange(fileSha: string, sourceSheet: string, targetTable: string) {
+    updateEditedPlan((current) => {
+      current.requires_mapping_confirmation = false;
+      current.files = current.files.map((file) => {
+        if (file.file_sha256 !== fileSha) return file;
+        return {
+          ...file,
+          sheets: file.sheets.map((sheet) => {
+            if (sheet.source_sheet !== sourceSheet) return sheet;
+            return {
+              ...sheet,
+              target_table: targetTable || null,
+            };
+          }),
+        };
+      });
+      return current;
+    });
+  }
+
+  function handleTargetColumnChange(
+    fileSha: string,
+    sourceSheet: string,
+    sourceColumn: string,
+    targetColumn: string,
+  ) {
+    updateEditedPlan((current) => {
+      current.requires_mapping_confirmation = false;
+      current.files = current.files.map((file) => {
+        if (file.file_sha256 !== fileSha) return file;
+        return {
+          ...file,
+          sheets: file.sheets.map((sheet) => {
+            if (sheet.source_sheet !== sourceSheet) return sheet;
+            return {
+              ...sheet,
+              column_mappings: sheet.column_mappings.map((mapping) => (
+                mapping.source_column !== sourceColumn
+                  ? mapping
+                  : {
+                      ...mapping,
+                      target_column: targetColumn || null,
+                      decision_status: 'confirmed',
+                      confidence: Math.max(mapping.confidence || 0, 0.78),
+                    }
+              )),
+            };
+          }),
+        };
+      });
+      return current;
+    });
+  }
+
   const orderedTemplates = useMemo(() => {
     const bySlug = new Map(templates.map((item) => [item.slug, item]));
     return TEMPLATE_ORDER.map((slug) => bySlug.get(slug)).filter(Boolean) as TemplateCatalogEntry[];
@@ -232,8 +324,9 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
 
   const blockCount = importPreview?.summary.block_count || 0;
   const warnCount = importPreview?.summary.warn_count || 0;
-  const canContinueToReview = Boolean(importPreview && blockCount === 0);
+  const canContinueToReview = Boolean(importPreview?.summary.can_commit);
   const selectedTemplateEntry = orderedTemplates.find((template) => template.slug === selectedTemplate) || null;
+  const selectedImportLabel = summarizeSelectedFiles(importFiles);
   const hasHighDropRatio = Boolean(
     importPreview?.errors?.some((e) => e.code === 'high_drop_ratio')
   );
@@ -311,7 +404,9 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
       await persistSetupStep('upload');
       await Promise.resolve(onWorkspaceRefresh());
       setImportPreview(null);
-      setImportFileAndRef(null);
+      setEditedMappingPlan(null);
+      setImportFilesAndRef([]);
+      setImportDescription('');
       setReplaceConfirmed(false);
       setActionMessage('Đã lưu tên workspace, áp dụng template và lưu trạng thái onboarding.');
       setCurrentStep(STEP_INDEX_BY_ID.upload);
@@ -323,21 +418,33 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
   }
 
   async function handlePreviewImport() {
-    if (!importFile) {
-      setActionError('Chọn file Excel trước khi kiểm tra.');
+    if (importFiles.length === 0) {
+      setActionError('Chọn ít nhất 1 file trước khi kiểm tra.');
       return;
     }
     setStepLoading('preview');
     setActionError('');
     setActionMessage('');
     try {
-      const preview = await previewCurrentOrgImport(importFile);
+      const previewArgs = importFiles.length === 1 ? importFiles[0] : importFiles;
+      const draftPreviewOptions = {
+        description: importDescription.trim() || undefined,
+        mappingPlanId: importPreview?.mapping_plan_id || undefined,
+        mappingPlanJson: editedMappingPlan,
+      };
+      const previewOptions = hasImportOptions(draftPreviewOptions) ? draftPreviewOptions : undefined;
+      const preview = previewOptions
+        ? await previewCurrentOrgImport(previewArgs, previewOptions)
+        : await previewCurrentOrgImport(previewArgs);
       setImportPreview(preview);
+      setEditedMappingPlan(cloneMappingPlan(preview.mapping_plan || null));
       setReplaceConfirmed(false);
       setActionMessage(
         preview.summary.block_count > 0
           ? `Đã kiểm tra file. Còn ${preview.summary.block_count} lỗi chặn cần sửa trước khi import.`
-          : 'File hợp lệ để sang bước review.',
+          : preview.summary.can_commit
+            ? 'Mapping đã hợp lệ để sang bước review.'
+            : 'Preview đã xong. Rà soát lại mapping rồi bấm kiểm tra lại để xác nhận.',
       );
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Không thể kiểm tra file upload.');
@@ -369,11 +476,10 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
       setActionError('Cần xác nhận replace toàn bộ dữ liệu trước khi import.');
       return;
     }
-    // Use ref for the file — state may be stale due to React batching
-    const file = importFileRef.current || importFile;
-    if (!file) {
+    const files = importFilesRef.current.length > 0 ? importFilesRef.current : importFiles;
+    if (files.length === 0) {
       setActionError('');
-      setActionMessage('File cần được chọn lại. Vui lòng chọn lại file Excel ở bước upload.');
+      setActionMessage('Bộ file cần được chọn lại. Vui lòng quay lại bước upload.');
       setCurrentStep(STEP_INDEX_BY_ID.upload);
       setReplaceConfirmed(false);
       return;
@@ -382,11 +488,20 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
     setActionError('');
     setActionMessage('');
     try {
-      const result = await commitCurrentOrgImport(file);
+      const commitArgs = files.length === 1 ? files[0] : files;
+      const draftCommitOptions = {
+        mappingPlanId: importPreview?.mapping_plan_id || undefined,
+        mappingPlanJson: editedMappingPlan,
+      };
+      const commitOptions = hasImportOptions(draftCommitOptions) ? draftCommitOptions : undefined;
+      const result = commitOptions
+        ? await commitCurrentOrgImport(commitArgs, commitOptions)
+        : await commitCurrentOrgImport(commitArgs);
       setImportCommitBatchId(result.batch_id);
       setLastCommitResult(result);
       setImportPreview(null);
-      setImportFileAndRef(null);
+      setEditedMappingPlan(null);
+      setImportFilesAndRef([]);
       setReplaceConfirmed(false);
       safeWritePreview(org.org_id, null);
       await persistSetupStep('done', true);
@@ -587,26 +702,37 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
             </div>
 
             <div className="rounded-2xl border border-slate-200 bg-white p-4">
-              <p className="block text-sm font-medium text-slate-700">2. Chọn file Excel để kiểm tra</p>
+              <p className="block text-sm font-medium text-slate-700">2. Chọn bộ file để kiểm tra schema import</p>
               <FileDropzone
                 className="mt-2"
                 accept={EXCEL_ACCEPT}
+                multiple
                 onFiles={(files) => {
-                  setImportFileAndRef(files[0] || null);
+                  setImportFilesAndRef(files);
                   setImportPreview(null);
+                  setEditedMappingPlan(null);
                   setReplaceConfirmed(false);
                   setActionMessage('');
                 }}
-                label="Kéo thả hoặc bấm để chọn file Excel"
-                hint="CSV, XLSX, XLSM"
+                label="Kéo thả hoặc bấm để chọn 1 hoặc nhiều file nguồn"
+                hint="CSV, XLSX, XLSM · hỗ trợ file/sheet không theo mẫu chuẩn"
                 inputAriaLabel="Chọn file Excel để kiểm tra"
               />
-              {importFile && (
+              <label className="mt-4 block text-sm font-medium text-slate-700">
+                Mô tả nhanh về bộ dữ liệu (không bắt buộc)
+                <textarea
+                  value={importDescription}
+                  onChange={(event) => setImportDescription(event.target.value)}
+                  placeholder="Ví dụ: file 1 là danh mục máy, file 2 là chạy máy theo ngày, file 3 là downtime"
+                  className="mt-2 min-h-[88px] w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm leading-relaxed placeholder:text-slate-400 focus:border-cyan-300 focus:outline-none focus:ring-2 focus:ring-cyan-100"
+                />
+              </label>
+              {importFiles.length > 0 && (
                 <p className="mt-2 text-sm text-slate-600">
-                  Đã chọn: <span className="font-semibold text-slate-900">{importFile.name}</span>
+                  Đã chọn: <span className="font-semibold text-slate-900">{selectedImportLabel}</span>
                 </p>
               )}
-              {!importFile && onboardingDone && (
+              {!importFiles.length && onboardingDone && (
                 <p className="mt-2 text-xs text-slate-500">
                   Workspace đã có dữ liệu{org.active_import_source_path ? ` (${org.active_import_source_path.split('/').pop()})` : ''}. Chọn file mới để thay thế.
                 </p>
@@ -615,14 +741,14 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
                 <button
                   type="button"
                   onClick={handlePreviewImport}
-                  disabled={!importFile || stepLoading === 'preview'}
+                  disabled={importFiles.length === 0 || stepLoading === 'preview'}
                   className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {stepLoading === 'preview' ? 'Đang kiểm tra...' : 'Kiểm tra file'}
                 </button>
                 {importPreview && (
                   <p className="text-sm text-slate-600">
-                    {importPreview.table_summaries.length} sheet hợp lệ · {blockCount} block · {warnCount} warn
+                    {importPreview.table_summaries.length} bảng đích · {blockCount} block · {warnCount} warn
                   </p>
                 )}
               </div>
@@ -650,6 +776,117 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
                     <p className="mt-1 text-sm font-semibold">{importPreview.summary.can_commit ? 'Được phép khi xác nhận replace' : 'Bị chặn cho đến khi hết block'}</p>
                   </div>
                 </div>
+
+                {editedMappingPlan && (
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <div>
+                        <p className="text-sm font-semibold text-slate-900">Review mapping theo file / sheet</p>
+                        <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                          Các sheet/cột confidence thấp cần được rà lại. Sau khi chỉnh, bấm kiểm tra lại để backend xác nhận mapping plan mới.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handlePreviewImport}
+                        disabled={importFiles.length === 0 || stepLoading === 'preview'}
+                        className="rounded-xl border border-cyan-200 bg-cyan-50 px-3 py-2 text-xs font-semibold text-cyan-800 transition hover:bg-cyan-100 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {stepLoading === 'preview' ? 'Đang kiểm tra lại...' : 'Kiểm tra lại mapping'}
+                      </button>
+                    </div>
+
+                    <div className="mt-4 space-y-4">
+                      {editedMappingPlan.files.map((filePlan) => (
+                        <div key={filePlan.file_sha256} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                          <p className="text-sm font-semibold text-slate-900">{filePlan.file_name}</p>
+                          <p className="mt-1 text-xs text-slate-500">{filePlan.sheets.length} sheet được nhận diện</p>
+                          <div className="mt-3 space-y-3">
+                            {filePlan.sheets.map((sheet) => (
+                              <div key={`${filePlan.file_sha256}-${sheet.source_sheet}`} className="rounded-2xl border border-slate-200 bg-white p-4">
+                                <div className="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between">
+                                  <div>
+                                    <p className="text-sm font-semibold text-slate-900">{sheet.source_sheet}</p>
+                                    <p className="mt-1 text-xs text-slate-500">
+                                      Header dòng {sheet.header_row_index} · {sheet.row_count} dòng dữ liệu · confidence {Math.round((sheet.confidence || 0) * 100)}%
+                                    </p>
+                                  </div>
+                                  <label className="text-xs font-medium text-slate-600">
+                                    Bảng đích
+                                    <select
+                                      value={sheet.target_table || ''}
+                                      onChange={(event) => handleTargetTableChange(filePlan.file_sha256, sheet.source_sheet, event.target.value)}
+                                      className="mt-1 block min-w-[220px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-cyan-300 focus:outline-none focus:ring-2 focus:ring-cyan-100"
+                                    >
+                                      <option value="">Chưa chọn</option>
+                                      {sheet.candidate_target_tables.map((candidate) => (
+                                        <option key={candidate.table_name} value={candidate.table_name}>
+                                          {candidate.table_name} ({Math.round((candidate.confidence || 0) * 100)}%)
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </label>
+                                </div>
+
+                                {sheet.sample_rows.length > 0 && (
+                                  <div className="mt-3 rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-3 py-3">
+                                    <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Mẫu dữ liệu</p>
+                                    <div className="mt-2 space-y-2">
+                                      {sheet.sample_rows.map((row, index) => (
+                                        <pre key={index} className="overflow-x-auto whitespace-pre-wrap text-xs text-slate-600">
+                                          {JSON.stringify(row, null, 2)}
+                                        </pre>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+
+                                <div className="mt-4 grid gap-3 xl:grid-cols-2">
+                                  {sheet.column_mappings.map((mapping) => (
+                                    <div key={`${sheet.source_sheet}-${mapping.source_column}`} className="rounded-2xl border border-slate-200 bg-slate-50 px-3 py-3">
+                                      <div className="flex items-start justify-between gap-3">
+                                        <div>
+                                          <p className="text-sm font-semibold text-slate-900">{mapping.source_column}</p>
+                                          <p className="mt-1 text-xs text-slate-500">
+                                            {mapping.transform_type} · {mapping.required ? 'bắt buộc' : 'tuỳ chọn'} · {Math.round((mapping.confidence || 0) * 100)}%
+                                          </p>
+                                        </div>
+                                        <span className={`rounded-full px-2 py-1 text-[11px] font-semibold ${
+                                          mapping.decision_status === 'needs_confirmation'
+                                            ? 'bg-amber-100 text-amber-800'
+                                            : mapping.decision_status === 'confirmed'
+                                              ? 'bg-emerald-100 text-emerald-800'
+                                              : 'bg-slate-200 text-slate-700'
+                                        }`}>
+                                          {mapping.decision_status === 'needs_confirmation' ? 'Cần xác nhận' : mapping.decision_status === 'confirmed' ? 'Đã xác nhận' : 'Đề xuất'}
+                                        </span>
+                                      </div>
+                                      <label className="mt-3 block text-xs font-medium text-slate-600">
+                                        Cột đích
+                                        <select
+                                          value={mapping.target_column || ''}
+                                          onChange={(event) => handleTargetColumnChange(filePlan.file_sha256, sheet.source_sheet, mapping.source_column, event.target.value)}
+                                          className="mt-1 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-cyan-300 focus:outline-none focus:ring-2 focus:ring-cyan-100"
+                                        >
+                                          <option value="">Bỏ qua cột này</option>
+                                          {mapping.candidate_target_columns.map((candidate) => (
+                                            <option key={candidate.target_column} value={candidate.target_column}>
+                                              {candidate.target_column} · {candidate.label_vi || candidate.data_type} · {Math.round((candidate.confidence || 0) * 100)}%
+                                            </option>
+                                          ))}
+                                        </select>
+                                      </label>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
                   <p className="text-sm font-semibold text-slate-900">Bảng nhận diện được</p>
@@ -772,15 +1009,17 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
                 <div className="mt-4 rounded-2xl border border-slate-200 bg-white px-4 py-3">
                   <p className="text-sm font-semibold text-slate-900">Kết quả validation</p>
                   <p className="mt-2 text-sm text-slate-700">
-                    {blockCount === 0
-                      ? `Không còn lỗi chặn. Có ${warnCount} cảnh báo không chặn.`
-                      : `Còn ${blockCount} lỗi chặn. Quay lại bước upload để sửa trước khi commit.`}
+                    {blockCount > 0
+                      ? `Còn ${blockCount} lỗi chặn. Quay lại bước upload để sửa trước khi commit.`
+                      : importPreview?.summary.can_commit
+                        ? `Không còn lỗi chặn. Có ${warnCount} cảnh báo không chặn.`
+                        : 'Cần xác nhận lại mapping ở bước upload trước khi commit.'}
                   </p>
-                  {importFile ? (
-                    <p className="mt-2 text-xs text-slate-500">File sẵn sàng để commit: {importFile.name}</p>
+                  {importFiles.length > 0 ? (
+                    <p className="mt-2 text-xs text-slate-500">Bộ file sẵn sàng để commit: {selectedImportLabel}</p>
                   ) : (
                     <p className="mt-2 text-xs text-amber-700">
-                      File đã bị mất khỏi phiên trình duyệt. Bấm "Quay lại bước upload" để chọn lại.
+                      Bộ file đã bị mất khỏi phiên trình duyệt. Bấm "Quay lại bước upload" để chọn lại.
                     </p>
                   )}
                 </div>
@@ -807,7 +1046,7 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
                   <button
                     type="button"
                     onClick={handleConfirmImport}
-                    disabled={stepLoading === 'commit' || blockCount > 0 || !replaceConfirmed || !importFile}
+                    disabled={stepLoading === 'commit' || blockCount > 0 || !replaceConfirmed || importFiles.length === 0 || !importPreview?.summary.can_commit}
                     className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {stepLoading === 'commit' ? 'Đang import...' : 'Commit import vào workspace'}
@@ -848,6 +1087,15 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
                 </div>
               </div>
             </div>
+
+            {lastCommitResult?.data_health_status === 'pending' && (
+              <div className="rounded-2xl border border-sky-200 bg-sky-50 px-4 py-4 text-sm text-sky-900">
+                <p className="font-semibold">Data Quality Copilot đang chạy nền</p>
+                <p className="mt-2 leading-relaxed">
+                  ORCA đang quét nhanh chất lượng dữ liệu ngay sau import. Báo cáo sẽ xuất hiện trong mục báo cáo/artifacts khi hoàn tất.
+                </p>
+              </div>
+            )}
 
             {lastCommitResult && lastCommitResult.dropped_total > 0 && (
               <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-4">

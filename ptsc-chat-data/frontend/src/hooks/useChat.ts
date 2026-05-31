@@ -295,7 +295,8 @@ function hasUsablePartialResponse(data: QueryResponse): boolean {
     data.columns.length ||
     data.rows.length ||
     (data.entity_resolutions?.length ?? 0) ||
-    (data.rag_hits?.length ?? 0)
+    (data.rag_hits?.length ?? 0) ||
+    (data.external_sources?.length ?? 0)
   );
 }
 
@@ -316,11 +317,19 @@ export function normalizeCompletedResponse(data: QueryResponse): QueryResponse {
 
 export function buildAssistantBubbleContent(data: QueryResponse): string {
   const sourceCount = data.rag_hits?.length || 0;
+  const externalCount = data.external_sources?.length || 0;
   if (data.response_type === 'rag') {
     if (sourceCount > 0) {
       return `Đã tìm thấy ${sourceCount} nguồn tài liệu liên quan. Xem câu trả lời chi tiết ở khung kết quả.`;
     }
     return 'Chưa tìm thấy tài liệu phù hợp. Xem chi tiết ở khung kết quả.';
+  }
+
+  if (data.response_type === 'web_fusion') {
+    if (externalCount > 0) {
+      return `Đã tổng hợp ${externalCount} nguồn ngoài workspace. Xem chi tiết ở khung kết quả.`;
+    }
+    return 'Chưa có nguồn ngoài workspace đủ phù hợp trong whitelist hiện tại.';
   }
 
   if (data.query_mode === 'hybrid_sql_rag') {

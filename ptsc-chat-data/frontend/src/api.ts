@@ -861,9 +861,36 @@ export async function declinePendingInvite(orgId: string): Promise<void> {
   if (!res.ok) throw new Error(await parseErrorMessage(res));
 }
 
-export async function previewCurrentOrgImport(file: File): Promise<DataImportPreviewResponse> {
+export interface CurrentOrgImportOptions {
+  description?: string;
+  mappingPlanId?: string;
+  mappingPlanJson?: unknown;
+}
+
+function appendImportFiles(formData: FormData, files: File | File[]): void {
+  const normalized = Array.isArray(files) ? files : [files];
+  normalized.forEach((file, index) => {
+    const key = normalized.length === 1 && index === 0 ? 'file' : 'files';
+    formData.append(key, file);
+  });
+}
+
+function appendImportOptions(formData: FormData, options?: CurrentOrgImportOptions): void {
+  if (!options) return;
+  if (options.description) formData.append('description', options.description);
+  if (options.mappingPlanId) formData.append('mapping_plan_id', options.mappingPlanId);
+  if (options.mappingPlanJson) {
+    formData.append('mapping_plan_json', JSON.stringify(options.mappingPlanJson));
+  }
+}
+
+export async function previewCurrentOrgImport(
+  files: File | File[],
+  options?: CurrentOrgImportOptions,
+): Promise<DataImportPreviewResponse> {
   const formData = new FormData();
-  formData.append('file', file);
+  appendImportFiles(formData, files);
+  appendImportOptions(formData, options);
   const res = await apiFetch('/orgs/current/data/import-preview', {
     method: 'POST',
     headers: { ...pilotHeaders() },
@@ -873,9 +900,13 @@ export async function previewCurrentOrgImport(file: File): Promise<DataImportPre
   return normalizeApiPayload(await res.json());
 }
 
-export async function commitCurrentOrgImport(file: File): Promise<DataImportCommitResponse> {
+export async function commitCurrentOrgImport(
+  files: File | File[],
+  options?: CurrentOrgImportOptions,
+): Promise<DataImportCommitResponse> {
   const formData = new FormData();
-  formData.append('file', file);
+  appendImportFiles(formData, files);
+  appendImportOptions(formData, options);
   const res = await apiFetch('/orgs/current/data/import', {
     method: 'POST',
     headers: { ...pilotHeaders() },

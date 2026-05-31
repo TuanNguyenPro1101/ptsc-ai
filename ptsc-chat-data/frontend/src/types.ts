@@ -204,8 +204,19 @@ export interface QueryResponse {
   rbac_filters_applied?: Array<Record<string, any>>;
   decision?: DecisionLayerMetadata;
   rag_hits?: RagSearchHit[];
-  response_type?: "analytics" | "rag" | "direct";
+  external_sources?: ExternalSourceHit[];
+  response_type?: "analytics" | "rag" | "direct" | "web_fusion";
   evidence?: EvidencePackage;
+}
+
+export interface ExternalSourceHit {
+  title: string;
+  url: string;
+  domain: string;
+  excerpt?: string;
+  confidence?: number;
+  published_at?: string | null;
+  source_type?: "web";
 }
 
 export interface RagSearchHit {
@@ -520,6 +531,62 @@ export interface DataImportInspectionSummary {
   can_commit: boolean;
 }
 
+export interface DataImportCandidateTargetTable {
+  table_name: string;
+  confidence: number;
+}
+
+export interface DataImportCandidateTargetColumn {
+  target_column: string;
+  label_vi: string;
+  confidence: number;
+  required: boolean;
+  data_type: string;
+}
+
+export interface DataImportColumnMapping {
+  source_column: string;
+  target_column?: string | null;
+  confidence: number;
+  transform_type: string;
+  required: boolean;
+  decision_status: 'suggested' | 'needs_confirmation' | 'confirmed';
+  candidate_target_columns: DataImportCandidateTargetColumn[];
+}
+
+export interface DataImportSheetMapping {
+  source_sheet: string;
+  target_table?: string | null;
+  confidence: number;
+  header_row_index: number;
+  row_count: number;
+  sample_rows: Record<string, any>[];
+  source_headers: string[];
+  column_mappings: DataImportColumnMapping[];
+  ignored_columns: string[];
+  issues: DataImportIssue[];
+  candidate_target_tables: DataImportCandidateTargetTable[];
+}
+
+export interface DataImportFileMapping {
+  file_name: string;
+  file_sha256: string;
+  file_size_bytes: number;
+  description: string;
+  sheets: DataImportSheetMapping[];
+}
+
+export interface DataImportMappingPlan {
+  plan_id: string;
+  org_id: string;
+  template_slug: string;
+  description: string;
+  requires_mapping_confirmation: boolean;
+  generated_at: string;
+  prompt_version: string;
+  files: DataImportFileMapping[];
+}
+
 export interface DataImportPreviewResponse {
   file_name: string;
   file_size_bytes: number;
@@ -533,6 +600,9 @@ export interface DataImportPreviewResponse {
   ai_summary?: string | null;
   predicted_dropped_rows: Record<string, number>;
   summary: DataImportInspectionSummary;
+  mapping_plan_id?: string | null;
+  mapping_plan?: DataImportMappingPlan | null;
+  requires_mapping_confirmation?: boolean;
 }
 
 export interface DataImportDroppedRowsItem {
@@ -554,6 +624,9 @@ export interface DataImportCommitResponse {
   notes: string[];
   dropped_rows: DataImportDroppedRowsItem[];
   dropped_total: number;
+  mapping_plan_id?: string | null;
+  data_health_status?: 'pending' | 'saved' | 'failed' | 'skipped';
+  data_health_artifact_id?: string | null;
 }
 
 export interface DataCoverageQuestion {
@@ -675,16 +748,16 @@ export interface BillingPortalSessionResponse {
 
 export interface ArtifactSummary {
   id: string;
-  type: 'investigation' | 'data_health';
+  type: 'investigation' | 'data_health' | 'import_plan' | 'web_fusion';
   title: string;
-  status: 'saved' | 'archived';
+  status: 'pending' | 'saved' | 'failed' | 'archived';
   summary?: string | null;
   created_by: string;
   created_at: string;
 }
 
 export interface ArtifactEvidence {
-  source_type: 'sql' | 'rag' | 'metric';
+  source_type: 'sql' | 'rag' | 'metric' | 'web';
   source_ref: string;
   citation: string;
   confidence: number;
