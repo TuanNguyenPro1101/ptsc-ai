@@ -764,6 +764,8 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
 
 
 def _heuristic_confidence(plan: QueryPlan, question: str) -> float:
+    if str(plan.rationale or "").strip().lower().startswith("heuristic-demo-"):
+        return 0.99
     if plan.hard_reasoning or plan.complexity == "hard":
         return 0.2
 
@@ -805,15 +807,12 @@ async def build_query_plan(
     demo_followup_context = previous_rationale in {"heuristic-demo-q1", "heuristic-demo-q2"}
     if (
         (should_use_demo_script_plan(question) or demo_followup_context)
-        and
-        fallback.rationale == "heuristic-planner"
         and isinstance(conversation_context, dict)
         and isinstance(conversation_context.get("previous_planner"), dict)
     ):
         previous_planner = conversation_context.get("previous_planner") or {}
         if (
             previous_rationale == "heuristic-demo-q1"
-            and fallback.query_mode in {"comparison", "generic", "breakdown"}
             and (
                 fallback.intent == "customer"
                 or "khach" in normalized_question
@@ -829,7 +828,6 @@ async def build_query_plan(
             )
         elif (
             previous_rationale == "heuristic-demo-q2"
-            and fallback.intent in {"customer", "contract", "generic"}
             and "billing" in normalize_text(question)
         ):
             fallback = heuristic_plan(
