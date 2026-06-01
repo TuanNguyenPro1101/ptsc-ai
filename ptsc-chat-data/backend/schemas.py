@@ -165,6 +165,26 @@ class ExternalSourceHit(BaseModel):
     source_type: Literal["web"] = "web"
 
 
+class OrgFeatureSettingState(BaseModel):
+    feature_key: Literal["web_search"]
+    allowed: bool
+    enabled: bool
+    locked_reason: Optional[str] = None
+    required_tiers: list[str] = Field(default_factory=list)
+    org_tier: str = ""
+    updated_at: Optional[str] = None
+    updated_by: Optional[str] = None
+
+
+class OrgFeatureSettingsResponse(BaseModel):
+    org_id: str
+    web_search: OrgFeatureSettingState
+
+
+class OrgFeatureSettingUpdateRequest(BaseModel):
+    enabled: bool
+
+
 class MetricUnit(BaseModel):
     family: Literal["currency_vnd", "ratio", "percentage", "count", "identifier", "text"]
     raw_value: Optional[float] = None
@@ -414,6 +434,8 @@ class QueryResponse(BaseModel):
     rag_hits: list[RagSearchHit] = Field(default_factory=list)
     external_sources: list[ExternalSourceHit] = Field(default_factory=list)
     response_type: Literal["analytics", "rag", "direct", "web_fusion"] = "analytics"
+    web_search_status: Optional[Literal["enabled", "off", "locked", "failed"]] = None
+    web_search_notice: Optional[str] = None
     evidence: Optional[EvidencePackage] = None
 
 
@@ -445,16 +467,30 @@ class PublicQueryResponse(BaseModel):
     rag_hits: list[PublicRagSearchHit] = Field(default_factory=list)
     external_sources: list[ExternalSourceHit] = Field(default_factory=list)
     response_type: Literal["analytics", "rag", "direct", "web_fusion"] = "analytics"
+    web_search_status: Optional[Literal["enabled", "off", "locked", "failed"]] = None
+    web_search_notice: Optional[str] = None
 
 
 class StreamEnvelope(BaseModel):
-    event: Literal["request_intent", "message", "table", "insight", "charts", "done", "error"]
+    event: Literal[
+        "request_intent",
+        "message",
+        "rag_sources",
+        "web_sources",
+        "table",
+        "insight",
+        "insight_summary_delta",
+        "charts",
+        "done",
+        "error",
+    ]
     data: dict[str, Any]
 
 class QueryRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=500)
     session_id: str = Field(..., min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")
     persona_id: Optional[str] = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    web_search_mode: Literal["auto", "off"] = "auto"
     clarification_entity_set_id: Optional[str] = Field(
         default=None,
         max_length=128,

@@ -128,6 +128,13 @@ class Settings(BaseSettings):
     WEB_FUSION_MAX_RESULTS: int = 6
     WEB_FUSION_TIMEOUT_SECONDS: float = 6.0
     WEB_FUSION_MODEL: str = "gpt-5.4-nano-2026-03-17"
+    WEB_SEARCH_AGENT_ENABLED: bool = False
+    WEB_SEARCH_AGENT_DEFAULT_ON: bool = True
+    WEB_SEARCH_AGENT_TIERS: str = "growth,business"
+    WEB_SEARCH_MODEL: str = "gpt-5"
+    WEB_SEARCH_TIMEOUT_SECONDS: float = 12.0
+    WEB_SEARCH_MAX_SOURCES: int = 6
+    WEB_SEARCH_CONTEXT_SIZE: str = "medium"
     BILLING_TRIAL_DAYS: int = 14
     APP_BASE_URL: str = "http://localhost:5173"
     BILLING_SUCCESS_URL: str = ""
@@ -196,6 +203,14 @@ class Settings(BaseSettings):
             for domain in raw.split(",")
             if domain.strip()
         ]
+
+    @property
+    def web_search_agent_tiers_list(self) -> list[str]:
+        return [
+            tier.strip().lower()
+            for tier in str(self.WEB_SEARCH_AGENT_TIERS or "").split(",")
+            if tier.strip()
+        ] or ["growth", "business"]
 
     def validate_required_settings(self) -> None:
         if not self.OPENAI_API_KEY:
@@ -317,6 +332,15 @@ class Settings(BaseSettings):
 
         if self.WEB_FUSION_TIMEOUT_SECONDS <= 0:
             raise ValueError("WEB_FUSION_TIMEOUT_SECONDS must be greater than 0")
+
+        if self.WEB_SEARCH_TIMEOUT_SECONDS <= 0:
+            raise ValueError("WEB_SEARCH_TIMEOUT_SECONDS must be greater than 0")
+
+        if self.WEB_SEARCH_MAX_SOURCES <= 0:
+            raise ValueError("WEB_SEARCH_MAX_SOURCES must be greater than 0")
+
+        if str(self.WEB_SEARCH_CONTEXT_SIZE or "").strip().lower() not in {"low", "medium", "high"}:
+            raise ValueError("WEB_SEARCH_CONTEXT_SIZE must be one of: low, medium, high")
 
         if self.BILLING_TRIAL_DAYS <= 0:
             raise ValueError("BILLING_TRIAL_DAYS must be greater than 0")

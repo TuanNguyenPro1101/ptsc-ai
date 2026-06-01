@@ -26,13 +26,13 @@ TIER_FEATURES: dict[str, list[str]] = {
     "starter": ["chat", "1_template", "data_import", "briefing_daily"],
     "growth": [
         "chat", "1_template", "data_import", "all_templates", "kpi_editor", "personas",
-        "briefing_daily", "briefing_recipients",
+        "briefing_daily", "briefing_recipients", "web_search",
     ],
     "business": [
         "chat", "1_template", "data_import",
         "all_templates", "kpi_editor", "personas",
         "priority_support", "audit_export", "tenant_isolation_dedicated",
-        "briefing_daily", "briefing_recipients", "briefing_multi",
+        "briefing_daily", "briefing_recipients", "briefing_multi", "web_search",
     ],
 }
 

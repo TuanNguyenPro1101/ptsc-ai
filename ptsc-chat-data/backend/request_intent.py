@@ -29,7 +29,10 @@ OUT_OF_SCOPE_PATTERN = re.compile(
 
 WEB_COMPANY_PATTERN = re.compile(
     r"\b(cong ty|company|doanh nghiep|thuong hieu|brand|website|trang chu|homepage|about us|"
-    r"gioi thieu|lien he|press release|thong cao|tin cong ty|company news|newsroom)\b",
+    r"gioi thieu|lien he|press release|thong cao|tin cong ty|company news|newsroom|"
+    r"nguon web|nguon ngoai|nguon ben ngoai|internet|web search|tim tren web|"
+    r"boi canh nganh|boi canh thi truong|benchmark thi truong|tin tuc thi truong|"
+    r"moit|gso|vasi|vneconomy|bao dau tu|bao chi|thong tin tu)\b",
     flags=re.IGNORECASE,
 )
 
@@ -214,16 +217,26 @@ def _should_use_llm_intent_classifier(normalized: str) -> bool:
 
 
 def _is_web_company_question(normalized: str) -> bool:
-    if not settings.WEB_FUSION_ENABLED:
-        return False
     if FINANCIAL_ADVICE_PATTERN.search(normalized) or SENSITIVE_DATA_PATTERN.search(normalized):
+        return False
+    if (
+        DOCUMENT_LOOKUP_PATTERN.search(normalized)
+        and not re.search(r"\b(web|website|internet|nguon|moit|gso|vasi|vneconomy|bao dau tu)\b", normalized)
+    ):
         return False
     if "http://" in normalized or "https://" in normalized:
         return True
     if WEB_COMPANY_PATTERN.search(normalized):
         return True
-    if re.search(r"\b(tin tuc|news|cap nhat|update)\b", normalized):
+    if re.search(r"\b(tin tuc|news)\b", normalized):
         return len(normalized.split()) >= 3
+    if re.search(r"\b(cap nhat|update)\b", normalized) and re.search(
+        r"\b(web|website|thi truong|nganh|nguon|moit|gso|vasi|vneconomy|bao dau tu|cong ty|company)\b",
+        normalized,
+    ):
+        return True
+    if re.search(r"\b(thi truong|nganh|benchmark)\b", normalized) and re.search(r"\b(du lieu noi bo|noi bo|workspace|moit|gso|vasi|vneconomy|bao dau tu|nguon)\b", normalized):
+        return True
     return False
 
 
@@ -285,7 +298,7 @@ def classify_request_intent(question: str, template_slug: str | None = None) -> 
         return RequestIntentDecision(
             request_intent="web_company_fusion",
             confidence=0.84,
-            reason="whitelist_only_external_company_lookup",
+            reason="workspace_plus_web_context",
             blocked=False,
             suggested_questions=suggested,
         )

@@ -12,6 +12,7 @@ import asyncio
 import logging
 import re
 import time
+import unicodedata
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -19,6 +20,7 @@ from fastapi.responses import StreamingResponse
 
 from config import settings
 from document_store import search_documents
+from feature_settings_store import resolve_web_search_feature_state
 from mdm import mdm_resolver
 from observability import (
     abort_trace,
@@ -118,8 +120,30 @@ def _resolve_workspace_template_slug(access_context: dict[str, Any]) -> str | No
     return slug or None
 
 
+def _normalize_web_fusion_text(text: str) -> str:
+    lowered = str(text or "").lower()
+    decomposed = unicodedata.normalize("NFKD", lowered)
+    stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    return stripped.replace("đ", "d")
+
+
 def _should_run_company_sql_leg(question: str) -> bool:
-    return bool(_WEB_FUSION_SQL_SIGNAL.search(str(question or "").lower()))
+    return bool(_WEB_FUSION_SQL_SIGNAL.search(_normalize_web_fusion_text(question)))
+
+
+def _resolve_web_search_runtime(
+    *,
+    req: QueryRequest,
+    access_context: dict[str, Any],
+) -> tuple[bool, str, str | None]:
+    feature_state = resolve_web_search_feature_state(org_id=str(access_context.get("org_id") or "default"))
+    if not feature_state.get("allowed"):
+        return False, "locked", str(feature_state.get("locked_reason") or "").strip() or None
+    if not feature_state.get("enabled"):
+        return False, "off", "Workspace admin đang tắt Web Search."
+    if str(req.web_search_mode or "auto").strip().lower() == "off":
+        return False, "off", "Web Search đã được tắt cho câu hỏi này."
+    return True, "enabled", None
 
 
 async def _build_web_company_fusion_payload(
@@ -129,6 +153,9 @@ async def _build_web_company_fusion_payload(
     access_context: dict[str, Any],
     followup_context: dict[str, Any] | None,
     session_context_store: Any,
+    web_search_enabled: bool,
+    web_search_status: str,
+    web_search_notice: str | None,
 ) -> dict[str, Any]:
     from agents.web_company_fusion import run_web_company_fusion
 
@@ -171,6 +198,9 @@ async def _build_web_company_fusion_payload(
             tenant_id=str(access_context.get("org_id") or "default"),
             sql_answer=sql_answer,
             rag_answer=rag_answer,
+            web_search_enabled=web_search_enabled,
+            web_search_status=web_search_status,
+            web_search_notice=web_search_notice,
         )
     finally:
         record_stage_latency("web_fusion", int((time.perf_counter() - fusion_started) * 1000))
@@ -311,6 +341,8 @@ def _build_web_fusion_response(
         rag_hits=rag_hit_models,
         external_sources=external_sources,
         response_type="web_fusion",
+        web_search_status=str(payload.get("web_search_status") or "enabled"),
+        web_search_notice=str(payload.get("web_search_notice") or "").strip() or None,
     )
 
 
@@ -384,12 +416,19 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
             )
             return _serialize_query_response(response)
         if request_intent.request_intent == "web_company_fusion":
+            web_search_enabled, web_search_status, web_search_notice = _resolve_web_search_runtime(
+                req=req,
+                access_context=access_context,
+            )
             fusion_payload = await _build_web_company_fusion_payload(
                 main_module=_main,
                 req=req,
                 access_context=access_context,
                 followup_context=followup_context,
                 session_context_store=_main.session_context_store,
+                web_search_enabled=web_search_enabled,
+                web_search_status=web_search_status,
+                web_search_notice=web_search_notice,
             )
             latency = int((time.time() - start) * 1000)
             observability = finalize_trace(trace_id, total_latency_ms=latency)
@@ -893,12 +932,19 @@ async def query_stream(req: QueryRequest, request: Request):
                 yield _sse_envelope("done", {"response": _serialize_query_response(response).model_dump()})
                 return
             if request_intent.request_intent == "web_company_fusion":
+                web_search_enabled, web_search_status, web_search_notice = _resolve_web_search_runtime(
+                    req=req,
+                    access_context=access_context,
+                )
                 fusion_payload = await _build_web_company_fusion_payload(
                     main_module=_main,
                     req=req,
                     access_context=access_context,
                     followup_context=followup_context,
                     session_context_store=_main.session_context_store,
+                    web_search_enabled=web_search_enabled,
+                    web_search_status=web_search_status,
+                    web_search_notice=web_search_notice,
                 )
                 latency = int((time.time() - start) * 1000)
                 record_stage_latency("time_to_final_answer", latency)
@@ -940,6 +986,22 @@ async def query_stream(req: QueryRequest, request: Request):
                     duration_ms=latency,
                     status="success",
                     observability=observability,
+                )
+                yield _sse_envelope(
+                    "web_sources",
+                    {
+                        "query_id": query_id,
+                        "question": req.question,
+                        "request_intent": request_intent.model_dump(),
+                        "response_type": "web_fusion",
+                        "external_sources": [
+                            item.model_dump() if hasattr(item, "model_dump") else item
+                            for item in response.external_sources
+                        ],
+                        "web_search_status": response.web_search_status,
+                        "web_search_notice": response.web_search_notice,
+                        "latency_ms": latency,
+                    },
                 )
                 yield _sse_envelope("message", {"message": response.direct_response or ""})
                 yield _sse_envelope("done", {"response": _serialize_query_response(response).model_dump()})

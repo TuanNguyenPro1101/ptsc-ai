@@ -214,6 +214,11 @@ def test_query_request_accepts_valid_payload() -> None:
     assert req.session_id == "session_123"
 
 
+def test_query_request_accepts_web_search_mode() -> None:
+    req = QueryRequest(question="So sánh với nguồn web", session_id="session_124", web_search_mode="off")
+    assert req.web_search_mode == "off"
+
+
 def test_execute_sql_query_maps_schema_operational_error_to_value_error(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(settings, "DATA_CONNECTOR", "sqlite")
     db_path = tmp_path / "guardrails_schema_error.db"

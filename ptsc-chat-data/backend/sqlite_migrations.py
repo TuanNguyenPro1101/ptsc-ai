@@ -732,6 +732,23 @@ def _m027_import_mapping_plans(conn: sqlite3.Connection) -> None:
     )
 
 
+def _m028_org_feature_settings(conn: sqlite3.Connection) -> None:
+    """Workspace feature settings (control-plane, tenant-scoped)."""
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS org_feature_settings (
+            org_id TEXT NOT NULL,
+            feature_key TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            updated_by TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+            PRIMARY KEY (org_id, feature_key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_org_feature_settings_org ON org_feature_settings(org_id);
+        """
+    )
+
+
 _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_tenant_id", _m001_tenant_id),
     ("002_org_identity", _m002_org_identity),
@@ -760,6 +777,7 @@ _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("025_artifacts", _m025_artifacts),
     ("026_org_memory", _m026_org_memory),
     ("027_import_mapping_plans", _m027_import_mapping_plans),
+    ("028_org_feature_settings", _m028_org_feature_settings),
 ]
 
 

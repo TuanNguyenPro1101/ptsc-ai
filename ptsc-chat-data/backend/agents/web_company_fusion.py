@@ -1,180 +1,181 @@
-"""Whitelist-only external company/web lookup for ORCA query responses."""
+"""Premium web search agent for ORCA workspace + open-web synthesis."""
 
 from __future__ import annotations
 
 import json
 import re
-from html import unescape
 from typing import Any
-from urllib.parse import quote_plus, urlparse
-
-import httpx
+from urllib.parse import urlparse
 
 from artifact_store import create_artifact
 from config import settings
-from llm import generate_text_sync
+from llm import (
+    _extract_response_text,
+    _field,
+    _log_llm_interaction,
+    _normalize_usage,
+    get_sync_client,
+)
 from pii import mask as _pii_mask
 
-_TAG_RE = re.compile(r"<[^>]+>")
 _SPACE_RE = re.compile(r"\s+")
-_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
-_META_DESC_RE = re.compile(
-    r'<meta[^>]+name=["\']description["\'][^>]+content=["\'](.*?)["\']',
-    re.IGNORECASE | re.DOTALL,
-)
 _URL_RE = re.compile(r"https?://[^\s)>\]]+")
+_DOMAIN_RE = re.compile(r"\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b", flags=re.IGNORECASE)
+
+_SOURCE_ALIAS_TO_DOMAIN = {
+    "moit": "moit.gov.vn",
+    "gso": "gso.gov.vn",
+    "vasi": "vasi.org.vn",
+    "vneconomy": "vneconomy.vn",
+    "bao dau tu": "baodautu.vn",
+    "báo đầu tư": "baodautu.vn",
+    "mta vietnam": "mta-vietnam.com",
+    "mta-vietnam": "mta-vietnam.com",
+    "linkedin": "linkedin.com",
+    "facebook": "facebook.com",
+    "wikipedia": "wikipedia.org",
+}
 
 
-def _normalize_domain(domain: str) -> str:
-    value = str(domain or "").strip().lower()
-    if value.startswith("http://") or value.startswith("https://"):
-        parsed = urlparse(value)
-        value = parsed.netloc or parsed.path
-    return value.lstrip(".")
+def _normalize_domain(value: str) -> str:
+    raw = str(value or "").strip().lower()
+    if not raw:
+        return ""
+    if raw.startswith("http://") or raw.startswith("https://"):
+        parsed = urlparse(raw)
+        raw = parsed.netloc or parsed.path
+    return raw.lstrip(".")
 
 
-def _allowed_domains() -> list[str]:
-    return [_normalize_domain(domain) for domain in settings.web_fusion_allowed_domains_list if _normalize_domain(domain)]
+def _question_source_domains(question: str) -> list[str]:
+    normalized_question = str(question or "").strip().lower()
+    matches: list[str] = []
+
+    for url in _URL_RE.findall(normalized_question):
+        host = _normalize_domain(urlparse(url).netloc)
+        if host:
+            matches.append(host)
+
+    for token in _DOMAIN_RE.findall(normalized_question):
+        host = _normalize_domain(token)
+        if host:
+            matches.append(host)
+
+    for alias, domain in _SOURCE_ALIAS_TO_DOMAIN.items():
+        if alias in normalized_question:
+            matches.append(domain)
+
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for item in matches:
+        if item in seen:
+            continue
+        seen.add(item)
+        deduped.append(item)
+    return deduped[:12]
 
 
-def _is_allowed_url(url: str, allowed_domains: list[str]) -> bool:
-    parsed = urlparse(url)
-    host = _normalize_domain(parsed.netloc)
-    return any(host == domain or host.endswith(f".{domain}") for domain in allowed_domains)
+def _strip_text(value: str) -> str:
+    return _SPACE_RE.sub(" ", str(value or "")).strip()
 
 
-def _strip_html(value: str) -> str:
-    text = _TAG_RE.sub(" ", str(value or ""))
-    return _SPACE_RE.sub(" ", unescape(text)).strip()
+def _safe_excerpt(text: str, start_index: int, end_index: int) -> str:
+    normalized = _strip_text(text)
+    if not normalized:
+        return ""
+    start = max(int(start_index or 0), 0)
+    end = max(int(end_index or start), start)
+    window_start = max(start - 140, 0)
+    window_end = min(end + 140, len(normalized))
+    return normalized[window_start:window_end].strip()[:280]
 
 
-def _question_terms(question: str) -> set[str]:
-    return {
-        token
-        for token in re.findall(r"[a-zA-Z0-9]{3,}", str(question or "").lower())
-        if token not in {"the", "and", "for", "with", "this", "that", "what", "when", "where"}
-    }
-
-
-def _extract_urls(question: str) -> list[str]:
-    return [match.group(0) for match in _URL_RE.finditer(str(question or ""))]
-
-
-def _search_query(question: str) -> str:
-    text = _pii_mask(str(question or ""))
-    text = re.sub(r"https?://[^\s)>\]]+", " ", text)
-    text = _SPACE_RE.sub(" ", text).strip()
-    return quote_plus(text[:180] or "manufacturing vietnam")
-
-
-def _domain_search_urls(domain: str, query: str) -> list[str]:
-    if domain.endswith("wikipedia.org"):
-        return [
-            f"https://vi.wikipedia.org/w/index.php?search={query}",
-            f"https://en.wikipedia.org/w/index.php?search={query}",
-        ]
-    if domain.endswith("facebook.com"):
-        return [f"https://www.facebook.com/search/top?q={query}"]
-    if domain.endswith("linkedin.com"):
-        return [f"https://www.linkedin.com/search/results/companies/?keywords={query}"]
-    return [
-        f"https://{domain}/search?q={query}",
-        f"https://{domain}/?s={query}",
-    ]
-
-
-def _candidate_urls(question: str, allowed_domains: list[str]) -> list[str]:
-    candidates: list[str] = []
-    for url in _extract_urls(question):
-        if _is_allowed_url(url, allowed_domains):
-            candidates.append(url)
-    query = _search_query(question)
-    for domain in allowed_domains:
-        for url in _domain_search_urls(domain, query):
-            if url not in candidates:
-                candidates.append(url)
-        homepage = f"https://{domain}"
-        if homepage not in candidates:
-            candidates.append(homepage)
-    max_fetches = max(int(settings.WEB_FUSION_MAX_RESULTS or 6), 1) * 3
-    return candidates[:max_fetches]
-
-
-def _fetch_page(url: str, *, timeout_seconds: float) -> dict[str, Any] | None:
-    headers = {
-        "User-Agent": "ORCA-WebFusion/1.0 (+https://orca.ai)",
-        "Accept": "text/html,application/xhtml+xml",
-    }
-    with httpx.Client(follow_redirects=True, timeout=timeout_seconds) as client:
-        response = client.get(url, headers=headers)
-        response.raise_for_status()
-        content_type = str(response.headers.get("content-type") or "").lower()
-        if "text/html" not in content_type and "application/xhtml+xml" not in content_type:
-            return None
-        html = response.text
-    title_match = _TITLE_RE.search(html)
-    meta_match = _META_DESC_RE.search(html)
-    title = _strip_html(title_match.group(1) if title_match else "")
-    excerpt = _strip_html(meta_match.group(1) if meta_match else "")[:500]
-    body = _strip_html(html)[:4000]
-    parsed = urlparse(str(response.url))
-    return {
-        "title": title or parsed.netloc,
-        "url": str(response.url),
-        "domain": _normalize_domain(parsed.netloc),
-        "excerpt": excerpt or body[:320],
-        "body": body,
-    }
-
-
-def _score_hit(question: str, hit: dict[str, Any]) -> float:
-    terms = _question_terms(question)
-    if not terms:
-        return 0.2
-    haystack = " ".join(
-        [
-            str(hit.get("title") or "").lower(),
-            str(hit.get("excerpt") or "").lower(),
-            str(hit.get("domain") or "").lower(),
-        ]
-    )
-    matches = sum(1 for term in terms if term in haystack)
-    return round(min(1.0, 0.18 + matches / max(len(terms), 1)), 4)
-
-
-def collect_external_sources(question: str) -> list[dict[str, Any]]:
-    if not settings.WEB_FUSION_ENABLED:
-        return []
-    allowed_domains = _allowed_domains()
-    if not allowed_domains:
-        return []
-
+def _extract_url_citations(response: Any) -> list[dict[str, Any]]:
     hits: list[dict[str, Any]] = []
-    for url in _candidate_urls(question, allowed_domains):
-        try:
-            payload = _fetch_page(url, timeout_seconds=float(settings.WEB_FUSION_TIMEOUT_SECONDS or 6.0))
-        except Exception:
+    for item in _field(response, "output", []) or []:
+        if _field(item, "type", "") != "message":
             continue
-        if not payload:
-            continue
-        payload["confidence"] = _score_hit(question, payload)
-        hits.append(payload)
+        for chunk in _field(item, "content", []) or []:
+            if _field(chunk, "type", "") != "output_text":
+                continue
+            text = str(_field(chunk, "text", "") or "")
+            for annotation in _field(chunk, "annotations", []) or []:
+                if _field(annotation, "type", "") != "url_citation":
+                    continue
+                url = str(_field(annotation, "url", "") or "").strip()
+                if not url:
+                    continue
+                hits.append(
+                    {
+                        "title": str(_field(annotation, "title", "") or "").strip(),
+                        "url": url,
+                        "domain": _normalize_domain(urlparse(url).netloc),
+                        "excerpt": _safe_excerpt(
+                            text,
+                            int(_field(annotation, "start_index", 0) or 0),
+                            int(_field(annotation, "end_index", 0) or 0),
+                        ),
+                    }
+                )
+    return hits
 
-    hits.sort(key=lambda item: item.get("confidence", 0.0), reverse=True)
-    trimmed = hits[: max(int(settings.WEB_FUSION_MAX_RESULTS or 6), 1)]
-    return [
-        {
-            "title": str(item.get("title") or item.get("domain") or "External source"),
-            "url": str(item.get("url") or ""),
-            "domain": str(item.get("domain") or ""),
-            "excerpt": str(item.get("excerpt") or ""),
-            "confidence": float(item.get("confidence") or 0.0),
-            "published_at": None,
-            "source_type": "web",
-            "body": str(item.get("body") or ""),
-        }
-        for item in trimmed
-    ]
+
+def _extract_search_urls(response: Any) -> list[str]:
+    urls: list[str] = []
+    for item in _field(response, "output", []) or []:
+        if _field(item, "type", "") != "web_search_call":
+            continue
+        action = _field(item, "action", {}) or {}
+        for source in _field(action, "sources", []) or []:
+            url = str(_field(source, "url", "") or "").strip()
+            if url:
+                urls.append(url)
+    return urls
+
+
+def _dedupe_external_sources(
+    citations: list[dict[str, Any]],
+    search_urls: list[str],
+) -> list[dict[str, Any]]:
+    merged: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    for index, item in enumerate(citations):
+        url = str(item.get("url") or "").strip()
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        merged.append(
+            {
+                "title": str(item.get("title") or item.get("domain") or "Web source"),
+                "url": url,
+                "domain": str(item.get("domain") or _normalize_domain(urlparse(url).netloc)),
+                "excerpt": str(item.get("excerpt") or ""),
+                "confidence": round(max(0.45, 0.98 - index * 0.08), 4),
+                "published_at": None,
+                "source_type": "web",
+            }
+        )
+
+    for index, url in enumerate(search_urls):
+        normalized_url = str(url or "").strip()
+        if not normalized_url or normalized_url in seen:
+            continue
+        seen.add(normalized_url)
+        domain = _normalize_domain(urlparse(normalized_url).netloc)
+        merged.append(
+            {
+                "title": domain or "Web source",
+                "url": normalized_url,
+                "domain": domain,
+                "excerpt": "",
+                "confidence": round(max(0.3, 0.5 - index * 0.03), 4),
+                "published_at": None,
+                "source_type": "web",
+            }
+        )
+
+    return merged[: max(int(settings.WEB_SEARCH_MAX_SOURCES or 6), 1)]
 
 
 def _summarize_sql_answer(sql_answer: dict[str, Any] | None) -> dict[str, Any]:
@@ -212,91 +213,123 @@ def _summarize_rag_answer(rag_answer: dict[str, Any] | None) -> dict[str, Any]:
     return {"available": True, "text": "\n".join(lines), "hits": hits}
 
 
-def _fallback_fusion_answer(
-    question: str,
+def _internal_only_fusion_answer(
     *,
-    sources: list[dict[str, Any]],
     sql_summary: dict[str, Any],
     rag_summary: dict[str, Any],
+    web_notice: str,
 ) -> str:
-    parts = []
+    parts = [f"Nguồn web: {web_notice}"]
     if sql_summary.get("available"):
-        parts.append("Dữ liệu công ty: ORCA đã tìm thấy dữ liệu nội bộ liên quan; xem bảng kết quả để đối chiếu số liệu chính.")
+        parts.append("Dữ liệu nội bộ: đã tìm thấy bảng số liệu liên quan trong workspace; xem bảng kết quả để đối chiếu chi tiết.")
     else:
-        parts.append("Dữ liệu công ty: chưa có kết quả bảng tính nội bộ đủ rõ cho câu hỏi này.")
+        parts.append("Dữ liệu nội bộ: chưa có bảng số liệu nội bộ đủ rõ cho câu hỏi này.")
     if rag_summary.get("available"):
-        parts.append("Tài liệu nội bộ: có nguồn tài liệu workspace liên quan để bổ sung bối cảnh.")
-    if sources:
-        best = sources[0]
-        parts.append(
-            "Nguồn bên ngoài: "
-            f"{best.get('title') or best.get('domain')} — {best.get('excerpt') or 'không có mô tả ngắn.'}"
-        )
+        parts.append("Tài liệu nội bộ: workspace có tài liệu tham chiếu liên quan để bổ sung bối cảnh.")
     else:
-        parts.append("Nguồn bên ngoài: chưa tìm thấy nguồn phù hợp trong whitelist hiện tại.")
+        parts.append("Tài liệu nội bộ: chưa có tài liệu liên quan trong workspace.")
+    parts.append("Nhận định: kết quả hiện tại chỉ dựa trên dữ liệu nội bộ. Bật Web Search để bổ sung bối cảnh thị trường và nguồn bên ngoài.")
     return "\n".join(parts)
 
 
-def synthesize_web_company_answer(
-    question: str,
-    sources: list[dict[str, Any]],
+def _fallback_answer_with_sources(
     *,
-    sql_answer: dict[str, Any] | None = None,
-    rag_answer: dict[str, Any] | None = None,
-) -> tuple[str, dict[str, Any], dict[str, Any]]:
-    sql_summary = _summarize_sql_answer(sql_answer)
-    rag_summary = _summarize_rag_answer(rag_answer)
-
-    prompt_payload = {
-        "question": _pii_mask(question),
-        "company_sql_evidence": sql_summary["text"],
-        "internal_document_evidence": rag_summary["text"],
-        "sources": [
-            {
-                "title": source.get("title"),
-                "domain": source.get("domain"),
-                "url": source.get("url"),
-                "excerpt": source.get("excerpt"),
-            }
-            for source in sources
-        ],
-    }
-    if not sources and not sql_summary.get("available") and not rag_summary.get("available"):
-        return (
-            "Tôi chưa tìm thấy nguồn nội bộ hoặc nguồn ngoài workspace phù hợp trong whitelist hiện tại. "
-            "Bạn có thể nêu rõ domain cần kiểm tra hoặc mở rộng danh sách domain được phép.",
-            sql_summary,
-            rag_summary,
+    external_sources: list[dict[str, Any]],
+    sql_summary: dict[str, Any],
+    rag_summary: dict[str, Any],
+) -> str:
+    best = external_sources[0] if external_sources else {}
+    parts = []
+    if sql_summary.get("available"):
+        parts.append("Dữ liệu nội bộ: workspace có số liệu liên quan trong bảng kết quả.")
+    else:
+        parts.append("Dữ liệu nội bộ: chưa có bảng số liệu nội bộ đủ rõ cho câu hỏi này.")
+    if external_sources:
+        parts.append(
+            "Bối cảnh web: "
+            f"{best.get('title') or best.get('domain') or 'Nguồn web'}"
+            + (
+                f" — {best.get('excerpt')}"
+                if str(best.get("excerpt") or "").strip()
+                else ""
+            )
         )
+    else:
+        parts.append("Bối cảnh web: chưa tìm thấy nguồn phù hợp để trích dẫn.")
+    if rag_summary.get("available"):
+        parts.append("Tài liệu nội bộ: workspace có tài liệu liên quan để đối chiếu thêm.")
+    parts.append("Nhận định: xem riêng dữ liệu nội bộ và nguồn web trước khi ra quyết định, tránh trộn lẫn hai lớp evidence.")
+    return "\n".join(parts)
 
-    try:
-        if not str(settings.OPENAI_API_KEY or "").strip().startswith("sk-"):
-            raise RuntimeError("missing_openai_key")
-        answer = generate_text_sync(
-            kind="web_fusion",
-            system_prompt=(
-                "Bạn là ORCA Web+Company Fusion Agent. Kết hợp dữ liệu công ty, tài liệu nội bộ và nguồn ngoài whitelist. "
-                "Không bịa số liệu. Mọi nhận định từ web phải gắn với nguồn đã cho. Nếu nguồn mỏng, nói rõ giới hạn."
-            ),
-            user_prompt=(
-                "Trả lời tiếng Việt theo đúng 3 phần ngắn: Dữ liệu công ty, Nguồn bên ngoài, Nhận định/khuyến nghị. "
-                "Nếu phần nào không có evidence thì ghi rõ không có. Không lẫn nguồn web với dữ liệu nội bộ.\n\n"
-                f"{json.dumps(prompt_payload, ensure_ascii=False)}"
-            ),
-            temperature=0.1,
-            force_model=str(settings.WEB_FUSION_MODEL or settings.SAVING_MODEL),
-            max_output_tokens=700,
-        ).strip()
-        if answer:
-            return answer, sql_summary, rag_summary
-    except Exception:
-        pass
 
-    return (
-        _fallback_fusion_answer(question, sources=sources, sql_summary=sql_summary, rag_summary=rag_summary),
-        sql_summary,
-        rag_summary,
+def _search_web_and_summarize(
+    question: str,
+    *,
+    sql_summary: dict[str, Any],
+    rag_summary: dict[str, Any],
+) -> tuple[str, list[dict[str, Any]], str]:
+    if not str(settings.OPENAI_API_KEY or "").strip().startswith("sk-"):
+        raise RuntimeError("missing_openai_key")
+
+    source_domains = _question_source_domains(question)
+    tool_payload: dict[str, Any] = {
+        "type": "web_search",
+        "search_context_size": str(settings.WEB_SEARCH_CONTEXT_SIZE or "medium").strip().lower(),
+    }
+    if source_domains:
+        tool_payload["filters"] = {"allowed_domains": source_domains}
+
+    system_prompt = (
+        "Bạn là ORCA Premium Web Search Agent. "
+        "Hãy kết hợp dữ liệu nội bộ được cung cấp với bối cảnh web mới nhất. "
+        "Tách bạch rõ dữ liệu nội bộ và nguồn web. "
+        "Không bịa số liệu nội bộ; nếu thiếu evidence thì nói rõ."
     )
+    user_prompt = (
+        "Trả lời bằng tiếng Việt theo đúng 3 phần ngắn với tiêu đề rõ ràng: "
+        "1) Dữ liệu nội bộ, 2) Bối cảnh web, 3) Nhận định điều hành. "
+        "Chỉ dùng nguồn web có trích dẫn. Nếu câu hỏi nêu nguồn/cơ quan cụ thể, ưu tiên bám theo các nguồn đó.\n\n"
+        + json.dumps(
+            {
+                "question": _pii_mask(question),
+                "company_sql_evidence": sql_summary["text"],
+                "internal_document_evidence": rag_summary["text"],
+                "preferred_domains": source_domains,
+            },
+            ensure_ascii=False,
+        )
+    )
+
+    response = get_sync_client().responses.create(
+        model=str(settings.WEB_SEARCH_MODEL or "gpt-5"),
+        input=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        tools=[tool_payload],
+        tool_choice="auto",
+        include=["web_search_call.action.sources"],
+        reasoning={"effort": "low"},
+        temperature=0.1,
+        max_output_tokens=900,
+        timeout=float(settings.WEB_SEARCH_TIMEOUT_SECONDS or 12.0),
+    )
+    answer = _extract_response_text(response).strip()
+    usage = _normalize_usage(_field(response, "usage"))
+    model = str(_field(response, "model", settings.WEB_SEARCH_MODEL) or settings.WEB_SEARCH_MODEL)
+    _log_llm_interaction(
+        kind="web_search_agent",
+        model=model,
+        temperature=0.1,
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        response_text=answer,
+        usage=usage,
+        work_mode="web_search",
+    )
+    citations = _extract_url_citations(response)
+    search_urls = _extract_search_urls(response)
+    return answer, _dedupe_external_sources(citations, search_urls), model
 
 
 def run_web_company_fusion(
@@ -305,19 +338,55 @@ def run_web_company_fusion(
     tenant_id: str | None = None,
     sql_answer: dict[str, Any] | None = None,
     rag_answer: dict[str, Any] | None = None,
+    web_search_enabled: bool = True,
+    web_search_status: str = "enabled",
+    web_search_notice: str | None = None,
     create_artifact_record: bool = False,
 ) -> dict[str, Any]:
-    sources = collect_external_sources(question)
-    answer, sql_summary, rag_summary = synthesize_web_company_answer(
-        question,
-        sources,
-        sql_answer=sql_answer,
-        rag_answer=rag_answer,
-    )
+    sql_summary = _summarize_sql_answer(sql_answer)
+    rag_summary = _summarize_rag_answer(rag_answer)
+    external_sources: list[dict[str, Any]] = []
+    model_name = str(settings.WEB_SEARCH_MODEL or "gpt-5")
+    answer = ""
+    resolved_status = str(web_search_status or "enabled")
+    resolved_notice = str(web_search_notice or "").strip() or None
+
+    if not web_search_enabled:
+        resolved_notice = resolved_notice or "Web Search đang tắt cho câu hỏi này."
+        answer = _internal_only_fusion_answer(
+            sql_summary=sql_summary,
+            rag_summary=rag_summary,
+            web_notice=resolved_notice,
+        )
+    else:
+        try:
+            answer, external_sources, model_name = _search_web_and_summarize(
+                question,
+                sql_summary=sql_summary,
+                rag_summary=rag_summary,
+            )
+            if not answer:
+                answer = _fallback_answer_with_sources(
+                    external_sources=external_sources,
+                    sql_summary=sql_summary,
+                    rag_summary=rag_summary,
+                )
+        except Exception:
+            resolved_status = "failed"
+            resolved_notice = (
+                resolved_notice
+                or "Web Search tạm thời không khả dụng cho lượt hỏi này; kết quả đang dùng dữ liệu nội bộ."
+            )
+            answer = _internal_only_fusion_answer(
+                sql_summary=sql_summary,
+                rag_summary=rag_summary,
+                web_notice=resolved_notice,
+            )
+
     payload = {
         "question": question,
         "answer": answer,
-        "external_sources": [{key: value for key, value in source.items() if key != "body"} for source in sources],
+        "external_sources": external_sources,
         "company_data": {
             "available": bool(sql_summary.get("available")),
             "rows": sql_summary.get("rows") or [],
@@ -330,6 +399,9 @@ def run_web_company_fusion(
             "hits": rag_summary.get("hits") or [],
         },
         "response_type": "web_fusion",
+        "web_search_status": resolved_status,
+        "web_search_notice": resolved_notice,
+        "web_search_model": model_name,
     }
 
     if create_artifact_record:
@@ -340,9 +412,9 @@ def run_web_company_fusion(
             summary=answer[:240],
             status="saved",
             content_json=payload,
-            generated_by_capability="orca.web_company_fusion",
-            model=str(settings.WEB_FUSION_MODEL or settings.SAVING_MODEL),
-            prompt_version="web-fusion-v1",
+            generated_by_capability="orca.web_search_agent",
+            model=model_name,
+            prompt_version="web-search-agent-v1",
             evidence=[
                 {
                     "source_type": "web",
@@ -350,16 +422,16 @@ def run_web_company_fusion(
                     "citation": source.get("title") or source.get("domain") or source.get("url") or "",
                     "confidence": source.get("confidence"),
                 }
-                for source in payload["external_sources"]
+                for source in external_sources
             ],
             lineage={
                 "query_id": "",
                 "semantic_version": "",
                 "dataset_version": "",
                 "cache_key": "",
-                "prompt_version": "web-fusion-v1",
+                "prompt_version": "web-search-agent-v1",
             },
-            created_by="agent:web_fusion",
+            created_by="agent:web_search_agent",
         )
         payload["artifact_id"] = artifact.id
 

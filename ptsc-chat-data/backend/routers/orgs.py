@@ -20,6 +20,11 @@ from artifact_store import create_artifact
 from cache import cache
 from config import settings
 from definitions_store import get_org_definitions, update_org_definitions
+from feature_settings_store import (
+    FEATURE_KEY_WEB_SEARCH,
+    resolve_web_search_feature_state,
+    upsert_feature_setting,
+)
 from llm import generate_text_sync
 from mdm import mdm_resolver
 from observability import utcnow, utcnow_iso
@@ -55,6 +60,9 @@ from schemas import (
     OrgDeleteResponse,
     OrgDocumentRecord,
     OrgDocumentUploadResponse,
+    OrgFeatureSettingState,
+    OrgFeatureSettingUpdateRequest,
+    OrgFeatureSettingsResponse,
     OrgMemberInviteResponse,
     OrgReadinessResponse,
     OrgMemberCreateRequest,
@@ -78,6 +86,14 @@ from agents.excel_schema_import import build_preview_payload, commit_with_mappin
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+def _build_org_feature_settings_payload(*, org_id: str, org: dict[str, Any] | None = None) -> OrgFeatureSettingsResponse:
+    web_search = resolve_web_search_feature_state(org_id=org_id, org=org)
+    return OrgFeatureSettingsResponse(
+        org_id=org_id,
+        web_search=OrgFeatureSettingState(**web_search),
+    )
 
 
 def _coerce_upload_list(
@@ -272,6 +288,37 @@ async def current_org(request: Request):
     org = dict(org)
     org["role"] = str(access_context.get("role") or "")
     return OrgSummaryResponse(**org)
+
+
+@router.get("/api/orgs/current/features", response_model=OrgFeatureSettingsResponse)
+async def current_org_features(request: Request):
+    access_context = await _build_access_context(request)
+    org_id = str(access_context.get("org_id") or "default")
+    org = await asyncio.to_thread(get_org, org_id)
+    return _build_org_feature_settings_payload(org_id=org_id, org=org)
+
+
+@router.patch("/api/orgs/current/features/web-search", response_model=OrgFeatureSettingsResponse)
+async def update_current_org_web_search_feature(
+    req: OrgFeatureSettingUpdateRequest,
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
+    org_id = str(access_context.get("org_id") or "default")
+    org = await asyncio.to_thread(get_org, org_id)
+    current_state = resolve_web_search_feature_state(org_id=org_id, org=org)
+    if not settings.WEB_SEARCH_AGENT_ENABLED:
+        raise HTTPException(status_code=503, detail="Web search is disabled for this deployment")
+    if not current_state.get("allowed"):
+        raise HTTPException(status_code=403, detail=current_state.get("locked_reason") or "Current workspace tier does not allow web search")
+    await asyncio.to_thread(
+        upsert_feature_setting,
+        FEATURE_KEY_WEB_SEARCH,
+        enabled=req.enabled,
+        org_id=org_id,
+        updated_by=str(access_context.get("user_id") or "system"),
+    )
+    refreshed_org = await asyncio.to_thread(get_org, org_id)
+    return _build_org_feature_settings_payload(org_id=org_id, org=refreshed_org)
 
 
 @router.post("/api/orgs/current/activate", response_model=OrgActivationResponse)

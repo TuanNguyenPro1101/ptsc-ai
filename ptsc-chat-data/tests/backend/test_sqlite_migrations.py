@@ -56,6 +56,7 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         "025_artifacts",
         "026_org_memory",
         "027_import_mapping_plans",
+        "028_org_feature_settings",
     ]
     assert run_migrations(db_path) == _ALL
     assert run_migrations(db_path) == []
@@ -120,6 +121,9 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         assert _columns(conn, "import_mapping_plans") >= {
             "id", "org_id", "template_slug", "file_hashes_json", "plan_json",
             "status", "created_by", "created_at", "expires_at", "applied_at",
+        }
+        assert _columns(conn, "org_feature_settings") >= {
+            "org_id", "feature_key", "enabled", "updated_by", "updated_at",
         }
 
         # 018 — activation_keys table
