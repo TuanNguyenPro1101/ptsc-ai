@@ -33,7 +33,7 @@ export interface ChartConfig {
 }
 
 export interface RequestIntentDecision {
-  request_intent: "analytics_query" | "document_lookup" | "mixed_sql_rag_unsupported" | "greeting_or_help" | "out_of_scope";
+  request_intent: "analytics_query" | "document_lookup" | "mixed_sql_rag_unsupported" | "web_company_fusion" | "greeting_or_help" | "out_of_scope";
   confidence: number;
   reason: string;
   blocked: boolean;
@@ -41,6 +41,8 @@ export interface RequestIntentDecision {
   secondary_intent?: string | null;
   hybrid_mode?: boolean;
 }
+
+export type WebSearchMode = "auto" | "off";
 
 export interface MetricUnit {
   family: "currency_vnd" | "ratio" | "percentage" | "count" | "identifier" | "text";
@@ -206,6 +208,8 @@ export interface QueryResponse {
   rag_hits?: RagSearchHit[];
   external_sources?: ExternalSourceHit[];
   response_type?: "analytics" | "rag" | "direct" | "web_fusion";
+  web_search_status?: "enabled" | "off" | "locked" | "failed" | null;
+  web_search_notice?: string | null;
   evidence?: EvidencePackage;
 }
 
@@ -240,6 +244,7 @@ export type QueryStreamEvent =
   | { event: "request_intent"; data: { request_intent: RequestIntentDecision } }
   | { event: "message"; data: { message: string } }
   | { event: "rag_sources"; data: Partial<QueryResponse> }
+  | { event: "web_sources"; data: Partial<QueryResponse> }
   | { event: "table"; data: Partial<QueryResponse> }
   | { event: "insight"; data: { insight: InsightResponse } }
   | { event: "insight_summary_delta"; data: { delta: string } }
@@ -265,6 +270,7 @@ export interface Message {
   error?: string;
   clarifyOptions?: ClarifyOption[];
   requestText?: string;
+  webSearchMode?: WebSearchMode;
   createdAt: string;
   /** Pipeline stage derived from the live stream events (not parsed from content). */
   stage?: StreamStage;
@@ -358,6 +364,22 @@ export interface OrgSummaryResponse {
   vn_vat_rate?: number | null;
   vn_invoice_email?: string | null;
   audit_retention_days?: number | null;
+}
+
+export interface OrgFeatureSettingState {
+  feature_key: "web_search";
+  allowed: boolean;
+  enabled: boolean;
+  locked_reason?: string | null;
+  required_tiers: string[];
+  org_tier: string;
+  updated_at?: string | null;
+  updated_by?: string | null;
+}
+
+export interface OrgFeatureSettingsResponse {
+  org_id: string;
+  web_search: OrgFeatureSettingState;
 }
 
 export interface OrgActivationResponse {

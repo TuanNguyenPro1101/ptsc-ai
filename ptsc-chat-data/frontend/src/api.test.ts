@@ -10,6 +10,7 @@ import {
   createCurrentOrgPortalSession,
   createBriefing,
   declinePendingInvite,
+  getCurrentOrgFeatures,
   getCurrentOrgReadiness,
   getCurrentOrgSetupState,
   getCurrentOrgUsage,
@@ -24,6 +25,7 @@ import {
   sendTestBriefing,
   updateBriefing,
   updateCurrentOrgDefinitions,
+  updateCurrentOrgWebSearchFeature,
   updateCurrentOrgProfile,
   updateCurrentOrgSetupState,
 } from './api';
@@ -143,6 +145,23 @@ describe('api.askQuestion', () => {
       session_id: 'session_1',
       persona_id: 'ceo',
       clarification_entity_set_id: 'turn_1.project',
+    });
+  });
+
+  it('sends web_search_mode when provided', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => baseResponse,
+    } as Response);
+
+    await askQuestion('So sánh với nguồn web', 'session_1', 'ceo', undefined, 'off');
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      question: 'So sánh với nguồn web',
+      session_id: 'session_1',
+      persona_id: 'ceo',
+      web_search_mode: 'off',
     });
   });
 
@@ -596,6 +615,57 @@ describe('api.askQuestion', () => {
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringMatching(/\/api\/orgs\/current\/readiness$/),
       expect.objectContaining({ headers: expect.any(Object) }),
+    );
+  });
+
+  it('reads and updates workspace web search feature state', async () => {
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          org_id: 'org_alpha',
+          web_search: {
+            feature_key: 'web_search',
+            allowed: true,
+            enabled: true,
+            locked_reason: null,
+            required_tiers: ['growth', 'business'],
+            org_tier: 'growth',
+          },
+        }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          org_id: 'org_alpha',
+          web_search: {
+            feature_key: 'web_search',
+            allowed: true,
+            enabled: false,
+            locked_reason: null,
+            required_tiers: ['growth', 'business'],
+            org_tier: 'growth',
+          },
+        }),
+      } as Response);
+
+    const current = await getCurrentOrgFeatures();
+    const updated = await updateCurrentOrgWebSearchFeature(false);
+
+    expect(current.web_search.enabled).toBe(true);
+    expect(updated.web_search.enabled).toBe(false);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      expect.stringMatching(/\/api\/orgs\/current\/features$/),
+      expect.objectContaining({ headers: expect.any(Object) }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      expect.stringMatching(/\/api\/orgs\/current\/features\/web-search$/),
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({ enabled: false }),
+      }),
     );
   });
 

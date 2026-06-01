@@ -10,11 +10,11 @@ import { ActivateKeyModal } from './components/ActivateKeyModal';
 import { InviteAcceptModal } from './components/InviteAcceptModal';
 import { Sheet, SheetContent } from './components/ui/sheet';
 import {
-  getCurrentOrg, getCurrentOrgReadiness, getCurrentOrgUsage,
-  getPendingInvites, getStoredWorkspaceOrgId, listTemplates,
+  getCurrentOrg, getCurrentOrgFeatures, getCurrentOrgReadiness, getCurrentOrgUsage,
+  getPendingInvites, getStoredWorkspaceOrgId, listTemplates, updateCurrentOrgWebSearchFeature,
 } from './api';
 import { supabase } from './lib/supabase';
-import type { OrgReadinessResponse, OrgSummaryResponse, OrgUsageResponse, PendingInviteDetail } from './types';
+import type { OrgFeatureSettingsResponse, OrgReadinessResponse, OrgSummaryResponse, OrgUsageResponse, PendingInviteDetail, WebSearchMode } from './types';
 import {
   Activity, Database, Loader2, MessageSquare, X,
   PanelLeftClose, PanelLeftOpen, Settings, Sparkles,
@@ -91,6 +91,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const [workspaceOrg, setWorkspaceOrg] = useState<OrgSummaryResponse | null>(null);
   const [workspaceUsage, setWorkspaceUsage] = useState<OrgUsageResponse | null>(null);
   const [workspaceReadiness, setWorkspaceReadiness] = useState<OrgReadinessResponse | null>(null);
+  const [workspaceFeatures, setWorkspaceFeatures] = useState<OrgFeatureSettingsResponse | null>(null);
   const [showHub, setShowHub] = useState(false);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
   const [workspaceError, setWorkspaceError] = useState('');
@@ -99,6 +100,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const [pendingInvite, setPendingInvite] = useState<PendingInviteDetail | null>(null);
   const [selectedSampleIdx, setSelectedSampleIdx] = useState<number | null>(null);
   const [starterCards, setStarterCards] = useState<StarterCard[]>(DEFAULT_STARTER_CARDS);
+  const [chatWebSearchMode, setChatWebSearchMode] = useState<WebSearchMode>('off');
 
   const personaStorageKey = buildPersonaStorageKey(workspaceOrg?.org_id, workspaceOrg?.industry);
   const {
@@ -151,6 +153,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const effectiveLockReason = isOffline
     ? 'Backend tạm thời không khả dụng — Đang thử kết nối lại...'
     : lockedReason;
+  const defaultWebSearchMode: WebSearchMode = workspaceFeatures?.web_search.enabled ? 'auto' : 'off';
 
   const shellScrollClass = isSetupRoute
     ? 'flex flex-1 min-h-0 flex-col overflow-y-auto print:overflow-visible'
@@ -165,17 +168,33 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
     setWorkspaceLoading(true);
     setWorkspaceError('');
     try {
-      const [org, usage, readiness] = await Promise.all([
-        getCurrentOrg(), getCurrentOrgUsage(), getCurrentOrgReadiness(),
+      const [org, usage, readiness, features] = await Promise.all([
+        getCurrentOrg(), getCurrentOrgUsage(), getCurrentOrgReadiness(), getCurrentOrgFeatures(),
       ]);
       setWorkspaceOrg(org);
       setWorkspaceUsage(usage);
       setWorkspaceReadiness(readiness);
+      setWorkspaceFeatures(features);
     } catch (error) {
       setWorkspaceError(error instanceof Error ? error.message : 'Không thể tải trạng thái workspace.');
     } finally {
       setWorkspaceLoading(false);
     }
+  }
+
+  useEffect(() => {
+    setChatWebSearchMode(defaultWebSearchMode);
+  }, [currentSessionId, defaultWebSearchMode]);
+
+  async function handleUpdateWorkspaceWebSearch(enabled: boolean) {
+    const next = await updateCurrentOrgWebSearchFeature(enabled);
+    setWorkspaceFeatures(next);
+    setChatWebSearchMode(next.web_search.enabled ? 'auto' : 'off');
+  }
+
+  function handleSendMessage(text: string, opts?: { webSearchMode?: WebSearchMode }) {
+    const mode = opts?.webSearchMode ?? chatWebSearchMode;
+    sendMessage(text, { webSearchMode: mode }).catch(console.error);
   }
 
   useEffect(() => {
@@ -261,7 +280,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
             <ChatPanel
               messages={messages}
               suggestions={suggestions}
-              onSendMessage={sendMessage}
+              onSendMessage={handleSendMessage}
               onRetryMessage={retryMessage}
               onClarifyMessage={clarifyMessage}
               sessionTitle={sessionTitle}
@@ -276,6 +295,9 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
               placeholder={TEMPLATE_INPUT_PLACEHOLDERS[String(workspaceOrg?.industry || '')]}
               isOffline={isOffline}
               onActivate={() => setShowActivateModal(true)}
+              webSearchState={workspaceFeatures?.web_search}
+              webSearchMode={chatWebSearchMode}
+              onWebSearchModeChange={setChatWebSearchMode}
             />
           </SheetContent>
         </Sheet>
@@ -294,7 +316,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
             <ChatPanel
               messages={messages}
               suggestions={suggestions}
-              onSendMessage={sendMessage}
+              onSendMessage={handleSendMessage}
               onRetryMessage={retryMessage}
               onClarifyMessage={clarifyMessage}
               sessionTitle={sessionTitle}
@@ -309,6 +331,9 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
               placeholder={TEMPLATE_INPUT_PLACEHOLDERS[String(workspaceOrg?.industry || '')]}
               isOffline={isOffline}
               onActivate={() => setShowActivateModal(true)}
+              webSearchState={workspaceFeatures?.web_search}
+              webSearchMode={chatWebSearchMode}
+              onWebSearchModeChange={setChatWebSearchMode}
             />
           )}
         </aside>
@@ -505,7 +530,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
                 onSelectCard={(idx, text) => {
                   if (isOffline || selectedSampleIdx !== null) return;
                   setSelectedSampleIdx(idx);
-                  sendMessage(text);
+                  handleSendMessage(text);
                 }}
               />
             ) : null}
@@ -522,6 +547,8 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
           org={workspaceOrg}
           usage={workspaceUsage}
           userEmail={userEmail}
+          featureSettings={workspaceFeatures}
+          onUpdateWebSearchEnabled={handleUpdateWorkspaceWebSearch}
           onWorkspaceRefresh={loadWorkspaceState}
         />
       )}

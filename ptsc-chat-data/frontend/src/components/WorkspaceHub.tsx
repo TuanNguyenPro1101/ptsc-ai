@@ -7,7 +7,7 @@ import { BriefingsPanel } from './BriefingsPanel';
 import { DataHealthCard } from './DataHealthCard';
 import { FileDropzone } from './FileDropzone';
 import { uploadOrgDocument, getOrgDocuments, deleteOrgDocument, listCurrentOrgMembers, inviteCurrentOrgMember, getOpsCohort, getOpsKeys, issueOpsKey, type OrgCohortRow, type OpsKeyRow } from '../api';
-import type { OrgSummaryResponse, OrgUsageResponse, OrgDocumentRecord, OrgMemberRecord } from '../types';
+import type { OrgFeatureSettingsResponse, OrgSummaryResponse, OrgUsageResponse, OrgDocumentRecord, OrgMemberRecord } from '../types';
 import { TEMPLATE_LABELS } from '../lib/templateLabels';
 
 type HubTab = 'overview' | 'data' | 'members' | 'glossary' | 'reports' | 'cohort' | 'keys';
@@ -33,6 +33,8 @@ interface WorkspaceHubProps {
   org: OrgSummaryResponse;
   usage: OrgUsageResponse | null;
   userEmail?: string | null;
+  featureSettings?: OrgFeatureSettingsResponse | null;
+  onUpdateWebSearchEnabled?: (enabled: boolean) => Promise<void> | void;
   onWorkspaceRefresh: () => Promise<void> | void;
 }
 
@@ -55,7 +57,17 @@ const MEMBER_TABS: Array<{ id: HubTab; label: string; icon: typeof LayoutDashboa
   { id: 'reports', label: 'Báo cáo & Briefings', icon: FileBarChart },
 ];
 
-export function WorkspaceHub({ open, onClose, isAdmin, org, usage, userEmail, onWorkspaceRefresh }: WorkspaceHubProps) {
+export function WorkspaceHub({
+  open,
+  onClose,
+  isAdmin,
+  org,
+  usage,
+  userEmail,
+  featureSettings,
+  onUpdateWebSearchEnabled,
+  onWorkspaceRefresh,
+}: WorkspaceHubProps) {
   const isSuperAdmin = SUPERADMIN_EMAILS.has(String(userEmail || '').trim().toLowerCase());
   const tabs = [
     ...(isAdmin ? ADMIN_TABS : MEMBER_TABS),
@@ -194,7 +206,15 @@ export function WorkspaceHub({ open, onClose, isAdmin, org, usage, userEmail, on
           {/* Tab content */}
           <main className="flex-1 overflow-y-auto" role="tabpanel">
             {activeTab === 'overview' && <OverviewTab org={org} usage={usage} isAdmin={isAdmin} onNavigate={setActiveTab} />}
-            {activeTab === 'data' && isAdmin && <DataRagTab org={org} usage={usage} onWorkspaceRefresh={onWorkspaceRefresh} />}
+            {activeTab === 'data' && isAdmin && (
+              <DataRagTab
+                org={org}
+                usage={usage}
+                featureSettings={featureSettings}
+                onUpdateWebSearchEnabled={onUpdateWebSearchEnabled}
+                onWorkspaceRefresh={onWorkspaceRefresh}
+              />
+            )}
             {activeTab === 'members' && <MembersTab isAdmin={isAdmin} usage={usage} org={org} />}
             {activeTab === 'glossary' && isAdmin && <GlossaryTab />}
             {activeTab === 'reports' && <ReportsBriefingsTab org={org} userEmail={userEmail} />}
@@ -254,10 +274,34 @@ function StatCard({ label, value, sub }: { label: string; value: string; sub?: s
 }
 
 /* ─── Data & RAG Tab ─── */
-function DataRagTab({ org, usage, onWorkspaceRefresh }: { org: OrgSummaryResponse; usage: OrgUsageResponse | null; onWorkspaceRefresh: () => Promise<void> | void }) {
+function DataRagTab({
+  org,
+  usage,
+  featureSettings,
+  onUpdateWebSearchEnabled,
+  onWorkspaceRefresh,
+}: {
+  org: OrgSummaryResponse;
+  usage: OrgUsageResponse | null;
+  featureSettings?: OrgFeatureSettingsResponse | null;
+  onUpdateWebSearchEnabled?: (enabled: boolean) => Promise<void> | void;
+  onWorkspaceRefresh: () => Promise<void> | void;
+}) {
   const isReady = Boolean(org.onboarding_completed_at);
   const [showImport, setShowImport] = useState(false);
   const [importSuccess, setImportSuccess] = useState(false);
+  const [webSearchSaving, setWebSearchSaving] = useState(false);
+  const webSearch = featureSettings?.web_search || null;
+
+  const toggleWebSearch = async () => {
+    if (!webSearch || !webSearch.allowed || !onUpdateWebSearchEnabled || webSearchSaving) return;
+    setWebSearchSaving(true);
+    try {
+      await onUpdateWebSearchEnabled(!webSearch.enabled);
+    } finally {
+      setWebSearchSaving(false);
+    }
+  };
 
   return (
     <div className="p-5 sm:p-6 max-w-3xl space-y-6">
@@ -265,6 +309,38 @@ function DataRagTab({ org, usage, onWorkspaceRefresh }: { org: OrgSummaryRespons
         <h3 className="text-base font-bold text-slate-900">Dữ liệu & Tài liệu RAG</h3>
         <p className="text-sm text-slate-500 mt-0.5">Quản lý dữ liệu Excel và tài liệu tham chiếu cho ORCA.</p>
       </div>
+
+      {webSearch && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="space-y-1">
+              <p className="text-sm font-semibold text-slate-900">Premium Web Search</p>
+              <p className="text-xs leading-relaxed text-slate-500">
+                {webSearch.allowed
+                  ? 'Cho phép ORCA kết hợp dữ liệu nội bộ với bối cảnh web bên ngoài ngay trong khung chat.'
+                  : webSearch.locked_reason || 'Feature này hiện chỉ mở cho workspace phù hợp.'}
+              </p>
+              <p className="text-[11px] font-medium text-slate-400">
+                Tier yêu cầu: {webSearch.required_tiers.map((item) => item.charAt(0).toUpperCase() + item.slice(1)).join(' / ')}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => toggleWebSearch().catch(() => undefined)}
+              disabled={!webSearch.allowed || webSearchSaving}
+              className={`inline-flex min-h-[40px] items-center justify-center rounded-xl px-4 py-2 text-xs font-semibold transition-all ${
+                webSearch.allowed
+                  ? webSearch.enabled
+                    ? 'bg-sky-100 text-sky-800 hover:bg-sky-200'
+                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  : 'cursor-not-allowed border border-slate-200 bg-slate-100 text-slate-400'
+              }`}
+            >
+              {webSearchSaving ? 'Đang lưu...' : webSearch.enabled ? 'Đang bật' : webSearch.allowed ? 'Đang tắt' : 'Bị khóa'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {(!isReady || showImport) && !importSuccess ? (
         <div className="space-y-3">

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Message, ChatSessionSummary, ClarifyOption } from '../types';
+import { Message, ChatSessionSummary, ClarifyOption, OrgFeatureSettingState, WebSearchMode } from '../types';
 import { MessageBubble } from './MessageBubble';
 import { InputBar } from './InputBar';
 import { SuggestionChips } from './SuggestionChips';
@@ -10,7 +10,7 @@ import { KeyRound, WifiOff } from 'lucide-react';
 interface Props {
   messages: Message[];
   suggestions: string[];
-  onSendMessage: (text: string) => void;
+  onSendMessage: (text: string, opts?: { webSearchMode?: WebSearchMode }) => void;
   onRetryMessage: (messageId: string) => void;
   onClarifyMessage?: (messageId: string, option: ClarifyOption | string) => void;
   sessionTitle: string;
@@ -25,6 +25,9 @@ interface Props {
   placeholder?: string;
   isOffline?: boolean;
   onActivate?: () => void;
+  webSearchState?: OrgFeatureSettingState | null;
+  webSearchMode?: WebSearchMode;
+  onWebSearchModeChange?: (mode: WebSearchMode) => void;
 }
 
 export function ChatPanel({
@@ -45,6 +48,9 @@ export function ChatPanel({
   placeholder,
   isOffline = false,
   onActivate,
+  webSearchState,
+  webSearchMode = 'off',
+  onWebSearchModeChange,
 }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [showHistory, setShowHistory] = useState(false);
@@ -164,6 +170,9 @@ export function ChatPanel({
               onSend={onSendMessage}
               disabled={messages[messages.length - 1]?.isLoading}
               placeholder={placeholder}
+              webSearchState={webSearchState}
+              webSearchMode={webSearchMode}
+              onWebSearchModeChange={onWebSearchModeChange}
             />
           </div>
         )}

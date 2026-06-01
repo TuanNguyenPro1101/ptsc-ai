@@ -7,7 +7,9 @@ import {
   ChatSessionDetail,
   Message,
   FeedbackRating,
+  WebSearchMode,
   TemplateCatalogEntry,
+  OrgFeatureSettingsResponse,
   OrgSummaryResponse,
   OrgReadinessResponse,
   OrgMemberInviteResponse,
@@ -334,6 +336,7 @@ export async function askQuestion(
   sessionId: string,
   personaId?: string,
   clarificationEntitySetId?: string,
+  webSearchMode?: WebSearchMode,
 ): Promise<QueryResponse> {
   let res: Response;
   try {
@@ -344,6 +347,9 @@ export async function askQuestion(
     };
     if (clarificationEntitySetId) {
       body.clarification_entity_set_id = clarificationEntitySetId;
+    }
+    if (webSearchMode) {
+      body.web_search_mode = webSearchMode;
     }
     res = await apiFetch('/query', {
       method: 'POST',
@@ -367,6 +373,7 @@ export async function askQuestionStream(
   onEvent: (event: QueryStreamEvent) => void,
   personaId?: string,
   clarificationEntitySetId?: string,
+  webSearchMode?: WebSearchMode,
 ): Promise<QueryResponse> {
   const controller = new AbortController();
   const timeoutMs = getStreamTimeoutMs();
@@ -388,6 +395,9 @@ export async function askQuestionStream(
     };
     if (clarificationEntitySetId) {
       body.clarification_entity_set_id = clarificationEntitySetId;
+    }
+    if (webSearchMode) {
+      body.web_search_mode = webSearchMode;
     }
     res = await apiFetch('/query/stream', {
       method: 'POST',
@@ -604,6 +614,22 @@ export async function getCurrentOrg(): Promise<OrgSummaryResponse> {
   const payload = normalizeApiPayload(await res.json());
   persistWorkspaceIdentity(payload);
   return payload;
+}
+
+export async function getCurrentOrgFeatures(): Promise<OrgFeatureSettingsResponse> {
+  const res = await apiFetch('/orgs/current/features', { headers: pilotHeaders() });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function updateCurrentOrgWebSearchFeature(enabled: boolean): Promise<OrgFeatureSettingsResponse> {
+  const res = await apiFetch('/orgs/current/features/web-search', {
+    method: 'PATCH',
+    headers: { ...pilotHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
 }
 
 export async function activateOrg(key: string): Promise<OrgActivationResponse> {

@@ -299,9 +299,22 @@ export function ResultPanel({ data, isAdmin = false }: { data: QueryResponse; is
   }
 
   if (data.response_type === 'web_fusion') {
+    const webSearchTone = data.web_search_status === 'locked'
+      ? 'border-amber-200 bg-amber-50 text-amber-800'
+      : data.web_search_status === 'failed'
+        ? 'border-amber-200 bg-amber-50 text-amber-800'
+        : data.web_search_status === 'off'
+          ? 'border-slate-200 bg-slate-50 text-slate-700'
+          : 'border-sky-200 bg-sky-50 text-sky-800';
     return (
       <div className="result-panel flex flex-col bg-canvas w-full relative min-w-0 lg:h-full print:bg-white">
         <div className="p-4 sm:p-6 space-y-4 lg:flex-1 lg:overflow-y-auto">
+          {data.web_search_notice && (
+            <div className={`rounded-2xl border px-4 py-3 text-sm font-medium ${webSearchTone}`}>
+              {data.web_search_notice}
+            </div>
+          )}
+
           <div className="rounded-2xl border border-sky-200 bg-[linear-gradient(180deg,#f6fbff_0%,#eef7ff_100%)] p-5 shadow-card">
             <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-sky-700">Nguồn Ngoài Workspace</p>
             <h2 className="mt-2 text-lg font-bold text-slate-900">Thông tin web đã được tách riêng khỏi dữ liệu nội bộ</h2>
@@ -389,7 +402,9 @@ export function ResultPanel({ data, isAdmin = false }: { data: QueryResponse; is
               ))}
               {(!data.external_sources || data.external_sources.length === 0) && (
                 <p className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-4 py-4 text-sm text-slate-500">
-                  Chưa có nguồn nào trong whitelist đủ phù hợp để trích dẫn cho câu hỏi này.
+                  {data.web_search_status === 'enabled'
+                    ? 'Chưa có nguồn web nào đủ phù hợp để trích dẫn cho câu hỏi này.'
+                    : 'Kết quả hiện tại không có trích dẫn web, nên phần này đang để trống.'}
                 </p>
               )}
             </div>
