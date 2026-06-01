@@ -6,13 +6,14 @@ import json
 import re
 from html import unescape
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote_plus, urlparse
 
 import httpx
 
 from artifact_store import create_artifact
 from config import settings
 from llm import generate_text_sync
+from pii import mask as _pii_mask
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _SPACE_RE = re.compile(r"\s+")
@@ -59,16 +60,44 @@ def _extract_urls(question: str) -> list[str]:
     return [match.group(0) for match in _URL_RE.finditer(str(question or ""))]
 
 
+def _search_query(question: str) -> str:
+    text = _pii_mask(str(question or ""))
+    text = re.sub(r"https?://[^\s)>\]]+", " ", text)
+    text = _SPACE_RE.sub(" ", text).strip()
+    return quote_plus(text[:180] or "manufacturing vietnam")
+
+
+def _domain_search_urls(domain: str, query: str) -> list[str]:
+    if domain.endswith("wikipedia.org"):
+        return [
+            f"https://vi.wikipedia.org/w/index.php?search={query}",
+            f"https://en.wikipedia.org/w/index.php?search={query}",
+        ]
+    if domain.endswith("facebook.com"):
+        return [f"https://www.facebook.com/search/top?q={query}"]
+    if domain.endswith("linkedin.com"):
+        return [f"https://www.linkedin.com/search/results/companies/?keywords={query}"]
+    return [
+        f"https://{domain}/search?q={query}",
+        f"https://{domain}/?s={query}",
+    ]
+
+
 def _candidate_urls(question: str, allowed_domains: list[str]) -> list[str]:
     candidates: list[str] = []
     for url in _extract_urls(question):
         if _is_allowed_url(url, allowed_domains):
             candidates.append(url)
+    query = _search_query(question)
     for domain in allowed_domains:
+        for url in _domain_search_urls(domain, query):
+            if url not in candidates:
+                candidates.append(url)
         homepage = f"https://{domain}"
         if homepage not in candidates:
             candidates.append(homepage)
-    return candidates[: max(int(settings.WEB_FUSION_MAX_RESULTS or 4), 1)]
+    max_fetches = max(int(settings.WEB_FUSION_MAX_RESULTS or 6), 1) * 3
+    return candidates[:max_fetches]
 
 
 def _fetch_page(url: str, *, timeout_seconds: float) -> dict[str, Any] | None:
@@ -132,7 +161,7 @@ def collect_external_sources(question: str) -> list[dict[str, Any]]:
         hits.append(payload)
 
     hits.sort(key=lambda item: item.get("confidence", 0.0), reverse=True)
-    trimmed = hits[: max(int(settings.WEB_FUSION_MAX_RESULTS or 4), 1)]
+    trimmed = hits[: max(int(settings.WEB_FUSION_MAX_RESULTS or 6), 1)]
     return [
         {
             "title": str(item.get("title") or item.get("domain") or "External source"),
@@ -148,15 +177,80 @@ def collect_external_sources(question: str) -> list[dict[str, Any]]:
     ]
 
 
-def synthesize_external_answer(question: str, sources: list[dict[str, Any]]) -> str:
-    if not sources:
-        return (
-            "Tôi chưa tìm thấy nguồn ngoài workspace phù hợp trong whitelist hiện tại. "
-            "Bạn có thể nêu rõ domain cần kiểm tra hoặc mở rộng danh sách domain được phép."
+def _summarize_sql_answer(sql_answer: dict[str, Any] | None) -> dict[str, Any]:
+    payload = dict(sql_answer or {})
+    rows = payload.get("rows") or []
+    columns = payload.get("columns") or []
+    if not rows:
+        return {"available": False, "text": "Không có kết quả SQL nội bộ phù hợp.", "rows": [], "columns": []}
+    lines = []
+    for index, row in enumerate(rows[:6], start=1):
+        if isinstance(row, dict):
+            pairs = [f"{key}: {value}" for key, value in list(row.items())[:8]]
+            lines.append(f"{index}. " + ", ".join(pairs))
+        else:
+            lines.append(f"{index}. {row}")
+    return {
+        "available": True,
+        "text": "\n".join(lines),
+        "rows": rows,
+        "columns": columns,
+        "sql": payload.get("sql") or "",
+        "tables_used": payload.get("tables_used") or [],
+    }
+
+
+def _summarize_rag_answer(rag_answer: dict[str, Any] | None) -> dict[str, Any]:
+    hits = list((rag_answer or {}).get("hits") or [])
+    if not hits:
+        return {"available": False, "text": "Không có tài liệu nội bộ liên quan.", "hits": []}
+    lines = []
+    for index, hit in enumerate(hits[:4], start=1):
+        citation = hit.get("citation") or hit.get("title") or hit.get("doc_id") or f"Nguồn {index}"
+        content = str(hit.get("content") or hit.get("snippet") or "").strip()[:420]
+        lines.append(f"[{index}] {citation}: {content}")
+    return {"available": True, "text": "\n".join(lines), "hits": hits}
+
+
+def _fallback_fusion_answer(
+    question: str,
+    *,
+    sources: list[dict[str, Any]],
+    sql_summary: dict[str, Any],
+    rag_summary: dict[str, Any],
+) -> str:
+    parts = []
+    if sql_summary.get("available"):
+        parts.append("Dữ liệu công ty: ORCA đã tìm thấy dữ liệu nội bộ liên quan; xem bảng kết quả để đối chiếu số liệu chính.")
+    else:
+        parts.append("Dữ liệu công ty: chưa có kết quả bảng tính nội bộ đủ rõ cho câu hỏi này.")
+    if rag_summary.get("available"):
+        parts.append("Tài liệu nội bộ: có nguồn tài liệu workspace liên quan để bổ sung bối cảnh.")
+    if sources:
+        best = sources[0]
+        parts.append(
+            "Nguồn bên ngoài: "
+            f"{best.get('title') or best.get('domain')} — {best.get('excerpt') or 'không có mô tả ngắn.'}"
         )
+    else:
+        parts.append("Nguồn bên ngoài: chưa tìm thấy nguồn phù hợp trong whitelist hiện tại.")
+    return "\n".join(parts)
+
+
+def synthesize_web_company_answer(
+    question: str,
+    sources: list[dict[str, Any]],
+    *,
+    sql_answer: dict[str, Any] | None = None,
+    rag_answer: dict[str, Any] | None = None,
+) -> tuple[str, dict[str, Any], dict[str, Any]]:
+    sql_summary = _summarize_sql_answer(sql_answer)
+    rag_summary = _summarize_rag_answer(rag_answer)
 
     prompt_payload = {
-        "question": question,
+        "question": _pii_mask(question),
+        "company_sql_evidence": sql_summary["text"],
+        "internal_document_evidence": rag_summary["text"],
         "sources": [
             {
                 "title": source.get("title"),
@@ -167,17 +261,26 @@ def synthesize_external_answer(question: str, sources: list[dict[str, Any]]) -> 
             for source in sources
         ],
     }
+    if not sources and not sql_summary.get("available") and not rag_summary.get("available"):
+        return (
+            "Tôi chưa tìm thấy nguồn nội bộ hoặc nguồn ngoài workspace phù hợp trong whitelist hiện tại. "
+            "Bạn có thể nêu rõ domain cần kiểm tra hoặc mở rộng danh sách domain được phép.",
+            sql_summary,
+            rag_summary,
+        )
+
     try:
         if not str(settings.OPENAI_API_KEY or "").strip().startswith("sk-"):
             raise RuntimeError("missing_openai_key")
         answer = generate_text_sync(
             kind="web_fusion",
             system_prompt=(
-                "Bạn đang tổng hợp thông tin công ty từ nguồn ngoài workspace đã whitelist. "
-                "Chỉ được dựa trên source list đã cho. Nếu nguồn mỏng hoặc mơ hồ, phải nói rõ giới hạn."
+                "Bạn là ORCA Web+Company Fusion Agent. Kết hợp dữ liệu công ty, tài liệu nội bộ và nguồn ngoài whitelist. "
+                "Không bịa số liệu. Mọi nhận định từ web phải gắn với nguồn đã cho. Nếu nguồn mỏng, nói rõ giới hạn."
             ),
             user_prompt=(
-                "Tóm tắt ngắn gọn bằng tiếng Việt và luôn nhắc rõ đây là nguồn ngoài workspace.\n\n"
+                "Trả lời tiếng Việt theo đúng 3 phần ngắn: Dữ liệu công ty, Nguồn bên ngoài, Nhận định/khuyến nghị. "
+                "Nếu phần nào không có evidence thì ghi rõ không có. Không lẫn nguồn web với dữ liệu nội bộ.\n\n"
                 f"{json.dumps(prompt_payload, ensure_ascii=False)}"
             ),
             temperature=0.1,
@@ -185,14 +288,14 @@ def synthesize_external_answer(question: str, sources: list[dict[str, Any]]) -> 
             max_output_tokens=700,
         ).strip()
         if answer:
-            return answer
+            return answer, sql_summary, rag_summary
     except Exception:
         pass
 
-    best = sources[0]
     return (
-        "Tôi đã kiểm tra nguồn ngoài workspace trong whitelist và đây là tín hiệu mạnh nhất hiện có: "
-        f"{best.get('title') or best.get('domain')} — {best.get('excerpt') or 'không có mô tả ngắn.'}"
+        _fallback_fusion_answer(question, sources=sources, sql_summary=sql_summary, rag_summary=rag_summary),
+        sql_summary,
+        rag_summary,
     )
 
 
@@ -200,14 +303,32 @@ def run_web_company_fusion(
     question: str,
     *,
     tenant_id: str | None = None,
+    sql_answer: dict[str, Any] | None = None,
+    rag_answer: dict[str, Any] | None = None,
     create_artifact_record: bool = False,
 ) -> dict[str, Any]:
     sources = collect_external_sources(question)
-    answer = synthesize_external_answer(question, sources)
+    answer, sql_summary, rag_summary = synthesize_web_company_answer(
+        question,
+        sources,
+        sql_answer=sql_answer,
+        rag_answer=rag_answer,
+    )
     payload = {
         "question": question,
         "answer": answer,
         "external_sources": [{key: value for key, value in source.items() if key != "body"} for source in sources],
+        "company_data": {
+            "available": bool(sql_summary.get("available")),
+            "rows": sql_summary.get("rows") or [],
+            "columns": sql_summary.get("columns") or [],
+            "sql": sql_summary.get("sql") or "",
+            "tables_used": sql_summary.get("tables_used") or [],
+        },
+        "internal_documents": {
+            "available": bool(rag_summary.get("available")),
+            "hits": rag_summary.get("hits") or [],
+        },
         "response_type": "web_fusion",
     }
 

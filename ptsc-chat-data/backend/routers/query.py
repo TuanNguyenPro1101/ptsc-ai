@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from typing import Any
 
@@ -86,6 +87,13 @@ from fusion import FusionResult, fuse_responses
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
+_WEB_FUSION_SQL_SIGNAL = re.compile(
+    r"\b(doanh\s*thu|revenue|loi\s*nhuan|profit|chi\s*phi|cost|oee|san\s*luong|"
+    r"defect|loi|downtime|dung\s*may|ton\s*kho|inventory|cong\s*no|ar|don\s*hang|"
+    r"khach\s*hang|customer|sku|san\s*pham|machine|may|kpi|so\s*lieu|du\s*lieu)\b",
+    flags=re.IGNORECASE,
+)
+
 
 def _record_trial_query_success(access_context: dict[str, Any], snapshot: dict[str, Any]) -> int:
     if not snapshot.get("enforced"):
@@ -108,6 +116,64 @@ def _resolve_workspace_template_slug(access_context: dict[str, Any]) -> str | No
         return None
     slug = str(org.get("setup_template") or org.get("industry") or "").strip()
     return slug or None
+
+
+def _should_run_company_sql_leg(question: str) -> bool:
+    return bool(_WEB_FUSION_SQL_SIGNAL.search(str(question or "").lower()))
+
+
+async def _build_web_company_fusion_payload(
+    *,
+    main_module: Any,
+    req: QueryRequest,
+    access_context: dict[str, Any],
+    followup_context: dict[str, Any] | None,
+    session_context_store: Any,
+) -> dict[str, Any]:
+    from agents.web_company_fusion import run_web_company_fusion
+
+    sql_answer: dict[str, Any] | None = None
+    rag_answer: dict[str, Any] | None = None
+
+    if _should_run_company_sql_leg(req.question):
+        sql_started = time.perf_counter()
+        try:
+            query_db_path = _resolve_query_db_path(access_context)
+            await mdm_resolver.load_from_db(query_db_path)
+            sql_answer = await asyncio.wait_for(
+                main_module._run_pipeline_with_access(req.question, query_db_path, followup_context, access_context),
+                timeout=max(float(settings.SQL_PIPELINE_TIMEOUT_SECONDS), 1.0),
+            )
+        except Exception as exc:
+            sql_answer = {"error": str(exc)}
+        finally:
+            record_stage_latency("web_fusion_sql", int((time.perf_counter() - sql_started) * 1000))
+
+    if settings.ENABLE_RAG:
+        rag_started = time.perf_counter()
+        try:
+            hits = await _search_rag_hits(
+                req=req,
+                access_context=access_context,
+                session_context_store=session_context_store,
+            )
+            rag_answer = {"hits": hits} if hits else None
+        except Exception as exc:
+            rag_answer = {"error": str(exc), "hits": []}
+        finally:
+            record_stage_latency("web_fusion_rag", int((time.perf_counter() - rag_started) * 1000))
+
+    fusion_started = time.perf_counter()
+    try:
+        return await asyncio.to_thread(
+            run_web_company_fusion,
+            req.question,
+            tenant_id=str(access_context.get("org_id") or "default"),
+            sql_answer=sql_answer,
+            rag_answer=rag_answer,
+        )
+    finally:
+        record_stage_latency("web_fusion", int((time.perf_counter() - fusion_started) * 1000))
 
 
 def _classify_request_intent_for_workspace(main_module: Any, question: str, template_slug: str | None):
@@ -197,6 +263,17 @@ def _build_web_fusion_response(
 ) -> QueryResponse:
     summary = str(payload.get("answer") or "").strip()
     external_sources = list(payload.get("external_sources") or [])
+    company_data = payload.get("company_data") if isinstance(payload.get("company_data"), dict) else {}
+    internal_documents = payload.get("internal_documents") if isinstance(payload.get("internal_documents"), dict) else {}
+    rows = list((company_data or {}).get("rows") or [])
+    columns = list((company_data or {}).get("columns") or [])
+    sql = str((company_data or {}).get("sql") or "")
+    rag_hit_models: list[RagSearchHit] = []
+    for hit in list((internal_documents or {}).get("hits") or []):
+        try:
+            rag_hit_models.append(RagSearchHit(**hit))
+        except Exception:
+            continue
     insight = InsightResponse(
         summary=summary,
         trends=[],
@@ -210,10 +287,10 @@ def _build_web_fusion_response(
     return QueryResponse(
         query_id=query_id,
         question=question,
-        sql="",
-        columns=[],
-        column_labels={},
-        rows=[],
+        sql=sql,
+        columns=columns,
+        column_labels=field_labels(columns) if columns else {},
+        rows=rows,
         charts=[],
         chart_config=None,
         insight=insight,
@@ -226,12 +303,12 @@ def _build_web_fusion_response(
         debug_metadata=None,
         request_intent=request_intent,
         direct_response=summary,
-        unit_metadata={},
+        unit_metadata=build_unit_metadata(rows, columns) if rows and columns else {},
         user_id=str(access_context.get("user_id") or ""),
         user_role=str(access_context.get("role") or ""),
         rbac_filters_applied=[],
         decision=None,
-        rag_hits=[],
+        rag_hits=rag_hit_models,
         external_sources=external_sources,
         response_type="web_fusion",
     )
@@ -307,15 +384,13 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
             )
             return _serialize_query_response(response)
         if request_intent.request_intent == "web_company_fusion":
-            from agents.web_company_fusion import run_web_company_fusion
-
-            fusion_started = time.perf_counter()
-            fusion_payload = await asyncio.to_thread(
-                run_web_company_fusion,
-                req.question,
-                tenant_id=str(access_context.get("org_id") or "default"),
+            fusion_payload = await _build_web_company_fusion_payload(
+                main_module=_main,
+                req=req,
+                access_context=access_context,
+                followup_context=followup_context,
+                session_context_store=_main.session_context_store,
             )
-            record_stage_latency("web_fusion", int((time.perf_counter() - fusion_started) * 1000))
             latency = int((time.time() - start) * 1000)
             observability = finalize_trace(trace_id, total_latency_ms=latency)
             response = _build_web_fusion_response(
@@ -327,12 +402,14 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
                 latency_ms=latency,
                 trace_id=trace_id,
             )
+            company_data = fusion_payload.get("company_data") if isinstance(fusion_payload.get("company_data"), dict) else {}
             _append_query_log(
                 req,
-                [],
+                list((company_data or {}).get("tables_used") or []),
                 latency,
                 False,
                 query_id=query_id,
+                sql=str((company_data or {}).get("sql") or ""),
                 query_mode="web_company_fusion",
                 observability=observability,
                 request_intent=request_intent,
@@ -347,9 +424,9 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
                 access_context=access_context,
                 session_id=req.session_id,
                 question=req.question,
-                sql="",
-                tables_used=[],
-                row_count=0,
+                sql=str((company_data or {}).get("sql") or ""),
+                tables_used=list((company_data or {}).get("tables_used") or []),
+                row_count=len(list((company_data or {}).get("rows") or [])),
                 duration_ms=latency,
                 status="success",
                 observability=observability,
@@ -816,15 +893,13 @@ async def query_stream(req: QueryRequest, request: Request):
                 yield _sse_envelope("done", {"response": _serialize_query_response(response).model_dump()})
                 return
             if request_intent.request_intent == "web_company_fusion":
-                from agents.web_company_fusion import run_web_company_fusion
-
-                fusion_started = time.perf_counter()
-                fusion_payload = await asyncio.to_thread(
-                    run_web_company_fusion,
-                    req.question,
-                    tenant_id=str(access_context.get("org_id") or "default"),
+                fusion_payload = await _build_web_company_fusion_payload(
+                    main_module=_main,
+                    req=req,
+                    access_context=access_context,
+                    followup_context=followup_context,
+                    session_context_store=_main.session_context_store,
                 )
-                record_stage_latency("web_fusion", int((time.perf_counter() - fusion_started) * 1000))
                 latency = int((time.time() - start) * 1000)
                 record_stage_latency("time_to_final_answer", latency)
                 observability = finalize_trace(trace_id, total_latency_ms=latency)
@@ -837,12 +912,14 @@ async def query_stream(req: QueryRequest, request: Request):
                     latency_ms=latency,
                     trace_id=trace_id,
                 )
+                company_data = fusion_payload.get("company_data") if isinstance(fusion_payload.get("company_data"), dict) else {}
                 _append_query_log(
                     req,
-                    [],
+                    list((company_data or {}).get("tables_used") or []),
                     latency,
                     False,
                     query_id=query_id,
+                    sql=str((company_data or {}).get("sql") or ""),
                     query_mode="web_company_fusion",
                     observability=observability,
                     request_intent=request_intent,
@@ -857,9 +934,9 @@ async def query_stream(req: QueryRequest, request: Request):
                     access_context=access_context,
                     session_id=req.session_id,
                     question=req.question,
-                    sql="",
-                    tables_used=[],
-                    row_count=0,
+                    sql=str((company_data or {}).get("sql") or ""),
+                    tables_used=list((company_data or {}).get("tables_used") or []),
+                    row_count=len(list((company_data or {}).get("rows") or [])),
                     duration_ms=latency,
                     status="success",
                     observability=observability,

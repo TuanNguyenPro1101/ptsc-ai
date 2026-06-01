@@ -17,6 +17,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
+from config import settings
 from data_uploader import import_excel, import_excel_to_postgres
 from import_mapping_store import (
     create_mapping_plan,
@@ -386,7 +387,7 @@ def _run_llm_resolution(
             system_prompt=IMPORT_SCHEMA_MAPPING_SYSTEM_PROMPT,
             user_prompt=build_import_schema_mapping_prompt(json.dumps(payload, ensure_ascii=False)),
             temperature=0,
-            force_model="gpt-5.4-nano-2026-03-17",
+            force_model=str(settings.SAVING_MODEL or settings.MODEL),
             max_output_tokens=800,
         ).strip()
         if not raw:

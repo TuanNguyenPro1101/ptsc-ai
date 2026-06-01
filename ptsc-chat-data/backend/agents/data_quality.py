@@ -58,6 +58,18 @@ _CRITICAL_DATE_COLUMNS = {
     "invoice_date",
 }
 
+_READINESS_LABELS = {
+    "ready": "Sẵn sàng phân tích",
+    "usable_with_warnings": "Dùng được nhưng cần rà soát",
+    "needs_fix": "Cần sửa trước khi tin cậy",
+}
+
+_SEVERITY_LABELS = {
+    "critical": "Nghiêm trọng",
+    "warning": "Cảnh báo",
+    "info": "Thông tin",
+}
+
 
 def _is_postgres() -> bool:
     return str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres"
@@ -207,6 +219,130 @@ def _row_to_value(row: Any, key: str = "value") -> Any:
 
 def _evidence(sql: str, description: str) -> dict[str, Any]:
     return {"sql": sql, "description": description}
+
+
+def _make_finding(
+    *,
+    check: str,
+    table: str,
+    severity: str,
+    message: str,
+    fix: str,
+    impact: str,
+    column: str | None = None,
+    **extra: Any,
+) -> dict[str, Any]:
+    payload = {
+        "check": check,
+        "table": table,
+        "severity": severity,
+        "severity_label_vi": _SEVERITY_LABELS.get(severity, severity),
+        "message": message,
+        "message_vi": message,
+        "suggested_fix_vi": fix,
+        "impact_vi": impact,
+    }
+    if column:
+        payload["column"] = column
+    payload.update(extra)
+    return payload
+
+
+def _finding_message(check: str, finding: dict[str, Any]) -> tuple[str, str, str]:
+    table = str(finding.get("table") or "")
+    column = str(finding.get("column") or "")
+    count = int(finding.get("count") or finding.get("issue_count") or 0)
+    if check == "row_count":
+        return (
+            f"Bảng '{table}' đang trống, các KPI phụ thuộc bảng này có thể không trả lời được.",
+            "Upload dữ liệu cho bảng này hoặc xác nhận bảng này không nằm trong phạm vi pilot.",
+            "Các câu hỏi cần dữ liệu bảng này sẽ thiếu kết quả hoặc trả về 0.",
+        )
+    if check == "null_rate":
+        rate = float(finding.get("null_rate") or 0)
+        return (
+            f"Cột '{table}.{column}' có {rate:.1f}% giá trị trống.",
+            "Bổ sung dữ liệu thiếu hoặc map lại đúng cột nguồn trước khi import.",
+            "Có thể làm sai phân nhóm, join hoặc KPI tính theo cột này.",
+        )
+    if check == "fk_orphan":
+        parent = str(finding.get("parent_table") or "")
+        return (
+            f"Cột '{table}.{column}' có {count} dòng không tìm thấy mã tương ứng trong '{parent}'.",
+            "Bổ sung master data hoặc sửa mã tham chiếu trong file nguồn.",
+            "Có thể làm rơi dòng khi join và làm lệch báo cáo theo máy/sản phẩm/khách hàng.",
+        )
+    if check == "duplicate_business_key":
+        return (
+            f"Bảng '{table}' có {count} nhóm business key bị trùng.",
+            "Gộp hoặc loại bỏ bản ghi trùng trước khi dùng dữ liệu cho phân tích.",
+            "Có thể nhân đôi số liệu khi ORCA tổng hợp theo khóa này.",
+        )
+    if check == "future_date":
+        return (
+            f"Cột '{table}.{column}' có {count} dòng nằm ở ngày tương lai.",
+            "Kiểm tra định dạng ngày hoặc kỳ dữ liệu trong file nguồn.",
+            "Có thể làm sai xu hướng theo tháng/quý và briefing.",
+        )
+    if check == "negative_revenue":
+        return (
+            f"Bảng '{table}' có {count} dòng doanh thu âm.",
+            "Xác nhận đây là hoàn trả/điều chỉnh hợp lệ hoặc tách thành loại giao dịch riêng.",
+            "Có thể làm sai doanh thu và biên lợi nhuận.",
+        )
+    if check == "cogs_gt_revenue":
+        return (
+            f"Bảng '{table}' có {count} dòng giá vốn lớn hơn doanh thu.",
+            "Kiểm tra đơn giá, chiết khấu, giá vốn hoặc nghiệp vụ bán lỗ.",
+            "Ảnh hưởng trực tiếp tới lợi nhuận và margin.",
+        )
+    if check == "non_positive_quantity":
+        return (
+            f"Cột '{table}.{column}' có {count} dòng số lượng không dương.",
+            "Kiểm tra trả hàng, hủy đơn hoặc lỗi nhập số lượng.",
+            "Có thể làm sai sản lượng, đơn hàng và tồn kho.",
+        )
+    if check == "missing_downtime_reason":
+        return (
+            f"Bảng '{table}' có {count} dòng downtime chưa có lý do dừng máy.",
+            "Bổ sung reason_code/reason_desc để ORCA phân tích nguyên nhân downtime.",
+            "Các câu hỏi 'vì sao OEE thấp' hoặc downtime theo nguyên nhân sẽ kém tin cậy.",
+        )
+    if check == "defect_exceeds_output":
+        return (
+            f"Bảng '{table}' có {count} dòng số lỗi lớn hơn sản lượng thực tế.",
+            "Kiểm tra mapping actual_qty/defect_qty hoặc đơn vị đo.",
+            "Ảnh hưởng trực tiếp tới defect rate và quality KPI.",
+        )
+    if check == "negative_inventory":
+        return (
+            f"Bảng '{table}' có {count} dòng tồn kho hoặc WIP âm.",
+            "Kiểm tra điều chỉnh kho, đơn vị tính hoặc snapshot tồn kho.",
+            "Có thể làm sai cảnh báo tồn kho và WIP.",
+        )
+    if check == "paid_exceeds_gross":
+        return (
+            f"Bảng '{table}' có {count} hóa đơn paid_amount lớn hơn gross_amount.",
+            "Đối chiếu thanh toán, VAT và trạng thái hóa đơn.",
+            "Có thể làm sai công nợ và aging.",
+        )
+    return (
+        str(finding.get("message") or f"Phát hiện vấn đề dữ liệu ở bảng '{table}'."),
+        "Rà soát file nguồn hoặc mapping import cho khu vực dữ liệu này.",
+        "Có thể ảnh hưởng tới các câu hỏi/KPI phụ thuộc dữ liệu này.",
+    )
+
+
+def _localize_finding(finding: dict[str, Any]) -> dict[str, Any]:
+    check = str(finding.get("check") or "")
+    message, fix, impact = _finding_message(check, finding)
+    localized = dict(finding)
+    localized["message"] = message
+    localized["message_vi"] = message
+    localized["suggested_fix_vi"] = fix
+    localized["impact_vi"] = impact
+    localized["severity_label_vi"] = _SEVERITY_LABELS.get(str(localized.get("severity") or ""), str(localized.get("severity") or ""))
+    return localized
 
 
 def _check_row_counts(conn: Any, specs: tuple[ImportTableSpec, ...], *, connector: str) -> dict[str, Any]:
@@ -496,6 +632,160 @@ def _check_kpi_sanity(conn: Any, specs: tuple[ImportTableSpec, ...], *, connecto
     return {"findings": findings, "evidence": evidence, "checks": checks}
 
 
+def _check_mechanical_sanity(conn: Any, specs: tuple[ImportTableSpec, ...], *, connector: str) -> dict[str, Any]:
+    """Mechanical/manufacturing-specific sanity checks used by the pilot template."""
+    del specs
+    findings: list[dict[str, Any]] = []
+    evidence: list[dict[str, Any]] = []
+    checks = 0
+
+    def _columns(table: str) -> set[str]:
+        if not _table_exists(conn, table, connector=connector):
+            return set()
+        return set(_get_columns(conn, table, connector=connector))
+
+    columns = _columns("fact_downtime")
+    if {"reason_desc", "reason_code"}.intersection(columns):
+        checks += 1
+        reason_exprs = []
+        if "reason_desc" in columns:
+            reason_exprs.append(f"TRIM(COALESCE({_quote_ident('reason_desc')}, '')) = ''")
+        if "reason_code" in columns:
+            reason_exprs.append(f"TRIM(COALESCE({_quote_ident('reason_code')}, '')) = ''")
+        sql = f"SELECT COUNT(*) AS issue_count FROM {_quote_ident('fact_downtime')} WHERE {' AND '.join(reason_exprs)}"
+        row = conn.execute(sql).fetchone()
+        issue_count = int(_row_to_value(row, "issue_count") or 0)
+        if issue_count > 0:
+            findings.append(
+                {
+                    "check": "missing_downtime_reason",
+                    "table": "fact_downtime",
+                    "severity": "warning",
+                    "count": issue_count,
+                }
+            )
+        evidence.append(_evidence(sql, f"fact_downtime: {issue_count} rows missing downtime reason"))
+
+    columns = _columns("fact_production_run")
+    if {"actual_qty", "defect_qty"}.issubset(columns):
+        checks += 1
+        sql = (
+            f"SELECT COUNT(*) AS issue_count FROM {_quote_ident('fact_production_run')} "
+            f"WHERE {_quote_ident('actual_qty')} IS NOT NULL "
+            f"AND {_quote_ident('defect_qty')} IS NOT NULL "
+            f"AND {_quote_ident('defect_qty')} > {_quote_ident('actual_qty')}"
+        )
+        row = conn.execute(sql).fetchone()
+        issue_count = int(_row_to_value(row, "issue_count") or 0)
+        if issue_count > 0:
+            findings.append(
+                {
+                    "check": "defect_exceeds_output",
+                    "table": "fact_production_run",
+                    "severity": "critical",
+                    "count": issue_count,
+                }
+            )
+        evidence.append(_evidence(sql, f"fact_production_run: {issue_count} rows defect_qty > actual_qty"))
+
+    columns = _columns("fact_inventory_on_hand")
+    inventory_candidates = [column for column in ("qty_on_hand", "qty_wip", "qty_reserved") if column in columns]
+    for column in inventory_candidates:
+        checks += 1
+        sql = (
+            f"SELECT COUNT(*) AS issue_count FROM {_quote_ident('fact_inventory_on_hand')} "
+            f"WHERE {_quote_ident(column)} IS NOT NULL AND {_quote_ident(column)} < 0"
+        )
+        row = conn.execute(sql).fetchone()
+        issue_count = int(_row_to_value(row, "issue_count") or 0)
+        if issue_count > 0:
+            findings.append(
+                {
+                    "check": "negative_inventory",
+                    "table": "fact_inventory_on_hand",
+                    "column": column,
+                    "severity": "critical",
+                    "count": issue_count,
+                }
+            )
+        evidence.append(_evidence(sql, f"fact_inventory_on_hand.{column}: {issue_count} negative rows"))
+
+    columns = _columns("fact_invoice")
+    if {"paid_amount", "gross_amount"}.issubset(columns):
+        checks += 1
+        sql = (
+            f"SELECT COUNT(*) AS issue_count FROM {_quote_ident('fact_invoice')} "
+            f"WHERE {_quote_ident('paid_amount')} IS NOT NULL "
+            f"AND {_quote_ident('gross_amount')} IS NOT NULL "
+            f"AND {_quote_ident('paid_amount')} > {_quote_ident('gross_amount')}"
+        )
+        row = conn.execute(sql).fetchone()
+        issue_count = int(_row_to_value(row, "issue_count") or 0)
+        if issue_count > 0:
+            findings.append(
+                {
+                    "check": "paid_exceeds_gross",
+                    "table": "fact_invoice",
+                    "severity": "warning",
+                    "count": issue_count,
+                }
+            )
+        evidence.append(_evidence(sql, f"fact_invoice: {issue_count} rows paid_amount > gross_amount"))
+
+    return {"findings": findings, "evidence": evidence, "checks": checks}
+
+
+def _health_score(*, severity_counts: dict[str, int], checks_run: int) -> int:
+    if checks_run <= 0:
+        return 0
+    score = 100
+    score -= int(severity_counts.get("critical") or 0) * 14
+    score -= int(severity_counts.get("warning") or 0) * 5
+    return max(0, min(100, score))
+
+
+def _readiness_status(*, severity_counts: dict[str, int]) -> str:
+    if int(severity_counts.get("critical") or 0) > 0:
+        return "needs_fix"
+    if int(severity_counts.get("warning") or 0) > 0:
+        return "usable_with_warnings"
+    return "ready"
+
+
+def _recommended_actions(findings: list[dict[str, Any]]) -> list[str]:
+    actions: list[str] = []
+    seen: set[str] = set()
+    for finding in findings:
+        action = str(finding.get("suggested_fix_vi") or "").strip()
+        if not action or action in seen:
+            continue
+        seen.add(action)
+        actions.append(action)
+        if len(actions) >= 5:
+            break
+    if not actions:
+        actions.append("Không có hành động bắt buộc. Có thể bắt đầu hỏi KPI và theo dõi kết quả.")
+    return actions
+
+
+def _impacted_questions(template_slug: str, findings: list[dict[str, Any]]) -> list[str]:
+    tables = {str(finding.get("table") or "") for finding in findings}
+    impacted: list[str] = []
+    if template_slug == "mechanical_manufacturing":
+        if {"fact_production_run", "fact_downtime", "dim_machine"} & tables:
+            impacted.append("OEE, sản lượng, downtime theo máy/nguyên nhân")
+        if {"fact_inventory_on_hand", "dim_product", "dim_bom"} & tables:
+            impacted.append("Tồn kho, WIP, vật tư/sản phẩm")
+        if {"fact_sales_order", "fact_invoice", "fact_ar_aging", "dim_customer"} & tables:
+            impacted.append("Doanh thu, đơn hàng, công nợ khách hàng")
+    else:
+        if any(table.startswith("fact_") for table in tables):
+            impacted.append("Các KPI tổng hợp dựa trên bảng giao dịch đang có cảnh báo")
+        if any(table.startswith("dim_") for table in tables):
+            impacted.append("Các phân tích theo master data có thể bị lệch nhóm")
+    return impacted[:5]
+
+
 def run_data_quality_checks(
     *,
     db_path: str | None = None,
@@ -527,6 +817,7 @@ def run_data_quality_checks(
                 _check_duplicates,
                 _check_date_ranges,
                 _check_kpi_sanity,
+                _check_mechanical_sanity,
             ):
                 payload = runner(conn, specs, connector=connector)
                 findings.extend(payload["findings"])
@@ -542,6 +833,7 @@ def run_data_quality_checks(
                 _check_duplicates,
                 _check_date_ranges,
                 _check_kpi_sanity,
+                _check_mechanical_sanity,
             ):
                 payload = runner(conn, specs, connector=connector)
                 findings.extend(payload["findings"])
@@ -550,14 +842,18 @@ def run_data_quality_checks(
         finally:
             conn.close()
 
+    findings = [_localize_finding(finding) for finding in findings]
     severity_counts = {
         "critical": sum(1 for finding in findings if str(finding.get("severity") or "") == "critical"),
         "warning": sum(1 for finding in findings if str(finding.get("severity") or "") != "critical"),
     }
     issues_found = len(findings)
+    health_score = _health_score(severity_counts=severity_counts, checks_run=checks_run)
+    readiness_status = _readiness_status(severity_counts=severity_counts)
     summary = (
-        f"Data quality scan completed: {checks_run} checks run, "
-        f"{issues_found} issues found ({severity_counts['critical']} critical, {severity_counts['warning']} warning)."
+        f"Đã kiểm tra {checks_run} quy tắc dữ liệu. "
+        f"Điểm sức khỏe dữ liệu {health_score}/100 — {_READINESS_LABELS[readiness_status]}. "
+        f"Phát hiện {issues_found} vấn đề ({severity_counts['critical']} nghiêm trọng, {severity_counts['warning']} cảnh báo)."
     )
 
     return {
@@ -567,6 +863,11 @@ def run_data_quality_checks(
         "checks_run": checks_run,
         "issues_found": issues_found,
         "severity_counts": severity_counts,
+        "health_score": health_score,
+        "readiness_status": readiness_status,
+        "readiness_label": _READINESS_LABELS[readiness_status],
+        "recommended_actions": _recommended_actions(findings),
+        "impacted_questions": _impacted_questions(resolved_template, findings),
         "template": resolved_template,
         "tenant_id": resolved_tenant,
         "connector": connector,
@@ -591,11 +892,16 @@ def _artifact_payload(results: dict[str, Any]) -> dict[str, Any]:
         "prompt_version": "deterministic-v2",
     }
     content = {
-        "findings": [finding.get("message", "") for finding in results.get("findings", [])],
+        "health_score": int(results.get("health_score") or 0),
+        "readiness_status": results.get("readiness_status", ""),
+        "readiness_label": results.get("readiness_label", ""),
+        "findings": [finding.get("message_vi") or finding.get("message", "") for finding in results.get("findings", [])],
         "detailed_findings": results.get("findings", []),
         "checks_run": int(results.get("checks_run") or 0),
         "issues_found": int(results.get("issues_found") or 0),
         "severity_counts": results.get("severity_counts", {}),
+        "recommended_actions": results.get("recommended_actions", []),
+        "impacted_questions": results.get("impacted_questions", []),
         "template": results.get("template", ""),
         "connector": results.get("connector", ""),
     }

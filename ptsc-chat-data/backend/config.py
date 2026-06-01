@@ -5,6 +5,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ENV_FILE = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", ".env")
 _BASE_DIR = _Path(__file__).resolve().parent.parent  # ptsc-chat-data/
+DEFAULT_WEB_FUSION_ALLOWED_DOMAINS = (
+    "wikipedia.org,facebook.com,linkedin.com,moit.gov.vn,gso.gov.vn,"
+    "vasi.org.vn,mta-vietnam.com,vneconomy.vn,baodautu.vn"
+)
 
 
 class Settings(BaseSettings):
@@ -121,7 +125,7 @@ class Settings(BaseSettings):
     LLM_INTENT_TIMEOUT_SECONDS: float = 3.0
     WEB_FUSION_ENABLED: bool = False
     WEB_FUSION_ALLOWED_DOMAINS: str = ""
-    WEB_FUSION_MAX_RESULTS: int = 4
+    WEB_FUSION_MAX_RESULTS: int = 6
     WEB_FUSION_TIMEOUT_SECONDS: float = 6.0
     WEB_FUSION_MODEL: str = "gpt-5.4-nano-2026-03-17"
     BILLING_TRIAL_DAYS: int = 14
@@ -186,9 +190,10 @@ class Settings(BaseSettings):
 
     @property
     def web_fusion_allowed_domains_list(self) -> list[str]:
+        raw = str(self.WEB_FUSION_ALLOWED_DOMAINS or "").strip() or DEFAULT_WEB_FUSION_ALLOWED_DOMAINS
         return [
             domain.strip().lower()
-            for domain in str(self.WEB_FUSION_ALLOWED_DOMAINS or "").split(",")
+            for domain in raw.split(",")
             if domain.strip()
         ]
 

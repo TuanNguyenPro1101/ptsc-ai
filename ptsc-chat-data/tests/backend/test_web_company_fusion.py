@@ -80,7 +80,14 @@ def test_api_query_returns_web_fusion_payload(monkeypatch, tmp_path) -> None:
             suggested_questions=[],
         )
 
-    def fake_run_web_company_fusion(question: str, *, tenant_id: str | None = None, create_artifact_record: bool = False):
+    def fake_run_web_company_fusion(
+        question: str,
+        *,
+        tenant_id: str | None = None,
+        sql_answer: dict | None = None,
+        rag_answer: dict | None = None,
+        create_artifact_record: bool = False,
+    ):
         assert tenant_id == "web-org"
         return {
             "question": question,
@@ -96,6 +103,14 @@ def test_api_query_returns_web_fusion_payload(monkeypatch, tmp_path) -> None:
                     "source_type": "web",
                 }
             ],
+            "company_data": {
+                "available": False,
+                "rows": [],
+                "columns": [],
+                "sql": "",
+                "tables_used": [],
+            },
+            "internal_documents": {"available": False, "hits": []},
             "response_type": "web_fusion",
         }
 

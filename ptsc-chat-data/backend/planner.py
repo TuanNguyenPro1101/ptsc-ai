@@ -674,6 +674,20 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
         hard_reasoning = False
     kpis = detect_kpis(question, intent=intent)
     explicit_kpis = list(kpis)
+    search_text = match_text(question)
+    if (
+        intent == "project"
+        and query_mode == "ranking"
+        and re.search(r"(profit|loi\s*nhuan|lợi\s*nhuận)", search_text, flags=re.IGNORECASE)
+        and re.search(r"(top\s*\d+|cao\s*nhat|cao\s*nhất|xep\s*hang|xếp\s*hạng)", search_text, flags=re.IGNORECASE)
+    ):
+        kpis = normalize_fields([
+            "profit",
+            "margin",
+            "project_progress",
+            *[kpi for kpi in kpis if kpi not in {"profit", "margin", "duration_vs_plan", "project_progress"}],
+        ])[:3]
+        explicit_kpis = list(kpis)
 
     if is_contract_type_count_question(question):
         return _sanitize_plan(

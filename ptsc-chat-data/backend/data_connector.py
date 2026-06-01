@@ -142,6 +142,16 @@ class PostgreSQLConnector:
     def _adapt_sql(sql: str) -> str:
         adapted = str(sql or "")
         adapted = re.sub(
+            r"strftime\(\s*'(%Y-%m|%Y|%m)'\s*,\s*['\"]now['\"]\s*\)",
+            lambda match: (
+                "to_char(CURRENT_DATE, '"
+                + {"%Y-%m": "YYYY-MM", "%Y": "YYYY", "%m": "MM"}[match.group(1)]
+                + "')"
+            ),
+            adapted,
+            flags=re.IGNORECASE,
+        )
+        adapted = re.sub(
             r"strftime\(\s*'%Y-%m'\s*,\s*MAX\(\s*([a-zA-Z_][a-zA-Z0-9_.]*)\s*\)\s*\)",
             r"to_char(MAX(\1)::date, 'YYYY-MM')",
             adapted,
@@ -171,6 +181,7 @@ class PostgreSQLConnector:
             adapted,
             flags=re.IGNORECASE,
         )
+        adapted = re.sub(r"\(['\"]now['\"]\)::date", "CURRENT_DATE", adapted, flags=re.IGNORECASE)
         adapted = re.sub(
             r"GROUP_CONCAT\(\s*DISTINCT\s+([^)]+?)\s*\)",
             lambda match: f"STRING_AGG(DISTINCT {match.group(1).strip()}::text, ', ')",

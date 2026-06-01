@@ -400,34 +400,41 @@ def _parse_temporal_hint(question: str) -> dict[str, int] | None:
     raw = str(question or "")
     normalized = normalize_text(raw)
     now = datetime.now()
+    current_year_marker = bool(re.search(r"(năm\s*nay|nam\s*nay|current\s*year)", raw, flags=re.IGNORECASE))
 
     quarter_match = re.search(r"(?:quy|quý|q)\s*([1-4])(?:\s*(?:nam|năm)?\s*(20\d{2}))?", raw, flags=re.IGNORECASE)
     if not quarter_match:
         quarter_match = re.search(r"(?:quy|q)\s*([1-4])(?:\s*(20\d{2}))?", normalized, flags=re.IGNORECASE)
     if quarter_match:
         quarter = int(quarter_match.group(1))
-        year = int(quarter_match.group(2)) if quarter_match.group(2) else now.year
-        return {"year": year, "quarter": quarter}
+        explicit_year = bool(quarter_match.group(2))
+        hint = {"year": int(quarter_match.group(2)) if explicit_year else now.year, "quarter": quarter}
+        if not explicit_year or current_year_marker:
+            hint["_relative_year"] = 1
+        return hint
 
     month_match = re.search(r"(?:thang|tháng|month)\s*(1[0-2]|[1-9])(?:\s*(?:nam|năm)?\s*(20\d{2}))?", raw, flags=re.IGNORECASE)
     if not month_match:
         month_match = re.search(r"(?:thang|month)\s*(1[0-2]|[1-9])(?:\s*(20\d{2}))?", normalized, flags=re.IGNORECASE)
     if month_match:
         month = int(month_match.group(1))
-        year = int(month_match.group(2)) if month_match.group(2) else now.year
-        return {"year": year, "month": month}
+        explicit_year = bool(month_match.group(2))
+        hint = {"year": int(month_match.group(2)) if explicit_year else now.year, "month": month}
+        if not explicit_year or current_year_marker:
+            hint["_relative_year"] = 1
+        return hint
 
     year_match = re.search(r"\b(20\d{2})\b", raw)
     if year_match:
         return {"year": int(year_match.group(1))}
 
     if re.search(r"(năm\s*nay|nam\s*nay|current\s*year)", raw, flags=re.IGNORECASE):
-        return {"year": now.year}
+        return {"year": now.year, "_relative_year": 1}
     if re.search(r"(quý\s*này|quy\s*nay|current\s*quarter)", raw, flags=re.IGNORECASE):
         quarter = ((now.month - 1) // 3) + 1
-        return {"year": now.year, "quarter": quarter}
+        return {"year": now.year, "quarter": quarter, "_relative_year": 1, "_relative_quarter": 1}
     if re.search(r"(tháng\s*này|thang\s*nay|current\s*month)", raw, flags=re.IGNORECASE):
-        return {"year": now.year, "month": now.month}
+        return {"year": now.year, "month": now.month, "_relative_year": 1, "_relative_month": 1}
     return None
 
 
@@ -445,41 +452,118 @@ def _is_temporal_refinement_followup(question: str) -> bool:
     )
 
 
-def _build_temporal_sql_clause(date_expr: str, hint: dict[str, int]) -> str | None:
-    from sql_dialect import current_dialect, year_bucket
+def _temporal_exprs(date_expr: str, dialect: str) -> tuple[str, str, str]:
+    if dialect == "postgres":
+        return (
+            f"to_char(({date_expr})::date, 'YYYY')",
+            f"EXTRACT(QUARTER FROM ({date_expr})::date)::int",
+            f"EXTRACT(MONTH FROM ({date_expr})::date)::int",
+        )
+    return (
+        f"strftime('%Y', {date_expr})",
+        f"((cast(strftime('%m', {date_expr}) as integer) - 1) / 3 + 1)",
+        f"cast(strftime('%m', {date_expr}) as integer)",
+    )
+
+
+def _temporal_condition_for_expr(date_expr: str, hint: dict[str, int], dialect: str) -> str | None:
     year = hint.get("year")
     quarter = hint.get("quarter")
     month = hint.get("month")
+    year_expr, quarter_expr, month_expr = _temporal_exprs(date_expr, dialect)
 
-    if current_dialect() == "postgres":
-        if year and quarter:
-            return (
-                f"to_char(({date_expr})::date, 'YYYY') = '{year:04d}' "
-                f"AND EXTRACT(QUARTER FROM ({date_expr})::date)::int = {quarter}"
-            )
-        if year and month:
-            return (
-                f"to_char(({date_expr})::date, 'YYYY') = '{year:04d}' "
-                f"AND EXTRACT(MONTH FROM ({date_expr})::date)::int = {month}"
-            )
-        if year:
-            return f"to_char(({date_expr})::date, 'YYYY') = '{year:04d}'"
+    if year and quarter:
+        return f"{year_expr} = '{year:04d}' AND {quarter_expr} = {quarter}"
+    if year and month:
+        return f"{year_expr} = '{year:04d}' AND {month_expr} = {month}"
+    if year:
+        return f"{year_expr} = '{year:04d}'"
+    return None
+
+
+def _latest_temporal_condition(
+    date_expr: str,
+    hint: dict[str, int],
+    *,
+    source_table: str,
+    date_field: str,
+    dialect: str,
+) -> str | None:
+    if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", source_table or ""):
+        return None
+    if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", date_field or ""):
         return None
 
-    # SQLite path
-    if year and quarter:
+    table_date_expr = date_field
+    year_expr, quarter_expr, month_expr = _temporal_exprs(date_expr, dialect)
+    table_year_expr, table_quarter_expr, table_month_expr = _temporal_exprs(table_date_expr, dialect)
+    quarter = hint.get("quarter")
+    month = hint.get("month")
+
+    if month:
+        if hint.get("_relative_month"):
+            if dialect == "postgres":
+                latest_period = f"(SELECT to_char(MAX(({table_date_expr})::date), 'YYYY-MM') FROM {source_table})"
+                return f"to_char(({date_expr})::date, 'YYYY-MM') = {latest_period}"
+            latest_period = f"(SELECT strftime('%Y-%m', MAX({table_date_expr})) FROM {source_table})"
+            return f"strftime('%Y-%m', {date_expr}) = {latest_period}"
         return (
-            f"strftime('%Y', {date_expr}) = '{year:04d}' "
-            f"AND ((cast(strftime('%m', {date_expr}) as integer) - 1) / 3 + 1) = {quarter}"
+            f"{month_expr} = {month} AND {year_expr} = "
+            f"(SELECT MAX({table_year_expr}) FROM {source_table} WHERE {table_month_expr} = {month})"
         )
-    if year and month:
+
+    if quarter:
+        if hint.get("_relative_quarter"):
+            if dialect == "postgres":
+                latest_year = f"(SELECT to_char(MAX(({table_date_expr})::date), 'YYYY') FROM {source_table})"
+                latest_quarter = f"(SELECT EXTRACT(QUARTER FROM MAX(({table_date_expr})::date))::int FROM {source_table})"
+            else:
+                latest_year = f"(SELECT strftime('%Y', MAX({table_date_expr})) FROM {source_table})"
+                latest_quarter = f"(SELECT ((cast(strftime('%m', MAX({table_date_expr})) as integer) - 1) / 3 + 1) FROM {source_table})"
+            return f"{year_expr} = {latest_year} AND {quarter_expr} = {latest_quarter}"
         return (
-            f"strftime('%Y', {date_expr}) = '{year:04d}' "
-            f"AND cast(strftime('%m', {date_expr}) as integer) = {month}"
+            f"{quarter_expr} = {quarter} AND {year_expr} = "
+            f"(SELECT MAX({table_year_expr}) FROM {source_table} WHERE {table_quarter_expr} = {quarter})"
         )
-    if year:
-        return f"strftime('%Y', {date_expr}) = '{year:04d}'"
-    return None
+
+    return f"{year_expr} = (SELECT MAX({table_year_expr}) FROM {source_table})"
+
+
+def _build_temporal_sql_clause(
+    date_expr: str,
+    hint: dict[str, int],
+    *,
+    source_table: str | None = None,
+    date_field: str | None = None,
+) -> str | None:
+    from sql_dialect import current_dialect
+
+    dialect = current_dialect()
+    current_clause = _temporal_condition_for_expr(date_expr, hint, dialect)
+    if not current_clause:
+        return None
+
+    is_relative = bool(
+        hint.get("_relative_year") or hint.get("_relative_quarter") or hint.get("_relative_month")
+    )
+    if not is_relative or not source_table or not date_field:
+        return current_clause
+
+    table_current_clause = _temporal_condition_for_expr(date_field, hint, dialect)
+    latest_clause = _latest_temporal_condition(
+        date_expr,
+        hint,
+        source_table=source_table,
+        date_field=date_field,
+        dialect=dialect,
+    )
+    if not table_current_clause or not latest_clause:
+        return current_clause
+
+    return (
+        f"({current_clause} OR (NOT EXISTS (SELECT 1 FROM {source_table} "
+        f"WHERE {table_current_clause}) AND {latest_clause}))"
+    )
 
 
 def _inject_where_condition(sql: str, condition: str) -> str:
@@ -511,6 +595,8 @@ def _apply_compiler_temporal_filter(question: str, planner: QueryPlan, sql: str)
     if not hint:
         return sql
 
+    source_table: str | None = None
+    date_field: str | None = None
     if planner.intent in STRICT_SCHEMA_INTENTS:
         metric_name = (planner.ranking_metric or (planner.kpis[0] if planner.kpis else "")).strip().lower()
         spec = REGISTRY.metric_by_name.get(metric_name)
@@ -525,6 +611,8 @@ def _apply_compiler_temporal_filter(question: str, planner: QueryPlan, sql: str)
             if table_name == spec.source_table and alias != spec.source_table:
                 source_alias = alias
                 break
+        source_table = spec.source_table
+        date_field = spec.date_field
         date_expr = f"{source_alias}.{spec.date_field}"
     else:
         # Q1/Q6 fix: apply temporal filter for project/customer/contract intents
@@ -535,17 +623,26 @@ def _apply_compiler_temporal_filter(question: str, planner: QueryPlan, sql: str)
                 (a for a, t in alias_map.items() if t == "fact_project_finance" and a != "fact_project_finance"),
                 "f",
             )
+            source_table = "fact_project_finance"
+            date_field = "date"
             date_expr = f"{fpf_alias}.date"
         elif "fact_contract_billing" in sql_lower:
             fcb_alias = next(
                 (a for a, t in alias_map.items() if t == "fact_contract_billing" and a != "fact_contract_billing"),
                 "b",
             )
+            source_table = "fact_contract_billing"
+            date_field = "billing_date"
             date_expr = f"{fcb_alias}.billing_date"
         else:
             return sql
 
-    temporal_clause = _build_temporal_sql_clause(date_expr, hint)
+    temporal_clause = _build_temporal_sql_clause(
+        date_expr,
+        hint,
+        source_table=source_table,
+        date_field=date_field,
+    )
     if not temporal_clause:
         return sql
 

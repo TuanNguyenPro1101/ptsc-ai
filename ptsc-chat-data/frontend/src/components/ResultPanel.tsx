@@ -310,6 +310,51 @@ export function ResultPanel({ data, isAdmin = false }: { data: QueryResponse; is
             </p>
           </div>
 
+          {data.rows && data.rows.length > 0 && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-card">
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="text-sm font-bold text-slate-900">Dữ liệu công ty</h3>
+                <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-[11px] font-semibold text-slate-600">
+                  {data.rows.length} dòng
+                </span>
+              </div>
+              <div className="mt-4 overflow-x-auto rounded-xl border border-slate-100">
+                <table className="min-w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-slate-500">
+                    <tr>
+                      {(data.columns || []).slice(0, 6).map((column) => (
+                        <th key={column} className="px-3 py-2 font-semibold">{data.column_labels?.[column] || column}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {(data.rows as Record<string, unknown>[]).slice(0, 5).map((row, index) => (
+                      <tr key={index}>
+                        {(data.columns || []).slice(0, 6).map((column) => (
+                          <td key={column} className="px-3 py-2 text-slate-700">{String(row[column] ?? '')}</td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {data.rag_hits && data.rag_hits.length > 0 && (
+            <div className="rounded-2xl border border-purple-100 bg-white p-5 shadow-card">
+              <h3 className="text-sm font-bold text-slate-900">Tài liệu nội bộ liên quan</h3>
+              <div className="mt-4 space-y-3">
+                {data.rag_hits.slice(0, 3).map((hit, index) => (
+                  <div key={hit.chunk_id || index} className="rounded-xl border border-slate-100 bg-slate-50 px-4 py-3">
+                    <p className="text-sm font-semibold text-slate-800">{hit.title || hit.doc_id || `Nguồn ${index + 1}`}</p>
+                    <p className="mt-1 line-clamp-3 text-sm text-slate-600">{hit.content}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-card">
             <div className="flex items-center justify-between gap-3">
               <h3 className="text-sm font-bold text-slate-900">Nguồn đã dùng</h3>
