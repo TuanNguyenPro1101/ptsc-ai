@@ -167,6 +167,7 @@ def test_api_org_features_and_patch_web_search(monkeypatch, tmp_path) -> None:
             payload = features_res.json()
             assert payload["web_search"]["allowed"] is True
             assert payload["web_search"]["enabled"] is True
+            assert payload["ai_excel_import"]["feature_key"] == "ai_excel_import"
 
             patch_res = client.patch(
                 "/api/orgs/current/features/web-search",
@@ -192,6 +193,63 @@ def test_api_org_features_and_patch_web_search(monkeypatch, tmp_path) -> None:
         main.settings.WEB_SEARCH_AGENT_ENABLED = original_web_enabled
         main.settings.WEB_SEARCH_AGENT_DEFAULT_ON = original_default_on
         main.settings.WEB_SEARCH_AGENT_TIERS = original_tiers
+
+
+def test_api_org_features_and_patch_ai_excel_import(tmp_path) -> None:
+    original_db_path = main.DB_PATH
+    original_settings_db_path = main.settings.DB_PATH
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_app_key = main.settings.APP_API_KEY
+    original_ai_enabled = main.settings.AI_EXCEL_IMPORT_ENABLED
+    original_ai_tiers = main.settings.AI_EXCEL_IMPORT_TIERS
+
+    main.DB_PATH = str(tmp_path / "org_features_ai_excel.db")
+    main.settings.DB_PATH = main.DB_PATH
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.APP_API_KEY = "local-secret"
+    main.settings.AI_EXCEL_IMPORT_ENABLED = True
+    main.settings.AI_EXCEL_IMPORT_TIERS = "growth,business"
+
+    try:
+        with TestClient(main.app) as client:
+            create_res = client.post(
+                "/api/auth/post-signup",
+                headers={"X-App-Key": "local-secret"},
+                json={
+                    "user_id": "owner@example.com",
+                    "email": "owner@example.com",
+                    "org_name": "Growth Org",
+                    "org_id": "growth-org",
+                    "industry": "mechanical_manufacturing",
+                    "role": "admin",
+                    "plan": "growth",
+                },
+            )
+            assert create_res.status_code == 200
+
+            features_res = client.get("/api/orgs/current/features", headers=_auth_headers("growth-org"))
+            assert features_res.status_code == 200, features_res.text
+            payload = features_res.json()
+            assert payload["ai_excel_import"]["allowed"] is True
+            assert payload["ai_excel_import"]["enabled"] is True
+
+            patch_res = client.patch(
+                "/api/orgs/current/features/ai-excel-import",
+                headers=_auth_headers("growth-org"),
+                json={"enabled": False},
+            )
+            assert patch_res.status_code == 200, patch_res.text
+            patched = patch_res.json()
+            assert patched["ai_excel_import"]["allowed"] is True
+            assert patched["ai_excel_import"]["enabled"] is False
+            assert isinstance(patched["ai_excel_import"]["updated_at"], str)
+    finally:
+        main.DB_PATH = original_db_path
+        main.settings.DB_PATH = original_settings_db_path
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.APP_API_KEY = original_app_key
+        main.settings.AI_EXCEL_IMPORT_ENABLED = original_ai_enabled
+        main.settings.AI_EXCEL_IMPORT_TIERS = original_ai_tiers
 
 
 def test_resolve_web_search_feature_state_normalizes_datetime_updated_at(monkeypatch) -> None:

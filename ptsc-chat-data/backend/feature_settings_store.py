@@ -12,6 +12,7 @@ from org_store import get_org
 from request_context import get_current_org_id, get_current_user_id
 
 FEATURE_KEY_WEB_SEARCH = "web_search"
+FEATURE_KEY_AI_EXCEL_IMPORT = "ai_excel_import"
 
 _pg_tables_ensured = False
 _pg_tables_lock = threading.Lock()
@@ -40,10 +41,6 @@ def _effective_org_tier(org: dict[str, Any] | None) -> str:
     if plan in {"starter", "growth", "business"}:
         return plan
     return plan or "trial"
-
-
-def _required_tiers() -> list[str]:
-    return settings.web_search_agent_tiers_list
 
 
 def _serialize_timestamp(value: Any) -> str | None:
@@ -217,33 +214,38 @@ def upsert_feature_setting(
     return payload
 
 
-def resolve_web_search_feature_state(*, org_id: str | None = None, org: dict[str, Any] | None = None) -> dict[str, Any]:
+def _resolve_feature_state(
+    feature_key: str,
+    *,
+    org_id: str | None = None,
+    org: dict[str, Any] | None = None,
+    deployment_enabled: bool,
+    required_tiers: list[str],
+    default_enabled: bool,
+    system_locked_reason: str,
+    tier_locked_reason: str,
+) -> dict[str, Any]:
     resolved_org_id = _resolved_org_id(org_id)
     org_payload = dict(org or get_org(resolved_org_id) or {})
     org_tier = _effective_org_tier(org_payload)
-    required_tiers = _required_tiers()
-    deployment_enabled = bool(settings.WEB_SEARCH_AGENT_ENABLED)
     tier_allowed = org_tier in required_tiers
     allowed = bool(deployment_enabled and tier_allowed)
-    stored = get_feature_setting(FEATURE_KEY_WEB_SEARCH, org_id=resolved_org_id)
+    stored = get_feature_setting(feature_key, org_id=resolved_org_id)
     configured_enabled = (
         bool(stored.get("enabled"))
         if stored is not None
-        else bool(settings.WEB_SEARCH_AGENT_DEFAULT_ON)
+        else bool(default_enabled)
     )
     enabled = bool(allowed and configured_enabled)
 
     locked_reason: str | None = None
     if not deployment_enabled:
-        locked_reason = "Web search đang bị tắt ở cấp hệ thống."
+        locked_reason = system_locked_reason
     elif not tier_allowed:
-        locked_reason = (
-            "Workspace hiện tại chưa có quyền dùng Web Search. "
-            f"Cần nâng cấp lên {', '.join(t.title() for t in required_tiers)}."
-        )
+        locked_reason = tier_locked_reason
 
     return {
-        "feature_key": FEATURE_KEY_WEB_SEARCH,
+        "feature_key": feature_key,
         "allowed": allowed,
         "enabled": enabled,
         "locked_reason": locked_reason,
@@ -253,3 +255,37 @@ def resolve_web_search_feature_state(*, org_id: str | None = None, org: dict[str
         "updated_by": stored.get("updated_by") if stored else None,
         "configured_enabled": configured_enabled,
     }
+
+
+def resolve_web_search_feature_state(*, org_id: str | None = None, org: dict[str, Any] | None = None) -> dict[str, Any]:
+    required_tiers = settings.web_search_agent_tiers_list
+    return _resolve_feature_state(
+        FEATURE_KEY_WEB_SEARCH,
+        org_id=org_id,
+        org=org,
+        deployment_enabled=bool(settings.WEB_SEARCH_AGENT_ENABLED),
+        required_tiers=required_tiers,
+        default_enabled=bool(settings.WEB_SEARCH_AGENT_DEFAULT_ON),
+        system_locked_reason="Web search đang bị tắt ở cấp hệ thống.",
+        tier_locked_reason=(
+            "Workspace hiện tại chưa có quyền dùng Web Search. "
+            f"Cần nâng cấp lên {', '.join(t.title() for t in required_tiers)}."
+        ),
+    )
+
+
+def resolve_ai_excel_import_feature_state(*, org_id: str | None = None, org: dict[str, Any] | None = None) -> dict[str, Any]:
+    required_tiers = settings.ai_excel_import_tiers_list
+    return _resolve_feature_state(
+        FEATURE_KEY_AI_EXCEL_IMPORT,
+        org_id=org_id,
+        org=org,
+        deployment_enabled=bool(settings.AI_EXCEL_IMPORT_ENABLED),
+        required_tiers=required_tiers,
+        default_enabled=True,
+        system_locked_reason="AI Excel Import đang bị tắt ở cấp hệ thống.",
+        tier_locked_reason=(
+            "Workspace hiện tại chưa có quyền dùng AI Excel Import. "
+            f"Cần nâng cấp lên {', '.join(t.title() for t in required_tiers)}."
+        ),
+    )

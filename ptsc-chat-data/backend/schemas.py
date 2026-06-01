@@ -166,7 +166,7 @@ class ExternalSourceHit(BaseModel):
 
 
 class OrgFeatureSettingState(BaseModel):
-    feature_key: Literal["web_search"]
+    feature_key: Literal["web_search", "ai_excel_import"]
     allowed: bool
     enabled: bool
     locked_reason: Optional[str] = None
@@ -179,6 +179,7 @@ class OrgFeatureSettingState(BaseModel):
 class OrgFeatureSettingsResponse(BaseModel):
     org_id: str
     web_search: OrgFeatureSettingState
+    ai_excel_import: OrgFeatureSettingState
 
 
 class OrgFeatureSettingUpdateRequest(BaseModel):
@@ -962,7 +963,7 @@ class DataImportColumnMapping(BaseModel):
     confidence: float = 0.0
     transform_type: str = "text"
     required: bool = False
-    decision_status: Literal["suggested", "needs_confirmation", "confirmed"] = "suggested"
+    decision_status: Literal["suggested", "needs_confirmation", "confirmed", "unresolved"] = "suggested"
     candidate_target_columns: list[DataImportCandidateTargetColumn] = Field(default_factory=list)
 
 
@@ -1015,6 +1016,10 @@ class DataImportPreviewResponse(BaseModel):
     mapping_plan_id: Optional[str] = None
     mapping_plan: Optional[DataImportMappingPlan] = None
     requires_mapping_confirmation: bool = False
+    requires_ai_mapping: bool = False
+    ai_mapping_available: bool = False
+    ai_mapping_locked_reason: Optional[str] = None
+    suggested_action: str = "review"
 
 
 class DataImportDroppedRowsItem(BaseModel):

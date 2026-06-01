@@ -21,7 +21,9 @@ from cache import cache
 from config import settings
 from definitions_store import get_org_definitions, update_org_definitions
 from feature_settings_store import (
+    FEATURE_KEY_AI_EXCEL_IMPORT,
     FEATURE_KEY_WEB_SEARCH,
+    resolve_ai_excel_import_feature_state,
     resolve_web_search_feature_state,
     upsert_feature_setting,
 )
@@ -90,10 +92,34 @@ logger = logging.getLogger(__name__)
 
 def _build_org_feature_settings_payload(*, org_id: str, org: dict[str, Any] | None = None) -> OrgFeatureSettingsResponse:
     web_search = resolve_web_search_feature_state(org_id=org_id, org=org)
+    ai_excel_import = resolve_ai_excel_import_feature_state(org_id=org_id, org=org)
     return OrgFeatureSettingsResponse(
         org_id=org_id,
         web_search=OrgFeatureSettingState(**web_search),
+        ai_excel_import=OrgFeatureSettingState(**ai_excel_import),
     )
+
+
+def _resolve_ai_excel_import_runtime_state(
+    *,
+    org_id: str,
+    org: dict[str, Any] | None,
+    file_count: int,
+) -> tuple[dict[str, Any], bool, str | None]:
+    state = resolve_ai_excel_import_feature_state(org_id=org_id, org=org)
+    available = bool(state.get("allowed") and state.get("enabled"))
+    locked_reason: str | None = None
+    if not state.get("allowed"):
+        locked_reason = str(state.get("locked_reason") or "").strip() or None
+    elif not state.get("enabled"):
+        locked_reason = "Workspace admin đang tắt AI Excel Import."
+
+    max_files = max(int(settings.AI_EXCEL_IMPORT_MAX_FILES or 10), 1)
+    if available and file_count > max_files:
+        available = False
+        locked_reason = f"AI mapping hiện hỗ trợ tối đa {max_files} file cho mỗi lần import."
+
+    return state, available, locked_reason
 
 
 def _coerce_upload_list(
@@ -313,6 +339,29 @@ async def update_current_org_web_search_feature(
     await asyncio.to_thread(
         upsert_feature_setting,
         FEATURE_KEY_WEB_SEARCH,
+        enabled=req.enabled,
+        org_id=org_id,
+        updated_by=str(access_context.get("user_id") or "system"),
+    )
+    refreshed_org = await asyncio.to_thread(get_org, org_id)
+    return _build_org_feature_settings_payload(org_id=org_id, org=refreshed_org)
+
+
+@router.patch("/api/orgs/current/features/ai-excel-import", response_model=OrgFeatureSettingsResponse)
+async def update_current_org_ai_excel_import_feature(
+    req: OrgFeatureSettingUpdateRequest,
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
+    org_id = str(access_context.get("org_id") or "default")
+    org = await asyncio.to_thread(get_org, org_id)
+    current_state = resolve_ai_excel_import_feature_state(org_id=org_id, org=org)
+    if not settings.AI_EXCEL_IMPORT_ENABLED:
+        raise HTTPException(status_code=503, detail="AI Excel Import is disabled for this deployment")
+    if not current_state.get("allowed"):
+        raise HTTPException(status_code=403, detail=current_state.get("locked_reason") or "Current workspace tier does not allow AI Excel Import")
+    await asyncio.to_thread(
+        upsert_feature_setting,
+        FEATURE_KEY_AI_EXCEL_IMPORT,
         enabled=req.enabled,
         org_id=org_id,
         updated_by=str(access_context.get("user_id") or "system"),
@@ -618,7 +667,79 @@ async def current_org_data_import_preview(
                 description=str(description or ""),
                 provided_plan_id=str(mapping_plan_id or "").strip() or None,
                 edited_plan=edited_plan,
+                enable_ai_mapping=False,
+                explicit_ai_request=False,
             )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid mapping_plan_json: {exc}") from exc
+    _, ai_mapping_available, ai_mapping_locked_reason = _resolve_ai_excel_import_runtime_state(
+        org_id=str(access_context.get("org_id") or "default"),
+        org=org,
+        file_count=len(file_entries),
+    )
+    payload["ai_mapping_available"] = ai_mapping_available
+    payload["ai_mapping_locked_reason"] = ai_mapping_locked_reason
+    if payload.get("requires_ai_mapping") and not ai_mapping_available:
+        payload["suggested_action"] = (
+            "upgrade_for_ai_mapping"
+            if ai_mapping_locked_reason and "nâng cấp" in ai_mapping_locked_reason.lower()
+            else "manual_mapping_review"
+        )
+    return DataImportPreviewResponse(**payload)
+
+
+@router.post("/api/orgs/current/data/import-ai-map", response_model=DataImportPreviewResponse)
+async def current_org_data_import_ai_map(
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+    file: UploadFile | None = File(None),
+    files: list[UploadFile] | None = File(None),
+    description: str = Form(""),
+    mapping_plan_id: str = Form(""),
+    mapping_plan_json: str = Form(""),
+):
+    org_id = str(access_context.get("org_id") or "default")
+    org = await asyncio.to_thread(get_org, org_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    uploads = _coerce_upload_list(file=file, files=files)
+    if not uploads:
+        raise HTTPException(status_code=400, detail="At least one import file is required")
+
+    with tempfile.TemporaryDirectory(prefix="orca-import-ai-map-") as temp_dir:
+        try:
+            file_entries, _, _ = await _materialize_upload_entries(uploads, temp_dir=temp_dir)
+            feature_state, ai_mapping_available, ai_mapping_locked_reason = _resolve_ai_excel_import_runtime_state(
+                org_id=org_id,
+                org=org,
+                file_count=len(file_entries),
+            )
+            if not settings.AI_EXCEL_IMPORT_ENABLED:
+                raise HTTPException(status_code=503, detail="AI Excel Import is disabled for this deployment")
+            if not feature_state.get("allowed"):
+                raise HTTPException(status_code=403, detail=feature_state.get("locked_reason") or "Current workspace tier does not allow AI Excel Import")
+            if not feature_state.get("enabled"):
+                raise HTTPException(status_code=403, detail="AI Excel Import đang bị tắt cho workspace này.")
+            if not ai_mapping_available:
+                raise HTTPException(status_code=422, detail=ai_mapping_locked_reason or "AI Excel Import hiện chưa sẵn sàng cho bộ file này.")
+
+            edited_plan = _parse_optional_mapping_plan(mapping_plan_json)
+            payload = await asyncio.to_thread(
+                build_preview_payload,
+                file_entries=file_entries,
+                template=str(org.get("industry") or "heavy_industry"),
+                org_id=org_id,
+                plan=str(org.get("plan") or "trial"),
+                description=str(description or ""),
+                provided_plan_id=str(mapping_plan_id or "").strip() or None,
+                edited_plan=edited_plan,
+                enable_ai_mapping=True,
+                explicit_ai_request=True,
+            )
+            payload["ai_mapping_available"] = ai_mapping_available
+            payload["ai_mapping_locked_reason"] = ai_mapping_locked_reason
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except json.JSONDecodeError as exc:
@@ -650,6 +771,7 @@ async def current_org_data_import(
     with tempfile.TemporaryDirectory(prefix="orca-import-commit-") as temp_dir:
         try:
             file_entries, filename, total_size = await _materialize_upload_entries(uploads, temp_dir=temp_dir)
+            parsed_mapping_plan = _parse_optional_mapping_plan(mapping_plan_json)
             preview = await asyncio.to_thread(
                 build_preview_payload,
                 file_entries=file_entries,
@@ -658,7 +780,9 @@ async def current_org_data_import(
                 plan=str(org.get("plan") or "trial"),
                 description="",
                 provided_plan_id=str(mapping_plan_id or "").strip() or None,
-                edited_plan=_parse_optional_mapping_plan(mapping_plan_json),
+                edited_plan=parsed_mapping_plan,
+                enable_ai_mapping=False,
+                explicit_ai_request=False,
             )
             preview_summary = preview.get("summary") if isinstance(preview, dict) else {}
             if int((preview_summary or {}).get("block_count") or 0) > 0:
@@ -678,7 +802,7 @@ async def current_org_data_import(
                 plan=str(org.get("plan") or "trial"),
                 connector=connector,
                 mapping_plan_id=str(mapping_plan_id or "").strip() or None,
-                mapping_plan_json=_parse_optional_mapping_plan(mapping_plan_json),
+                mapping_plan_json=parsed_mapping_plan,
                 database_url=str(settings.DATABASE_URL or ""),
                 sqlite_db_path=dataset_db_path,
             )

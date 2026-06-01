@@ -186,6 +186,17 @@ def _invalid_heavy_workbook_bytes() -> bytes:
     return buffer.getvalue()
 
 
+def _messy_downtime_workbook_bytes() -> bytes:
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Stop report"
+    sheet.append(["Ma may", "Ngay su co", "Stop Min", "Ma nguyen nhan", "Mo ta"])
+    sheet.append(["MC-001", "2026-05-01", 42, "mechanical", "Gay dao cat"])
+    buffer = BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
 def test_workspace_import_commit_creates_isolated_sqlite_mart(tmp_path) -> None:
     original_db_path = main.DB_PATH
     original_settings_db_path = main.settings.DB_PATH
@@ -355,13 +366,11 @@ def test_multifile_mapping_preview_and_commit_mark_plan_applied(tmp_path) -> Non
         )
         assert preview_payload["file_name"] == "2 files"
         assert preview_payload["mapping_plan_id"]
-        assert preview_payload["requires_mapping_confirmation"] is True
+        assert preview_payload["requires_mapping_confirmation"] is False
         assert len(preview_payload["mapping_plan"]["files"]) == 2
         assert preview_payload["summary"]["block_count"] == 0
-        assert preview_payload["summary"]["can_commit"] is False
+        assert preview_payload["summary"]["can_commit"] is True
 
-        confirmed_plan = dict(preview_payload["mapping_plan"])
-        confirmed_plan["requires_mapping_confirmation"] = False
         dataset_path = tmp_path / "tenant_datasets" / "commerce-org-confirmed.db"
         result, applied_plan = commit_with_mapping(
             file_entries=file_entries,
@@ -370,7 +379,7 @@ def test_multifile_mapping_preview_and_commit_mark_plan_applied(tmp_path) -> Non
             plan="trial",
             connector="sqlite",
             mapping_plan_id=preview_payload["mapping_plan_id"],
-            mapping_plan_json=confirmed_plan,
+            mapping_plan_json=preview_payload["mapping_plan"],
             sqlite_db_path=dataset_path,
         )
         assert result.tables["fact_sales"] == 1
@@ -387,6 +396,166 @@ def test_multifile_mapping_preview_and_commit_mark_plan_applied(tmp_path) -> Non
         main.settings.APP_API_KEY = original_ptsc_key
         main.settings.DATA_CONNECTOR = original_connector
         main.settings.TENANT_DATASET_DIR = original_dataset_dir
+
+
+def test_build_preview_payload_ai_mapping_enriches_messy_sheet(monkeypatch, tmp_path) -> None:
+    source = tmp_path / "messy_downtime.xlsx"
+    source.write_bytes(_messy_downtime_workbook_bytes())
+
+    monkeypatch.setattr(main.settings, "AI_EXCEL_IMPORT_ENABLED", True)
+    monkeypatch.setattr(main.settings, "AI_EXCEL_IMPORT_MODEL", "gpt-test")
+    monkeypatch.setattr(
+        "agents.excel_schema_import.generate_text_sync",
+        lambda **_: json.dumps(
+            {
+                "target_table": "fact_downtime",
+                "target_table_confidence": 0.94,
+                "column_mappings": [
+                    {"source_column": "ma may", "target_column": "machine_code", "confidence": 0.97},
+                    {"source_column": "ngay su co", "target_column": "incident_date", "confidence": 0.96},
+                    {"source_column": "stop min", "target_column": "duration_minutes", "confidence": 0.95},
+                    {"source_column": "ma nguyen nhan", "target_column": "reason_code", "confidence": 0.95},
+                    {"source_column": "mo ta", "target_column": "reason_desc", "confidence": 0.88},
+                ],
+                "warnings": [],
+            },
+            ensure_ascii=False,
+        ),
+    )
+
+    preview_payload = build_preview_payload(
+        file_entries=[{"file_name": source.name, "file_size_bytes": source.stat().st_size, "path": str(source)}],
+        template="mechanical_manufacturing",
+        org_id="mechanical-org",
+        plan="growth",
+        enable_ai_mapping=True,
+        explicit_ai_request=True,
+    )
+
+    sheet_plan = preview_payload["mapping_plan"]["files"][0]["sheets"][0]
+    mapped_targets = {
+        item["source_column"]: item["target_column"]
+        for item in sheet_plan["column_mappings"]
+    }
+
+    assert preview_payload["mapping_plan"]["prompt_version"] == "import-mapping-v2-premium-excel-agent"
+    assert sheet_plan["target_table"] == "fact_downtime"
+    assert mapped_targets["ma may"] == "machine_code"
+    assert mapped_targets["ngay su co"] == "incident_date"
+    assert mapped_targets["stop min"] == "duration_minutes"
+    assert mapped_targets["ma nguyen nhan"] == "reason_code"
+
+
+def test_import_ai_map_route_requires_premium_tier(tmp_path) -> None:
+    original_db_path = main.DB_PATH
+    original_settings_db_path = main.settings.DB_PATH
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_ptsc_key = main.settings.APP_API_KEY
+    original_ai_enabled = main.settings.AI_EXCEL_IMPORT_ENABLED
+
+    main.DB_PATH = str(tmp_path / "workspace_import_ai_locked.db")
+    main.settings.DB_PATH = main.DB_PATH
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.APP_API_KEY = "local-secret"
+    main.settings.AI_EXCEL_IMPORT_ENABLED = True
+
+    try:
+        with TestClient(main.app) as client:
+            create_res = client.post(
+                "/api/auth/post-signup",
+                headers={"X-App-Key": "local-secret"},
+                json={
+                    "user_id": "owner@trial.com",
+                    "email": "owner@trial.com",
+                    "org_name": "Trial Org",
+                    "org_id": "trial-org",
+                    "industry": "mechanical_manufacturing",
+                    "role": "admin",
+                    "plan": "trial",
+                },
+            )
+            assert create_res.status_code == 200
+
+            ai_res = client.post(
+                "/api/orgs/current/data/import-ai-map",
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "trial-org", "X-PTSC-Role": "Admin"},
+                files={"file": ("messy.xlsx", _messy_downtime_workbook_bytes(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            )
+            assert ai_res.status_code == 403
+    finally:
+        main.DB_PATH = original_db_path
+        main.settings.DB_PATH = original_settings_db_path
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.APP_API_KEY = original_ptsc_key
+        main.settings.AI_EXCEL_IMPORT_ENABLED = original_ai_enabled
+
+
+def test_import_ai_map_route_returns_preview_for_growth_workspace(monkeypatch, tmp_path) -> None:
+    original_db_path = main.DB_PATH
+    original_settings_db_path = main.settings.DB_PATH
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_ptsc_key = main.settings.APP_API_KEY
+    original_ai_enabled = main.settings.AI_EXCEL_IMPORT_ENABLED
+    original_ai_tiers = main.settings.AI_EXCEL_IMPORT_TIERS
+
+    main.DB_PATH = str(tmp_path / "workspace_import_ai_growth.db")
+    main.settings.DB_PATH = main.DB_PATH
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.APP_API_KEY = "local-secret"
+    main.settings.AI_EXCEL_IMPORT_ENABLED = True
+    main.settings.AI_EXCEL_IMPORT_TIERS = "growth,business"
+    monkeypatch.setattr(
+        "agents.excel_schema_import.generate_text_sync",
+        lambda **_: json.dumps(
+            {
+                "target_table": "fact_downtime",
+                "target_table_confidence": 0.94,
+                "column_mappings": [
+                    {"source_column": "ma may", "target_column": "machine_code", "confidence": 0.97},
+                    {"source_column": "ngay su co", "target_column": "incident_date", "confidence": 0.96},
+                    {"source_column": "stop min", "target_column": "duration_minutes", "confidence": 0.95},
+                    {"source_column": "ma nguyen nhan", "target_column": "reason_code", "confidence": 0.95},
+                    {"source_column": "mo ta", "target_column": "reason_desc", "confidence": 0.88},
+                ],
+                "warnings": [],
+            },
+            ensure_ascii=False,
+        ),
+    )
+
+    try:
+        with TestClient(main.app) as client:
+            create_res = client.post(
+                "/api/auth/post-signup",
+                headers={"X-App-Key": "local-secret"},
+                json={
+                    "user_id": "owner@growth.com",
+                    "email": "owner@growth.com",
+                    "org_name": "Growth Org",
+                    "org_id": "growth-org",
+                    "industry": "mechanical_manufacturing",
+                    "role": "admin",
+                    "plan": "growth",
+                },
+            )
+            assert create_res.status_code == 200
+
+            ai_res = client.post(
+                "/api/orgs/current/data/import-ai-map",
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "growth-org", "X-PTSC-Role": "Admin"},
+                files={"file": ("messy.xlsx", _messy_downtime_workbook_bytes(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            )
+            assert ai_res.status_code == 200, ai_res.text
+            payload = ai_res.json()
+            assert payload["ai_mapping_available"] is True
+            assert payload["mapping_plan"]["files"][0]["sheets"][0]["target_table"] == "fact_downtime"
+    finally:
+        main.DB_PATH = original_db_path
+        main.settings.DB_PATH = original_settings_db_path
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.APP_API_KEY = original_ptsc_key
+        main.settings.AI_EXCEL_IMPORT_ENABLED = original_ai_enabled
+        main.settings.AI_EXCEL_IMPORT_TIERS = original_ai_tiers
 
 
 def test_workspace_import_route_creates_pending_data_health_artifact(tmp_path, monkeypatch) -> None:

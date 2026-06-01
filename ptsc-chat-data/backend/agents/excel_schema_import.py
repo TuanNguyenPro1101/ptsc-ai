@@ -37,9 +37,14 @@ from prompts.import_mapping import (
 
 _HEADER_SCAN_ROWS = 10
 _TABLE_SCORE_THRESHOLD = 0.42
-_TABLE_CONFIDENCE_THRESHOLD = 0.72
-_COLUMN_CONFIDENCE_THRESHOLD = 0.6
-_COLUMN_REQUIRED_THRESHOLD = 0.5
+_CONFIDENCE_AUTOSUGGEST_THRESHOLD = 0.85
+_CONFIDENCE_REVIEW_THRESHOLD = 0.60
+_TABLE_AMBIGUITY_GAP_THRESHOLD = 0.08
+_DEFAULT_UI_SAMPLE_ROWS = 3
+
+_EMAIL_RE = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", flags=re.IGNORECASE)
+_PHONE_RE = re.compile(r"(?<!\d)(?:\+?\d[\d\s().-]{7,}\d)(?!\d)")
+_LONG_DIGIT_RE = re.compile(r"\b\d{9,}\b")
 
 _GENERAL_COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
     "machine_code": ("mc", "machine", "ma may", "may", "machine code", "machine id"),
@@ -80,6 +85,42 @@ class SourceFile:
     path: Path
     file_size_bytes: int
     sha256: str
+
+
+def _serialize_cell(value: Any) -> Any:
+    if hasattr(value, "isoformat") and not isinstance(value, str):
+        return value.isoformat()
+    return value
+
+
+def _redact_obvious_pii(value: Any) -> Any:
+    if not isinstance(value, str):
+        return value
+    text = value.strip()
+    if not text:
+        return value
+    text = _EMAIL_RE.sub("[redacted_email]", text)
+    text = _PHONE_RE.sub("[redacted_phone]", text)
+    text = _LONG_DIGIT_RE.sub("[redacted_id]", text)
+    return text
+
+
+def _confidence_band(score: float) -> str:
+    if score >= _CONFIDENCE_AUTOSUGGEST_THRESHOLD:
+        return "high"
+    if score >= _CONFIDENCE_REVIEW_THRESHOLD:
+        return "medium"
+    return "low"
+
+
+def _column_status_from_confidence(score: float, *, confirmed: bool = False, resolved: bool = True) -> str:
+    if confirmed:
+        return "confirmed"
+    if not resolved or score < _CONFIDENCE_REVIEW_THRESHOLD:
+        return "unresolved"
+    if score < _CONFIDENCE_AUTOSUGGEST_THRESHOLD:
+        return "needs_confirmation"
+    return "suggested"
 
 
 def _normalize(value: Any) -> str:
@@ -233,9 +274,11 @@ def _profile_sheet(
     normalized_headers = [header for header in headers if header]
 
     sample_rows: list[dict[str, Any]] = []
+    ai_sample_rows: list[dict[str, Any]] = []
     primitive_types: dict[str, str] = {header: "text" for header in normalized_headers}
     values_by_header: dict[str, list[Any]] = {header: [] for header in normalized_headers}
     data_row_count = 0
+    max_ai_sample_rows = max(int(settings.AI_EXCEL_IMPORT_MAX_ROWS_PER_SHEET_SAMPLE or 50), 1)
     for values in rows[header_row_index:]:
         mapped = {
             normalized_headers[idx]: values[idx]
@@ -247,13 +290,14 @@ def _profile_sheet(
         data_row_count += 1
         for key, value in mapped.items():
             values_by_header.setdefault(key, []).append(value)
-        if len(sample_rows) < 3:
-            sample_rows.append(
-                {
-                    key: (value.isoformat() if hasattr(value, "isoformat") and not isinstance(value, str) else value)
-                    for key, value in mapped.items()
-                }
-            )
+        serialized_row = {
+            key: _serialize_cell(value)
+            for key, value in mapped.items()
+        }
+        if len(sample_rows) < _DEFAULT_UI_SAMPLE_ROWS:
+            sample_rows.append(serialized_row)
+        if len(ai_sample_rows) < max_ai_sample_rows:
+            ai_sample_rows.append(serialized_row)
     for header, values in values_by_header.items():
         primitive_types[header] = _infer_type(values[:20])
 
@@ -263,6 +307,7 @@ def _profile_sheet(
         "row_count": data_row_count,
         "headers": normalized_headers,
         "sample_rows": sample_rows,
+        "ai_sample_rows": ai_sample_rows,
         "primitive_types": primitive_types,
     }
 
@@ -334,6 +379,7 @@ def _best_column_candidates(header: str, primitive_type: str, spec: ImportTableS
                 "confidence": round(score, 4),
                 "required": bool(column.required),
                 "data_type": column.data_type,
+                "comment": str(column.comment or ""),
             }
         )
     return sorted(candidates, key=lambda item: item["confidence"], reverse=True)
@@ -361,6 +407,48 @@ def _score_table(sheet_profile: dict[str, Any], spec: ImportTableSpec) -> dict[s
     return {"table_name": spec.table_name, "confidence": round(confidence, 4)}
 
 
+def _template_schema_prompt_payload(specs_by_table: dict[str, ImportTableSpec]) -> list[dict[str, Any]]:
+    payload: list[dict[str, Any]] = []
+    for spec in specs_by_table.values():
+        payload.append(
+            {
+                "table_name": spec.table_name,
+                "purpose": spec.purpose,
+                "grain": spec.grain,
+                "tier": spec.tier,
+                "columns": [
+                    {
+                        "column_name": column.column_name,
+                        "label_vi": column.label_vi,
+                        "data_type": column.data_type,
+                        "required": bool(column.required),
+                        "comment": str(column.comment or ""),
+                    }
+                    for column in spec.columns
+                ],
+            }
+        )
+    return payload
+
+
+def _sheet_prompt_payload(sheet_profile: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "source_sheet": str(sheet_profile.get("source_sheet") or ""),
+        "header_row_index": int(sheet_profile.get("header_row_index") or 1),
+        "row_count": int(sheet_profile.get("row_count") or 0),
+        "headers": list(sheet_profile.get("headers") or []),
+        "primitive_types": dict(sheet_profile.get("primitive_types") or {}),
+        "sample_rows": [
+            {
+                key: _redact_obvious_pii(value)
+                for key, value in row.items()
+            }
+            for row in list(sheet_profile.get("ai_sample_rows") or [])[: max(int(settings.AI_EXCEL_IMPORT_MAX_ROWS_PER_SHEET_SAMPLE or 50), 1)]
+            if isinstance(row, dict)
+        ],
+    }
+
+
 def _run_llm_resolution(
     *,
     template: str,
@@ -368,14 +456,23 @@ def _run_llm_resolution(
     sheet_profile: dict[str, Any],
     table_candidates: list[dict[str, Any]],
     column_candidates: dict[str, list[dict[str, Any]]],
+    specs_by_table: dict[str, ImportTableSpec],
 ) -> dict[str, Any] | None:
     if len(table_candidates) < 1:
         return None
     payload = {
         "template": template,
         "description": description,
-        "sheet": sheet_profile,
-        "candidate_tables": table_candidates[:3],
+        "schema": _template_schema_prompt_payload(specs_by_table),
+        "sheet": _sheet_prompt_payload(sheet_profile),
+        "candidate_tables": [
+            {
+                **candidate,
+                "purpose": str((specs_by_table.get(str(candidate.get("table_name") or "")) or ImportTableSpec(table_name="")).purpose or ""),
+                "grain": str((specs_by_table.get(str(candidate.get("table_name") or "")) or ImportTableSpec(table_name="")).grain or ""),
+            }
+            for candidate in table_candidates[:5]
+        ],
         "candidate_columns": {
             key: value[:5]
             for key, value in column_candidates.items()
@@ -387,8 +484,9 @@ def _run_llm_resolution(
             system_prompt=IMPORT_SCHEMA_MAPPING_SYSTEM_PROMPT,
             user_prompt=build_import_schema_mapping_prompt(json.dumps(payload, ensure_ascii=False)),
             temperature=0,
-            force_model=str(settings.SAVING_MODEL or settings.MODEL),
+            force_model=str(settings.AI_EXCEL_IMPORT_MODEL or settings.MODEL),
             max_output_tokens=800,
+            timeout=float(settings.AI_EXCEL_IMPORT_TIMEOUT_SECONDS or 45.0),
         ).strip()
         if not raw:
             return None
@@ -416,6 +514,71 @@ def _mapping_issue(*, sheet: str, code: str, severity: str, message: str, fix: s
     }
 
 
+def _target_column_required(spec: ImportTableSpec | None, target_column: str | None, fallback_required: bool) -> bool:
+    if spec is None or not target_column:
+        return fallback_required
+    target = str(target_column or "").strip()
+    return any(column.column_name == target and column.required for column in spec.columns)
+
+
+def _build_column_mappings(
+    *,
+    headers: list[str],
+    primitive_types: dict[str, str],
+    spec: ImportTableSpec | None,
+    edited_column_targets: dict[str, str | None] | None,
+    confirmation_override: bool | None,
+    ai_column_targets: dict[str, dict[str, Any]] | None = None,
+) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
+    column_candidates: dict[str, list[dict[str, Any]]] = {}
+    column_mappings: list[dict[str, Any]] = []
+
+    for header in headers:
+        primitive_type = str(primitive_types.get(header) or "text")
+        candidates = _best_column_candidates(header, primitive_type, spec) if spec else []
+        column_candidates[header] = candidates
+        best = candidates[0] if candidates else None
+        valid_targets = {candidate["target_column"] for candidate in candidates}
+        forced_target = str((edited_column_targets or {}).get(header) or "").strip()
+        ai_payload = dict((ai_column_targets or {}).get(header) or {})
+        ai_target = str(ai_payload.get("target_column") or "").strip()
+        ai_confidence = float(ai_payload.get("confidence") or 0.0)
+        resolved_target = forced_target if forced_target in valid_targets else None
+        suggested_target = ai_target if ai_target in valid_targets else None
+
+        confidence = float(best["confidence"] if best else 0.0)
+        target_column: str | None = None
+        if resolved_target is not None:
+            target_column = resolved_target
+            confidence = max(confidence, 0.98)
+        elif suggested_target is not None:
+            target_column = suggested_target
+            confidence = max(confidence, ai_confidence)
+        elif best and confidence >= _CONFIDENCE_REVIEW_THRESHOLD:
+            target_column = str(best["target_column"] or "")
+
+        required = _target_column_required(spec, target_column, bool(best["required"]) if best else False)
+        decision_status = _column_status_from_confidence(
+            confidence,
+            confirmed=bool(resolved_target is not None or (confirmation_override is False and target_column)),
+            resolved=bool(target_column),
+        )
+
+        column_mappings.append(
+            {
+                "source_column": header,
+                "target_column": target_column or None,
+                "confidence": round(confidence, 4),
+                "transform_type": primitive_type,
+                "required": required,
+                "decision_status": decision_status,
+                "candidate_target_columns": candidates[:5],
+            }
+        )
+
+    return column_candidates, column_mappings
+
+
 def _build_sheet_plan(
     *,
     template: str,
@@ -425,100 +588,137 @@ def _build_sheet_plan(
     forced_target_table: str | None = None,
     edited_column_targets: dict[str, str | None] | None = None,
     confirmation_override: bool | None = None,
+    enable_ai_mapping: bool = False,
+    explicit_ai_request: bool = False,
 ) -> dict[str, Any]:
     table_candidates = sorted(
         (_score_table(sheet_profile, spec) for spec in specs_by_table.values()),
         key=lambda item: item["confidence"],
         reverse=True,
     )
+    headers = list(sheet_profile.get("headers") or [])
+    primitive_types = {
+        str(key): str(value or "text")
+        for key, value in (sheet_profile.get("primitive_types") or {}).items()
+    }
     best_table = table_candidates[0] if table_candidates else {"table_name": "", "confidence": 0.0}
+    second_table = table_candidates[1] if len(table_candidates) > 1 else {"table_name": "", "confidence": 0.0}
     if forced_target_table and forced_target_table in specs_by_table:
         best_table = next(
             (candidate for candidate in table_candidates if candidate["table_name"] == forced_target_table),
-            {"table_name": forced_target_table, "confidence": 0.0},
+            {"table_name": forced_target_table, "confidence": 1.0},
         )
-    target_table = str(best_table["table_name"] or "")
-    spec = specs_by_table.get(target_table)
-    headers = list(sheet_profile.get("headers") or [])
-
-    column_candidates: dict[str, list[dict[str, Any]]] = {}
-    column_mappings: list[dict[str, Any]] = []
-    for header in headers:
-        primitive_type = str((sheet_profile.get("primitive_types") or {}).get(header) or "text")
-        candidates = _best_column_candidates(header, primitive_type, spec) if spec else []
-        column_candidates[header] = candidates
-        best = candidates[0] if candidates else None
-        forced_target = str((edited_column_targets or {}).get(header) or "").strip()
-        valid_targets = {candidate["target_column"] for candidate in candidates}
-        resolved_target = forced_target if forced_target in valid_targets else None
-        mapping = {
-            "source_column": header,
-            "target_column": (
-                resolved_target
-                if resolved_target is not None
-                else best["target_column"] if best and best["confidence"] >= _COLUMN_REQUIRED_THRESHOLD else None
-            ),
-            "confidence": round(float(max(best["confidence"] if best else 0.0, 0.78) if resolved_target else (best["confidence"] if best else 0.0)), 4),
-            "transform_type": primitive_type,
-            "required": bool(best["required"]) if best else False,
-            "decision_status": (
-                "confirmed"
-                if resolved_target is not None or confirmation_override is False
-                else "suggested" if best and best["confidence"] >= _COLUMN_CONFIDENCE_THRESHOLD else "needs_confirmation"
-            ),
-            "candidate_target_columns": candidates[:5],
-        }
-        column_mappings.append(mapping)
-
-    table_ambiguous = (
-        (best_table["confidence"] < _TABLE_CONFIDENCE_THRESHOLD and not forced_target_table)
-        or (
-            not forced_target_table
-            and len(table_candidates) > 1
-            and best_table["confidence"] - table_candidates[1]["confidence"] < 0.08
+    best_table_name = str(best_table.get("table_name") or "")
+    best_table_confidence = float(best_table.get("confidence") or 0.0)
+    table_gap = float(best_table_confidence - float(second_table.get("confidence") or 0.0))
+    table_needs_review = (
+        not forced_target_table
+        and (
+            _confidence_band(best_table_confidence) != "high"
+            or (len(table_candidates) > 1 and table_gap < _TABLE_AMBIGUITY_GAP_THRESHOLD)
         )
     )
+
+    initial_target_table = (
+        str(forced_target_table or "").strip()
+        if forced_target_table and forced_target_table in specs_by_table
+        else best_table_name if best_table_confidence >= _CONFIDENCE_REVIEW_THRESHOLD else ""
+    )
+    spec = specs_by_table.get(initial_target_table or best_table_name)
+    column_candidates, column_mappings = _build_column_mappings(
+        headers=headers,
+        primitive_types=primitive_types,
+        spec=spec,
+        edited_column_targets=edited_column_targets,
+        confirmation_override=confirmation_override,
+    )
+
     missing_required = []
     if spec:
         mapped_targets = {item["target_column"] for item in column_mappings if item["target_column"]}
         missing_required = [column.column_name for column in spec.columns if column.required and column.column_name not in mapped_targets]
 
-    if spec and (table_ambiguous or missing_required):
+    needs_ai_resolution = bool(
+        enable_ai_mapping and spec and (
+            explicit_ai_request
+            or table_needs_review
+            or bool(missing_required)
+            or any(item.get("decision_status") in {"needs_confirmation", "unresolved"} for item in column_mappings)
+        )
+    )
+    if needs_ai_resolution:
         llm_resolution = _run_llm_resolution(
             template=template,
             description=description,
             sheet_profile=sheet_profile,
             table_candidates=table_candidates,
             column_candidates=column_candidates,
+            specs_by_table=specs_by_table,
         )
         if isinstance(llm_resolution, dict):
             llm_table = str(llm_resolution.get("target_table") or "").strip()
-            if llm_table in specs_by_table:
-                target_table = llm_table
-                spec = specs_by_table[target_table]
-            resolved_by_source = {
-                str(item.get("source_column") or "").strip(): str(item.get("target_column") or "").strip()
+            llm_table_confidence = float(llm_resolution.get("target_table_confidence") or 0.0)
+            if llm_table in specs_by_table and not forced_target_table:
+                best_table_name = llm_table
+                best_table_confidence = max(best_table_confidence, llm_table_confidence)
+                spec = specs_by_table.get(llm_table)
+            ai_targets = {
+                str(item.get("source_column") or "").strip(): {
+                    "target_column": str(item.get("target_column") or "").strip() or None,
+                    "confidence": float(item.get("confidence") or 0.0),
+                }
                 for item in (llm_resolution.get("column_mappings") or [])
                 if isinstance(item, dict)
             }
-            for item in column_mappings:
-                resolved_target = resolved_by_source.get(item["source_column"])
-                valid_targets = {candidate["target_column"] for candidate in item.get("candidate_target_columns") or []}
-                if resolved_target and resolved_target in valid_targets:
-                    item["target_column"] = resolved_target
-                    item["decision_status"] = "suggested"
-                    item["confidence"] = max(float(item["confidence"] or 0.0), 0.74)
+            final_spec = specs_by_table.get((forced_target_table or best_table_name) if (forced_target_table or best_table_name) in specs_by_table else best_table_name)
+            column_candidates, column_mappings = _build_column_mappings(
+                headers=headers,
+                primitive_types=primitive_types,
+                spec=final_spec,
+                edited_column_targets=edited_column_targets,
+                confirmation_override=confirmation_override,
+                ai_column_targets=ai_targets,
+            )
+            spec = final_spec
+
+    table_needs_review = (
+        not forced_target_table
+        and (
+            _confidence_band(best_table_confidence) != "high"
+            or (len(table_candidates) > 1 and table_gap < _TABLE_AMBIGUITY_GAP_THRESHOLD)
+        )
+    )
+
+    target_table = (
+        str(forced_target_table or "").strip()
+        if forced_target_table and forced_target_table in specs_by_table
+        else best_table_name if best_table_confidence >= _CONFIDENCE_REVIEW_THRESHOLD else ""
+    )
+    spec = specs_by_table.get(target_table) if target_table else None
+    if spec:
+        mapped_targets = {item["target_column"] for item in column_mappings if item["target_column"]}
+        missing_required = [column.column_name for column in spec.columns if column.required and column.column_name not in mapped_targets]
 
     issues: list[dict[str, Any]] = []
     ignored_columns = [item["source_column"] for item in column_mappings if not item["target_column"]]
-    if table_ambiguous:
+    if not target_table:
         issues.append(
             _mapping_issue(
                 sheet=str(sheet_profile.get("source_sheet") or ""),
-                code="table_mapping_low_confidence",
+                code="target_table_unresolved",
+                severity="block",
+                message="ORCA chưa resolve được bảng đích cho sheet này.",
+                fix="Chọn lại bảng đích phù hợp hoặc dùng AI để đề xuất mapping.",
+            )
+        )
+    elif table_needs_review:
+        issues.append(
+            _mapping_issue(
+                sheet=str(sheet_profile.get("source_sheet") or ""),
+                code="table_mapping_needs_review",
                 severity="warn",
-                message="ORCA chưa chắc sheet này thuộc bảng đích nào.",
-                fix="Chọn lại bảng đích phù hợp trước khi commit import.",
+                message="ORCA cần admin rà lại bảng đích của sheet này trước khi commit.",
+                fix="Kiểm tra lại bảng đích hoặc dùng AI để đề xuất mapping rõ hơn.",
             )
         )
 
@@ -552,11 +752,24 @@ def _build_sheet_plan(
                     )
                 )
             seen_targets.add(target_column)
+        for item in column_mappings:
+            if str(item.get("decision_status") or "") != "unresolved":
+                continue
+            issues.append(
+                _mapping_issue(
+                    sheet=str(sheet_profile.get("source_sheet") or ""),
+                    code="column_mapping_unresolved",
+                    severity="warn",
+                    column=str(item.get("source_column") or ""),
+                    message=f"Chưa resolve được cột nguồn '{item.get('source_column')}' sang cột đích phù hợp.",
+                    fix="Chọn cột đích thủ công hoặc dùng AI để đề xuất mapping.",
+                )
+            )
 
     return {
         "source_sheet": str(sheet_profile.get("source_sheet") or ""),
         "target_table": target_table or None,
-        "confidence": round(float(best_table["confidence"] or 0.0), 4),
+        "confidence": round(float(best_table_confidence or 0.0), 4),
         "header_row_index": int(sheet_profile.get("header_row_index") or 1),
         "row_count": int(sheet_profile.get("row_count") or 0),
         "sample_rows": list(sheet_profile.get("sample_rows") or []),
@@ -690,6 +903,49 @@ def _write_canonical_dir(base_dir: Path, tables: dict[str, list[dict[str, Any]]]
     return base_dir
 
 
+def _plan_requires_ai_mapping(plan_payload: dict[str, Any], preview_payload: dict[str, Any]) -> bool:
+    if list(preview_payload.get("missing_tables") or []):
+        return True
+
+    seen_targets: dict[str, int] = {}
+    for file_plan in plan_payload.get("files") or []:
+        for sheet_plan in file_plan.get("sheets") or []:
+            target_table = str(sheet_plan.get("target_table") or "").strip()
+            if not target_table:
+                return True
+            seen_targets[target_table] = seen_targets.get(target_table, 0) + 1
+            confidence = float(sheet_plan.get("confidence") or 0.0)
+            if _confidence_band(confidence) != "high":
+                return True
+            for mapping in sheet_plan.get("column_mappings") or []:
+                status = str(mapping.get("decision_status") or "")
+                if status in {"needs_confirmation", "unresolved"}:
+                    return True
+            issue_codes = {str(item.get("code") or "") for item in (sheet_plan.get("issues") or [])}
+            if issue_codes & {
+                "target_table_unresolved",
+                "table_mapping_needs_review",
+                "required_target_column_missing",
+                "duplicate_target_column_mapping",
+                "column_mapping_unresolved",
+            }:
+                return True
+
+    if any(count > 1 for count in seen_targets.values()):
+        return True
+    return False
+
+
+def _suggested_action(*, requires_ai_mapping: bool, requires_confirmation: bool, can_commit: bool) -> str:
+    if requires_ai_mapping:
+        return "ai_mapping_review"
+    if requires_confirmation:
+        return "manual_mapping_review"
+    if can_commit:
+        return "ready_for_commit"
+    return "review"
+
+
 def _build_plan_payload(
     *,
     template: str,
@@ -697,6 +953,8 @@ def _build_plan_payload(
     org_id: str,
     profiles: list[dict[str, Any]],
     edited_plan: dict[str, Any] | None = None,
+    enable_ai_mapping: bool = False,
+    explicit_ai_request: bool = False,
 ) -> dict[str, Any]:
     specs = build_import_table_specs(template)
     specs_by_table = {spec.table_name: spec for spec in specs}
@@ -704,7 +962,7 @@ def _build_plan_payload(
     requires_confirmation = (
         bool(edited_plan.get("requires_mapping_confirmation"))
         if isinstance(edited_plan, dict) and "requires_mapping_confirmation" in edited_plan
-        else len(profiles) > 1 or bool(description.strip())
+        else False
     )
     edited_files_by_hash = {
         str(item.get("file_sha256") or ""): item
@@ -737,10 +995,12 @@ def _build_plan_payload(
                 confirmation_override=(
                     False if isinstance(edited_plan, dict) and edited_plan.get("requires_mapping_confirmation") is False else None
                 ),
+                enable_ai_mapping=enable_ai_mapping,
+                explicit_ai_request=explicit_ai_request,
             )
-            if sheet_plan["confidence"] < 0.95:
+            if _confidence_band(float(sheet_plan.get("confidence") or 0.0)) != "high":
                 requires_confirmation = True
-            if any(item.get("decision_status") == "needs_confirmation" for item in sheet_plan.get("column_mappings") or []):
+            if any(str(item.get("decision_status") or "") in {"needs_confirmation", "unresolved"} for item in sheet_plan.get("column_mappings") or []):
                 requires_confirmation = True
             if sheet_plan.get("issues"):
                 requires_confirmation = True
@@ -761,7 +1021,7 @@ def _build_plan_payload(
         "description": description,
         "requires_mapping_confirmation": requires_confirmation,
         "generated_at": utcnow().isoformat(),
-        "prompt_version": IMPORT_SCHEMA_MAPPING_PROMPT_VERSION,
+        "prompt_version": IMPORT_SCHEMA_MAPPING_PROMPT_VERSION if enable_ai_mapping else "import-deterministic-v2",
         "files": files_payload,
     }
 
@@ -791,6 +1051,8 @@ def build_preview_payload(
     description: str = "",
     provided_plan_id: str | None = None,
     edited_plan: dict[str, Any] | None = None,
+    enable_ai_mapping: bool = False,
+    explicit_ai_request: bool = False,
 ) -> dict[str, Any]:
     sources = _load_sources(file_entries)
     profiles = _profile_sources(sources, template)
@@ -803,6 +1065,8 @@ def build_preview_payload(
                 org_id=org_id,
                 profiles=profiles,
                 edited_plan=edited_plan or stored["plan_json"] or {},
+                enable_ai_mapping=enable_ai_mapping,
+                explicit_ai_request=explicit_ai_request,
             )
         else:
             plan_payload = _build_plan_payload(
@@ -811,6 +1075,8 @@ def build_preview_payload(
                 org_id=org_id,
                 profiles=profiles,
                 edited_plan=edited_plan,
+                enable_ai_mapping=enable_ai_mapping,
+                explicit_ai_request=explicit_ai_request,
             )
     else:
         plan_payload = _build_plan_payload(
@@ -819,6 +1085,8 @@ def build_preview_payload(
             org_id=org_id,
             profiles=profiles,
             edited_plan=edited_plan,
+            enable_ai_mapping=enable_ai_mapping,
+            explicit_ai_request=explicit_ai_request,
         )
 
     tables, mapping_issues = _canonical_tables_from_plan(plan_payload, sources, template)
@@ -874,6 +1142,14 @@ def build_preview_payload(
     preview_payload["mapping_plan_id"] = stored["id"]
     preview_payload["mapping_plan"] = plan_payload
     preview_payload["requires_mapping_confirmation"] = requires_confirmation
+    preview_payload["requires_ai_mapping"] = _plan_requires_ai_mapping(plan_payload, preview_payload)
+    preview_payload["ai_mapping_available"] = False
+    preview_payload["ai_mapping_locked_reason"] = None
+    preview_payload["suggested_action"] = _suggested_action(
+        requires_ai_mapping=bool(preview_payload["requires_ai_mapping"]),
+        requires_confirmation=requires_confirmation,
+        can_commit=bool(preview_payload["summary"]["can_commit"]),
+    )
     preview_payload["notes"] = [
         *list(preview_payload.get("notes") or []),
         "Mapping plan được lưu theo checksum file để chống stale preview.",

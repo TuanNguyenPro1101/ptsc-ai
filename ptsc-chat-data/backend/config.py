@@ -135,6 +135,12 @@ class Settings(BaseSettings):
     WEB_SEARCH_TIMEOUT_SECONDS: float = 12.0
     WEB_SEARCH_MAX_SOURCES: int = 6
     WEB_SEARCH_CONTEXT_SIZE: str = "medium"
+    AI_EXCEL_IMPORT_ENABLED: bool = False
+    AI_EXCEL_IMPORT_TIERS: str = "growth,business"
+    AI_EXCEL_IMPORT_MODEL: str = "gpt-5.4-mini-2026-03-17"
+    AI_EXCEL_IMPORT_TIMEOUT_SECONDS: float = 45.0
+    AI_EXCEL_IMPORT_MAX_FILES: int = 10
+    AI_EXCEL_IMPORT_MAX_ROWS_PER_SHEET_SAMPLE: int = 50
     BILLING_TRIAL_DAYS: int = 14
     APP_BASE_URL: str = "http://localhost:5173"
     BILLING_SUCCESS_URL: str = ""
@@ -209,6 +215,14 @@ class Settings(BaseSettings):
         return [
             tier.strip().lower()
             for tier in str(self.WEB_SEARCH_AGENT_TIERS or "").split(",")
+            if tier.strip()
+        ] or ["growth", "business"]
+
+    @property
+    def ai_excel_import_tiers_list(self) -> list[str]:
+        return [
+            tier.strip().lower()
+            for tier in str(self.AI_EXCEL_IMPORT_TIERS or "").split(",")
             if tier.strip()
         ] or ["growth", "business"]
 
@@ -338,6 +352,15 @@ class Settings(BaseSettings):
 
         if self.WEB_SEARCH_MAX_SOURCES <= 0:
             raise ValueError("WEB_SEARCH_MAX_SOURCES must be greater than 0")
+
+        if self.AI_EXCEL_IMPORT_TIMEOUT_SECONDS <= 0:
+            raise ValueError("AI_EXCEL_IMPORT_TIMEOUT_SECONDS must be greater than 0")
+
+        if self.AI_EXCEL_IMPORT_MAX_FILES <= 0:
+            raise ValueError("AI_EXCEL_IMPORT_MAX_FILES must be greater than 0")
+
+        if self.AI_EXCEL_IMPORT_MAX_ROWS_PER_SHEET_SAMPLE <= 0:
+            raise ValueError("AI_EXCEL_IMPORT_MAX_ROWS_PER_SHEET_SAMPLE must be greater than 0")
 
         if str(self.WEB_SEARCH_CONTEXT_SIZE or "").strip().lower() not in {"low", "medium", "high"}:
             raise ValueError("WEB_SEARCH_CONTEXT_SIZE must be one of: low, medium, high")
