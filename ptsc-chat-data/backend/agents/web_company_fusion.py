@@ -14,6 +14,7 @@ from llm import (
     _field,
     _log_llm_interaction,
     _normalize_usage,
+    generate_text_sync,
     get_sync_client,
 )
 from pii import mask as _pii_mask
@@ -21,6 +22,10 @@ from pii import mask as _pii_mask
 _SPACE_RE = re.compile(r"\s+")
 _URL_RE = re.compile(r"https?://[^\s)>\]]+")
 _DOMAIN_RE = re.compile(r"\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b", flags=re.IGNORECASE)
+_NUMBER_RE = re.compile(
+    r"\b\d[\d.,]*(?:\s*(?:vnd|vnđ|đ|usd|eur|%|ty|tỷ|trieu|triệu|nghin|nghìn))?\b",
+    flags=re.IGNORECASE,
+)
 
 _SOURCE_ALIAS_TO_DOMAIN = {
     "moit": "moit.gov.vn",
@@ -77,6 +82,34 @@ def _question_source_domains(question: str) -> list[str]:
 
 def _strip_text(value: str) -> str:
     return _SPACE_RE.sub(" ", str(value or "")).strip()
+
+
+def _public_web_query(question: str, source_domains: list[str]) -> str:
+    """Build a search query that avoids tenant rows/entities by design."""
+    masked = _pii_mask(str(question or ""))
+    masked = _URL_RE.sub(" ", masked)
+    masked = _NUMBER_RE.sub(" ", masked)
+    normalized = masked.lower()
+    topics: list[str] = ["bối cảnh công khai"]
+
+    if re.search(r"cơ\s*khí|co\s*khi|manufacturing|sản\s*xuất|san\s*xuat|chế\s*tạo|che\s*tao", normalized):
+        topics.append("ngành cơ khí chế tạo và sản xuất Việt Nam")
+    if re.search(r"thị\s*trường|thi\s*truong|market|ngành|nganh|benchmark", normalized):
+        topics.append("bối cảnh thị trường")
+    if re.search(r"rủi\s*ro|rui\s*ro|risk", normalized):
+        topics.append("rủi ro ngành")
+    if re.search(r"lợi\s*nhuận|loi\s*nhuan|biên\s*lợi\s*nhuận|bien\s*loi\s*nhuan|profit|margin", normalized):
+        topics.append("biên lợi nhuận doanh nghiệp sản xuất")
+    if re.search(r"nguyên\s*vật\s*liệu|nguyen\s*vat\s*lieu|steel|thép|thep|chi\s*phí|chi\s*phi|cost", normalized):
+        topics.append("chi phí nguyên vật liệu")
+    if re.search(r"moit|gso|vasi|vneconomy|báo\s*đầu\s*tư|bao\s*dau\s*tu|mta", normalized):
+        topics.append("nguồn Việt Nam")
+
+    if len(topics) == 1:
+        topics.append("thị trường doanh nghiệp Việt Nam")
+    if source_domains:
+        topics.append("ưu tiên nguồn " + ", ".join(source_domains[:6]))
+    return _strip_text("; ".join(dict.fromkeys(topics)))[:360]
 
 
 def _safe_excerpt(text: str, start_index: int, end_index: int) -> str:
@@ -262,6 +295,53 @@ def _fallback_answer_with_sources(
     return "\n".join(parts)
 
 
+def _synthesize_with_internal_and_web(
+    question: str,
+    *,
+    web_answer: str,
+    external_sources: list[dict[str, Any]],
+    sql_summary: dict[str, Any],
+    rag_summary: dict[str, Any],
+) -> str:
+    if not str(settings.OPENAI_API_KEY or "").strip().startswith("sk-"):
+        return ""
+
+    prompt_payload = {
+        "question": _pii_mask(question),
+        "company_sql_evidence": sql_summary["text"],
+        "internal_document_evidence": rag_summary["text"],
+        "web_summary": web_answer,
+        "web_sources": [
+            {
+                "title": source.get("title"),
+                "domain": source.get("domain"),
+                "url": source.get("url"),
+                "excerpt": source.get("excerpt"),
+            }
+            for source in external_sources
+        ],
+    }
+    return generate_text_sync(
+        kind="web_fusion_synthesis",
+        system_prompt=(
+            "Bạn là ORCA Web+Company Fusion Agent. "
+            "Kết hợp dữ liệu nội bộ và bối cảnh web đã được truy xuất sẵn. "
+            "Không gọi hoặc giả lập tìm kiếm web. Không bịa số liệu. "
+            "Tách bạch dữ liệu nội bộ, nguồn web và nhận định điều hành."
+        ),
+        user_prompt=(
+            "Trả lời tiếng Việt theo đúng 3 phần ngắn: "
+            "1) Dữ liệu nội bộ, 2) Bối cảnh web, 3) Nhận định điều hành. "
+            "Nếu phần nào thiếu evidence thì nói rõ. Mọi nhận định web phải dựa trên web_sources.\n\n"
+            f"{json.dumps(prompt_payload, ensure_ascii=False)}"
+        ),
+        temperature=0.1,
+        force_model=str(settings.WEB_SEARCH_MODEL or settings.SAVING_MODEL),
+        max_output_tokens=800,
+        timeout=float(settings.WEB_SEARCH_TIMEOUT_SECONDS or 12.0),
+    ).strip()
+
+
 def _search_web_and_summarize(
     question: str,
     *,
@@ -272,6 +352,7 @@ def _search_web_and_summarize(
         raise RuntimeError("missing_openai_key")
 
     source_domains = _question_source_domains(question)
+    public_query = _public_web_query(question, source_domains)
     tool_payload: dict[str, Any] = {
         "type": "web_search",
         "search_context_size": str(settings.WEB_SEARCH_CONTEXT_SIZE or "medium").strip().lower(),
@@ -281,19 +362,15 @@ def _search_web_and_summarize(
 
     system_prompt = (
         "Bạn là ORCA Premium Web Search Agent. "
-        "Hãy kết hợp dữ liệu nội bộ được cung cấp với bối cảnh web mới nhất. "
-        "Tách bạch rõ dữ liệu nội bộ và nguồn web. "
-        "Không bịa số liệu nội bộ; nếu thiếu evidence thì nói rõ."
+        "Chỉ tìm và tóm tắt bối cảnh công khai trên web. "
+        "Không suy đoán dữ liệu nội bộ của bất kỳ công ty nào."
     )
     user_prompt = (
-        "Trả lời bằng tiếng Việt theo đúng 3 phần ngắn với tiêu đề rõ ràng: "
-        "1) Dữ liệu nội bộ, 2) Bối cảnh web, 3) Nhận định điều hành. "
-        "Chỉ dùng nguồn web có trích dẫn. Nếu câu hỏi nêu nguồn/cơ quan cụ thể, ưu tiên bám theo các nguồn đó.\n\n"
+        "Tìm nguồn web công khai và tóm tắt ngắn bối cảnh liên quan. "
+        "Không dùng hoặc yêu cầu dữ liệu nội bộ. Nếu câu hỏi nêu nguồn/cơ quan cụ thể, ưu tiên bám theo các nguồn đó.\n\n"
         + json.dumps(
             {
-                "question": _pii_mask(question),
-                "company_sql_evidence": sql_summary["text"],
-                "internal_document_evidence": rag_summary["text"],
+                "public_web_query": public_query,
                 "preferred_domains": source_domains,
             },
             ensure_ascii=False,
@@ -314,7 +391,7 @@ def _search_web_and_summarize(
         max_output_tokens=900,
         timeout=float(settings.WEB_SEARCH_TIMEOUT_SECONDS or 12.0),
     )
-    answer = _extract_response_text(response).strip()
+    web_answer = _extract_response_text(response).strip()
     usage = _normalize_usage(_field(response, "usage"))
     model = str(_field(response, "model", settings.WEB_SEARCH_MODEL) or settings.WEB_SEARCH_MODEL)
     _log_llm_interaction(
@@ -323,13 +400,24 @@ def _search_web_and_summarize(
         temperature=0.1,
         system_prompt=system_prompt,
         user_prompt=user_prompt,
-        response_text=answer,
+        response_text=web_answer,
         usage=usage,
         work_mode="web_search",
     )
     citations = _extract_url_citations(response)
     search_urls = _extract_search_urls(response)
-    return answer, _dedupe_external_sources(citations, search_urls), model
+    external_sources = _dedupe_external_sources(citations, search_urls)
+    try:
+        answer = _synthesize_with_internal_and_web(
+            question,
+            web_answer=web_answer,
+            external_sources=external_sources,
+            sql_summary=sql_summary,
+            rag_summary=rag_summary,
+        )
+    except Exception:
+        answer = ""
+    return answer or web_answer, external_sources, model
 
 
 def run_web_company_fusion(

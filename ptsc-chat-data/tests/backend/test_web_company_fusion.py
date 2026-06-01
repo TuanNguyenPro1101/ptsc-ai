@@ -55,6 +55,79 @@ def test_run_web_company_fusion_falls_back_to_internal_only_when_web_is_off() ->
     assert payload["company_data"]["available"] is True
 
 
+def test_web_search_call_receives_public_query_not_internal_evidence(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    class FakeResponses:
+        def create(self, **kwargs):
+            captured["web_kwargs"] = kwargs
+            return {
+                "model": "gpt-5",
+                "usage": {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
+                "output": [
+                    {
+                        "type": "web_search_call",
+                        "action": {
+                            "sources": [
+                                {"url": "https://moit.gov.vn/report"}
+                            ]
+                        },
+                    },
+                    {
+                        "type": "message",
+                        "content": [
+                            {
+                                "type": "output_text",
+                                "text": "Bối cảnh ngành cơ khí đang biến động theo chi phí đầu vào.",
+                                "annotations": [
+                                    {
+                                        "type": "url_citation",
+                                        "url": "https://moit.gov.vn/report",
+                                        "title": "MOIT report",
+                                        "start_index": 0,
+                                        "end_index": 12,
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                ],
+            }
+
+    class FakeClient:
+        responses = FakeResponses()
+
+    def fake_synthesis(**kwargs):
+        captured["synthesis_prompt"] = kwargs["user_prompt"]
+        return "Final fused answer"
+
+    monkeypatch.setattr(web_company_fusion.settings, "OPENAI_API_KEY", "sk-test-key")
+    monkeypatch.setattr(web_company_fusion.settings, "WEB_SEARCH_MODEL", "gpt-5")
+    monkeypatch.setattr(web_company_fusion, "get_sync_client", lambda: FakeClient())
+    monkeypatch.setattr(web_company_fusion, "generate_text_sync", fake_synthesis)
+
+    answer, sources, model = web_company_fusion._search_web_and_summarize(
+        "So sánh Secret Project 987,654,321 VND với thông tin từ MOIT",
+        sql_summary={
+            "available": True,
+            "text": "Secret Project: profit 987654321 VND",
+            "rows": [{"project_name": "Secret Project", "profit": 987654321}],
+            "columns": ["project_name", "profit"],
+        },
+        rag_summary={"available": False, "text": "Không có tài liệu nội bộ liên quan.", "hits": []},
+    )
+
+    web_prompt = json.dumps(captured["web_kwargs"]["input"], ensure_ascii=False)
+    assert "company_sql_evidence" not in web_prompt
+    assert "internal_document_evidence" not in web_prompt
+    assert "Secret Project" not in web_prompt
+    assert "987654321" not in web_prompt
+    assert "Final fused answer" == answer
+    assert sources[0]["domain"] == "moit.gov.vn"
+    assert model == "gpt-5"
+    assert "Secret Project" in str(captured["synthesis_prompt"])
+
+
 def test_api_org_features_and_patch_web_search(monkeypatch, tmp_path) -> None:
     original_db_path = main.DB_PATH
     original_settings_db_path = main.settings.DB_PATH
