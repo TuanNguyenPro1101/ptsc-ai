@@ -34,6 +34,7 @@ interface WorkspaceHubProps {
   usage: OrgUsageResponse | null;
   userEmail?: string | null;
   featureSettings?: OrgFeatureSettingsResponse | null;
+  onUpdateAiExcelImportEnabled?: (enabled: boolean) => Promise<void> | void;
   onUpdateWebSearchEnabled?: (enabled: boolean) => Promise<void> | void;
   onWorkspaceRefresh: () => Promise<void> | void;
 }
@@ -65,6 +66,7 @@ export function WorkspaceHub({
   usage,
   userEmail,
   featureSettings,
+  onUpdateAiExcelImportEnabled,
   onUpdateWebSearchEnabled,
   onWorkspaceRefresh,
 }: WorkspaceHubProps) {
@@ -211,6 +213,7 @@ export function WorkspaceHub({
                 org={org}
                 usage={usage}
                 featureSettings={featureSettings}
+                onUpdateAiExcelImportEnabled={onUpdateAiExcelImportEnabled}
                 onUpdateWebSearchEnabled={onUpdateWebSearchEnabled}
                 onWorkspaceRefresh={onWorkspaceRefresh}
               />
@@ -278,20 +281,34 @@ function DataRagTab({
   org,
   usage,
   featureSettings,
+  onUpdateAiExcelImportEnabled,
   onUpdateWebSearchEnabled,
   onWorkspaceRefresh,
 }: {
   org: OrgSummaryResponse;
   usage: OrgUsageResponse | null;
   featureSettings?: OrgFeatureSettingsResponse | null;
+  onUpdateAiExcelImportEnabled?: (enabled: boolean) => Promise<void> | void;
   onUpdateWebSearchEnabled?: (enabled: boolean) => Promise<void> | void;
   onWorkspaceRefresh: () => Promise<void> | void;
 }) {
   const isReady = Boolean(org.onboarding_completed_at);
   const [showImport, setShowImport] = useState(false);
   const [importSuccess, setImportSuccess] = useState(false);
+  const [aiExcelImportSaving, setAiExcelImportSaving] = useState(false);
   const [webSearchSaving, setWebSearchSaving] = useState(false);
+  const aiExcelImport = featureSettings?.ai_excel_import || null;
   const webSearch = featureSettings?.web_search || null;
+
+  const toggleAiExcelImport = async () => {
+    if (!aiExcelImport || !aiExcelImport.allowed || !onUpdateAiExcelImportEnabled || aiExcelImportSaving) return;
+    setAiExcelImportSaving(true);
+    try {
+      await onUpdateAiExcelImportEnabled(!aiExcelImport.enabled);
+    } finally {
+      setAiExcelImportSaving(false);
+    }
+  };
 
   const toggleWebSearch = async () => {
     if (!webSearch || !webSearch.allowed || !onUpdateWebSearchEnabled || webSearchSaving) return;
@@ -342,6 +359,38 @@ function DataRagTab({
         </div>
       )}
 
+      {aiExcelImport && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="space-y-1">
+              <p className="text-sm font-semibold text-slate-900">Premium AI Excel Import</p>
+              <p className="text-xs leading-relaxed text-slate-500">
+                {aiExcelImport.allowed
+                  ? 'Cho phép ORCA đọc file Excel không theo mẫu chuẩn và đề xuất mapping schema trước khi import.'
+                  : aiExcelImport.locked_reason || 'Feature này hiện chỉ mở cho workspace phù hợp.'}
+              </p>
+              <p className="text-[11px] font-medium text-slate-400">
+                Tier yêu cầu: {aiExcelImport.required_tiers.map((item) => item.charAt(0).toUpperCase() + item.slice(1)).join(' / ')}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => toggleAiExcelImport().catch(() => undefined)}
+              disabled={!aiExcelImport.allowed || aiExcelImportSaving}
+              className={`inline-flex min-h-[40px] items-center justify-center rounded-xl px-4 py-2 text-xs font-semibold transition-all ${
+                aiExcelImport.allowed
+                  ? aiExcelImport.enabled
+                    ? 'bg-cyan-100 text-cyan-800 hover:bg-cyan-200'
+                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  : 'cursor-not-allowed border border-slate-200 bg-slate-100 text-slate-400'
+              }`}
+            >
+              {aiExcelImportSaving ? 'Đang lưu...' : aiExcelImport.enabled ? 'Đang bật' : aiExcelImport.allowed ? 'Đang tắt' : 'Bị khóa'}
+            </button>
+          </div>
+        </div>
+      )}
+
       {(!isReady || showImport) && !importSuccess ? (
         <div className="space-y-3">
           {showImport && (
@@ -350,6 +399,7 @@ function DataRagTab({
           <SetupWizard
             org={org}
             usage={usage}
+            aiExcelImportState={aiExcelImport}
             onWorkspaceRefresh={async () => {
               await onWorkspaceRefresh();
               setImportSuccess(true);

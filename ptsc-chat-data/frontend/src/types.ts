@@ -367,7 +367,7 @@ export interface OrgSummaryResponse {
 }
 
 export interface OrgFeatureSettingState {
-  feature_key: "web_search";
+  feature_key: "web_search" | "ai_excel_import";
   allowed: boolean;
   enabled: boolean;
   locked_reason?: string | null;
@@ -380,6 +380,7 @@ export interface OrgFeatureSettingState {
 export interface OrgFeatureSettingsResponse {
   org_id: string;
   web_search: OrgFeatureSettingState;
+  ai_excel_import: OrgFeatureSettingState;
 }
 
 export interface OrgActivationResponse {
@@ -572,7 +573,7 @@ export interface DataImportColumnMapping {
   confidence: number;
   transform_type: string;
   required: boolean;
-  decision_status: 'suggested' | 'needs_confirmation' | 'confirmed';
+  decision_status: 'suggested' | 'needs_confirmation' | 'confirmed' | 'unresolved';
   candidate_target_columns: DataImportCandidateTargetColumn[];
 }
 
@@ -625,6 +626,10 @@ export interface DataImportPreviewResponse {
   mapping_plan_id?: string | null;
   mapping_plan?: DataImportMappingPlan | null;
   requires_mapping_confirmation?: boolean;
+  requires_ai_mapping?: boolean;
+  ai_mapping_available?: boolean;
+  ai_mapping_locked_reason?: string | null;
+  suggested_action?: string;
 }
 
 export interface DataImportDroppedRowsItem {

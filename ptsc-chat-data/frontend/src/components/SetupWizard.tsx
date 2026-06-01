@@ -9,6 +9,7 @@ import {
   getOrgDocuments,
   listTemplates,
   previewCurrentOrgImport,
+  runCurrentOrgImportAiMap,
   updateCurrentOrgProfile,
   updateCurrentOrgSetupState,
   uploadOrgDocument,
@@ -19,6 +20,7 @@ import type {
   DataImportIssue,
   DataImportMappingPlan,
   DataImportPreviewResponse,
+  OrgFeatureSettingState,
   OrgDocumentRecord,
   OrgSummaryResponse,
   OrgUsageResponse,
@@ -37,6 +39,7 @@ const EXCEL_ACCEPT = {
 interface SetupWizardProps {
   org: OrgSummaryResponse;
   usage?: OrgUsageResponse | null;
+  aiExcelImportState?: OrgFeatureSettingState | null;
   onWorkspaceRefresh: () => Promise<void> | void;
   onExit: () => void;
   initialStep?: number;
@@ -153,7 +156,30 @@ function hasImportOptions(options: {
   );
 }
 
-export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, initialStep = 0, forceInitialStep = false, hideDocUpload = false }: SetupWizardProps) {
+function confidenceBadge(score: number): { label: string; className: string } {
+  if (score >= 0.85) {
+    return { label: 'Cao', className: 'bg-emerald-100 text-emerald-800' };
+  }
+  if (score >= 0.6) {
+    return { label: 'Cần review', className: 'bg-amber-100 text-amber-800' };
+  }
+  return { label: 'Chưa rõ', className: 'bg-rose-100 text-rose-800' };
+}
+
+function columnDecisionLabel(status: DataImportMappingPlan['files'][number]['sheets'][number]['column_mappings'][number]['decision_status']): { label: string; className: string } {
+  if (status === 'confirmed') {
+    return { label: 'Đã xác nhận', className: 'bg-emerald-100 text-emerald-800' };
+  }
+  if (status === 'needs_confirmation') {
+    return { label: 'Cần xác nhận', className: 'bg-amber-100 text-amber-800' };
+  }
+  if (status === 'unresolved') {
+    return { label: 'Chưa resolve', className: 'bg-rose-100 text-rose-800' };
+  }
+  return { label: 'Đề xuất', className: 'bg-slate-200 text-slate-700' };
+}
+
+export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWorkspaceRefresh, onExit, initialStep = 0, forceInitialStep = false, hideDocUpload = false }: SetupWizardProps) {
   const [currentStep, setCurrentStep] = useState(forceInitialStep ? initialStep : deriveInitialStep(org, initialStep));
   const [templates, setTemplates] = useState<TemplateCatalogEntry[]>([]);
   const [templatesLoading, setTemplatesLoading] = useState(false);
@@ -300,7 +326,7 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
                   : {
                       ...mapping,
                       target_column: targetColumn || null,
-                      decision_status: 'confirmed',
+                      decision_status: targetColumn ? 'confirmed' : 'unresolved',
                       confidence: Math.max(mapping.confidence || 0, 0.78),
                     }
               )),
@@ -325,6 +351,13 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
   const blockCount = importPreview?.summary.block_count || 0;
   const warnCount = importPreview?.summary.warn_count || 0;
   const canContinueToReview = Boolean(importPreview?.summary.can_commit);
+  const aiMappingAvailable = Boolean(importPreview?.ai_mapping_available);
+  const aiMappingLockedReason = importPreview?.ai_mapping_locked_reason || (
+    aiExcelImportState?.allowed && !aiExcelImportState?.enabled
+      ? 'Workspace admin đang tắt AI Excel Import.'
+      : aiExcelImportState?.locked_reason || ''
+  );
+  const shouldHighlightAiMapping = Boolean(importPreview?.requires_ai_mapping);
   const selectedTemplateEntry = orderedTemplates.find((template) => template.slug === selectedTemplate) || null;
   const selectedImportLabel = summarizeSelectedFiles(importFiles);
   const hasHighDropRatio = Boolean(
@@ -448,6 +481,40 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
       );
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Không thể kiểm tra file upload.');
+    } finally {
+      setStepLoading('');
+    }
+  }
+
+  async function handleRunAiMapping() {
+    if (importFiles.length === 0) {
+      setActionError('Chọn ít nhất 1 file trước khi dùng AI để mapping.');
+      return;
+    }
+    setStepLoading('ai_map');
+    setActionError('');
+    setActionMessage('');
+    try {
+      const previewArgs = importFiles.length === 1 ? importFiles[0] : importFiles;
+      const draftPreviewOptions = {
+        description: importDescription.trim() || undefined,
+        mappingPlanId: importPreview?.mapping_plan_id || undefined,
+        mappingPlanJson: editedMappingPlan,
+      };
+      const previewOptions = hasImportOptions(draftPreviewOptions) ? draftPreviewOptions : undefined;
+      const preview = previewOptions
+        ? await runCurrentOrgImportAiMap(previewArgs, previewOptions)
+        : await runCurrentOrgImportAiMap(previewArgs);
+      setImportPreview(preview);
+      setEditedMappingPlan(cloneMappingPlan(preview.mapping_plan || null));
+      setReplaceConfirmed(false);
+      setActionMessage(
+        preview.summary.can_commit
+          ? 'AI đã đề xuất mapping. Preview hiện đã sẵn sàng để sang bước review.'
+          : 'AI đã đề xuất mapping. Rà soát lại các warning/blocker còn lại rồi kiểm tra lại nếu cần.',
+      );
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Không thể chạy AI mapping cho bộ file này.');
     } finally {
       setStepLoading('');
     }
@@ -754,6 +821,50 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
               </div>
             </div>
 
+            <div className={`rounded-2xl border p-4 text-sm ${
+              aiExcelImportState?.allowed
+                ? 'border-cyan-200 bg-cyan-50 text-cyan-950'
+                : 'border-slate-200 bg-slate-50 text-slate-700'
+            }`}>
+              <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                <div>
+                  <p className="font-semibold">Premium AI Excel Import</p>
+                  <p className="mt-2 leading-relaxed">
+                    {aiExcelImportState?.allowed
+                      ? 'Khi file/sheet không theo đúng mẫu ORCA, bạn có thể dùng AI để gợi ý mapping schema trước khi commit.'
+                      : aiMappingLockedReason || 'Feature này hiện chỉ mở cho workspace đủ điều kiện.'}
+                  </p>
+                  {importPreview?.requires_ai_mapping && (
+                    <p className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
+                      ORCA phát hiện bộ file này đang cần AI hỗ trợ vì schema chưa khớp hoàn toàn với template chuẩn.
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleRunAiMapping}
+                  disabled={importFiles.length === 0 || !aiMappingAvailable || stepLoading === 'ai_map'}
+                  className={`rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                    aiMappingAvailable
+                      ? 'bg-cyan-700 text-white hover:bg-cyan-800 disabled:cursor-not-allowed disabled:opacity-60'
+                      : 'cursor-not-allowed border border-slate-200 bg-white text-slate-400'
+                  }`}
+                >
+                  {stepLoading === 'ai_map' ? 'AI đang mapping...' : 'Dùng AI để mapping'}
+                </button>
+              </div>
+              {aiMappingLockedReason && (
+                <p className="mt-3 text-xs leading-relaxed text-slate-600">
+                  {aiMappingLockedReason}
+                </p>
+              )}
+              {aiExcelImportState?.allowed && (
+                <p className="mt-2 text-[11px] font-medium text-cyan-800">
+                  Tier yêu cầu: {aiExcelImportState.required_tiers.map((item) => item.charAt(0).toUpperCase() + item.slice(1)).join(' / ')}
+                </p>
+              )}
+            </div>
+
             {importPreview && (
               <div className="space-y-4">
                 {importPreview.ai_summary && (
@@ -776,6 +887,21 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
                     <p className="mt-1 text-sm font-semibold">{importPreview.summary.can_commit ? 'Được phép khi xác nhận replace' : 'Bị chặn cho đến khi hết block'}</p>
                   </div>
                 </div>
+
+                {(shouldHighlightAiMapping || importPreview.suggested_action === 'ai_mapping_review') && (
+                  <div className={`rounded-2xl border px-4 py-3 text-sm ${
+                    aiMappingAvailable
+                      ? 'border-cyan-200 bg-cyan-50 text-cyan-950'
+                      : 'border-amber-200 bg-amber-50 text-amber-950'
+                  }`}>
+                    <p className="font-semibold">Schema đang cần review sâu hơn</p>
+                    <p className="mt-2 leading-relaxed">
+                      {aiMappingAvailable
+                        ? 'Preview deterministic đã phát hiện mismatch về sheet/cột hoặc confidence còn thấp. Bạn có thể dùng AI để đề xuất mapping rồi rà lại trước khi commit.'
+                        : aiMappingLockedReason || 'Preview deterministic đang cần bạn chỉnh tay vì AI mapping chưa khả dụng cho workspace hoặc bộ file này.'}
+                    </p>
+                  </div>
+                )}
 
                 {editedMappingPlan && (
                   <div className="rounded-2xl border border-slate-200 bg-white p-4">
@@ -807,9 +933,14 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
                                 <div className="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between">
                                   <div>
                                     <p className="text-sm font-semibold text-slate-900">{sheet.source_sheet}</p>
-                                    <p className="mt-1 text-xs text-slate-500">
-                                      Header dòng {sheet.header_row_index} · {sheet.row_count} dòng dữ liệu · confidence {Math.round((sheet.confidence || 0) * 100)}%
-                                    </p>
+                                    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                                      <span>Header dòng {sheet.header_row_index}</span>
+                                      <span>{sheet.row_count} dòng dữ liệu</span>
+                                      <span>confidence {Math.round((sheet.confidence || 0) * 100)}%</span>
+                                      <span className={`rounded-full px-2 py-0.5 font-semibold ${confidenceBadge(sheet.confidence || 0).className}`}>
+                                        {confidenceBadge(sheet.confidence || 0).label}
+                                      </span>
+                                    </div>
                                   </div>
                                   <label className="text-xs font-medium text-slate-600">
                                     Bảng đích
@@ -851,14 +982,8 @@ export function SetupWizard({ org, usage = null, onWorkspaceRefresh, onExit, ini
                                             {mapping.transform_type} · {mapping.required ? 'bắt buộc' : 'tuỳ chọn'} · {Math.round((mapping.confidence || 0) * 100)}%
                                           </p>
                                         </div>
-                                        <span className={`rounded-full px-2 py-1 text-[11px] font-semibold ${
-                                          mapping.decision_status === 'needs_confirmation'
-                                            ? 'bg-amber-100 text-amber-800'
-                                            : mapping.decision_status === 'confirmed'
-                                              ? 'bg-emerald-100 text-emerald-800'
-                                              : 'bg-slate-200 text-slate-700'
-                                        }`}>
-                                          {mapping.decision_status === 'needs_confirmation' ? 'Cần xác nhận' : mapping.decision_status === 'confirmed' ? 'Đã xác nhận' : 'Đề xuất'}
+                                        <span className={`rounded-full px-2 py-1 text-[11px] font-semibold ${columnDecisionLabel(mapping.decision_status).className}`}>
+                                          {columnDecisionLabel(mapping.decision_status).label}
                                         </span>
                                       </div>
                                       <label className="mt-3 block text-xs font-medium text-slate-600">

@@ -632,6 +632,16 @@ export async function updateCurrentOrgWebSearchFeature(enabled: boolean): Promis
   return normalizeApiPayload(await res.json());
 }
 
+export async function updateCurrentOrgAiExcelImportFeature(enabled: boolean): Promise<OrgFeatureSettingsResponse> {
+  const res = await apiFetch('/orgs/current/features/ai-excel-import', {
+    method: 'PATCH',
+    headers: { ...pilotHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
 export async function activateOrg(key: string): Promise<OrgActivationResponse> {
   const res = await apiFetch('/orgs/current/activate', {
     method: 'POST',
@@ -918,6 +928,22 @@ export async function previewCurrentOrgImport(
   appendImportFiles(formData, files);
   appendImportOptions(formData, options);
   const res = await apiFetch('/orgs/current/data/import-preview', {
+    method: 'POST',
+    headers: { ...pilotHeaders() },
+    body: formData,
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function runCurrentOrgImportAiMap(
+  files: File | File[],
+  options?: CurrentOrgImportOptions,
+): Promise<DataImportPreviewResponse> {
+  const formData = new FormData();
+  appendImportFiles(formData, files);
+  appendImportOptions(formData, options);
+  const res = await apiFetch('/orgs/current/data/import-ai-map', {
     method: 'POST',
     headers: { ...pilotHeaders() },
     body: formData,

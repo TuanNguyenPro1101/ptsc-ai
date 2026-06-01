@@ -11,7 +11,8 @@ import { InviteAcceptModal } from './components/InviteAcceptModal';
 import { Sheet, SheetContent } from './components/ui/sheet';
 import {
   getCurrentOrg, getCurrentOrgFeatures, getCurrentOrgReadiness, getCurrentOrgUsage,
-  getPendingInvites, getStoredWorkspaceOrgId, listTemplates, updateCurrentOrgWebSearchFeature,
+  getPendingInvites, getStoredWorkspaceOrgId, listTemplates, updateCurrentOrgAiExcelImportFeature,
+  updateCurrentOrgWebSearchFeature,
 } from './api';
 import { supabase } from './lib/supabase';
 import type { OrgFeatureSettingsResponse, OrgReadinessResponse, OrgSummaryResponse, OrgUsageResponse, PendingInviteDetail, WebSearchMode } from './types';
@@ -190,6 +191,11 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
     const next = await updateCurrentOrgWebSearchFeature(enabled);
     setWorkspaceFeatures(next);
     setChatWebSearchMode(next.web_search.enabled ? 'auto' : 'off');
+  }
+
+  async function handleUpdateWorkspaceAiExcelImport(enabled: boolean) {
+    const next = await updateCurrentOrgAiExcelImportFeature(enabled);
+    setWorkspaceFeatures(next);
   }
 
   function handleSendMessage(text: string, opts?: { webSearchMode?: WebSearchMode }) {
@@ -506,6 +512,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
                   <SetupWizard
                     org={workspaceOrg}
                     usage={workspaceUsage}
+                    aiExcelImportState={workspaceFeatures?.ai_excel_import}
                     onWorkspaceRefresh={loadWorkspaceState}
                     onExit={() => navigateWithinApp('/dashboard')}
                   />
@@ -540,17 +547,18 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
 
       {/* Workspace Hub Modal */}
       {workspaceOrg && (
-        <WorkspaceHub
-          open={showHub}
-          onClose={() => setShowHub(false)}
-          isAdmin={isAdminRole}
-          org={workspaceOrg}
-          usage={workspaceUsage}
-          userEmail={userEmail}
-          featureSettings={workspaceFeatures}
-          onUpdateWebSearchEnabled={handleUpdateWorkspaceWebSearch}
-          onWorkspaceRefresh={loadWorkspaceState}
-        />
+              <WorkspaceHub
+                open={showHub}
+                onClose={() => setShowHub(false)}
+                isAdmin={isAdminRole}
+                org={workspaceOrg}
+                usage={workspaceUsage}
+                userEmail={userEmail}
+                featureSettings={workspaceFeatures}
+                onUpdateAiExcelImportEnabled={handleUpdateWorkspaceAiExcelImport}
+                onUpdateWebSearchEnabled={handleUpdateWorkspaceWebSearch}
+                onWorkspaceRefresh={loadWorkspaceState}
+              />
       )}
 
       <footer className="flex-none border-t border-slate-200 bg-white py-1 px-4 text-center text-[11px] font-medium text-slate-500 print:hidden flex items-center justify-between">

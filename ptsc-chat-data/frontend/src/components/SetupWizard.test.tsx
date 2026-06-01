@@ -10,6 +10,7 @@ const {
   mockListCurrentOrgMembers,
   mockListTemplates,
   mockPreviewCurrentOrgImport,
+  mockRunCurrentOrgImportAiMap,
   mockUpdateCurrentOrgProfile,
   mockUpdateCurrentOrgSetupState,
   mockGetCurrentOrgDataCoverage,
@@ -24,6 +25,7 @@ const {
   mockListCurrentOrgMembers: vi.fn(),
   mockListTemplates: vi.fn(),
   mockPreviewCurrentOrgImport: vi.fn(),
+  mockRunCurrentOrgImportAiMap: vi.fn(),
   mockUpdateCurrentOrgProfile: vi.fn(),
   mockUpdateCurrentOrgSetupState: vi.fn(),
   mockGetCurrentOrgDataCoverage: vi.fn(() => Promise.resolve({ tables: {}, questions: [] })),
@@ -45,6 +47,7 @@ vi.mock('../api', () => ({
   listCurrentOrgMembers: mockListCurrentOrgMembers,
   listTemplates: mockListTemplates,
   previewCurrentOrgImport: mockPreviewCurrentOrgImport,
+  runCurrentOrgImportAiMap: mockRunCurrentOrgImportAiMap,
   updateCurrentOrgProfile: mockUpdateCurrentOrgProfile,
   updateCurrentOrgSetupState: mockUpdateCurrentOrgSetupState,
 }));
@@ -89,6 +92,10 @@ const CLEAN_PREVIEW = {
   notes: [],
   ai_summary: null,
   summary: { block_count: 0, warn_count: 1, can_commit: true },
+  requires_ai_mapping: false,
+  ai_mapping_available: true,
+  ai_mapping_locked_reason: null,
+  suggested_action: 'ready_for_commit',
 };
 
 describe('SetupWizard', () => {
@@ -113,6 +120,7 @@ describe('SetupWizard', () => {
       onboarding_completed_at: null,
     });
     mockPreviewCurrentOrgImport.mockResolvedValue(CLEAN_PREVIEW);
+    mockRunCurrentOrgImportAiMap.mockResolvedValue(CLEAN_PREVIEW);
     mockCommitCurrentOrgImport.mockResolvedValue({
       org: {
         ...ORG_FIXTURE,
@@ -127,6 +135,46 @@ describe('SetupWizard', () => {
       warnings: [],
       activated: true,
       notes: [],
+    });
+  });
+
+  it('shows AI mapping CTA for premium workspaces and runs the ai-map endpoint', async () => {
+    const user = userEvent.setup();
+    mockPreviewCurrentOrgImport.mockResolvedValueOnce({
+      ...CLEAN_PREVIEW,
+      requires_ai_mapping: true,
+      summary: { block_count: 1, warn_count: 1, can_commit: false },
+    });
+
+    render(
+      <SetupWizard
+        org={ORG_FIXTURE}
+        aiExcelImportState={{
+          feature_key: 'ai_excel_import',
+          allowed: true,
+          enabled: true,
+          locked_reason: null,
+          required_tiers: ['growth', 'business'],
+          org_tier: 'growth',
+        }}
+        onWorkspaceRefresh={vi.fn()}
+        onExit={vi.fn()}
+      />,
+    );
+
+    await screen.findByText('Heavy Industry');
+    await user.click(screen.getByRole('button', { name: /Heavy Industry/i }));
+    await user.click(screen.getByRole('button', { name: /Khóa template và tiếp tục/i }));
+
+    const file = new File(['demo'], 'messy.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    await user.upload(screen.getByLabelText(/Chọn file Excel để kiểm tra/i), file);
+    await user.click(screen.getByRole('button', { name: /Kiểm tra file/i }));
+    expect(await screen.findByText(/cần AI hỗ trợ/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Dùng AI để mapping/i }));
+
+    await waitFor(() => {
+      expect(mockRunCurrentOrgImportAiMap).toHaveBeenCalledWith(file);
     });
   });
 

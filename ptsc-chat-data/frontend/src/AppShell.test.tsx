@@ -114,6 +114,14 @@ const READINESS_FIXTURE = {
 
 const FEATURE_FIXTURE = {
   org_id: 'org_alpha',
+  ai_excel_import: {
+    feature_key: 'ai_excel_import' as const,
+    allowed: true,
+    enabled: true,
+    locked_reason: null,
+    required_tiers: ['growth', 'business'],
+    org_tier: 'growth',
+  },
   web_search: {
     feature_key: 'web_search' as const,
     allowed: true,
