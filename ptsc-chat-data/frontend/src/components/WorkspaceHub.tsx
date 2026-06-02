@@ -613,8 +613,13 @@ function RagDocManager({ ragDocLimit }: { ragDocLimit: number }) {
 
     for (let i = 0; i < toUpload.length; i++) {
       try {
-        await uploadOrgDocument(toUpload[i]);
-        setUploading(prev => prev.map(u => u.id === batch[i].id ? { ...u, status: 'done' as const } : u));
+        const res = await uploadOrgDocument(toUpload[i]);
+        setUploading(prev => prev.map(u => u.id === batch[i].id ? {
+          ...u,
+          status: 'done' as const,
+          conversionStatus: res.conversion_status,
+          conversionWarning: res.conversion_warning,
+        } : u));
       } catch (e) {
         setUploading(prev => prev.map(u => u.id === batch[i].id ? { ...u, status: 'error' as const, error: e instanceof Error ? e.message : 'Lỗi' } : u));
       }
@@ -663,6 +668,12 @@ function RagDocManager({ ragDocLimit }: { ragDocLimit: number }) {
               {u.status === 'done' && <CheckCircle2 className="h-3 w-3 text-emerald-500" />}
               {u.status === 'error' && <AlertCircle className="h-3 w-3 text-red-500" />}
               <span className="truncate flex-1 text-slate-600">{u.name}</span>
+              {u.status === 'done' && u.conversionStatus === 'converted' && (
+                <span className="text-emerald-600 text-[10px] shrink-0">Đã chuẩn hóa tài liệu để ORCA đọc tốt hơn</span>
+              )}
+              {u.status === 'done' && u.conversionStatus === 'failed' && u.conversionWarning && (
+                <span className="text-amber-500 text-[10px] shrink-0" title={u.conversionWarning}>Chuẩn hóa bị bỏ qua</span>
+              )}
               {u.error && <span className="text-red-400 text-[10px]">{u.error}</span>}
             </div>
           ))}
@@ -908,7 +919,7 @@ function KeysTab() {
 }
 
 /* ─── Shared UI Components ─── */
-interface UploadingFile { id: string; name: string; status: 'uploading' | 'done' | 'error'; error?: string; }
+interface UploadingFile { id: string; name: string; status: 'uploading' | 'done' | 'error'; error?: string; conversionStatus?: string; conversionWarning?: string; }
 
 function ErrorBanner({ message, onRetry, onDismiss }: { message: string; onRetry?: () => void; onDismiss?: () => void }) {
   return (

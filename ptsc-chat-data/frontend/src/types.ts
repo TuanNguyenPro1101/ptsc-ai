@@ -681,6 +681,8 @@ export interface OrgDocumentUploadResponse {
   title: string;
   doc_type: string;
   chunks: number;
+  conversion_status?: string;   // "converted" | "skipped" | "failed" | ""
+  conversion_warning?: string;
 }
 
 export interface OrgMetricDefinition {
