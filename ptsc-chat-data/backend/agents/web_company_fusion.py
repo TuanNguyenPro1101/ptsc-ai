@@ -387,7 +387,10 @@ def _search_web_and_summarize(
         tool_choice="auto",
         include=["web_search_call.action.sources"],
         reasoning={"effort": "low"},
-        temperature=0.1,
+        # No `temperature`: gpt-5.x reasoning models reject temperature when
+        # `reasoning` is set (400 "Unsupported parameter"). Reasoning models
+        # ignore temperature anyway, so omitting it keeps this call working
+        # across gpt-5 / gpt-5.4-mini / nano without branching on model name.
         max_output_tokens=900,
         timeout=float(settings.WEB_SEARCH_TIMEOUT_SECONDS or 12.0),
     )
