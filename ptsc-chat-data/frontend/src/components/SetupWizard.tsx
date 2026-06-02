@@ -185,6 +185,7 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
   const [templatesLoading, setTemplatesLoading] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState(String(org.setup_template || org.industry || '').trim());
   const [importFiles, setImportFiles] = useState<File[]>([]);
+  const importResultRef = useRef<HTMLDivElement | null>(null);
   const importFilesRef = useRef<File[]>([]);
   const setImportFilesAndRef = (files: File[]) => {
     setImportFiles(files);
@@ -496,11 +497,19 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
     setActionMessage('');
     try {
       const previewArgs = importFiles.length === 1 ? importFiles[0] : importFiles;
-      const draftPreviewOptions = {
-        description: importDescription.trim() || undefined,
-        mappingPlanId: importPreview?.mapping_plan_id || undefined,
-        mappingPlanJson: editedMappingPlan,
-      };
+      // Only feed a prior plan back to the AI when it already came from the AI
+      // agent (user is refining an AI result). A *deterministic* preview plan is
+      // an automatic best-guess, NOT a user choice — passing it back makes the
+      // backend treat its wrong guesses as "forced" so the AI can't override them
+      // (e.g. "ngày bán" stuck on `channel`). Start the AI clean in that case.
+      const priorIsAiPlan = String(editedMappingPlan?.prompt_version || '').includes('premium-excel-agent');
+      const draftPreviewOptions = priorIsAiPlan
+        ? {
+            description: importDescription.trim() || undefined,
+            mappingPlanId: importPreview?.mapping_plan_id || undefined,
+            mappingPlanJson: editedMappingPlan,
+          }
+        : { description: importDescription.trim() || undefined };
       const previewOptions = hasImportOptions(draftPreviewOptions) ? draftPreviewOptions : undefined;
       const preview = previewOptions
         ? await runCurrentOrgImportAiMap(previewArgs, previewOptions)
@@ -508,11 +517,25 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
       setImportPreview(preview);
       setEditedMappingPlan(cloneMappingPlan(preview.mapping_plan || null));
       setReplaceConfirmed(false);
+      // Build a concrete success line so the user sees the AI actually ran:
+      // how many sheets were matched to a target table + best confidence.
+      const mappedSheets = (preview.mapping_plan?.files || [])
+        .flatMap((f) => f.sheets)
+        .filter((s) => Boolean(s.target_table));
+      const sheetCount = mappedSheets.length;
+      const bestConf = mappedSheets.reduce((m, s) => Math.max(m, s.confidence || 0), 0);
+      const confPct = Math.round(bestConf * 100);
+      const detail = sheetCount > 0
+        ? `AI đã map ${sheetCount} sheet (độ khớp cao nhất ${confPct}%). `
+        : 'AI đã chạy nhưng chưa khớp được sheet nào với template. ';
       setActionMessage(
         preview.summary.can_commit
-          ? 'AI đã đề xuất mapping. Preview hiện đã sẵn sàng để sang bước review.'
-          : 'AI đã đề xuất mapping. Rà soát lại các warning/blocker còn lại rồi kiểm tra lại nếu cần.',
+          ? `${detail}Đã sẵn sàng — bấm "Sang bước review".`
+          : `${detail}Xem bảng mapping bên dưới; còn ${preview.summary.block_count} lỗi chặn cần xử lý trước khi commit.`,
       );
+      // Scroll the freshly-rendered result into view (the success banner sits at
+      // the top of the modal, easy to miss when the user is scrolled down).
+      setTimeout(() => importResultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Không thể chạy AI mapping cho bộ file này.');
     } finally {
@@ -866,7 +889,7 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
             </div>
 
             {importPreview && (
-              <div className="space-y-4">
+              <div className="space-y-4" ref={importResultRef}>
                 {importPreview.ai_summary && (
                   <div className="rounded-2xl border border-cyan-200 bg-cyan-50 px-4 py-3 text-sm leading-relaxed text-cyan-900">
                     {importPreview.ai_summary}
@@ -1087,14 +1110,25 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
               >
                 Quay lại template
               </button>
-              <button
-                type="button"
-                onClick={handleUploadContinue}
-                disabled={stepLoading === 'upload' || !canContinueToReview}
-                className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                Sang bước review
-              </button>
+              <div className="flex flex-col items-stretch gap-1.5 sm:items-end">
+                <button
+                  type="button"
+                  onClick={handleUploadContinue}
+                  disabled={stepLoading === 'upload' || !canContinueToReview}
+                  className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  Sang bước review
+                </button>
+                {importPreview && !canContinueToReview && (
+                  <p className="max-w-sm text-right text-[11px] leading-relaxed text-amber-700">
+                    {blockCount > 0
+                      ? (importPreview.missing_tables?.length
+                          ? `Còn ${blockCount} lỗi chặn — file đang thiếu bảng: ${importPreview.missing_tables.join(', ')}. Thêm sheet cho các bảng này (hoặc tải template mẫu) rồi kiểm tra lại.`
+                          : `Còn ${blockCount} lỗi chặn cần xử lý trong bảng mapping bên dưới rồi bấm "Kiểm tra lại mapping".`)
+                      : 'Cần xác nhận mapping ở bảng bên dưới (sửa cột confidence thấp) rồi bấm "Kiểm tra lại mapping" trước khi sang review.'}
+                  </p>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -1254,32 +1288,82 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
               </div>
             )}
 
-            {coverage && (
-              <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-4">
-                <p className="text-sm font-semibold text-slate-800">
-                  Đã mở khoá{' '}
-                  {coverage.questions.filter((q) => q.status === 'answerable').length}/
-                  {coverage.questions.length} câu hỏi mẫu
+            {/* Skipped tables notice (partial import) */}
+            {lastCommitResult?.skipped_tables && lastCommitResult.skipped_tables.length > 0 && (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3">
+                <p className="text-sm font-semibold text-amber-800">
+                  Import một phần: {lastCommitResult.skipped_tables.length} bảng bị bỏ qua
                 </p>
-                <ul className="mt-3 space-y-2">
-                  {coverage.questions.map((q) => (
-                    <li key={q.id} className="flex items-start gap-2 text-xs">
-                      {q.status === 'answerable' ? (
-                        <span className="mt-0.5 flex-shrink-0 text-emerald-600">✓</span>
-                      ) : (
-                        <span className="mt-0.5 flex-shrink-0 text-slate-400">○</span>
+                <ul className="mt-2 space-y-1">
+                  {lastCommitResult.skipped_tables.map((s, i) => (
+                    <li key={i} className="text-xs text-amber-700">
+                      <span className="font-medium">{s.table}</span>
+                      {s.missing_columns.length > 0 && (
+                        <span> — thiếu cột bắt buộc: {s.missing_columns.join(', ')}</span>
                       )}
-                      <span className={q.status === 'answerable' ? 'text-slate-800' : 'text-slate-500'}>
-                        {q.text}
-                        {q.status === 'locked' && q.needs_tables && q.needs_tables.length > 0 && (
-                          <span className="ml-1 text-slate-400">
-                            — cần sheet: {q.needs_tables.join(', ')}
-                          </span>
-                        )}
-                      </span>
                     </li>
                   ))}
                 </ul>
+                <p className="mt-2 text-xs text-amber-600">
+                  Import lại với file bổ sung cột còn thiếu để mở khóa thêm câu hỏi.
+                </p>
+              </div>
+            )}
+
+            {/* Capability Card — 2-column answerable / locked */}
+            {coverage && coverage.questions.length > 0 && (
+              <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                <p className="text-sm font-semibold text-slate-800">
+                  Thẻ năng lực — {coverage.questions.filter((q) => q.status === 'answerable').length}/{coverage.questions.length} câu hỏi sẵn sàng
+                </p>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  {/* Answerable column */}
+                  <div>
+                    <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-emerald-700">✅ Hỏi được ngay</p>
+                    <ul className="space-y-1.5">
+                      {coverage.questions.filter((q) => q.status === 'answerable').map((q) => (
+                        <li key={q.id}>
+                          <button
+                            type="button"
+                            onClick={onExit}
+                            title="Bấm để đóng wizard và hỏi trong chat"
+                            className="w-full rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2 text-left text-xs font-medium text-emerald-800 transition hover:bg-emerald-100"
+                          >
+                            {q.text}
+                          </button>
+                        </li>
+                      ))}
+                      {coverage.questions.filter((q) => q.status === 'answerable').length === 0 && (
+                        <li className="text-xs text-slate-400">Chưa có câu hỏi nào sẵn sàng.</li>
+                      )}
+                    </ul>
+                  </div>
+                  {/* Locked column */}
+                  <div>
+                    <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-slate-500">🔒 Mở khóa thêm</p>
+                    <ul className="space-y-1.5">
+                      {coverage.questions.filter((q) => q.status === 'locked').map((q) => (
+                        <li key={q.id}>
+                          <button
+                            type="button"
+                            onClick={() => setCurrentStep(STEP_INDEX_BY_ID.upload)}
+                            className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-left text-xs text-slate-500 transition hover:bg-slate-100"
+                          >
+                            <span className="block">{q.text}</span>
+                            {(q.needs_tables_labels || q.needs_tables).length > 0 && (
+                              <span className="mt-0.5 block text-[10px] text-slate-400">
+                                Cần import: {(q.needs_tables_labels || q.needs_tables).join(', ')}
+                              </span>
+                            )}
+                          </button>
+                        </li>
+                      ))}
+                      {coverage.questions.filter((q) => q.status === 'locked').length === 0 && (
+                        <li className="text-xs text-emerald-600">Tất cả câu hỏi đã mở khóa!</li>
+                      )}
+                    </ul>
+                  </div>
+                </div>
               </div>
             )}
 

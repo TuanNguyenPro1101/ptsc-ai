@@ -6,8 +6,8 @@ import { OrgGlossaryPanel } from './OrgGlossaryPanel';
 import { BriefingsPanel } from './BriefingsPanel';
 import { DataHealthCard } from './DataHealthCard';
 import { FileDropzone } from './FileDropzone';
-import { uploadOrgDocument, getOrgDocuments, deleteOrgDocument, listCurrentOrgMembers, inviteCurrentOrgMember, getOpsCohort, getOpsKeys, issueOpsKey, type OrgCohortRow, type OpsKeyRow } from '../api';
-import type { OrgFeatureSettingsResponse, OrgSummaryResponse, OrgUsageResponse, OrgDocumentRecord, OrgMemberRecord } from '../types';
+import { uploadOrgDocument, getOrgDocuments, deleteOrgDocument, listCurrentOrgMembers, inviteCurrentOrgMember, getOpsCohort, getOpsKeys, issueOpsKey, getCurrentOrgDataCoverage, type OrgCohortRow, type OpsKeyRow } from '../api';
+import type { OrgFeatureSettingsResponse, OrgSummaryResponse, OrgUsageResponse, OrgDocumentRecord, OrgMemberRecord, DataCoverageResponse } from '../types';
 import { TEMPLATE_LABELS } from '../lib/templateLabels';
 
 type HubTab = 'overview' | 'data' | 'members' | 'glossary' | 'reports' | 'cohort' | 'keys';
@@ -234,6 +234,16 @@ export function WorkspaceHub({
 function OverviewTab({ org, usage, isAdmin, onNavigate }: { org: OrgSummaryResponse; usage: OrgUsageResponse | null; isAdmin: boolean; onNavigate: (tab: HubTab) => void }) {
   const templateLabel = TEMPLATE_LABELS[org.industry] || org.industry;
   const plan = org.tier || org.plan || 'trial';
+  const hasData = Boolean(org.active_imported_at);
+  const [coverage, setCoverage] = useState<DataCoverageResponse | null>(null);
+
+  useEffect(() => {
+    if (!hasData) return;
+    getCurrentOrgDataCoverage().then(setCoverage).catch(() => {});
+  }, [hasData]);
+
+  const answerable = coverage?.questions.filter((q) => q.status === 'answerable') ?? [];
+  const locked = coverage?.questions.filter((q) => q.status === 'locked') ?? [];
 
   return (
     <div className="p-5 sm:p-6 max-w-3xl space-y-5">
@@ -248,6 +258,50 @@ function OverviewTab({ org, usage, isAdmin, onNavigate }: { org: OrgSummaryRespo
         <StatCard label="RAG docs" value={`${usage?.usage.rag_docs_uploaded ?? 0}`} sub={`/ ${usage?.limits.rag_doc_limit ?? 0}`} />
         <StatCard label="Trạng thái" value={org.onboarding_completed_at ? 'Sẵn sàng' : 'Đang setup'} sub={org.active_imported_at ? `Import: ${org.active_imported_at.slice(0,10)}` : ''} />
       </div>
+
+      {/* Capability Card — shown when workspace has imported data */}
+      {hasData && coverage && coverage.questions.length > 0 && (
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <p className="text-sm font-semibold text-slate-800 mb-3">
+            Thẻ năng lực — {answerable.length}/{coverage.questions.length} câu hỏi sẵn sàng
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wide text-emerald-700">✅ Hỏi được ngay</p>
+              <ul className="space-y-1">
+                {answerable.slice(0, 5).map((q) => (
+                  <li key={q.id} className="rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-medium text-emerald-800">{q.text}</li>
+                ))}
+                {answerable.length === 0 && <li className="text-xs text-slate-400">Chưa có dữ liệu để trả lời.</li>}
+              </ul>
+            </div>
+            <div>
+              <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wide text-slate-500">🔒 Mở khóa thêm</p>
+              <ul className="space-y-1">
+                {locked.slice(0, 5).map((q) => (
+                  <li key={q.id} className="rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs text-slate-500">
+                    {q.text}
+                    {(q.needs_tables_labels || q.needs_tables).length > 0 && (
+                      <span className="block text-[10px] text-slate-400">
+                        Cần: {(q.needs_tables_labels || q.needs_tables).join(', ')}
+                      </span>
+                    )}
+                  </li>
+                ))}
+                {locked.length === 0 && <li className="text-xs text-emerald-600">Tất cả câu hỏi đã mở khóa!</li>}
+              </ul>
+            </div>
+          </div>
+          {isAdmin && locked.length > 0 && (
+            <button
+              onClick={() => onNavigate('data')}
+              className="mt-3 text-xs font-medium text-cyan-700 hover:underline"
+            >
+              Import thêm dữ liệu để mở khóa →
+            </button>
+          )}
+        </div>
+      )}
 
       {isAdmin && (
         <div className="flex flex-wrap gap-2 pt-2">

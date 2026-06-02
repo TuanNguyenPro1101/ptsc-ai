@@ -646,6 +646,7 @@ export interface DataImportCommitResponse {
   file_size_bytes: number;
   template_slug: string;
   imported_tables: Record<string, number>;
+  skipped_tables?: Array<{ table: string; reason: string; missing_columns: string[] }>;
   warnings: string[];
   activated: boolean;
   notes: string[];
@@ -661,11 +662,25 @@ export interface DataCoverageQuestion {
   text: string;
   status: 'answerable' | 'locked';
   needs_tables: string[];
+  needs_tables_labels?: string[];  // human-readable Vietnamese labels (no technical names shown to user)
+}
+
+export interface DataCoverageTableCoverage {
+  populated: boolean;
+  effectively_populated: boolean;
+  null_required_columns: string[];
 }
 
 export interface DataCoverageResponse {
   tables: Record<string, boolean>;
+  tables_coverage?: Record<string, DataCoverageTableCoverage>;
   questions: DataCoverageQuestion[];
+}
+
+export interface DataImportSkippedTable {
+  table: string;
+  reason: string;
+  missing_columns: string[];
 }
 
 export interface OrgDocumentRecord {
