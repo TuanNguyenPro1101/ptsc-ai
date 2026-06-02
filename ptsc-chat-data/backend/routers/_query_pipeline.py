@@ -84,7 +84,12 @@ async def _maybe_empty_table_insight(
             with acquire(settings.DATABASE_URL, org_id=org_id, include_public=False) as conn:
                 for tbl in tables_used:
                     try:
-                        row = conn.execute(f"SELECT 1 FROM {tbl} LIMIT 1").fetchone()
+                        # Savepoint per probe: tables_used can contain CTE/non-physical
+                        # names (extract_tables captures any FROM/JOIN token). On Postgres a
+                        # failed probe aborts the whole transaction, which would silently
+                        # disable the guardrail for every later table. A savepoint isolates it.
+                        with conn.transaction():
+                            row = conn.execute(f"SELECT 1 FROM {tbl} LIMIT 1").fetchone()
                         if row is None:
                             empty_tables.append(tbl)
                         else:
@@ -159,9 +164,12 @@ def _check_null_required_columns_pg(conn: Any, table_name: str, industry: str) -
     """Return the first required column name that is all-NULL, or None if all OK."""
     for col in _required_columns_for_table(industry, table_name):
         try:
-            row = conn.execute(
-                f"SELECT 1 FROM {table_name} WHERE {col} IS NOT NULL LIMIT 1"
-            ).fetchone()
+            # Savepoint per probe so a missing column/table doesn't abort the outer
+            # transaction and poison subsequent probes (Postgres-only failure mode).
+            with conn.transaction():
+                row = conn.execute(
+                    f"SELECT 1 FROM {table_name} WHERE {col} IS NOT NULL LIMIT 1"
+                ).fetchone()
             if row is None:
                 return col
         except Exception:

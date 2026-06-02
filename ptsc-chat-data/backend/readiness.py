@@ -178,9 +178,13 @@ def get_column_coverage_map(
                     if not col.required:
                         continue
                     try:
-                        row = conn.execute(
-                            f"SELECT 1 FROM {spec.table_name} WHERE {col.column_name} IS NOT NULL LIMIT 1"
-                        ).fetchone()
+                        # Savepoint per probe: a missing table/column (schema drift,
+                        # un-provisioned table) raises and would otherwise abort the whole
+                        # transaction, making every later column report False (Postgres-only).
+                        with conn.transaction():
+                            row = conn.execute(
+                                f"SELECT 1 FROM {spec.table_name} WHERE {col.column_name} IS NOT NULL LIMIT 1"
+                            ).fetchone()
                         col_coverage[col.column_name] = row is not None
                     except Exception:
                         col_coverage[col.column_name] = False
