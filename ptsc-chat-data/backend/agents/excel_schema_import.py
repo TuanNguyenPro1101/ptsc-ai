@@ -457,6 +457,7 @@ def _run_llm_resolution(
     table_candidates: list[dict[str, Any]],
     column_candidates: dict[str, list[dict[str, Any]]],
     specs_by_table: dict[str, ImportTableSpec],
+    markdown_sidecar: str = "",
 ) -> dict[str, Any] | None:
     if len(table_candidates) < 1:
         return None
@@ -482,7 +483,10 @@ def _run_llm_resolution(
         raw = generate_text_sync(
             kind="import_mapping",
             system_prompt=IMPORT_SCHEMA_MAPPING_SYSTEM_PROMPT,
-            user_prompt=build_import_schema_mapping_prompt(json.dumps(payload, ensure_ascii=False)),
+            user_prompt=build_import_schema_mapping_prompt(
+                json.dumps(payload, ensure_ascii=False),
+                markdown_sidecar=markdown_sidecar,
+            ),
             temperature=0,
             force_model=str(settings.AI_EXCEL_IMPORT_MODEL or settings.MODEL),
             max_output_tokens=800,
@@ -590,6 +594,7 @@ def _build_sheet_plan(
     confirmation_override: bool | None = None,
     enable_ai_mapping: bool = False,
     explicit_ai_request: bool = False,
+    markdown_sidecar: str = "",
 ) -> dict[str, Any]:
     table_candidates = sorted(
         (_score_table(sheet_profile, spec) for spec in specs_by_table.values()),
@@ -654,6 +659,7 @@ def _build_sheet_plan(
             table_candidates=table_candidates,
             column_candidates=column_candidates,
             specs_by_table=specs_by_table,
+            markdown_sidecar=markdown_sidecar,
         )
         if isinstance(llm_resolution, dict):
             llm_table = str(llm_resolution.get("target_table") or "").strip()
@@ -956,6 +962,7 @@ def _build_plan_payload(
     edited_plan: dict[str, Any] | None = None,
     enable_ai_mapping: bool = False,
     explicit_ai_request: bool = False,
+    markdown_sidecar: str = "",
 ) -> dict[str, Any]:
     specs = build_import_table_specs(template)
     specs_by_table = {spec.table_name: spec for spec in specs}
@@ -998,6 +1005,7 @@ def _build_plan_payload(
                 ),
                 enable_ai_mapping=enable_ai_mapping,
                 explicit_ai_request=explicit_ai_request,
+                markdown_sidecar=markdown_sidecar,
             )
             if _confidence_band(float(sheet_plan.get("confidence") or 0.0)) != "high":
                 requires_confirmation = True
@@ -1054,6 +1062,7 @@ def build_preview_payload(
     edited_plan: dict[str, Any] | None = None,
     enable_ai_mapping: bool = False,
     explicit_ai_request: bool = False,
+    markdown_sidecar: str = "",
 ) -> dict[str, Any]:
     sources = _load_sources(file_entries)
     profiles = _profile_sources(sources, template)
@@ -1068,6 +1077,7 @@ def build_preview_payload(
                 edited_plan=edited_plan or stored["plan_json"] or {},
                 enable_ai_mapping=enable_ai_mapping,
                 explicit_ai_request=explicit_ai_request,
+                markdown_sidecar=markdown_sidecar,
             )
         else:
             plan_payload = _build_plan_payload(
@@ -1078,6 +1088,7 @@ def build_preview_payload(
                 edited_plan=edited_plan,
                 enable_ai_mapping=enable_ai_mapping,
                 explicit_ai_request=explicit_ai_request,
+                markdown_sidecar=markdown_sidecar,
             )
     else:
         plan_payload = _build_plan_payload(
@@ -1088,6 +1099,7 @@ def build_preview_payload(
             edited_plan=edited_plan,
             enable_ai_mapping=enable_ai_mapping,
             explicit_ai_request=explicit_ai_request,
+            markdown_sidecar=markdown_sidecar,
         )
 
     tables, mapping_issues = _canonical_tables_from_plan(plan_payload, sources, template)

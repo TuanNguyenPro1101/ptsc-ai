@@ -49,12 +49,23 @@ Ví dụ mapping mechanical/manufacturing:
 """
 
 
-def build_import_schema_mapping_prompt(payload_json: str) -> str:
+_SIDECAR_MAX_CHARS = 2000  # cap to avoid bloating the mapping prompt
+
+
+def build_import_schema_mapping_prompt(payload_json: str, *, markdown_sidecar: str = "") -> str:
+    sidecar_block = ""
+    if markdown_sidecar.strip():
+        clipped = markdown_sidecar.strip()[:_SIDECAR_MAX_CHARS]
+        sidecar_block = (
+            "[Ngữ cảnh bổ trợ — Markdown preview của file Excel, chỉ để tham khảo]\n"
+            f"{clipped}\n\n"
+        )
     return (
         "Hãy chọn target_table và target_column tốt nhất cho sheet import mơ hồ dưới đây.\n"
         "Ưu tiên nghĩa nghiệp vụ của sample values, user description, purpose/grain của table, và mô tả cột.\n"
         "KHÔNG được vượt ngoài candidate list và không được tự tạo mapping mới.\n\n"
         f"{IMPORT_SCHEMA_MAPPING_FEWSHOT}\n\n"
+        f"{sidecar_block}"
         "Payload JSON:\n"
         f"{payload_json}\n"
     )
