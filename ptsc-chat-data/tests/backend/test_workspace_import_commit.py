@@ -398,6 +398,47 @@ def test_multifile_mapping_preview_and_commit_mark_plan_applied(tmp_path) -> Non
         main.settings.TENANT_DATASET_DIR = original_dataset_dir
 
 
+def test_multifile_same_target_table_can_commit_without_ai_when_clean(tmp_path) -> None:
+    def _write_workbook(path: Path, sheets: dict[str, list[list[object]]]) -> None:
+        workbook = Workbook()
+        workbook.remove(workbook.active)
+        for sheet_name, rows in sheets.items():
+            sheet = workbook.create_sheet(title=sheet_name)
+            for row in rows:
+                sheet.append(row)
+        workbook.save(path)
+
+    source_rows = _commerce_sheet_rows()
+    base_path = tmp_path / "commerce-base.xlsx"
+    extra_sales_path = tmp_path / "commerce-extra-sales.xlsx"
+    _write_workbook(base_path, source_rows)
+    _write_workbook(
+        extra_sales_path,
+        {
+            "fact_sales": [
+                source_rows["fact_sales"][0],
+                ["ORD-002", "SKU-001", "CUS-001", "2026-05-02", 3, 15, 0, "offline"],
+            ],
+        },
+    )
+
+    preview_payload = build_preview_payload(
+        file_entries=[
+            {"file_name": base_path.name, "file_size_bytes": base_path.stat().st_size, "path": str(base_path)},
+            {"file_name": extra_sales_path.name, "file_size_bytes": extra_sales_path.stat().st_size, "path": str(extra_sales_path)},
+        ],
+        template="commerce_logistics",
+        org_id="commerce-org",
+        plan="trial",
+    )
+
+    assert preview_payload["file_name"] == "2 files"
+    assert preview_payload["summary"]["block_count"] == 0
+    assert preview_payload["requires_mapping_confirmation"] is False
+    assert preview_payload["requires_ai_mapping"] is False
+    assert preview_payload["summary"]["can_commit"] is True
+
+
 def test_build_preview_payload_ai_mapping_enriches_messy_sheet(monkeypatch, tmp_path) -> None:
     source = tmp_path / "messy_downtime.xlsx"
     source.write_bytes(_messy_downtime_workbook_bytes())
@@ -444,6 +485,41 @@ def test_build_preview_payload_ai_mapping_enriches_messy_sheet(monkeypatch, tmp_
     assert mapped_targets["ngay su co"] == "incident_date"
     assert mapped_targets["stop min"] == "duration_minutes"
     assert mapped_targets["ma nguyen nhan"] == "reason_code"
+
+
+def test_ai_mapping_confidence_tracks_llm_when_llm_changes_target_table(monkeypatch, tmp_path) -> None:
+    source = tmp_path / "messy_downtime.xlsx"
+    source.write_bytes(_messy_downtime_workbook_bytes())
+
+    monkeypatch.setattr(main.settings, "AI_EXCEL_IMPORT_ENABLED", True)
+    monkeypatch.setattr(main.settings, "AI_EXCEL_IMPORT_MODEL", "gpt-test")
+    monkeypatch.setattr(
+        "agents.excel_schema_import.generate_text_sync",
+        lambda **_: json.dumps(
+            {
+                "target_table": "dim_machine",
+                "target_table_confidence": 0.61,
+                "column_mappings": [
+                    {"source_column": "ma may", "target_column": "machine_code", "confidence": 0.88},
+                ],
+                "warnings": ["Low-confidence alternate table selected for review."],
+            },
+            ensure_ascii=False,
+        ),
+    )
+
+    preview_payload = build_preview_payload(
+        file_entries=[{"file_name": source.name, "file_size_bytes": source.stat().st_size, "path": str(source)}],
+        template="mechanical_manufacturing",
+        org_id="mechanical-org",
+        plan="growth",
+        enable_ai_mapping=True,
+        explicit_ai_request=True,
+    )
+
+    sheet_plan = preview_payload["mapping_plan"]["files"][0]["sheets"][0]
+    assert sheet_plan["target_table"] == "dim_machine"
+    assert sheet_plan["confidence"] == pytest.approx(0.61)
 
 
 def test_import_ai_map_route_requires_premium_tier(tmp_path) -> None:

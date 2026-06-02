@@ -658,9 +658,14 @@ def _build_sheet_plan(
         if isinstance(llm_resolution, dict):
             llm_table = str(llm_resolution.get("target_table") or "").strip()
             llm_table_confidence = float(llm_resolution.get("target_table_confidence") or 0.0)
+            previous_best_table_name = best_table_name
             if llm_table in specs_by_table and not forced_target_table:
                 best_table_name = llm_table
-                best_table_confidence = max(best_table_confidence, llm_table_confidence)
+                best_table_confidence = (
+                    max(best_table_confidence, llm_table_confidence)
+                    if llm_table == previous_best_table_name
+                    else llm_table_confidence
+                )
                 spec = specs_by_table.get(llm_table)
             ai_targets = {
                 str(item.get("source_column") or "").strip(): {
@@ -907,13 +912,11 @@ def _plan_requires_ai_mapping(plan_payload: dict[str, Any], preview_payload: dic
     if list(preview_payload.get("missing_tables") or []):
         return True
 
-    seen_targets: dict[str, int] = {}
     for file_plan in plan_payload.get("files") or []:
         for sheet_plan in file_plan.get("sheets") or []:
             target_table = str(sheet_plan.get("target_table") or "").strip()
             if not target_table:
                 return True
-            seen_targets[target_table] = seen_targets.get(target_table, 0) + 1
             confidence = float(sheet_plan.get("confidence") or 0.0)
             if _confidence_band(confidence) != "high":
                 return True
@@ -931,8 +934,6 @@ def _plan_requires_ai_mapping(plan_payload: dict[str, Any], preview_payload: dic
             }:
                 return True
 
-    if any(count > 1 for count in seen_targets.values()):
-        return True
     return False
 
 
