@@ -54,8 +54,13 @@ async def _maybe_empty_table_insight(
     access_context: dict[str, Any],
     org: dict[str, Any] | None,
 ) -> InsightResponse | None:
-    """D.1 nhánh 2: if SQL returned 0 rows and referenced tables exist but are empty,
-    return a 'cần bổ sung sheet' insight so the user knows what to fix."""
+    """D.1 nhánh 2: if SQL returned 0 rows and referenced tables are empty or have
+    required columns that are all-NULL, return a 'cần bổ sung dữ liệu' insight.
+
+    Column-level check (Lưu ý #2): a table with rows but all-NULL required columns
+    is treated as 'chưa đủ dữ liệu' — we refuse to return numbers rather than silently
+    returning wrong/zero values.
+    """
     if not tables_used:
         return None
     role = str((access_context or {}).get("role") or "").strip().lower()
@@ -63,11 +68,17 @@ async def _maybe_empty_table_insight(
         return None
 
     connector = str(settings.DATA_CONNECTOR or "sqlite").strip().lower()
+    org_id = str((access_context or {}).get("org_id") or "").strip()
+    industry = str((org or {}).get("industry") or "").strip()
+
+    # Tables that are completely empty (no rows)
     empty_tables: list[str] = []
+    # Tables that have rows but required columns are all NULL
+    null_col_tables: list[tuple[str, str]] = []  # (table_name, column_name)
+
     try:
         if connector == "postgres":
             from postgres_pool import acquire
-            org_id = str((access_context or {}).get("org_id") or "").strip()
             if not org_id or not str(settings.DATABASE_URL or "").strip():
                 return None
             with acquire(settings.DATABASE_URL, org_id=org_id, include_public=False) as conn:
@@ -76,6 +87,11 @@ async def _maybe_empty_table_insight(
                         row = conn.execute(f"SELECT 1 FROM {tbl} LIMIT 1").fetchone()
                         if row is None:
                             empty_tables.append(tbl)
+                        else:
+                            # Column-level check: any required column all-NULL?
+                            null_col = _check_null_required_columns_pg(conn, tbl, industry)
+                            if null_col:
+                                null_col_tables.append((tbl, null_col))
                     except Exception:
                         pass
         else:
@@ -87,20 +103,33 @@ async def _maybe_empty_table_insight(
                             row = await cursor.fetchone()
                             if row is None:
                                 empty_tables.append(tbl)
+                            else:
+                                null_col = await _check_null_required_columns_sqlite(db, tbl, industry)
+                                if null_col:
+                                    null_col_tables.append((tbl, null_col))
                     except Exception:
                         pass
     except Exception:
         return None
 
-    if not empty_tables:
+    if not empty_tables and not null_col_tables:
         return None
 
     from sql_engine import _table_label_vi
-    industry = str((org or {}).get("industry") or "").strip()
-    label = _table_label_vi(industry, empty_tables[0])
+    parts: list[str] = []
+    if empty_tables:
+        label = _table_label_vi(industry, empty_tables[0])
+        parts.append(f"sheet '{label}' chưa có dữ liệu")
+    if null_col_tables:
+        tbl_name, col_name = null_col_tables[0]
+        tbl_label = _table_label_vi(industry, tbl_name)
+        col_label = _column_label_vi(industry, tbl_name, col_name)
+        parts.append(f"cột '{col_label}' trong sheet '{tbl_label}' chưa có giá trị hợp lệ")
+
+    problem = " và ".join(parts)
     summary = (
-        f"Câu hỏi này cần dữ liệu từ sheet '{label}', nhưng bảng này chưa có dữ liệu. "
-        "Vui lòng bổ sung trong Setup."
+        f"Câu hỏi này cần {problem}. "
+        "Vui lòng import thêm dữ liệu trong Setup để ORCA trả lời chính xác."
     )
     return InsightResponse(
         summary=summary,
@@ -111,6 +140,63 @@ async def _maybe_empty_table_insight(
         confidence=0.0,
         data_sources=[],
     )
+
+
+def _required_columns_for_table(industry: str, table_name: str) -> list[str]:
+    """Return list of required column names for the table from ImportColumnSpec."""
+    try:
+        from import_specs import build_import_table_specs
+        specs = build_import_table_specs(industry)
+        for spec in specs:
+            if spec.table_name == table_name:
+                return [c.column_name for c in spec.columns if c.required]
+    except Exception:
+        pass
+    return []
+
+
+def _check_null_required_columns_pg(conn: Any, table_name: str, industry: str) -> str | None:
+    """Return the first required column name that is all-NULL, or None if all OK."""
+    for col in _required_columns_for_table(industry, table_name):
+        try:
+            row = conn.execute(
+                f"SELECT 1 FROM {table_name} WHERE {col} IS NOT NULL LIMIT 1"
+            ).fetchone()
+            if row is None:
+                return col
+        except Exception:
+            pass
+    return None
+
+
+async def _check_null_required_columns_sqlite(db: Any, table_name: str, industry: str) -> str | None:
+    """Async version for SQLite."""
+    for col in _required_columns_for_table(industry, table_name):
+        try:
+            async with db.execute(
+                f"SELECT 1 FROM {table_name} WHERE {col} IS NOT NULL LIMIT 1"
+            ) as cursor:
+                row = await cursor.fetchone()
+                if row is None:
+                    return col
+        except Exception:
+            pass
+    return None
+
+
+def _column_label_vi(industry: str, table_name: str, column_name: str) -> str:
+    """Return a human-readable Vietnamese label for a column, or the column name."""
+    try:
+        from import_specs import build_import_table_specs
+        specs = build_import_table_specs(industry)
+        for spec in specs:
+            if spec.table_name == table_name:
+                for col in spec.columns:
+                    if col.column_name == column_name:
+                        return col.label_vi or column_name
+    except Exception:
+        pass
+    return column_name.replace("_", " ")
 
 
 def _cache_key_version() -> str:
