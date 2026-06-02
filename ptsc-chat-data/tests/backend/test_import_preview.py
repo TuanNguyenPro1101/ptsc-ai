@@ -64,7 +64,12 @@ def test_import_preview_accepts_template_csv_and_reports_shape(tmp_path) -> None
             assert "unit_name" in payload["table_summaries"][0]["columns"]
             # dim_project and fact_project_finance are core → core_table_empty → block (2 blocks).
             # dim_customer, dim_contract, fact_contract_billing, fact_ar_aging are optional → warn (4 warns).
-            assert payload["summary"] == {"block_count": 2, "warn_count": 4, "can_commit": False}
+            # Partial-import: can_commit=True because dim_business_unit IS committable (all required
+            # columns mapped and all values non-empty). The missing core tables are skipped, not blocking.
+            assert payload["summary"]["block_count"] == 2
+            assert payload["summary"]["warn_count"] == 4
+            assert payload["summary"]["can_commit"] is True  # ≥1 committable table under partial-import
+            assert payload["summary"]["committable_tables_count"] >= 1
             assert payload["errors"]
             # dim_customer (optional, empty) is processed before dim_project (core, empty) — first error is a warn.
             assert payload["errors"][0]["severity"] == "warn"
