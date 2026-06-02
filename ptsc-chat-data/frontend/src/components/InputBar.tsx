@@ -63,7 +63,7 @@ export function InputBar({
   const canSend = Boolean(val.trim()) && !disabled;
 
   return (
-    <div className="w-full space-y-2">
+    <div className="w-full">
       <div className="relative w-full">
         <label htmlFor="ptsc-chat-input" className="sr-only">
           Nhập câu hỏi phân tích dữ liệu
@@ -85,8 +85,40 @@ export function InputBar({
           }
           disabled={disabled}
           aria-label="Ô nhập câu hỏi phân tích dữ liệu"
-          className="w-full min-h-[52px] bg-slate-50 border border-slate-200 rounded-xl py-3 pl-4 pr-12 text-sm focus:outline-none focus:border-cyan-400 resize-none disabled:opacity-60 transition-all placeholder:text-slate-400 leading-relaxed"
+          className="w-full min-h-[52px] bg-slate-50 border border-slate-200 rounded-xl py-3 pl-4 pr-20 text-sm focus:outline-none focus:border-cyan-400 resize-none disabled:opacity-60 transition-all placeholder:text-slate-400 leading-relaxed"
         />
+        {/* Web Search toggle — slim icon beside send; animates its on/off state */}
+        {onWebSearchModeChange && (
+          <button
+            type="button"
+            disabled={!canInteractWithWebSearch}
+            onClick={() => onWebSearchModeChange?.(webSearchOn ? 'off' : 'auto')}
+            aria-pressed={webSearchOn}
+            aria-label={webSearchOn ? 'Tắt tìm kiếm web' : 'Bật tìm kiếm web'}
+            title={webSearchHelperText(webSearchState, webSearchMode)}
+            data-testid="web-search-toggle"
+            className={`absolute right-11 bottom-2.5 inline-flex items-center justify-center h-7 w-7 rounded-lg transition-all duration-300 ${
+              webSearchOn
+                ? 'bg-sky-100 text-sky-600 ring-2 ring-sky-300/70 scale-105'
+                : canInteractWithWebSearch
+                  ? 'text-slate-400 hover:text-sky-600 hover:bg-slate-100'
+                  : 'text-slate-300 cursor-not-allowed'
+            }`}
+          >
+            {/* live halo while active */}
+            {webSearchOn && (
+              <span className="absolute inset-0 rounded-lg bg-sky-300/30 animate-ping" aria-hidden />
+            )}
+            {webSearchState && !webSearchState.allowed ? (
+              <Lock className="relative z-10 h-3.5 w-3.5" />
+            ) : (
+              <Globe
+                className={`relative z-10 h-3.5 w-3.5 transition-transform duration-500 ${webSearchOn ? 'rotate-[360deg]' : ''}`}
+              />
+            )}
+          </button>
+        )}
+
         <button
           type="button"
           onClick={handleSend}
@@ -104,35 +136,6 @@ export function InputBar({
             <ArrowUp className="w-3.5 h-3.5" />
           )}
         </button>
-      </div>
-
-      <div className="flex items-start justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
-        <div className="flex min-w-0 items-start gap-2">
-          <button
-            type="button"
-            disabled={!canInteractWithWebSearch}
-            onClick={() => onWebSearchModeChange?.(webSearchOn ? 'off' : 'auto')}
-            aria-pressed={webSearchOn}
-            className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-semibold transition-all ${
-              webSearchOn
-                ? 'border-sky-200 bg-sky-100 text-sky-800'
-                : canInteractWithWebSearch
-                  ? 'border-slate-200 bg-white text-slate-600 hover:border-sky-200 hover:text-sky-700'
-                  : 'border-slate-200 bg-white text-slate-400 cursor-not-allowed'
-            }`}
-            data-testid="web-search-toggle"
-          >
-            {webSearchState?.allowed ? (
-              <Globe className="h-3.5 w-3.5" />
-            ) : (
-              <Lock className="h-3.5 w-3.5" />
-            )}
-            {webSearchOn ? 'Web bật' : 'Web tắt'}
-          </button>
-          <p className="min-w-0 text-[11px] leading-relaxed text-slate-500">
-            {webSearchHelperText(webSearchState, webSearchMode)}
-          </p>
-        </div>
       </div>
     </div>
   );
