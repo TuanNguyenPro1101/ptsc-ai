@@ -726,6 +726,31 @@ async def current_org_data_import_ai_map(
                 raise HTTPException(status_code=422, detail=ai_mapping_locked_reason or "AI Excel Import hiện chưa sẵn sàng cho bộ file này.")
 
             edited_plan = _parse_optional_mapping_plan(mapping_plan_json)
+
+            # Build MarkItDown sidecar for xlsx files to give AI mapping extra context.
+            # Sidecar is capped to 2000 chars in build_import_schema_mapping_prompt.
+            # Falls back silently if MarkItDown is disabled or fails.
+            xlsx_sidecar = ""
+            if settings.MARKITDOWN_ENABLED:
+                from document_markdown import convert_upload_to_markdown as _md_convert
+                sidecar_parts: list[str] = []
+                for fe in file_entries:
+                    fe_path = str(fe.get("path") or "")
+                    if fe_path.lower().endswith(".xlsx") and fe_path:
+                        try:
+                            _res = _md_convert(
+                                file_path=Path(fe_path),
+                                filename=str(fe.get("file_name") or fe_path),
+                                mime_type=None,
+                                org_id=org_id,
+                                purpose="excel_sidecar",
+                            )
+                            if _res.conversion_status == "converted" and _res.markdown.strip():
+                                sidecar_parts.append(_res.markdown.strip())
+                        except Exception:
+                            pass
+                xlsx_sidecar = "\n\n---\n\n".join(sidecar_parts)
+
             payload = await asyncio.to_thread(
                 build_preview_payload,
                 file_entries=file_entries,
@@ -737,6 +762,7 @@ async def current_org_data_import_ai_map(
                 edited_plan=edited_plan,
                 enable_ai_mapping=True,
                 explicit_ai_request=True,
+                markdown_sidecar=xlsx_sidecar,
             )
             payload["ai_mapping_available"] = ai_mapping_available
             payload["ai_mapping_locked_reason"] = ai_mapping_locked_reason
@@ -1155,6 +1181,24 @@ async def upload_current_org_document(
         tmp.write(raw)
         tmp_path = tmp.name
 
+    # Probe MarkItDown status before ingestion (tmp file is present at this point).
+    # When MARKITDOWN_ENABLED=False this is instant (skipped). When enabled, this and
+    # read_document both run MarkItDown on the same local file — acceptable for upload.
+    md_status = ""
+    md_warning = ""
+    if settings.MARKITDOWN_ENABLED and suffix in {".pdf", ".docx"}:
+        from document_markdown import convert_upload_to_markdown as _md_convert
+        _probe = await asyncio.to_thread(
+            _md_convert,
+            file_path=Path(tmp_path),
+            filename=filename,
+            mime_type=None,
+            org_id=org_id,
+            purpose="rag",
+        )
+        md_status = _probe.conversion_status
+        md_warning = _probe.warnings[0] if _probe.warnings else ""
+
     try:
         result = await asyncio.to_thread(
             ingest_document,
@@ -1175,6 +1219,8 @@ async def upload_current_org_document(
         title=result.title,
         doc_type=result.doc_type,
         chunks=result.chunks,
+        conversion_status=md_status,
+        conversion_warning=md_warning,
     )
 
 

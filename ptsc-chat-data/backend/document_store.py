@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any
+
+_log = logging.getLogger(__name__)
 
 from config import settings
 from rag_embeddings import (
@@ -231,6 +234,38 @@ def _read_docx(path: Path) -> list[DocumentChunk]:
 def read_document(path: str | Path) -> list[DocumentChunk]:
     source = Path(path)
     suffix = source.suffix.lower()
+
+    # Attempt MarkItDown normalization first for binary formats (pdf, docx).
+    # Produces cleaner heading/list/table Markdown for semantic chunking.
+    # Falls back silently to existing extractors on any failure.
+    if suffix in {".pdf", ".docx"}:
+        try:
+            from document_markdown import convert_upload_to_markdown
+            md_result = convert_upload_to_markdown(
+                file_path=source,
+                filename=source.name,
+                mime_type=None,
+                org_id=None,
+                purpose="rag",
+            )
+            if md_result.conversion_status == "converted" and md_result.markdown.strip():
+                chunks: list[DocumentChunk] = [
+                    DocumentChunk(content=md_result.markdown, page=None, section=source.stem)
+                ]
+                # For PDFs, append pdfplumber table extraction as supplementary evidence;
+                # MarkItDown PDF extraction may miss complex table structures.
+                if suffix == ".pdf":
+                    pdf_tables = _extract_pdf_tables_by_page(source)
+                    if pdf_tables:
+                        table_text = "\n\n".join(
+                            f"[BẢNG DỮ LIỆU - trang {pg}]\n{t}"
+                            for pg, t in sorted(pdf_tables.items())
+                        )
+                        chunks.append(DocumentChunk(content=table_text, section=f"{source.stem}_tables"))
+                return chunks
+        except Exception as exc:
+            _log.warning("MarkItDown normalization skipped for %s, using fallback: %s", source.name, exc)
+
     if suffix in {".txt", ".md"}:
         return _read_text(source)
     if suffix == ".pdf":

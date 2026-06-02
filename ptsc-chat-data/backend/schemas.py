@@ -713,6 +713,8 @@ class OrgDocumentUploadResponse(BaseModel):
     title: str
     doc_type: str
     chunks: int
+    conversion_status: str = ""   # "converted" | "skipped" | "failed" | ""
+    conversion_warning: str = ""  # non-empty only when conversion_status != "converted"
 
 
 class OrgProfileUpdateRequest(BaseModel):
