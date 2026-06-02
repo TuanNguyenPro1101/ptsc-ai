@@ -141,6 +141,13 @@ class Settings(BaseSettings):
     AI_EXCEL_IMPORT_TIMEOUT_SECONDS: float = 45.0
     AI_EXCEL_IMPORT_MAX_FILES: int = 10
     AI_EXCEL_IMPORT_MAX_ROWS_PER_SHEET_SAMPLE: int = 50
+    # MarkItDown local document normalization (RAG ingestion + AI Excel import sidecar).
+    # Disabled by default; set MARKITDOWN_ENABLED=true to activate.
+    MARKITDOWN_ENABLED: bool = False
+    MARKITDOWN_MAX_FILE_MB: int = 20
+    MARKITDOWN_MAX_OUTPUT_CHARS: int = 200000
+    MARKITDOWN_ALLOWED_EXTENSIONS: str = "pdf,docx,pptx,xlsx,csv,json,xml,html,txt,zip"
+    MARKITDOWN_ZIP_MAX_ENTRIES: int = 50
     BILLING_TRIAL_DAYS: int = 14
     APP_BASE_URL: str = "http://localhost:5173"
     BILLING_SUCCESS_URL: str = ""
