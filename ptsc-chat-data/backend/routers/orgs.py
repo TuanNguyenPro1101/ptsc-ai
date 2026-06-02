@@ -811,9 +811,10 @@ async def current_org_data_import(
                 explicit_ai_request=False,
             )
             preview_summary = preview.get("summary") if isinstance(preview, dict) else {}
-            if int((preview_summary or {}).get("block_count") or 0) > 0:
-                raise HTTPException(status_code=422, detail=preview)
-            if bool(preview.get("requires_mapping_confirmation")):
+            # Partial import: allow commit when ≥1 table is committable, even if others are blocked.
+            # Only gate on zero-committable (nobody can proceed) — not on individual table blocks.
+            committable_count = int((preview_summary or {}).get("committable_tables_count") or 0)
+            if committable_count == 0:
                 raise HTTPException(status_code=422, detail=preview)
             dataset_db_path = (
                 build_dataset_db_path(org_id, template_slug, utcnow().strftime("%Y%m%d%H%M%S"))
@@ -868,11 +869,23 @@ async def current_org_data_import(
         artifact_id=str(pending_data_health.get("id") or ""),
         sqlite_db_path=result.db_path if connector == "sqlite" else None,
     )
-    from schemas import DataImportDroppedRowsItem
+    from schemas import DataImportDroppedRowsItem, DataImportSkippedTable
     dropped_rows_payload = [
         DataImportDroppedRowsItem(**item)
         for item in (result.dropped_rows or [])
     ]
+    skipped_tables_payload = [
+        DataImportSkippedTable(
+            table=str(s.get("table") or ""),
+            reason=str(s.get("reason") or ""),
+            missing_columns=list(s.get("missing_columns") or []),
+        )
+        for s in (applied_plan.get("skipped_tables") or [])
+    ]
+    skipped_note = ""
+    if skipped_tables_payload:
+        names = ", ".join(s.table for s in skipped_tables_payload if s.table)
+        skipped_note = f"Import một phần: {len(applied_plan.get('imported_tables') or [])} bảng được nhập, {len(skipped_tables_payload)} bảng bị bỏ qua ({names})."
     return DataImportCommitResponse(
         org=OrgSummaryResponse(**(updated_org or org)),
         batch_id=result.batch_id,
@@ -880,6 +893,7 @@ async def current_org_data_import(
         file_size_bytes=total_size,
         template_slug=template_slug,
         imported_tables=result.tables,
+        skipped_tables=skipped_tables_payload,
         warnings=result.warnings,
         activated=True,
         notes=[
@@ -889,6 +903,7 @@ async def current_org_data_import(
             "Subsequent SQLite queries for this workspace now resolve against the imported mart automatically."
             if connector == "sqlite"
             else "Subsequent Postgres queries for this workspace now resolve against the tenant schema only.",
+            *([skipped_note] if skipped_note else []),
             *preview.get("notes", []),
         ],
         dropped_rows=dropped_rows_payload,
@@ -901,10 +916,15 @@ async def current_org_data_import(
 
 @router.get("/api/orgs/current/data-coverage")
 async def current_org_data_coverage(access_context: dict[str, Any] = Depends(_require_admin_role)):
-    """D.2 (P1): capability map — which tables are populated + which starter questions are answerable."""
-    from readiness import get_populated_tables_map
+    """D.2 (P1): capability map — column-level coverage + which starter questions are answerable.
+
+    Lưu ý #2 compliance: 'answerable' only when all source tables have ≥1 non-null value
+    in every required column. Table with rows but all-NULL required columns → locked.
+    """
+    from readiness import get_populated_tables_map, get_column_coverage_map
     import json as _json
     from pathlib import Path as _Path
+    from sql_engine import _table_label_vi
 
     org_id = str(access_context.get("org_id") or "default")
     org = await asyncio.to_thread(get_org, org_id)
@@ -915,12 +935,31 @@ async def current_org_data_coverage(access_context: dict[str, Any] = Depends(_re
     if not template_slug:
         return {"tables": {}, "questions": []}
 
-    tables_populated = await asyncio.to_thread(
-        get_populated_tables_map,
-        org_id=org_id,
-        template_slug=template_slug,
-        active_sqlite_db_path=str(org.get("active_sqlite_db_path") or ""),
+    active_db_path = str(org.get("active_sqlite_db_path") or "")
+
+    tables_populated, column_coverage = await asyncio.gather(
+        asyncio.to_thread(
+            get_populated_tables_map,
+            org_id=org_id,
+            template_slug=template_slug,
+            active_sqlite_db_path=active_db_path,
+        ),
+        asyncio.to_thread(
+            get_column_coverage_map,
+            org_id=org_id,
+            template_slug=template_slug,
+            active_sqlite_db_path=active_db_path,
+        ),
     )
+
+    def _table_effectively_populated(table_name: str) -> bool:
+        """Column-level check: table has rows AND all required columns have non-null data."""
+        if not tables_populated.get(table_name):
+            return False
+        col_cov = column_coverage.get(table_name, {})
+        if not col_cov:
+            return True  # no required columns → row presence is sufficient
+        return all(col_cov.values())
 
     # Load starter questions and metrics to compute answerable/locked
     templates_dir = _Path(__file__).resolve().parents[2] / "templates"
@@ -929,7 +968,6 @@ async def current_org_data_coverage(access_context: dict[str, Any] = Depends(_re
         q_path = templates_dir / template_slug / "starter_questions.json"
         if q_path.exists():
             _q_doc = _json.loads(q_path.read_text(encoding="utf-8"))
-            # starter_questions.json is an object {"questions": [...]}, not a top-level list.
             if isinstance(_q_doc, dict):
                 questions_raw = _q_doc.get("questions") or []
             elif isinstance(_q_doc, list):
@@ -957,14 +995,34 @@ async def current_org_data_coverage(access_context: dict[str, Any] = Depends(_re
         expected_metric = str(q.get("expected_metric") or "").strip()
         mode = str(q.get("mode") or "").strip().lower()
         if mode == "document_lookup" or not expected_metric:
-            questions_out.append({"id": q_id, "text": q_text, "status": "answerable", "needs_tables": []})
+            questions_out.append({"id": q_id, "text": q_text, "status": "answerable", "needs_tables": [], "needs_tables_labels": []})
             continue
         source_tables = metrics_by_id.get(expected_metric, [])
-        needs_tables = [t for t in source_tables if not tables_populated.get(t)]
+        # Column-level gate: needs a table that isn't effectively populated
+        needs_tables = [t for t in source_tables if not _table_effectively_populated(t)]
+        needs_tables_labels = [_table_label_vi(template_slug, t) for t in needs_tables]
         status = "locked" if needs_tables else "answerable"
-        questions_out.append({"id": q_id, "text": q_text, "status": status, "needs_tables": needs_tables})
+        questions_out.append({
+            "id": q_id,
+            "text": q_text,
+            "status": status,
+            "needs_tables": needs_tables,
+            "needs_tables_labels": needs_tables_labels,  # human-readable, no technical table names shown
+        })
 
-    return {"tables": tables_populated, "questions": questions_out}
+    # Add column-level coverage detail to the tables payload
+    tables_with_coverage = {
+        t: {
+            "populated": tables_populated.get(t, False),
+            "effectively_populated": _table_effectively_populated(t),
+            "null_required_columns": [
+                col for col, has_data in (column_coverage.get(t) or {}).items() if not has_data
+            ],
+        }
+        for t in tables_populated
+    }
+
+    return {"tables": tables_populated, "tables_coverage": tables_with_coverage, "questions": questions_out}
 
 
 @router.get("/api/orgs/current/definitions", response_model=OrgDefinitionsResponse)

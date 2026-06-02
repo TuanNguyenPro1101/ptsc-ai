@@ -944,6 +944,8 @@ class DataImportInspectionSummary(BaseModel):
     block_count: int = 0
     warn_count: int = 0
     can_commit: bool = True
+    committable_tables_count: int = 0
+    skipped_tables_count: int = 0
 
 
 class DataImportCandidateTargetTable(BaseModel):
@@ -1031,6 +1033,12 @@ class DataImportDroppedRowsItem(BaseModel):
     count: int
 
 
+class DataImportSkippedTable(BaseModel):
+    table: str
+    reason: str  # "missing_required_columns" | "target_table_unresolved" | "duplicate_business_key" | ...
+    missing_columns: list[str] = Field(default_factory=list)
+
+
 class DataImportCommitResponse(BaseModel):
     org: OrgSummaryResponse
     batch_id: str
@@ -1038,6 +1046,7 @@ class DataImportCommitResponse(BaseModel):
     file_size_bytes: int
     template_slug: str
     imported_tables: dict[str, int] = Field(default_factory=dict)
+    skipped_tables: list[DataImportSkippedTable] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     activated: bool = False
     notes: list[str] = Field(default_factory=list)

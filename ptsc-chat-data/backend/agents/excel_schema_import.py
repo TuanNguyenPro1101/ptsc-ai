@@ -816,16 +816,29 @@ def _rows_from_sheet(source: SourceFile, sheet_plan: dict[str, Any]) -> list[dic
     return []
 
 
-def _canonical_tables_from_plan(plan: dict[str, Any], sources: list[SourceFile], template: str) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
+def _canonical_tables_from_plan(
+    plan: dict[str, Any], sources: list[SourceFile], template: str
+) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]], set[str], list[dict[str, Any]]]:
+    """Parse plan_payload into importable rows per table.
+
+    Returns:
+        tables              — {table_name: [row_dict, ...]} for all processed sheets
+        block_issues        — file-level block issues (file_checksum_missing only)
+        committable_tables  — table names that pass all required+key column checks
+        skipped_tables      — [{table, reason, missing_columns}] for sheets that can't commit
+    """
     tables: dict[str, list[dict[str, Any]]] = {}
-    issues: list[dict[str, Any]] = []
+    block_issues: list[dict[str, Any]] = []
+    committable_tables: set[str] = set()
+    skipped_tables: list[dict[str, Any]] = []
+
     source_by_hash = {source.sha256: source for source in sources}
     specs_by_table = {spec.table_name: spec for spec in build_import_table_specs(template)}
 
     for file_plan in plan.get("files") or []:
         source = source_by_hash.get(str(file_plan.get("file_sha256") or ""))
         if source is None:
-            issues.append(
+            block_issues.append(
                 _mapping_issue(
                     sheet=str(file_plan.get("file_name") or ""),
                     code="file_checksum_missing",
@@ -834,34 +847,44 @@ def _canonical_tables_from_plan(plan: dict[str, Any], sources: list[SourceFile],
                     fix="Tải lại đúng bộ file đã preview hoặc tạo preview mới.",
                 )
             )
+            for sheet_plan in file_plan.get("sheets") or []:
+                tbl = str(sheet_plan.get("target_table") or "").strip()
+                if tbl:
+                    skipped_tables.append({"table": tbl, "reason": "file_checksum_missing", "missing_columns": []})
             continue
+
         for sheet_plan in file_plan.get("sheets") or []:
             target_table = str(sheet_plan.get("target_table") or "").strip()
+            source_sheet = str(sheet_plan.get("source_sheet") or "").strip()
+
             if not target_table:
-                issues.append(
-                    _mapping_issue(
-                        sheet=str(sheet_plan.get("source_sheet") or ""),
-                        code="target_table_unresolved",
-                        severity="block",
-                        message="Sheet này chưa được gán bảng đích.",
-                        fix="Chọn bảng đích trước khi import.",
-                    )
-                )
+                skipped_tables.append({"table": source_sheet or "?", "reason": "target_table_unresolved", "missing_columns": []})
                 continue
+
             spec = specs_by_table.get(target_table)
             if spec is None:
-                issues.append(
-                    _mapping_issue(
-                        sheet=str(sheet_plan.get("source_sheet") or ""),
-                        code="target_table_invalid",
-                        severity="block",
-                        message=f"Bảng đích '{target_table}' không hợp lệ cho template này.",
-                        fix="Chọn lại bảng đích hợp lệ.",
-                    )
-                )
+                skipped_tables.append({"table": target_table, "reason": "target_table_invalid", "missing_columns": []})
                 continue
+
+            # Committable = all required columns AND key_columns are present in the mapping plan.
+            mapped_targets: set[str] = {
+                str(m.get("target_column") or "").strip()
+                for m in (sheet_plan.get("column_mappings") or [])
+                if str(m.get("target_column") or "").strip()
+            }
+            missing_required = [c.column_name for c in spec.columns if c.required and c.column_name not in mapped_targets]
+            missing_key = [k for k in spec.key_columns if k not in mapped_targets]
+            all_missing = list(dict.fromkeys(missing_required + missing_key))
+
+            if all_missing:
+                skipped_tables.append({"table": target_table, "reason": "missing_required_columns", "missing_columns": all_missing})
+                continue
+
+            # Table is committable — materialise rows
+            committable_tables.add(target_table)
             raw_rows = _rows_from_sheet(source, sheet_plan)
             target_rows = tables.setdefault(target_table, [])
+            required_col_names = {c.column_name for c in spec.columns if c.required} | set(spec.key_columns)
             for row in raw_rows:
                 mapped_row: dict[str, Any] = {}
                 for mapping in sheet_plan.get("column_mappings") or []:
@@ -874,7 +897,28 @@ def _canonical_tables_from_plan(plan: dict[str, Any], sources: list[SourceFile],
                 if any(value not in {None, ""} for value in mapped_row.values()):
                     target_rows.append(mapped_row)
 
+            # Data-level check (brief requirement): if ANY row has empty required-column value,
+            # the ENTIRE table is skipped — we don't drop rows lẻ from a table.
+            empty_req_cols: list[str] = []
+            for trow in target_rows:
+                for col in required_col_names:
+                    val = trow.get(col)
+                    if val is None or str(val).strip() == "":
+                        if col not in empty_req_cols:
+                            empty_req_cols.append(col)
+            if empty_req_cols:
+                committable_tables.discard(target_table)
+                tables.pop(target_table, None)
+                skipped_tables.append({
+                    "table": target_table,
+                    "reason": "empty_required_values",
+                    "missing_columns": empty_req_cols,
+                })
+
+    # Duplicate business-key check on committable tables only
     for spec in build_import_table_specs(template):
+        if spec.table_name not in committable_tables:
+            continue
         rows = tables.get(spec.table_name) or []
         if not rows or not spec.key_columns:
             continue
@@ -888,7 +932,16 @@ def _canonical_tables_from_plan(plan: dict[str, Any], sources: list[SourceFile],
                 duplicates += 1
             seen.add(key)
         if duplicates > 0:
-            issues.append(
+            # Demote from committable — entire table is skipped, data integrity preserved
+            committable_tables.discard(spec.table_name)
+            tables.pop(spec.table_name, None)
+            skipped_tables.append({
+                "table": spec.table_name,
+                "reason": "duplicate_business_key",
+                "missing_columns": [],
+                "duplicates": duplicates,
+            })
+            block_issues.append(
                 _mapping_issue(
                     sheet=spec.table_name,
                     code="duplicate_business_key_across_files",
@@ -897,13 +950,23 @@ def _canonical_tables_from_plan(plan: dict[str, Any], sources: list[SourceFile],
                     fix="Tách hoặc làm sạch các dòng trùng trước khi commit import.",
                 )
             )
-    return tables, issues
+
+    return tables, block_issues, committable_tables, skipped_tables
 
 
-def _write_canonical_dir(base_dir: Path, tables: dict[str, list[dict[str, Any]]], template: str) -> Path:
+def _write_canonical_dir(
+    base_dir: Path,
+    tables: dict[str, list[dict[str, Any]]],
+    template: str,
+    *,
+    only_tables: set[str] | None = None,
+) -> Path:
+    """Write CSV files for all template tables (or only `only_tables` if provided)."""
     specs_by_table = {spec.table_name: spec for spec in build_import_table_specs(template)}
     base_dir.mkdir(parents=True, exist_ok=True)
     for table_name, spec in specs_by_table.items():
+        if only_tables is not None and table_name not in only_tables:
+            continue
         rows = tables.get(table_name) or []
         csv_path = base_dir / f"{table_name}.csv"
         with csv_path.open("w", encoding="utf-8", newline="") as handle:
@@ -1102,7 +1165,8 @@ def build_preview_payload(
             markdown_sidecar=markdown_sidecar,
         )
 
-    tables, mapping_issues = _canonical_tables_from_plan(plan_payload, sources, template)
+    tables, block_issues, committable_tables, skipped_tables = _canonical_tables_from_plan(plan_payload, sources, template)
+    # Preview always writes all tables (for visual inspection); commit writes only committable ones
     preview_dir = _write_canonical_dir(Path(file_entries[0]["path"]).parent / "canonical_preview", tables, template)
     display_name = sources[0].file_name if len(sources) == 1 else f"{len(sources)} files"
     preview_payload = preview_import_source(
@@ -1118,7 +1182,7 @@ def build_preview_payload(
         for source in sources
     ]
     requires_confirmation = bool(plan_payload.get("requires_mapping_confirmation"))
-    if mapping_issues:
+    if block_issues:
         requires_confirmation = True
 
     if provided_plan_id and get_mapping_plan(provided_plan_id, org_id=org_id):
@@ -1140,18 +1204,39 @@ def build_preview_payload(
     plan_payload["plan_id"] = stored["id"]
     update_mapping_plan(stored["id"], org_id=org_id, plan_json=plan_payload, file_hashes=file_hashes, status="draft")
 
+    # Merge all issues (block_issues + skipped-table messages) into the error list
+    all_mapping_issues = list(block_issues)
+    for skipped in skipped_tables:
+        reason = str(skipped.get("reason") or "")
+        tbl = str(skipped.get("table") or "")
+        missing = ", ".join(skipped.get("missing_columns") or [])
+        if reason == "target_table_unresolved":
+            all_mapping_issues.append(_mapping_issue(sheet=tbl, code="target_table_unresolved", severity="block", message="Sheet này chưa được gán bảng đích.", fix="Chọn bảng đích trước khi import."))
+        elif reason == "target_table_invalid":
+            all_mapping_issues.append(_mapping_issue(sheet=tbl, code="target_table_invalid", severity="block", message=f"Bảng đích '{tbl}' không hợp lệ cho template này.", fix="Chọn lại bảng đích hợp lệ."))
+        elif reason == "missing_required_columns":
+            all_mapping_issues.append(_mapping_issue(sheet=tbl, code="required_column_missing", severity="block", message=f"Bảng '{tbl}' thiếu cột bắt buộc: {missing}. Sẽ được bỏ qua khi import.", fix="Bổ sung cột còn thiếu để import đầy đủ."))
+
     preview_payload["errors"] = _merge_preview_errors(
-        mapping_issues=mapping_issues,
+        mapping_issues=all_mapping_issues,
         preview_payload=preview_payload,
         requires_confirmation=requires_confirmation,
     )
     block_count = sum(1 for item in preview_payload["errors"] if str(item.get("severity") or "") == "block")
     warn_count = sum(1 for item in preview_payload["errors"] if str(item.get("severity") or "") != "block")
+
+    # can_commit: ≥1 committable table (partial import philosophy — block entry without any committable = stuck)
+    can_commit = len(committable_tables) > 0
+
     preview_payload["summary"] = {
         "block_count": block_count,
         "warn_count": warn_count,
-        "can_commit": block_count == 0 and not requires_confirmation,
+        "can_commit": can_commit,
+        "committable_tables_count": len(committable_tables),
+        "skipped_tables_count": len(skipped_tables),
     }
+    preview_payload["committable_tables"] = sorted(committable_tables)
+    preview_payload["skipped_tables"] = skipped_tables
     preview_payload["mapping_plan_id"] = stored["id"]
     preview_payload["mapping_plan"] = plan_payload
     preview_payload["requires_mapping_confirmation"] = requires_confirmation
@@ -1161,12 +1246,17 @@ def build_preview_payload(
     preview_payload["suggested_action"] = _suggested_action(
         requires_ai_mapping=bool(preview_payload["requires_ai_mapping"]),
         requires_confirmation=requires_confirmation,
-        can_commit=bool(preview_payload["summary"]["can_commit"]),
+        can_commit=can_commit,
     )
     preview_payload["notes"] = [
         *list(preview_payload.get("notes") or []),
         "Mapping plan được lưu theo checksum file để chống stale preview.",
     ]
+    if skipped_tables:
+        skipped_names = ", ".join(str(s.get("table") or "") for s in skipped_tables if s.get("table"))
+        preview_payload["notes"].append(
+            f"Import một phần: {len(committable_tables)} bảng đủ điều kiện, {len(skipped_tables)} bảng bị bỏ qua ({skipped_names})."
+        )
     return preview_payload
 
 
@@ -1210,9 +1300,42 @@ def load_commit_plan(
     return plan_payload, sources
 
 
-def materialize_canonical_dir(plan_payload: dict[str, Any], sources: list[SourceFile], template: str, base_dir: Path) -> tuple[Path, list[dict[str, Any]]]:
-    tables, issues = _canonical_tables_from_plan(plan_payload, sources, template)
-    return _write_canonical_dir(base_dir, tables, template), issues
+def materialize_canonical_dir(
+    plan_payload: dict[str, Any],
+    sources: list[SourceFile],
+    template: str,
+    base_dir: Path,
+    *,
+    allow_partial: bool = False,
+) -> tuple[Path, list[dict[str, Any]], set[str], list[dict[str, Any]]]:
+    """Materialise canonical CSV files from the mapping plan.
+
+    Returns:
+        (canonical_dir, block_issues, committable_tables, skipped_tables)
+
+    When allow_partial=False (legacy): writes all tables, includes all block_issues.
+    When allow_partial=True:          writes only committable tables' CSVs; block_issues
+                                      is the list of file-level issues (not table-skips).
+    """
+    tables, block_issues, committable_tables, skipped = _canonical_tables_from_plan(plan_payload, sources, template)
+    only = committable_tables if allow_partial else None
+    canonical_dir = _write_canonical_dir(base_dir, tables, template, only_tables=only)
+    # In legacy (non-partial) mode, surface all issues as block_issues for backward compat
+    if not allow_partial:
+        legacy_issues = list(block_issues)
+        # Translate skipped-table reasons back into legacy block_issues format
+        for skipped_entry in skipped:
+            reason = str(skipped_entry.get("reason") or "")
+            tbl = str(skipped_entry.get("table") or "")
+            if reason == "target_table_unresolved":
+                legacy_issues.append(_mapping_issue(sheet=tbl, code="target_table_unresolved", severity="block", message="Sheet này chưa được gán bảng đích.", fix="Chọn bảng đích trước khi import."))
+            elif reason == "target_table_invalid":
+                legacy_issues.append(_mapping_issue(sheet=tbl, code="target_table_invalid", severity="block", message=f"Bảng đích '{tbl}' không hợp lệ cho template này.", fix="Chọn lại bảng đích hợp lệ."))
+            elif reason == "missing_required_columns":
+                missing = ", ".join(skipped_entry.get("missing_columns") or [])
+                legacy_issues.append(_mapping_issue(sheet=tbl, code="required_column_missing", severity="block", message=f"Bảng '{tbl}' thiếu cột bắt buộc: {missing}.", fix="Bổ sung mapping cột còn thiếu trước khi import."))
+        return canonical_dir, legacy_issues, committable_tables, skipped
+    return canonical_dir, block_issues, committable_tables, skipped
 
 
 def commit_with_mapping(
@@ -1226,7 +1349,14 @@ def commit_with_mapping(
     mapping_plan_json: dict[str, Any] | None = None,
     database_url: str = "",
     sqlite_db_path: str | Path | None = None,
+    allow_partial: bool = True,
 ) -> tuple[Any, dict[str, Any]]:
+    """Commit mapped data to the database.
+
+    allow_partial=True (default): import all committable tables (those with all required
+    columns mapped); skip tables with missing required/key columns without raising.
+    allow_partial=False (legacy): raise ValueError on any mapping issue.
+    """
     plan_payload, sources = load_commit_plan(
         file_entries=file_entries,
         template=template,
@@ -1236,9 +1366,19 @@ def commit_with_mapping(
         mapping_plan_json=mapping_plan_json,
     )
     staging_dir = Path(file_entries[0]["path"]).parent / "canonical_commit"
-    canonical_dir, mapping_issues = materialize_canonical_dir(plan_payload, sources, template, staging_dir)
-    if mapping_issues:
-        raise ValueError(json.dumps({"mapping_errors": mapping_issues}, ensure_ascii=False))
+    canonical_dir, block_issues, committable_tables, skipped_tables = materialize_canonical_dir(
+        plan_payload, sources, template, staging_dir, allow_partial=allow_partial
+    )
+
+    if not allow_partial and block_issues:
+        raise ValueError(json.dumps({"mapping_errors": block_issues}, ensure_ascii=False))
+
+    if not committable_tables:
+        raise ValueError(json.dumps({
+            "mapping_errors": block_issues,
+            "skipped_tables": skipped_tables,
+            "error": "Không có bảng nào đủ điều kiện import. Bổ sung cột bắt buộc còn thiếu.",
+        }, ensure_ascii=False))
 
     if connector == "postgres":
         result = import_excel_to_postgres(
@@ -1247,6 +1387,7 @@ def commit_with_mapping(
             org_id=org_id,
             template=template,
             replace=True,
+            tables_to_replace=committable_tables if allow_partial else None,
         )
     else:
         if sqlite_db_path is None:
@@ -1257,6 +1398,7 @@ def commit_with_mapping(
             template=template,
             replace=True,
             backup=False,
+            tables_to_replace=committable_tables if allow_partial else None,
         )
     if plan_payload.get("plan_id"):
         update_mapping_plan(
@@ -1266,4 +1408,6 @@ def commit_with_mapping(
             status="applied",
             applied=True,
         )
+    plan_payload["imported_tables"] = sorted(committable_tables)
+    plan_payload["skipped_tables"] = skipped_tables
     return result, plan_payload

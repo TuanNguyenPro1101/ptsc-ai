@@ -407,11 +407,17 @@ def import_excel_to_postgres(
     org_id: str,
     template: str = "heavy_industry",
     replace: bool = True,
+    tables_to_replace: set[str] | None = None,
 ) -> ImportResult:
+    """Import to Postgres via SQLite staging.
+
+    tables_to_replace: when provided (partial import), only TRUNCATEs and copies those
+    tables — existing data in other tables is preserved.
+    """
     from postgres_pool import acquire
     from tenant_provisioner import provision_tenant
 
-    runtime_tables = _runtime_import_tables(template)
+    all_runtime_tables = _runtime_import_tables(template)
     provision_tenant(org_id, industry=template, database_url=database_url)
 
     with tempfile.TemporaryDirectory(prefix="orca-import-stage-") as temp_dir:
@@ -422,17 +428,23 @@ def import_excel_to_postgres(
             template=template,
             replace=True,
             backup=False,
+            tables_to_replace=tables_to_replace,
         )
         sqlite_conn = sqlite3.connect(staging_db)
         sqlite_conn.row_factory = sqlite3.Row
         loaded: dict[str, int] = {}
+        tables_to_copy = (
+            [t for t in all_runtime_tables if t in tables_to_replace]
+            if tables_to_replace is not None
+            else list(all_runtime_tables)
+        )
         try:
             with acquire(database_url, org_id=org_id, include_public=False) as pg_conn:
-                if replace and runtime_tables:
-                    truncate_targets = ", ".join(_quote_ident(table_name) for table_name in runtime_tables)
+                if replace and tables_to_copy:
+                    truncate_targets = ", ".join(_quote_ident(t) for t in tables_to_copy)
                     pg_conn.execute(f"TRUNCATE TABLE {truncate_targets} RESTART IDENTITY CASCADE")
 
-                for table_name in runtime_tables:
+                for table_name in tables_to_copy:
                     count = _copy_table_sqlite_to_postgres(sqlite_conn, pg_conn, table_name)
                     if count:
                         loaded[table_name] = count
@@ -483,7 +495,14 @@ def _ensure_import_tables(conn: sqlite3.Connection, template: str) -> None:
     )
 
 
-def _clear_runtime_tables(conn: sqlite3.Connection, template: str) -> None:
+def _clear_runtime_tables(
+    conn: sqlite3.Connection,
+    template: str,
+    *,
+    only_tables: set[str] | None = None,
+) -> None:
+    """Delete runtime import tables. When only_tables is provided, delete only those tables
+    (in the correct FK-safe order for the template) — used for partial import."""
     if template == "commerce_logistics":
         order = _COMMERCE_RUNTIME_DELETE_TABLES
     elif template == "real_estate_services":
@@ -493,6 +512,8 @@ def _clear_runtime_tables(conn: sqlite3.Connection, template: str) -> None:
     else:
         order = _DELETE_ORDER
     for table_name in order:
+        if only_tables is not None and table_name not in only_tables:
+            continue
         conn.execute(f"DELETE FROM {table_name}")
 
 
@@ -1365,7 +1386,13 @@ def import_excel(
     template: str = "heavy_industry",
     replace: bool = True,
     backup: bool = True,
+    tables_to_replace: set[str] | None = None,
 ) -> ImportResult:
+    """Import Excel/CSV data into SQLite.
+
+    tables_to_replace: when provided (partial import), only clears and replaces those
+    specific tables — existing data in other tables is preserved.
+    """
     """Import Excel/CSV data into SQLite using the named template's data contract."""
     source = Path(source_path)
     destination = Path(db_path)
@@ -1407,7 +1434,7 @@ def import_excel(
     try:
         _ensure_import_tables(conn, template)
         if replace:
-            _clear_runtime_tables(conn, template)
+            _clear_runtime_tables(conn, template, only_tables=tables_to_replace)
 
         if template == "commerce_logistics":
             loaded, raw_dropped = _import_commerce_tables(conn, tables)
