@@ -26,6 +26,10 @@ _NUMBER_RE = re.compile(
     r"\b\d[\d.,]*(?:\s*(?:vnd|vnđ|đ|usd|eur|%|ty|tỷ|trieu|triệu|nghin|nghìn))?\b",
     flags=re.IGNORECASE,
 )
+# Long figures (>=5 digits, e.g. financial amounts) are stripped from the public web
+# query as defense-in-depth — they are sensitive and useless for search. 4-digit years
+# (e.g. 2026) are kept on purpose for temporal relevance.
+_LONG_NUMBER_RE = re.compile(r"\d[\d.,]{3,}\d")
 
 _SOURCE_ALIAS_TO_DOMAIN = {
     "moit": "moit.gov.vn",
@@ -352,14 +356,16 @@ def _search_web_and_summarize(
     if not str(settings.OPENAI_API_KEY or "").strip().startswith("sk-"):
         raise RuntimeError("missing_openai_key")
 
-    source_domains = _question_source_domains(question)
-    public_query = _public_web_query(question, source_domains)
+    # Free web search: query with the user's actual question (PII-masked only) and do
+    # NOT restrict to a domain whitelist — let the model find the most relevant pages.
+    # (The old _public_web_query rewriter replaced the question with generic market
+    # topics, so "tỷ giá hôm nay" searched "thị trường doanh nghiệp Việt Nam" instead.)
+    masked = _LONG_NUMBER_RE.sub(" ", _pii_mask(str(question or "")))
+    public_query = _SPACE_RE.sub(" ", masked).strip() or str(question or "").strip()
     tool_payload: dict[str, Any] = {
         "type": "web_search",
         "search_context_size": str(settings.WEB_SEARCH_CONTEXT_SIZE or "medium").strip().lower(),
     }
-    if source_domains:
-        tool_payload["filters"] = {"allowed_domains": source_domains}
 
     system_prompt = (
         "Bạn là ORCA Premium Web Search Agent. "
@@ -367,15 +373,9 @@ def _search_web_and_summarize(
         "Không suy đoán dữ liệu nội bộ của bất kỳ công ty nào."
     )
     user_prompt = (
-        "Tìm nguồn web công khai và tóm tắt ngắn bối cảnh liên quan. "
-        "Không dùng hoặc yêu cầu dữ liệu nội bộ. Nếu câu hỏi nêu nguồn/cơ quan cụ thể, ưu tiên bám theo các nguồn đó.\n\n"
-        + json.dumps(
-            {
-                "public_web_query": public_query,
-                "preferred_domains": source_domains,
-            },
-            ensure_ascii=False,
-        )
+        "Tìm trên web công khai để trả lời ĐÚNG câu hỏi dưới đây. Ưu tiên nguồn mới, uy tín, "
+        "sát trọng tâm câu hỏi; nêu số liệu và ngày cụ thể nếu có. Không dùng hoặc yêu cầu dữ liệu nội bộ.\n\n"
+        "Câu hỏi: " + public_query
     )
 
     response = get_sync_client().responses.create(
@@ -412,7 +412,8 @@ def _search_web_and_summarize(
     )
     citations = _extract_url_citations(response)
     search_urls = _extract_search_urls(response)
-    external_sources = _dedupe_external_sources(citations, search_urls)
+    # Cap to ~6 sources to keep the synthesis focused and costs predictable.
+    external_sources = _dedupe_external_sources(citations, search_urls)[:6]
     try:
         answer = _synthesize_with_internal_and_web(
             question,

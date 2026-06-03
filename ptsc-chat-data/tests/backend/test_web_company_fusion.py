@@ -118,10 +118,15 @@ def test_web_search_call_receives_public_query_not_internal_evidence(monkeypatch
     )
 
     web_prompt = json.dumps(captured["web_kwargs"]["input"], ensure_ascii=False)
+    # Non-negotiable: internal evidence derived from the tenant DB (sql_summary /
+    # rag_summary text + rows) must never reach the external web search.
     assert "company_sql_evidence" not in web_prompt
     assert "internal_document_evidence" not in web_prompt
-    assert "Secret Project" not in web_prompt
-    assert "987654321" not in web_prompt
+    assert "profit" not in web_prompt          # token only in sql_summary, not in the question
+    assert "987654321" not in web_prompt        # long financial figures are stripped from the query
+    # The user's own question topic IS sent for relevance now (free web search), so the
+    # external source named in the question reaches the search.
+    assert "MOIT" in web_prompt
     assert "Final fused answer" == answer
     assert sources[0]["domain"] == "moit.gov.vn"
     assert model == "gpt-5"
