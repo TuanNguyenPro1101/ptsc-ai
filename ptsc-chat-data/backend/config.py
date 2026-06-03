@@ -148,6 +148,13 @@ class Settings(BaseSettings):
     MARKITDOWN_MAX_OUTPUT_CHARS: int = 200000
     MARKITDOWN_ALLOWED_EXTENSIONS: str = "pdf,docx,pptx,xlsx,csv,json,xml,html,txt,zip"
     MARKITDOWN_ZIP_MAX_ENTRIES: int = 50
+    # Firecrawl (self-host) — scrape a URL to markdown and ingest it as a standalone
+    # RAG document (counts against the org's per-tier RAG doc limit, like a file upload).
+    # Off by default; runs as a separate service (see docs/runbook/firecrawl-selfhost.md).
+    FIRECRAWL_ENABLED: bool = False
+    FIRECRAWL_BASE_URL: str = "http://localhost:3002"
+    FIRECRAWL_API_KEY: str = ""  # blank for a self-host with USE_DB_AUTHENTICATION=false
+    FIRECRAWL_TIMEOUT_SECONDS: float = 30.0
     BILLING_TRIAL_DAYS: int = 14
     APP_BASE_URL: str = "http://localhost:5173"
     BILLING_SUCCESS_URL: str = ""

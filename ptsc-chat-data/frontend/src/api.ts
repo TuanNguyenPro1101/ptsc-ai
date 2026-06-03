@@ -992,6 +992,16 @@ export async function uploadOrgDocument(file: File): Promise<import('./types').O
   return normalizeApiPayload(await res.json());
 }
 
+export async function addOrgDocumentFromUrl(url: string): Promise<import('./types').OrgDocumentUploadResponse> {
+  const res = await apiFetch('/orgs/current/documents/from-url', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify({ url }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
 export async function deleteOrgDocument(docId: string): Promise<void> {
   const res = await apiFetch(`/orgs/current/documents/${docId}`, {
     method: 'DELETE',

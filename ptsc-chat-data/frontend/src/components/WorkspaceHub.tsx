@@ -1,12 +1,12 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { X, LayoutDashboard, Database, Users, BookOpen, FileBarChart, Trash2, AlertCircle, CheckCircle2, Loader2, KeyRound, BarChart3 } from 'lucide-react';
+import { X, LayoutDashboard, Database, Users, BookOpen, FileBarChart, Trash2, AlertCircle, CheckCircle2, Loader2, KeyRound, BarChart3, Globe } from 'lucide-react';
 import { SetupWizard } from './SetupWizard';
 import { ArtifactsPanel } from './ArtifactsPanel';
 import { OrgGlossaryPanel } from './OrgGlossaryPanel';
 import { BriefingsPanel } from './BriefingsPanel';
 import { DataHealthCard } from './DataHealthCard';
 import { FileDropzone } from './FileDropzone';
-import { uploadOrgDocument, getOrgDocuments, deleteOrgDocument, listCurrentOrgMembers, inviteCurrentOrgMember, getOpsCohort, getOpsKeys, issueOpsKey, getCurrentOrgDataCoverage, type OrgCohortRow, type OpsKeyRow } from '../api';
+import { uploadOrgDocument, addOrgDocumentFromUrl, getOrgDocuments, deleteOrgDocument, listCurrentOrgMembers, inviteCurrentOrgMember, getOpsCohort, getOpsKeys, issueOpsKey, getCurrentOrgDataCoverage, type OrgCohortRow, type OpsKeyRow } from '../api';
 import type { OrgFeatureSettingsResponse, OrgSummaryResponse, OrgUsageResponse, OrgDocumentRecord, OrgMemberRecord, DataCoverageResponse } from '../types';
 import { TEMPLATE_LABELS } from '../lib/templateLabels';
 
@@ -642,6 +642,8 @@ function RagDocManager({ ragDocLimit }: { ragDocLimit: number }) {
   const [uploading, setUploading] = useState<UploadingFile[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [urlInput, setUrlInput] = useState('');
+  const [addingUrl, setAddingUrl] = useState(false);
 
   const ragUnavailable = ragDocLimit <= 0;
   const currentCount = docs.length;
@@ -682,6 +684,26 @@ function RagDocManager({ ragDocLimit }: { ragDocLimit: number }) {
     setTimeout(() => setUploading(prev => prev.filter(u => u.status === 'error')), 3000);
   };
 
+  const handleAddUrl = async () => {
+    const url = urlInput.trim();
+    if (!url || addingUrl) return;
+    if (atLimit) { setError(`Đã đạt giới hạn ${ragDocLimit} tài liệu.`); return; }
+    setAddingUrl(true); setError('');
+    const id = `url-${Date.now()}`;
+    setUploading(prev => [...prev, { id, name: url, status: 'uploading' as const }]);
+    try {
+      await addOrgDocumentFromUrl(url);
+      setUploading(prev => prev.map(u => u.id === id ? { ...u, status: 'done' as const } : u));
+      setUrlInput('');
+      await loadDocs();
+    } catch (e) {
+      setUploading(prev => prev.map(u => u.id === id ? { ...u, status: 'error' as const, error: e instanceof Error ? e.message : 'Không thêm được URL.' } : u));
+    } finally {
+      setAddingUrl(false);
+      setTimeout(() => setUploading(prev => prev.filter(u => u.status === 'error')), 4000);
+    }
+  };
+
   const handleDelete = async (docId: string) => {
     try { await deleteOrgDocument(docId); setDocs(prev => prev.filter(d => d.doc_id !== docId)); }
     catch (e) { setError(e instanceof Error ? e.message : 'Không xóa được.'); }
@@ -702,7 +724,7 @@ function RagDocManager({ ragDocLimit }: { ragDocLimit: number }) {
       {atLimit && <div className="px-4 py-2 text-xs text-amber-700 bg-amber-50 border-b border-amber-100">Đã đạt giới hạn. Xóa bớt để upload thêm.</div>}
 
       {!atLimit && (
-        <div className="border-b border-slate-100 px-4 py-3">
+        <div className="border-b border-slate-100 px-4 py-3 space-y-3">
           <FileDropzone
             multiple
             accept={DOC_ACCEPT}
@@ -710,6 +732,27 @@ function RagDocManager({ ragDocLimit }: { ragDocLimit: number }) {
             label="Kéo thả hoặc bấm để tải tài liệu"
             hint="PDF, DOCX, TXT, MD, CSV"
           />
+          <div className="flex items-center gap-2">
+            <Globe className="h-4 w-4 shrink-0 text-slate-400" />
+            <input
+              type="url"
+              value={urlInput}
+              onChange={(e) => setUrlInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') handleAddUrl(); }}
+              placeholder="Dán URL (website, quy định, báo giá…) để thêm như một tài liệu RAG"
+              disabled={addingUrl}
+              className="min-w-0 flex-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs focus:border-sky-400 focus:outline-none disabled:opacity-60"
+            />
+            <button
+              type="button"
+              onClick={handleAddUrl}
+              disabled={!urlInput.trim() || addingUrl}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-sky-700 disabled:opacity-50"
+            >
+              {addingUrl && <Loader2 className="h-3 w-3 animate-spin" />}
+              {addingUrl ? 'Đang thêm…' : 'Thêm từ URL'}
+            </button>
+          </div>
         </div>
       )}
 

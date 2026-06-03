@@ -717,6 +717,10 @@ class OrgDocumentUploadResponse(BaseModel):
     conversion_warning: str = ""  # non-empty only when conversion_status != "converted"
 
 
+class OrgDocumentFromUrlRequest(BaseModel):
+    url: str = Field(..., min_length=1, max_length=2048)
+
+
 class OrgProfileUpdateRequest(BaseModel):
     org_name: Optional[str] = Field(default=None, max_length=200)
     industry: Optional[str] = Field(default=None, max_length=100)

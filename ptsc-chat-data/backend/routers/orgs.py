@@ -60,6 +60,7 @@ from schemas import (
     OrgDefinitionsResponse,
     OrgDefinitionsUpdateRequest,
     OrgDeleteResponse,
+    OrgDocumentFromUrlRequest,
     OrgDocumentRecord,
     OrgDocumentUploadResponse,
     OrgFeatureSettingState,
@@ -1279,6 +1280,59 @@ async def upload_current_org_document(
         chunks=result.chunks,
         conversion_status=md_status,
         conversion_warning=md_warning,
+    )
+
+
+@router.post("/api/orgs/current/documents/from-url", response_model=OrgDocumentUploadResponse)
+async def add_current_org_document_from_url(
+    req: OrgDocumentFromUrlRequest,
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
+    """Ingest a web URL as a standalone RAG document. The URL is scraped to markdown
+    by a self-hosted Firecrawl, then ingested through the same pipeline as a file
+    upload — so it counts against the org's per-tier RAG doc limit identically."""
+    if not settings.FIRECRAWL_ENABLED:
+        raise HTTPException(status_code=403, detail="Tính năng thêm tài liệu từ URL đang tắt.")
+    from document_store import RagDocLimitError, ingest_document
+    from firecrawl_client import FirecrawlError, FirecrawlUnavailable, scrape_url
+
+    org_id = str(access_context.get("org_id") or "default")
+    url = str(req.url or "").strip()
+    if not url:
+        raise HTTPException(status_code=400, detail="Thiếu URL.")
+
+    try:
+        scraped = await asyncio.to_thread(scrape_url, url)
+    except FirecrawlUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except FirecrawlError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".md", mode="w", encoding="utf-8") as tmp:
+        tmp.write(scraped.markdown)
+        tmp_path = tmp.name
+
+    try:
+        result = await asyncio.to_thread(
+            ingest_document,
+            tmp_path,
+            title=scraped.title,
+            doc_type="webpage",
+            metadata={"source": "web_url", "source_url": scraped.source_url},
+            tenant_id=org_id,
+        )
+    except RagDocLimitError as exc:
+        raise HTTPException(status_code=402, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        Path(tmp_path).unlink(missing_ok=True)
+
+    return OrgDocumentUploadResponse(
+        doc_id=result.doc_id,
+        title=result.title,
+        doc_type=result.doc_type,
+        chunks=result.chunks,
     )
 
 
