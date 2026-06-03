@@ -291,7 +291,7 @@ def _fallback_answer_with_sources(
         parts.append("Bối cảnh web: chưa tìm thấy nguồn phù hợp để trích dẫn.")
     if rag_summary.get("available"):
         parts.append("Tài liệu nội bộ: workspace có tài liệu liên quan để đối chiếu thêm.")
-    parts.append("Nhận định: xem riêng dữ liệu nội bộ và nguồn web trước khi ra quyết định, tránh trộn lẫn hai lớp evidence.")
+    parts.append("Nhận định: xem riêng dữ liệu nội bộ và nguồn web trước khi ra quyết định, tránh trộn lẫn hai lớp thông tin.")
     return "\n".join(parts)
 
 
@@ -307,16 +307,15 @@ def _synthesize_with_internal_and_web(
         return ""
 
     prompt_payload = {
-        "question": _pii_mask(question),
-        "company_sql_evidence": sql_summary["text"],
-        "internal_document_evidence": rag_summary["text"],
-        "web_summary": web_answer,
-        "web_sources": [
+        "cau_hoi": _pii_mask(question),
+        "du_lieu_noi_bo_he_thong": sql_summary["text"],
+        "tai_lieu_noi_bo": rag_summary["text"],
+        "thong_tin_tu_web": web_answer,
+        "nguon_web": [
             {
-                "title": source.get("title"),
-                "domain": source.get("domain"),
-                "url": source.get("url"),
-                "excerpt": source.get("excerpt"),
+                "tieu_de": source.get("title"),
+                "trang": source.get("domain"),
+                "trich_dan": source.get("excerpt"),
             }
             for source in external_sources
         ],
@@ -324,15 +323,17 @@ def _synthesize_with_internal_and_web(
     return generate_text_sync(
         kind="web_fusion_synthesis",
         system_prompt=(
-            "Bạn là ORCA Web+Company Fusion Agent. "
-            "Kết hợp dữ liệu nội bộ và bối cảnh web đã được truy xuất sẵn. "
-            "Không gọi hoặc giả lập tìm kiếm web. Không bịa số liệu. "
-            "Tách bạch dữ liệu nội bộ, nguồn web và nhận định điều hành."
+            "Bạn là chuyên gia phân tích của ORCA, viết cho lãnh đạo doanh nghiệp Việt Nam. "
+            "Tổng hợp thông tin từ web và dữ liệu nội bộ thành câu trả lời tiếng Việt tự nhiên, "
+            "mạch lạc, ngắn gọn. Không bịa số liệu. Phân biệt rõ thông tin từ web với dữ liệu nội bộ. "
+            "Tuyệt đối không dùng thuật ngữ kỹ thuật hay tên trường dữ liệu trong câu trả lời "
+            "(không viết 'evidence', 'web_sources', 'web_summary', 'SQL', 'RAG'...)."
         ),
         user_prompt=(
-            "Trả lời tiếng Việt theo đúng 3 phần ngắn: "
-            "1) Dữ liệu nội bộ, 2) Bối cảnh web, 3) Nhận định điều hành. "
-            "Nếu phần nào thiếu evidence thì nói rõ. Mọi nhận định web phải dựa trên web_sources.\n\n"
+            "Viết câu trả lời tiếng Việt cho câu hỏi, dựa trên thông tin bên dưới. "
+            "Mở đầu bằng kết luận chính trong 1-2 câu, rồi nêu vài ý hỗ trợ ngắn gọn. "
+            "Khi dùng thông tin từ web, nói tự nhiên là 'theo nguồn bên ngoài'; khi dùng số liệu nội bộ, nói 'theo dữ liệu nội bộ'. "
+            "Nếu nguồn web không đề cập trực tiếp chủ đề được hỏi, nêu ngắn gọn một lần và gợi ý loại nguồn nên bổ sung — không lặp lại dài dòng.\n\n"
             f"{json.dumps(prompt_payload, ensure_ascii=False)}"
         ),
         temperature=0.1,

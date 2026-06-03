@@ -30,10 +30,23 @@ function ChartSkeleton() {
   );
 }
 import { RagAnswerCard } from './RagAnswerCard';
+import { MarkdownLite } from './MarkdownLite';
 import { EvidenceCard } from './EvidenceCard';
 import { ExplainPanel } from './ExplainPanel';
 import { InvestigationTrigger } from './InvestigationTrigger';
 import { PUBLIC_DEMO_MODE } from '../publicDemo';
+
+/** Strip markdown link / URL / bold noise from a web source excerpt for clean display. */
+function cleanSourceExcerpt(raw: string): string {
+  return String(raw || '')
+    .replace(/\[([^\]]+)\]\((?:https?:)?\/\/[^)]+\)/g, '$1')  // [text](url) -> text
+    .replace(/https?:\/\/\S+/g, '')                            // bare URLs (incl. utm params)
+    .replace(/\*\*/g, '')                                      // bold markers
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\s+([.,;:])/g, '$1')
+    .trim()
+    .replace(/[\s\-–—:;,]+$/, '');                             // dangling trailing punctuation
+}
 
 const InsightView = lazy(async () => {
   const mod = await import('./InsightView');
@@ -318,9 +331,10 @@ export function ResultPanel({ data, isAdmin = false }: { data: QueryResponse; is
           <div className="rounded-2xl border border-sky-200 bg-[linear-gradient(180deg,#f6fbff_0%,#eef7ff_100%)] p-5 shadow-card">
             <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-sky-700">Nguồn Ngoài Workspace</p>
             <h2 className="mt-2 text-lg font-bold text-slate-900">Thông tin web đã được tách riêng khỏi dữ liệu nội bộ</h2>
-            <p className="mt-3 text-sm leading-relaxed text-slate-700">
-              {data.direct_response || data.insight?.summary || 'Chưa có câu trả lời tổng hợp.'}
-            </p>
+            <MarkdownLite
+              text={data.direct_response || data.insight?.summary || 'Chưa có câu trả lời tổng hợp.'}
+              className="mt-3 text-sm leading-relaxed text-slate-700"
+            />
           </div>
 
           {data.rows && data.rows.length > 0 && (
@@ -395,8 +409,8 @@ export function ResultPanel({ data, isAdmin = false }: { data: QueryResponse; is
                       </span>
                     )}
                   </div>
-                  {source.excerpt && (
-                    <p className="mt-2 text-sm leading-relaxed text-slate-600">{source.excerpt}</p>
+                  {source.excerpt && cleanSourceExcerpt(source.excerpt) && (
+                    <p className="mt-2 text-sm leading-relaxed text-slate-600">{cleanSourceExcerpt(source.excerpt)}</p>
                   )}
                 </a>
               ))}
