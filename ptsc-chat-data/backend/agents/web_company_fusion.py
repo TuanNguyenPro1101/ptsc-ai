@@ -385,7 +385,9 @@ def _search_web_and_summarize(
             {"role": "user", "content": user_prompt},
         ],
         tools=[tool_payload],
-        tool_choice="auto",
+        # Force the web_search tool so the model always searches (instead of sometimes
+        # answering from memory with 0 sources). Only one tool is provided.
+        tool_choice="required",
         include=["web_search_call.action.sources"],
         reasoning={"effort": "low"},
         # No `temperature`: gpt-5.x reasoning models reject temperature when

@@ -25,6 +25,14 @@ import { useOfflineCache } from './hooks/useOfflineCache';
 import { buildPersonaStorageKey } from './personaStorage';
 import { templateLabel as getTemplateLabel } from './lib/templateLabels';
 
+// Lowercase substrings that signal the user wants fresh/external web info. When the
+// web-search toggle is off and one of these appears, web search auto-activates.
+const WEB_SEARCH_KEYWORDS = [
+  'tin tức', 'mới nhất', 'cập nhật', 'hôm nay', 'gần đây', 'xu hướng',
+  'đối thủ', 'thị trường', 'tỷ giá', 'lãi suất', 'thông tư', 'nghị định',
+  'trên web', 'trên mạng', 'google', 'internet', 'news', 'latest', 'trend',
+];
+
 const ResultPanel = lazy(async () => {
   const mod = await import('./components/ResultPanel');
   return { default: mod.ResultPanel };
@@ -154,7 +162,9 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const effectiveLockReason = isOffline
     ? 'Backend tạm thời không khả dụng — Đang thử kết nối lại...'
     : lockedReason;
-  const defaultWebSearchMode: WebSearchMode = workspaceFeatures?.web_search.enabled ? 'auto' : 'off';
+  // Web search is opt-in: the toggle starts OFF and activates on a manual click or a
+  // web-intent keyword (see handleSendMessage). When ON, every query searches the web.
+  const defaultWebSearchMode: WebSearchMode = 'off';
 
   const shellScrollClass = isSetupRoute
     ? 'flex flex-1 min-h-0 flex-col overflow-y-auto print:overflow-visible'
@@ -199,7 +209,17 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   }
 
   function handleSendMessage(text: string, opts?: { webSearchMode?: WebSearchMode }) {
-    const mode = opts?.webSearchMode ?? chatWebSearchMode;
+    let mode = opts?.webSearchMode ?? chatWebSearchMode;
+    // Auto-activate web search when the toggle is off but the question clearly wants
+    // fresh external info — and flip the toggle ON so the user sees it's active.
+    if (mode === 'off' && workspaceFeatures?.web_search.allowed && workspaceFeatures?.web_search.enabled) {
+      const t = text.toLowerCase();
+      const wantsWeb = WEB_SEARCH_KEYWORDS.some((k) => t.includes(k));
+      if (wantsWeb) {
+        mode = 'auto';
+        setChatWebSearchMode('auto');
+      }
+    }
     sendMessage(text, { webSearchMode: mode }).catch(console.error);
   }
 

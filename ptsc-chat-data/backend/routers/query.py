@@ -387,6 +387,17 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
         intent_started = time.perf_counter()
         request_intent = _classify_request_intent_for_workspace(_main, req.question, template_slug)
         record_stage_latency("intent", int((time.perf_counter() - intent_started) * 1000))
+        # Web search toggle ON (mode != 'off') forces the web-fusion route so the search
+        # always runs, regardless of what the intent classifier decided. (Keyword
+        # auto-activation + the toggle flip happen client-side, so by the time it reaches
+        # here the mode is already 'auto'.)
+        if (
+            request_intent.request_intent not in {"web_company_fusion", "greeting_or_help", "out_of_scope"}
+            and str(req.web_search_mode or "auto").strip().lower() != "off"
+        ):
+            _wf = resolve_web_search_feature_state(org_id=str(access_context.get("org_id") or "default"))
+            if _wf.get("allowed") and _wf.get("enabled"):
+                request_intent = request_intent.model_copy(update={"request_intent": "web_company_fusion"})
         followup_context = _resolve_followup_context(
             _main.session_context_store,
             req.session_id,
