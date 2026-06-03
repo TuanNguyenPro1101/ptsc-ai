@@ -387,12 +387,13 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
         intent_started = time.perf_counter()
         request_intent = _classify_request_intent_for_workspace(_main, req.question, template_slug)
         record_stage_latency("intent", int((time.perf_counter() - intent_started) * 1000))
-        # Web search toggle ON (mode != 'off') forces the web-fusion route so the search
-        # always runs, regardless of what the intent classifier decided. (Keyword
+        # Web search toggle ON (mode != 'off') forces the web-fusion route for ANY intent
+        # so the search always runs — including out_of_scope / greeting_or_help questions
+        # like "tỷ giá hôm nay", which are exactly what web search is for. (Keyword
         # auto-activation + the toggle flip happen client-side, so by the time it reaches
         # here the mode is already 'auto'.)
         if (
-            request_intent.request_intent not in {"web_company_fusion", "greeting_or_help", "out_of_scope"}
+            request_intent.request_intent != "web_company_fusion"
             and str(req.web_search_mode or "auto").strip().lower() != "off"
         ):
             _wf = resolve_web_search_feature_state(org_id=str(access_context.get("org_id") or "default"))
