@@ -1,6 +1,7 @@
 import datetime as dt
 import json
 import sys
+import unicodedata
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -13,7 +14,7 @@ import main
 from agents import web_company_fusion
 import feature_settings_store
 from request_intent import classify_request_intent
-from schemas import RequestIntentDecision
+from schemas import QueryRequest, RequestIntentDecision
 
 
 def _auth_headers(org_id: str) -> dict[str, str]:
@@ -485,6 +486,157 @@ def test_api_query_stream_emits_web_sources_event(monkeypatch, tmp_path) -> None
             web_sources_event = next(item for item in chunks if item["event"] == "web_sources")
             assert web_sources_event["data"]["external_sources"][0]["domain"] == "moit.gov.vn"
             assert web_sources_event["data"]["web_search_status"] == "enabled"
+    finally:
+        main.DB_PATH = original_db_path
+        main.settings.DB_PATH = original_settings_db_path
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.APP_API_KEY = original_app_key
+        main.settings.WEB_SEARCH_AGENT_ENABLED = original_web_enabled
+        main.settings.WEB_SEARCH_AGENT_DEFAULT_ON = original_default_on
+        main.settings.WEB_SEARCH_AGENT_TIERS = original_tiers
+
+
+def _intent(name: str) -> RequestIntentDecision:
+    return RequestIntentDecision(
+        request_intent=name, confidence=0.5, reason="t", blocked=False, suggested_questions=[],
+    )
+
+
+def test_apply_web_search_intent_override_forces_web_for_toggle_and_keywords(monkeypatch) -> None:
+    """The shared override (used by BOTH /api/query and /api/query/stream) forces the
+    web-fusion route when the toggle is on OR a keyword is present, and is diacritic-safe."""
+    from routers import query as query_router
+
+    monkeypatch.setattr(
+        query_router, "resolve_web_search_feature_state",
+        lambda *, org_id=None: {"allowed": True, "enabled": True},
+    )
+    access = {"org_id": "growth-org"}
+
+    # toggle ON (mode=auto) forces web even for a non-web intent like greeting_or_help
+    req = QueryRequest(question="xin chào", session_id="s1", web_search_mode="auto")
+    out = query_router._apply_web_search_intent_override(req, _intent("greeting_or_help"), access)
+    assert out.request_intent == "web_company_fusion"
+
+    # toggle OFF + keyword forces web AND flips mode to 'auto' so the web leg actually runs
+    req = QueryRequest(question="tỷ giá hôm nay", session_id="s2", web_search_mode="off")
+    out = query_router._apply_web_search_intent_override(req, _intent("out_of_scope"), access)
+    assert out.request_intent == "web_company_fusion"
+    assert req.web_search_mode == "auto"
+
+    # diacritic-safe: NFD-composed input (macOS) still matches the NFC keyword
+    nfd = unicodedata.normalize("NFD", "tỷ giá hôm nay")
+    assert nfd != "tỷ giá hôm nay"  # genuinely decomposed
+    req = QueryRequest(question=nfd, session_id="s3", web_search_mode="off")
+    out = query_router._apply_web_search_intent_override(req, _intent("out_of_scope"), access)
+    assert out.request_intent == "web_company_fusion"
+    assert req.web_search_mode == "auto"
+
+    # toggle OFF + no keyword stays on the original (analytics) route, mode untouched
+    req = QueryRequest(question="doanh thu quý này theo dự án", session_id="s4", web_search_mode="off")
+    out = query_router._apply_web_search_intent_override(req, _intent("analytics_query"), access)
+    assert out.request_intent == "analytics_query"
+    assert req.web_search_mode == "off"
+
+
+def test_apply_web_search_intent_override_respects_disabled_feature(monkeypatch) -> None:
+    """When the workspace has web search disabled, neither the toggle nor a keyword
+    can force the web route — the feature gate wins."""
+    from routers import query as query_router
+
+    monkeypatch.setattr(
+        query_router, "resolve_web_search_feature_state",
+        lambda *, org_id=None: {"allowed": True, "enabled": False},
+    )
+    req = QueryRequest(question="tỷ giá hôm nay", session_id="s1", web_search_mode="auto")
+    out = query_router._apply_web_search_intent_override(req, _intent("out_of_scope"), {"org_id": "growth-org"})
+    assert out.request_intent == "out_of_scope"
+    assert req.web_search_mode == "auto"  # unchanged
+
+
+def test_api_query_stream_keyword_auto_activates_web_when_toggle_off(monkeypatch, tmp_path) -> None:
+    """End-to-end regression for the bug where /api/query/stream skipped the toggle/keyword
+    override: a non-web intent ('out_of_scope') + toggle OFF + a web keyword ('tỷ giá')
+    must still stream a web_sources event. This is the path the chat FE actually uses."""
+    original_db_path = main.DB_PATH
+    original_settings_db_path = main.settings.DB_PATH
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_app_key = main.settings.APP_API_KEY
+    original_web_enabled = main.settings.WEB_SEARCH_AGENT_ENABLED
+    original_default_on = main.settings.WEB_SEARCH_AGENT_DEFAULT_ON
+    original_tiers = main.settings.WEB_SEARCH_AGENT_TIERS
+
+    main.DB_PATH = str(tmp_path / "web_stream_kw.db")
+    main.settings.DB_PATH = main.DB_PATH
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.APP_API_KEY = "local-secret"
+    main.settings.WEB_SEARCH_AGENT_ENABLED = True
+    main.settings.WEB_SEARCH_AGENT_DEFAULT_ON = True
+    main.settings.WEB_SEARCH_AGENT_TIERS = "growth,business"
+
+    def fake_classify_request_intent(question: str, template_slug: str | None = None):
+        # Deliberately NON-web — the override is what must route this to web fusion.
+        return RequestIntentDecision(
+            request_intent="out_of_scope", confidence=0.8, reason="kw_test",
+            blocked=False, suggested_questions=[],
+        )
+
+    captured: dict = {}
+
+    def fake_run_web_company_fusion(question: str, *, web_search_enabled: bool = True, **kwargs):
+        captured["web_search_enabled"] = web_search_enabled
+        return {
+            "question": question,
+            "answer": "Tỷ giá hôm nay theo nguồn web.",
+            "external_sources": [{
+                "title": "Vietcombank", "url": "https://vietcombank.com.vn/ty-gia",
+                "domain": "vietcombank.com.vn", "excerpt": "Tỷ giá USD/VND",
+                "confidence": 0.9, "published_at": None, "source_type": "web",
+            }],
+            "company_data": {"available": False, "rows": [], "columns": [], "sql": "", "tables_used": []},
+            "internal_documents": {"available": False, "hits": []},
+            "response_type": "web_fusion",
+            "web_search_status": "enabled",
+            "web_search_notice": None,
+        }
+
+    monkeypatch.setattr(main, "classify_request_intent", fake_classify_request_intent)
+    monkeypatch.setattr(web_company_fusion, "run_web_company_fusion", fake_run_web_company_fusion)
+
+    try:
+        with TestClient(main.app) as client:
+            create_res = client.post(
+                "/api/auth/post-signup",
+                headers={"X-App-Key": "local-secret"},
+                json={
+                    "user_id": "owner@example.com", "email": "owner@example.com",
+                    "org_name": "Growth Org", "org_id": "growth-org",
+                    "industry": "heavy_industry", "role": "admin", "plan": "growth",
+                },
+            )
+            assert create_res.status_code == 200
+
+            response = client.post(
+                "/api/query/stream",
+                headers=_auth_headers("growth-org"),
+                json={
+                    "question": "tỷ giá hôm nay",
+                    "session_id": "webfusion_kw_off_1",
+                    "web_search_mode": "off",
+                },
+            )
+            assert response.status_code == 200, response.text
+            chunks = [
+                json.loads(line[6:])
+                for line in response.text.splitlines()
+                if line.startswith("data: ")
+            ]
+            events = [item["event"] for item in chunks]
+            assert "web_sources" in events, f"keyword did not auto-activate web on stream: {events}"
+            web_event = next(item for item in chunks if item["event"] == "web_sources")
+            assert web_event["data"]["external_sources"][0]["domain"] == "vietcombank.com.vn"
+            # keyword auto-activation must have flipped the effective mode → web leg ran
+            assert captured.get("web_search_enabled") is True
     finally:
         main.DB_PATH = original_db_path
         main.settings.DB_PATH = original_settings_db_path

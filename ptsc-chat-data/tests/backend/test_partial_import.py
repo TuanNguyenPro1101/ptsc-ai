@@ -515,8 +515,11 @@ def test_briefing_returns_none_value_when_table_empty():
 
 
 def test_cache_key_version_bumped():
-    """CACHE_KEY_VERSION must be updated from the pre-partial-import value."""
+    """CACHE_KEY_VERSION must stay bumped past the pre-partial-import baseline (sql-v50).
+    Asserts the numeric version only climbs, so routine cache bumps don't break this."""
+    import re
     from cache import CACHE_KEY_VERSION
     # The old version was "sql-v50-premium-web-search-agent"
     assert CACHE_KEY_VERSION != "sql-v50-premium-web-search-agent", "CACHE_KEY_VERSION must be bumped"
-    assert "partial" in CACHE_KEY_VERSION or "col" in CACHE_KEY_VERSION or "v51" in CACHE_KEY_VERSION
+    match = re.search(r"sql-v(\d+)", CACHE_KEY_VERSION)
+    assert match and int(match.group(1)) >= 51, f"expected sql-v51 or later; got {CACHE_KEY_VERSION!r}"

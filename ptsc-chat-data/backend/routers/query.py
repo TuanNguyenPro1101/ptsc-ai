@@ -131,6 +131,47 @@ def _should_run_company_sql_leg(question: str) -> bool:
     return bool(_WEB_FUSION_SQL_SIGNAL.search(_normalize_web_fusion_text(question)))
 
 
+# Keywords (diacritic-stripped form) that auto-activate web search even when the
+# chat toggle is off — mirrors the client-side list in frontend AppShell.tsx, but
+# this server check is the AUTHORITATIVE trigger: the client `includes()` match is
+# NFC-sensitive (macOS can feed NFD-composed text), so it silently misses. Keep the
+# two lists roughly in sync; the backend wins on correctness.
+_WEB_SEARCH_AUTO_KEYWORDS: tuple[str, ...] = (
+    "tin tuc", "moi nhat", "cap nhat", "hom nay", "gan day", "xu huong",
+    "doi thu", "thi truong", "ty gia", "lai suat", "thong tu", "nghi dinh",
+    "tren web", "tren mang", "google", "internet", "news", "latest", "trend",
+)
+
+
+def _question_wants_web_search(question: str) -> bool:
+    """True when the question carries a fresh-external-info keyword. Diacritic-safe:
+    normalizes via NFKD + combining-mark strip + đ→d before matching."""
+    normalized = re.sub(r"\s+", " ", _normalize_web_fusion_text(question)).strip()
+    return any(kw in normalized for kw in _WEB_SEARCH_AUTO_KEYWORDS)
+
+
+def _apply_web_search_intent_override(req: QueryRequest, request_intent: Any, access_context: dict[str, Any]) -> Any:
+    """Force the web-fusion route when the web-search toggle is on (mode != 'off')
+    OR the question carries a web-search keyword — provided the workspace has the
+    feature enabled. On a keyword hit while the toggle is off, mutate
+    ``req.web_search_mode`` to 'auto' so the downstream web leg actually runs
+    (``_resolve_web_search_runtime`` gates it on the mode). Returns the (possibly
+    updated) request_intent. Shared by /api/query AND /api/query/stream so the two
+    paths can never drift."""
+    if request_intent.request_intent == "web_company_fusion":
+        return request_intent
+    mode = str(req.web_search_mode or "auto").strip().lower()
+    keyword_hit = mode == "off" and _question_wants_web_search(req.question)
+    if mode == "off" and not keyword_hit:
+        return request_intent
+    feature_state = resolve_web_search_feature_state(org_id=str(access_context.get("org_id") or "default"))
+    if not (feature_state.get("allowed") and feature_state.get("enabled")):
+        return request_intent
+    if keyword_hit:
+        req.web_search_mode = "auto"
+    return request_intent.model_copy(update={"request_intent": "web_company_fusion"})
+
+
 def _resolve_web_search_runtime(
     *,
     req: QueryRequest,
@@ -387,18 +428,7 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
         intent_started = time.perf_counter()
         request_intent = _classify_request_intent_for_workspace(_main, req.question, template_slug)
         record_stage_latency("intent", int((time.perf_counter() - intent_started) * 1000))
-        # Web search toggle ON (mode != 'off') forces the web-fusion route for ANY intent
-        # so the search always runs — including out_of_scope / greeting_or_help questions
-        # like "tỷ giá hôm nay", which are exactly what web search is for. (Keyword
-        # auto-activation + the toggle flip happen client-side, so by the time it reaches
-        # here the mode is already 'auto'.)
-        if (
-            request_intent.request_intent != "web_company_fusion"
-            and str(req.web_search_mode or "auto").strip().lower() != "off"
-        ):
-            _wf = resolve_web_search_feature_state(org_id=str(access_context.get("org_id") or "default"))
-            if _wf.get("allowed") and _wf.get("enabled"):
-                request_intent = request_intent.model_copy(update={"request_intent": "web_company_fusion"})
+        request_intent = _apply_web_search_intent_override(req, request_intent, access_context)
         followup_context = _resolve_followup_context(
             _main.session_context_store,
             req.session_id,
@@ -665,6 +695,7 @@ async def query_stream(req: QueryRequest, request: Request):
             intent_started = time.perf_counter()
             request_intent = _classify_request_intent_for_workspace(_main, req.question, template_slug)
             record_stage_latency("intent", int((time.perf_counter() - intent_started) * 1000))
+            request_intent = _apply_web_search_intent_override(req, request_intent, access_context)
             sanitized_request_intent = _sanitize_public_request_intent(request_intent)
             record_stage_latency("time_to_first_sse", int((time.time() - start) * 1000))
             yield _sse_envelope(

@@ -27,10 +27,16 @@ import { templateLabel as getTemplateLabel } from './lib/templateLabels';
 
 // Lowercase substrings that signal the user wants fresh/external web info. When the
 // web-search toggle is off and one of these appears, web search auto-activates.
+// Strip diacritics so the match survives NFC/NFD differences (macOS can feed
+// NFD-composed text, which makes a naive `includes()` against NFC literals miss).
+// The backend repeats this check authoritatively; this is just the immediate hint.
+const stripDiacritics = (s: string): string =>
+  s.normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
+
 const WEB_SEARCH_KEYWORDS = [
-  'tin tức', 'mới nhất', 'cập nhật', 'hôm nay', 'gần đây', 'xu hướng',
-  'đối thủ', 'thị trường', 'tỷ giá', 'lãi suất', 'thông tư', 'nghị định',
-  'trên web', 'trên mạng', 'google', 'internet', 'news', 'latest', 'trend',
+  'tin tuc', 'moi nhat', 'cap nhat', 'hom nay', 'gan day', 'xu huong',
+  'doi thu', 'thi truong', 'ty gia', 'lai suat', 'thong tu', 'nghi dinh',
+  'tren web', 'tren mang', 'google', 'internet', 'news', 'latest', 'trend',
 ];
 
 const ResultPanel = lazy(async () => {
@@ -213,7 +219,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
     // Auto-activate web search when the toggle is off but the question clearly wants
     // fresh external info — and flip the toggle ON so the user sees it's active.
     if (mode === 'off' && workspaceFeatures?.web_search.allowed && workspaceFeatures?.web_search.enabled) {
-      const t = text.toLowerCase();
+      const t = stripDiacritics(text);
       const wantsWeb = WEB_SEARCH_KEYWORDS.some((k) => t.includes(k));
       if (wantsWeb) {
         mode = 'auto';
