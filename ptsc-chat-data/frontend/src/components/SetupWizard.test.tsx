@@ -91,7 +91,7 @@ const CLEAN_PREVIEW = {
   errors: [],
   notes: [],
   ai_summary: null,
-  summary: { block_count: 0, warn_count: 1, can_commit: true },
+  summary: { block_count: 0, warn_count: 1, can_commit: true, committable_tables_count: 1, skipped_tables_count: 0 },
   requires_ai_mapping: false,
   ai_mapping_available: true,
   ai_mapping_locked_reason: null,
@@ -184,10 +184,9 @@ describe('SetupWizard', () => {
     window.localStorage.clear();
   });
 
-  it('allows moving to review with block errors (partial import — blocked sheets skipped)', async () => {
-    // Partial-import flow (C7): a file with block errors is NOT a hard stop. The user
-    // can proceed to review, where the amber banner explains blocked sheets are skipped
-    // and only valid sheets commit. This replaces the old all-or-nothing gate.
+  it('allows moving to review with block errors when ≥1 table is committable (partial import)', async () => {
+    // Partial-import flow (C7): block errors on SOME sheets are not a hard stop as long as
+    // at least one table is committable — blocked sheets are skipped, valid sheets commit.
     const user = userEvent.setup();
     mockPreviewCurrentOrgImport.mockResolvedValueOnce({
       ...CLEAN_PREVIEW,
@@ -202,7 +201,7 @@ describe('SetupWizard', () => {
           fix_vi: 'Điền lại project_id.',
         },
       ],
-      summary: { block_count: 1, warn_count: 0, can_commit: false },
+      summary: { block_count: 1, warn_count: 0, can_commit: false, committable_tables_count: 1, skipped_tables_count: 1 },
     });
 
     render(
@@ -225,6 +224,49 @@ describe('SetupWizard', () => {
     expect(await screen.findByText('Thiếu dữ liệu bắt buộc.')).toBeInTheDocument();
     // … but the user can still proceed to review (partial import), not hard-blocked.
     expect(screen.getByRole('button', { name: /Sang bước review/i })).not.toBeDisabled();
+  });
+
+  it('blocks moving to review when NO table is committable (data too messy)', async () => {
+    // C7: when zero tables are committable, proceeding would import nothing — block it.
+    // ORCA has already applied its best mapping by this point, so the message tells the
+    // user the data itself needs fixing.
+    const user = userEvent.setup();
+    mockPreviewCurrentOrgImport.mockResolvedValueOnce({
+      ...CLEAN_PREVIEW,
+      errors: [
+        {
+          sheet: 'fact_project_finance',
+          row: 2,
+          column: 'project_id',
+          code: 'required_missing',
+          severity: 'block',
+          message_vi: 'Thiếu dữ liệu bắt buộc.',
+          fix_vi: 'Điền lại project_id.',
+        },
+      ],
+      summary: { block_count: 1, warn_count: 0, can_commit: false, committable_tables_count: 0, skipped_tables_count: 1 },
+    });
+
+    render(
+      <SetupWizard
+        org={ORG_FIXTURE}
+        onWorkspaceRefresh={vi.fn()}
+        onExit={vi.fn()}
+      />,
+    );
+
+    await screen.findByText('Heavy Industry');
+    await user.click(screen.getByRole('button', { name: /Heavy Industry/i }));
+    await user.click(screen.getByRole('button', { name: /Khóa template và tiếp tục/i }));
+
+    const file = new File(['demo'], 'heavy.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    await user.upload(screen.getByLabelText(/Chọn file Excel để kiểm tra/i), file);
+    await user.click(screen.getByRole('button', { name: /Kiểm tra file/i }));
+
+    expect(await screen.findByText('Thiếu dữ liệu bắt buộc.')).toBeInTheDocument();
+    // Zero committable → blocked, with a message that ORCA already tried its best.
+    expect(screen.getByRole('button', { name: /Sang bước review/i })).toBeDisabled();
+    expect(screen.getByText(/ORCA đã thử map hết khả năng/i)).toBeInTheDocument();
   });
 
   it('runs the gated template -> preview -> review -> commit flow', async () => {

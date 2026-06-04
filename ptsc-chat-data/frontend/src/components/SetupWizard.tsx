@@ -346,10 +346,14 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
 
   const blockCount = importPreview?.summary.block_count || 0;
   const warnCount = importPreview?.summary.warn_count || 0;
-  // Partial-import policy: allow proceeding to review whenever a preview exists.
-  // Block-level issues cause individual tables to be skipped — not the whole import.
-  // The commit button at step 3 is still gated on user confirmation (replaceConfirmed).
-  const canContinueToReview = Boolean(importPreview);
+  const committableCount = importPreview?.summary.committable_tables_count ?? 0;
+  // Partial-import policy: proceed to review when ≥1 table is committable. Block-level
+  // issues skip individual tables, not the whole import. But when NOTHING is committable,
+  // block — the file is too messy to import any table. ORCA has already applied its best
+  // mapping (alias hints + AI mapping where available) by this point, so a zero here means
+  // the data itself needs fixing, not ORCA's mapping. The commit button at step 3 is still
+  // gated on user confirmation (replaceConfirmed).
+  const canContinueToReview = Boolean(importPreview) && committableCount > 0;
   const aiMappingAvailable = Boolean(importPreview?.ai_mapping_available);
   const aiMappingLockedReason = importPreview?.ai_mapping_locked_reason || (
     aiExcelImportState?.allowed && !aiExcelImportState?.enabled
@@ -1141,6 +1145,11 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
                 {!importPreview && (
                   <p className="max-w-sm text-right text-[11px] leading-relaxed text-slate-500">
                     Kiểm tra file trước để sang bước review.
+                  </p>
+                )}
+                {importPreview && committableCount === 0 && (
+                  <p className="max-w-sm text-right text-[11px] leading-relaxed text-amber-700">
+                    ORCA đã thử map hết khả năng nhưng chưa sheet nào đủ điều kiện import. Xem các lỗi chặn bên dưới và sửa theo gợi ý, rồi kiểm tra lại file.
                   </p>
                 )}
               </div>
