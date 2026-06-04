@@ -552,6 +552,10 @@ export interface DataImportInspectionSummary {
   block_count: number;
   warn_count: number;
   can_commit: boolean;
+  // Only the AI-mapper preview path (excel_schema_import) emits these; the
+  // deterministic import_inspector path omits them. Optional + guarded reads.
+  committable_tables_count?: number;
+  skipped_tables_count?: number;
 }
 
 export interface DataImportCandidateTargetTable {

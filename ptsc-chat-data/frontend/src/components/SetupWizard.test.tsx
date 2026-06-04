@@ -184,7 +184,10 @@ describe('SetupWizard', () => {
     window.localStorage.clear();
   });
 
-  it('blocks moving to review while preview still has block errors', async () => {
+  it('allows moving to review with block errors (partial import — blocked sheets skipped)', async () => {
+    // Partial-import flow (C7): a file with block errors is NOT a hard stop. The user
+    // can proceed to review, where the amber banner explains blocked sheets are skipped
+    // and only valid sheets commit. This replaces the old all-or-nothing gate.
     const user = userEvent.setup();
     mockPreviewCurrentOrgImport.mockResolvedValueOnce({
       ...CLEAN_PREVIEW,
@@ -218,8 +221,10 @@ describe('SetupWizard', () => {
     await user.upload(screen.getByLabelText(/Chọn file Excel để kiểm tra/i), file);
     await user.click(screen.getByRole('button', { name: /Kiểm tra file/i }));
 
+    // The block error is surfaced …
     expect(await screen.findByText('Thiếu dữ liệu bắt buộc.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Sang bước review/i })).toBeDisabled();
+    // … but the user can still proceed to review (partial import), not hard-blocked.
+    expect(screen.getByRole('button', { name: /Sang bước review/i })).not.toBeDisabled();
   });
 
   it('runs the gated template -> preview -> review -> commit flow', async () => {

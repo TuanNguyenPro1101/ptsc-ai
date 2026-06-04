@@ -126,13 +126,6 @@ function groupIssuesBySheet(issues: DataImportIssue[]): Array<{ sheet: string; i
   return Array.from(grouped.entries()).map(([sheet, groupedIssues]) => ({ sheet, issues: groupedIssues }));
 }
 
-function renderIssueLocation(issue: DataImportIssue): string {
-  const parts = [issue.sheet];
-  if (issue.row) parts.push(`dòng ${issue.row}`);
-  if (issue.column) parts.push(`cột ${issue.column}`);
-  return parts.join(' · ');
-}
-
 function cloneMappingPlan(plan: DataImportMappingPlan | null): DataImportMappingPlan | null {
   if (!plan) return null;
   return JSON.parse(JSON.stringify(plan)) as DataImportMappingPlan;
@@ -1202,8 +1195,8 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
                   <p className="text-sm font-semibold text-slate-900">Kết quả validation</p>
                   <p className="mt-2 text-sm text-slate-700">
                     {importPreview?.summary.can_commit
-                      ? importPreview.summary.skipped_tables_count > 0
-                        ? `Import một phần: ${importPreview.summary.committable_tables_count} bảng đủ điều kiện, ${importPreview.summary.skipped_tables_count} bảng bị bỏ qua. ${warnCount > 0 ? `${warnCount} cảnh báo phụ.` : ''}`
+                      ? (importPreview.summary.skipped_tables_count ?? 0) > 0
+                        ? `Import một phần: ${importPreview.summary.committable_tables_count ?? 0} bảng đủ điều kiện, ${importPreview.summary.skipped_tables_count ?? 0} bảng bị bỏ qua. ${warnCount > 0 ? `${warnCount} cảnh báo phụ.` : ''}`
                         : `Sẵn sàng commit. ${warnCount > 0 ? `${warnCount} cảnh báo không chặn.` : 'Không có lỗi.'}`
                       : blockCount > 0
                         ? `Còn ${blockCount} lỗi chặn — chưa có bảng nào đủ điều kiện import.`
