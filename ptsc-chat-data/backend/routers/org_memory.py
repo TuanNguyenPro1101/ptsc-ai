@@ -13,10 +13,12 @@ from pydantic import BaseModel
 from org_memory_store import (
     approve_entry,
     create_entry,
+    delete_entry,
     deprecate_entry,
     get_approved,
     get_entry,
     list_entries,
+    update_entry,
 )
 from routers._deps import _has_admin_role, _require_authenticated_access
 
@@ -30,6 +32,16 @@ class CreateEntryRequest(BaseModel):
     aliases: list[str] | None = None
     source: str = ""
     confidence: float | None = None
+
+
+class UpdateEntryRequest(BaseModel):
+    category: str | None = None
+    key: str | None = None
+    value: str | None = None
+    aliases: list[str] | None = None
+    source: str | None = None
+    confidence: float | None = None
+    status: str | None = None
 
 
 async def _require_member(request: Request) -> dict:
@@ -89,6 +101,39 @@ async def create_entry_endpoint(body: CreateEntryRequest, request: Request):
         confidence=body.confidence,
     )
     return entry
+
+
+@router.patch("/{entry_id}")
+async def update_entry_endpoint(entry_id: str, body: UpdateEntryRequest, request: Request):
+    """Edit an existing org memory entry (admin only)."""
+    await _require_admin(request)
+    if body.category is not None and body.category not in ("glossary", "entity_alias", "metric_definition"):
+        raise HTTPException(status_code=400, detail="Invalid category")
+    if body.status is not None and body.status not in ("proposed", "approved", "deprecated"):
+        raise HTTPException(status_code=400, detail="Invalid status")
+    entry = update_entry(
+        entry_id,
+        category=body.category,
+        key=body.key,
+        value=body.value,
+        aliases=body.aliases,
+        source=body.source,
+        confidence=body.confidence,
+        status=body.status,
+    )
+    if not entry:
+        raise HTTPException(status_code=404, detail="Entry not found")
+    return entry
+
+
+@router.delete("/{entry_id}")
+async def delete_entry_endpoint(entry_id: str, request: Request):
+    """Delete an org memory entry (admin only)."""
+    await _require_admin(request)
+    success = delete_entry(entry_id)
+    if not success:
+        raise HTTPException(status_code=404, detail="Entry not found")
+    return {"status": "deleted", "id": entry_id}
 
 
 @router.post("/{entry_id}/approve")

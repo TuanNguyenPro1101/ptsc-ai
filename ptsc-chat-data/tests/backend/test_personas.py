@@ -16,7 +16,7 @@ def test_load_personas_for_templates_returns_common_persona_set() -> None:
         "heavy_industry": 7,
         "commerce_logistics": 7,
         "real_estate_services": 8,
-        "mechanical_manufacturing": 8,
+        "mechanical_manufacturing": 11,
     }
     for slug, expected_count in expected_counts.items():
         items = personas.load_personas(slug)
@@ -30,6 +30,34 @@ def test_load_personas_for_templates_returns_common_persona_set() -> None:
             assert p["definition_version"].startswith(f"{slug}:")
             assert isinstance(p["focus"], list) and p["focus"]
             assert isinstance(p["default_metrics"], list)
+        if slug == "mechanical_manufacturing":
+            assert {"production_manager", "qc_lead", "planning_manager"}.issubset(set(ids))
+            for persona in items:
+                assert persona["time_horizon"]
+                assert persona["decision_context"]
+                assert persona["example_insight"]
+
+
+def test_mechanical_personas_expose_distinct_shopfloor_lenses() -> None:
+    items = {item["id"]: item for item in personas.load_personas("mechanical_manufacturing")}
+
+    production = items["production_manager"]
+    qa = items["qc_lead"]
+    planning = items["planning_manager"]
+    ceo = items["ceo"]
+
+    assert "ca hiện tại đến hết tuần" == production["time_horizon"]
+    assert "24 giờ tới và 1-2 tuần kiểm soát lại" == qa["time_horizon"]
+    assert "2-7 ngày tới" == planning["time_horizon"]
+    assert "quý hiện tại và 2 quý tới" == ceo["time_horizon"]
+
+    assert "mc-a2" in production["example_insight"].lower()
+    assert "containment" in qa["example_insight"].lower()
+    assert "đơn oem" in planning["example_insight"].lower()
+    assert "khách chiến lược" in ceo["example_insight"].lower()
+
+    assert set(production["default_metrics"]) != set(qa["default_metrics"])
+    assert set(planning["default_metrics"]) != set(ceo["default_metrics"])
 
 
 def test_load_personas_unknown_template_returns_empty() -> None:
@@ -94,3 +122,104 @@ def test_query_request_accepts_persona_id() -> None:
     # Empty / None still valid
     req2 = QueryRequest(question="q", session_id="abc")
     assert req2.persona_id is None
+
+
+def test_persona_only_changes_narrative_not_sql_or_rows() -> None:
+    original_run_pipeline = main.run_pipeline
+    original_insight = main.generate_insight_payload
+    original_charts = main.generate_chart_configs
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_auth_enabled = main.settings.AUTH_ENABLED
+
+    async def fake_run_pipeline(_question: str, _db_path: str, conversation_context=None):
+        return {
+            "question": _question,
+            "sql": "SELECT machine_name, oee FROM oee_snapshot ORDER BY oee ASC LIMIT 2",
+            "columns": ["machine_name", "oee"],
+            "rows": [
+                {"machine_name": "MC-A2", "oee": 0.71},
+                {"machine_name": "MC-B1", "oee": 0.82},
+            ],
+            "entity_resolutions": [],
+            "cached": False,
+            "tables_used": ["oee_snapshot"],
+            "query_mode": "ranking",
+            "planner": {},
+        }
+
+    async def fake_insight(_question: str, _sql: str, _rows: list[dict], tables: list[str]):
+        persona = personas.get_current_persona_hint("mechanical_manufacturing")
+        assert persona is not None
+        return {
+            "summary": f"{persona['label']} | {persona['time_horizon']} | {persona['focus'][0]}",
+            "trends": [],
+            "anomalies": [],
+            "causes": [],
+            "actions": [],
+            "confidence": 0.9,
+            "data_sources": tables,
+        }
+
+    async def fake_charts(_question: str, _sql: str, _rows: list[dict], _columns: list[str], _tables: list[str]):
+        return []
+
+    from routers import query as query_router
+
+    main.run_pipeline = fake_run_pipeline
+    main.generate_insight_payload = fake_insight
+    main.generate_chart_configs = fake_charts
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.AUTH_ENABLED = False
+
+    original_get_org = query_router.get_org
+    query_router.get_org = lambda _org_id: {
+        "org_id": "org_mech",
+        "industry": "mechanical_manufacturing",
+        "setup_template": "mechanical_manufacturing",
+    }
+
+    try:
+        with TestClient(main.app) as client:
+            headers = {
+                "X-PTSC-Org-Id": "org_mech",
+                "X-PTSC-Role": "Admin",
+                "X-PTSC-User": "owner@example.com",
+            }
+            production = client.post(
+                "/api/query",
+                json={
+                    "question": "OEE line A hiện tại thế nào",
+                    "session_id": "persona_prod",
+                    "persona_id": "production_manager",
+                },
+                headers=headers,
+            )
+            ceo = client.post(
+                "/api/query",
+                json={
+                    "question": "OEE line A hiện tại thế nào",
+                    "session_id": "persona_ceo",
+                    "persona_id": "ceo",
+                },
+                headers=headers,
+            )
+
+        assert production.status_code == 200
+        assert ceo.status_code == 200
+
+        prod_payload = production.json()
+        ceo_payload = ceo.json()
+
+        assert prod_payload["sql"] == ceo_payload["sql"]
+        assert prod_payload["rows"] == ceo_payload["rows"]
+        assert prod_payload["columns"] == ceo_payload["columns"]
+        assert prod_payload["insight"]["summary"] != ceo_payload["insight"]["summary"]
+        assert "Quản đốc Xưởng" in prod_payload["insight"]["summary"]
+        assert "CEO / Tổng Giám đốc" in ceo_payload["insight"]["summary"]
+    finally:
+        query_router.get_org = original_get_org
+        main.run_pipeline = original_run_pipeline
+        main.generate_insight_payload = original_insight
+        main.generate_chart_configs = original_charts
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.AUTH_ENABLED = original_auth_enabled

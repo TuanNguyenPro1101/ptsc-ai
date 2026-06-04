@@ -30,6 +30,9 @@ def _persona_definition_version(slug: str, yml_version: str, persona: dict[str, 
         "narrative_style": persona.get("narrative_style"),
         "default_period": persona.get("default_period"),
         "default_metrics": persona.get("default_metrics"),
+        "time_horizon": persona.get("time_horizon"),
+        "decision_context": persona.get("decision_context"),
+        "example_insight": persona.get("example_insight"),
     }
     digest = hashlib.sha256(
         json.dumps(fingerprint, ensure_ascii=False, sort_keys=True).encode("utf-8")
@@ -74,6 +77,9 @@ def load_personas(template_slug: str) -> list[dict[str, Any]]:
             "default_metrics": [
                 _safe_str(m) for m in (entry.get("default_metrics") or []) if _safe_str(m)
             ],
+            "time_horizon": _safe_str(entry.get("time_horizon")) or None,
+            "decision_context": _safe_str(entry.get("decision_context")) or None,
+            "example_insight": _safe_str(entry.get("example_insight")) or None,
         }
         persona["definition_version"] = _persona_definition_version(slug, yml_version, persona)
         out.append(persona)
@@ -137,5 +143,8 @@ def get_current_persona_hint(template_slug: str) -> dict[str, Any] | None:
         "label": persona["label"],
         "narrative_style": persona["narrative_style"],
         "focus": persona["focus"],
+        "time_horizon": persona.get("time_horizon"),
+        "decision_context": persona.get("decision_context"),
+        "example_insight": persona.get("example_insight"),
         "definition_version": persona["definition_version"],
     }

@@ -80,7 +80,7 @@ class EntityResolution(BaseModel):
         "work_package",
     ]
     confidence: float
-    resolution_method: Literal["alias", "fuzzy", "exact"]
+    resolution_method: Literal["alias", "fuzzy", "exact", "org_memory_alias"]
 
 class ActionItem(BaseModel):
     title: str
@@ -506,6 +506,9 @@ class PersonaItem(BaseModel):
     narrative_style: str = ""
     default_period: Optional[str] = None
     default_metrics: list[str] = Field(default_factory=list)
+    time_horizon: Optional[str] = None
+    decision_context: Optional[str] = None
+    example_insight: Optional[str] = None
 
 
 class PersonaListResponse(BaseModel):

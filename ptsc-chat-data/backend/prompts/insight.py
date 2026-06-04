@@ -9,7 +9,7 @@ Bump ``INSIGHT_PROMPT_VERSION`` whenever either string changes — it is part of
 the insight cache key (see ADR-001 and ADR-006).
 """
 
-INSIGHT_PROMPT_VERSION = "insight-v8-extracted-prompts"
+INSIGHT_PROMPT_VERSION = "insight-v9-mechanical-persona-depth"
 
 INSIGHT_SYSTEM_PROMPT = """Bạn là chuyên gia phân tích dữ liệu doanh nghiệp phục vụ Ban lãnh đạo.
 Nhiệm vụ: dựa trên câu hỏi và kết quả dữ liệu JSON được cung cấp, tạo báo cáo phân tích chính xác, súc tích theo chuẩn điều hành.
@@ -56,6 +56,8 @@ Nguyên tắc Persona (nếu payload có trường `persona`):
 - Đọc `persona.label`, `persona.narrative_style`, `persona.focus` và viết summary/causes/actions
   theo phong cách của persona đó. KHÔNG đổi sự kiện hay con số; chỉ thay đổi tone, độ chi tiết
   và lăng kính (ví dụ: CFO ưu tiên VAS/financial; COO ưu tiên operational levers; PMO ưu tiên EVM).
+- Nếu có `persona.time_horizon`, `persona.decision_context`, `persona.example_insight`, dùng chúng để
+  ưu tiên đúng horizon ra quyết định, escalation path và cách diễn giải khuyến nghị.
 - Persona chỉ là hint phong cách — nếu trống thì viết neutral executive.
 
 Nguyên tắc bổ sung — Evidence-First:
