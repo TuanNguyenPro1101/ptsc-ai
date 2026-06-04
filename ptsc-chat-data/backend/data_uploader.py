@@ -193,8 +193,16 @@ def _number(row: dict[str, Any], column: str, default: float = 0.0) -> float:
     try:
         return float(text.replace(",", ""))
     except (ValueError, TypeError):
-        # Non-numeric string in a numeric column (e.g. reason_desc mapped to downtime_minutes
-        # by the AI mapper). Return default rather than crashing the import.
+        # M1: non-numeric value in a measurement column. This should have been caught at
+        # preview time (excel_schema_import M1 guard) and the table skipped. If we reach
+        # here it means the guard was bypassed (e.g. direct commit without preview) — log
+        # a warning and return default so the row doesn't crash the entire import batch.
+        import logging as _logging
+        _logging.getLogger(__name__).warning(
+            "_number: non-numeric value '%.30s' in measurement column — using default %.1f. "
+            "This may indicate a mapping error that the preview guard should have caught.",
+            text, default,
+        )
         return default
 
 

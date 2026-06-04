@@ -151,6 +151,18 @@ def _column_status_from_confidence(score: float, *, confirmed: bool = False, res
     return "suggested"
 
 
+def _is_numeric_string(text: str) -> bool:
+    """Return True if text represents a parseable number (int or float, with optional commas)."""
+    cleaned = text.strip().replace(",", "")
+    if not cleaned:
+        return False
+    try:
+        float(cleaned)
+        return True
+    except (ValueError, TypeError):
+        return False
+
+
 def _normalize(value: Any) -> str:
     text = str(value or "").strip().lower()
     if not text:
@@ -947,11 +959,58 @@ def _canonical_tables_from_plan(
                     "reason": "empty_required_values",
                     "missing_columns": list(required_col_names),
                 })
+                continue
 
-    # Duplicate business-key check on committable tables only
+            # M1 (brief): measurement-column guard — detect AI mapper mapping a text column
+            # onto a numeric (float/int) column. Silent zero-fill is forbidden; skip the
+            # entire table and report a block issue so the user can fix the mapping.
+            # data_type values: "number"/"integer" from schema inference; "float"/"int" from contract dtype
+            numeric_col_names = {
+                c.column_name for c in spec.columns
+                if c.data_type in {"number", "integer", "float", "int"}
+            }
+            bad_numeric: dict[str, list[str]] = {}
+            for col in numeric_col_names:
+                bad_vals = [
+                    str(row.get(col, ""))
+                    for row in valid_rows
+                    if row.get(col) not in {None, ""}
+                    and not isinstance(row.get(col), (int, float))
+                    and not _is_numeric_string(str(row.get(col, "")))
+                ]
+                if bad_vals:
+                    bad_numeric[col] = bad_vals[:3]  # keep up to 3 examples for the message
+            if bad_numeric:
+                bad_cols_str = ", ".join(sorted(bad_numeric.keys()))
+                committable_tables.discard(target_table)
+                tables.pop(target_table, None)
+                skipped_tables.append({
+                    "table": target_table,
+                    "reason": "numeric_column_bad_values",
+                    "missing_columns": sorted(bad_numeric.keys()),
+                })
+                block_issues.append(_mapping_issue(
+                    sheet=target_table,
+                    code="numeric_column_mapping_error",
+                    severity="block",
+                    message=(
+                        f"Bảng '{target_table}' có cột đo lường nhận giá trị phi số "
+                        f"({bad_cols_str}) — mapping nghi sai."
+                    ),
+                    fix=f"Kiểm tra lại cột nguồn được map sang '{bad_cols_str}'.",
+                ))
+                continue
+
+    # Duplicate business-key check on committable DIM tables only.
+    # M5 (brief): fact line-level tables (fact_*) use surrogate PKs — a file can
+    # legitimately have multiple rows sharing the same order_id (different SKUs).
+    # Applying dup-check there would demote the entire table for normal multi-line orders.
+    # Only dim master tables (dim_*) require business-key uniqueness (e.g. dim_product.sku).
     for spec in build_import_table_specs(template):
         if spec.table_name not in committable_tables:
             continue
+        if spec.table_name.startswith("fact_"):
+            continue  # surrogate PK handles storage; no dup-block for line-level facts
         rows = tables.get(spec.table_name) or []
         if not rows or not spec.key_columns:
             continue

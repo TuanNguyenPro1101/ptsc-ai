@@ -749,6 +749,24 @@ def _m028_org_feature_settings(conn: sqlite3.Connection) -> None:
     )
 
 
+def _m029_mech_product_id_nullable(conn: sqlite3.Connection) -> None:
+    """fact_production_run.product_id — nullable FK for partial mechanical import.
+
+    SQLite does not support ALTER COLUMN to drop NOT NULL directly (requires
+    12-step table-rebuild). This migration is a MARKER ONLY.
+
+    Schema.sql already declares product_id nullable (sprint/partial-import-capability).
+    - Fresh SQLite DBs (created from schema.sql after this change): already nullable, no action needed.
+    - Existing dev/test DBs: delete the DB file and restart to pick up schema.sql changes.
+      The demo DB (ptsc_demo.db) is frozen per CLAUDE.md — not affected by this migration.
+    - Postgres tenant schemas: handled by infra/postgres/init/018_product_id_nullable.sql
+      and apply_postgres_tenant_patches() called at startup.
+    """
+    # No structural change — SQLite tenant data lives in single DB file using schema.sql
+    # which already has the nullable declaration. Marker ensures version tracking.
+    pass
+
+
 _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_tenant_id", _m001_tenant_id),
     ("002_org_identity", _m002_org_identity),
@@ -778,6 +796,7 @@ _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("026_org_memory", _m026_org_memory),
     ("027_import_mapping_plans", _m027_import_mapping_plans),
     ("028_org_feature_settings", _m028_org_feature_settings),
+    ("029_mech_product_id_nullable", _m029_mech_product_id_nullable),
 ]
 
 

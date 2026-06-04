@@ -57,6 +57,8 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         "026_org_memory",
         "027_import_mapping_plans",
         "028_org_feature_settings",
+        # sprint/partial-import-capability — product_id nullable marker
+        "029_mech_product_id_nullable",
     ]
     assert run_migrations(db_path) == _ALL
     assert run_migrations(db_path) == []

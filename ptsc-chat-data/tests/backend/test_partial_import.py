@@ -80,8 +80,14 @@ def test_canonical_tables_committable_when_all_required_mapped():
     plan = _make_plan(sheets=[sheet_plan])
     source = _make_source()
 
-    # _rows_from_sheet tries to open the actual xlsx — mock it to return empty rows
-    with patch.object(agent, "_rows_from_sheet", return_value=[]):
+    # Mock 1 valid row: use type-appropriate values so M1 numeric guard doesn't fire.
+    # "col_i" is the source column name; after mapping it becomes required_cols[i].
+    required_col_specs = {c.column_name: c for c in spec.columns if c.required}
+    valid_row = {
+        f"col_{i}": (1.0 if required_col_specs.get(col, None) and required_col_specs[col].data_type in {"float", "int", "number", "integer"} else f"val_{i}")
+        for i, col in enumerate(required_cols)
+    }
+    with patch.object(agent, "_rows_from_sheet", return_value=[valid_row]):
         tables, block_issues, committable, skipped = _canonical_tables_from_plan(plan, [source], template)
     assert "fact_production_run" in committable, f"Expected committable, skipped={skipped}"
 
@@ -154,7 +160,12 @@ def test_can_commit_true_when_one_table_committable():
     plan = _make_plan(sheets=sheets)
     source = _make_source()
 
-    with patch.object(agent, "_rows_from_sheet", return_value=[]):
+    required_col_specs = {c.column_name: c for c in spec.columns if c.required}
+    valid_row = {
+        f"c{i}": (1.0 if required_col_specs.get(col, None) and required_col_specs[col].data_type in {"float", "int", "number", "integer"} else f"val_{i}")
+        for i, col in enumerate(required_cols)
+    }
+    with patch.object(agent, "_rows_from_sheet", return_value=[valid_row]):
         _, _, committable, skipped = _canonical_tables_from_plan(plan, [source], template)
     assert "fact_production_run" in committable
     assert len(skipped) >= 1

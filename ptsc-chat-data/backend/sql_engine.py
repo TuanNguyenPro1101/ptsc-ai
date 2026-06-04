@@ -17,6 +17,7 @@ from metric_registry import effective_metric_names, get_current_org_template, me
 from semantic import SCHEMA_DDL, SCHEMA_COLUMNS, ALLOWED_TABLES, field_labels, load_current_schema_ddl, load_template_schema_ddl
 from planner import build_query_plan, build_deterministic_sql, heuristic_plan
 from config import settings
+import asyncio
 import aiosqlite
 import sqlite3
 import re
@@ -1494,6 +1495,171 @@ def _filter_entities_for_output(
     return filtered[:3]
 
 
+# ─── M3: planner-level coverage guard ──────────────────────────────────────────
+
+# Dimension keyword → (required_table, user-friendly label)
+_DIMENSION_COVERAGE: dict[str, tuple[str, str]] = {
+    "product_name": ("dim_product", "danh mục sản phẩm"),
+    "product":      ("dim_product", "danh mục sản phẩm"),
+    "sku":          ("dim_product", "danh mục sản phẩm"),
+    "customer_name":("dim_customer", "danh mục khách hàng"),
+    "customer":     ("dim_customer", "danh mục khách hàng"),
+    "machine_name": ("dim_machine", "danh sách máy móc"),
+    "machine":      ("dim_machine", "danh sách máy móc"),
+    "machine_type": ("dim_machine", "danh sách máy móc"),
+}
+
+# KPIs that require non-zero cogs data to produce meaningful numbers
+_COST_DEPENDENT_KPIS: frozenset[str] = frozenset({
+    "gross_margin_pct", "gross_margin", "gross_profit", "margin",
+    "bien_loi_nhuan", "loi_nhuan_gop",
+})
+
+
+def _coverage_table_has_rows(table_name: str, db_path: str, org_id: str) -> bool:
+    """Synchronous check: does the table have ≥1 row? Fail-open (True) on any error."""
+    try:
+        connector = str(getattr(settings, "DATA_CONNECTOR", "sqlite") or "sqlite").strip().lower()
+        if connector == "postgres":
+            from postgres_pool import acquire
+            db_url = str(getattr(settings, "DATABASE_URL", "") or "").strip()
+            if not org_id or not db_url:
+                return True
+            with acquire(db_url, org_id=org_id, include_public=False) as conn:
+                with conn.transaction():
+                    row = conn.execute(f"SELECT 1 FROM {table_name} LIMIT 1").fetchone()
+            return row is not None
+        else:
+            import sqlite3 as _sqlite3
+            with _sqlite3.connect(db_path) as _conn:
+                row = _conn.execute(f"SELECT 1 FROM {table_name} LIMIT 1").fetchone()
+            return row is not None
+    except Exception:
+        return True  # fail-open: can't verify → allow pipeline
+
+
+def _coverage_cogs_has_data(db_path: str, org_id: str, template: str) -> bool:
+    """Synchronous check: does the template's sales table have non-zero cogs? Fail-open (True)."""
+    table_col: dict[str, tuple[str, str]] = {
+        "commerce_logistics":      ("fact_sales", "cogs"),
+        "mechanical_manufacturing":("fact_sales_order", "cogs"),
+    }
+    if template not in table_col:
+        return True  # unknown template → fail-open
+    table, col = table_col[template]
+    try:
+        connector = str(getattr(settings, "DATA_CONNECTOR", "sqlite") or "sqlite").strip().lower()
+        if connector == "postgres":
+            from postgres_pool import acquire
+            db_url = str(getattr(settings, "DATABASE_URL", "") or "").strip()
+            if not org_id or not db_url:
+                return True
+            with acquire(db_url, org_id=org_id, include_public=False) as conn:
+                with conn.transaction():
+                    row = conn.execute(
+                        f"SELECT 1 FROM {table} WHERE {col} IS NOT NULL AND {col} > 0 LIMIT 1"
+                    ).fetchone()
+            return row is not None
+        else:
+            import sqlite3 as _sqlite3
+            with _sqlite3.connect(db_path) as _conn:
+                row = _conn.execute(
+                    f"SELECT 1 FROM {table} WHERE {col} IS NOT NULL AND {col} > 0 LIMIT 1"
+                ).fetchone()
+            return row is not None
+    except Exception:
+        return True  # fail-open
+
+
+def _build_capability_gap_response(
+    missing_labels: list[str],
+    missing_tables: list[str],
+) -> dict[str, Any]:
+    missing_str = " và ".join(missing_labels)
+    return {
+        "answer": (
+            f"Câu này cần {missing_str} — workspace chưa có dữ liệu đó. "
+            f"Import {missing_str} để mở khóa câu hỏi này."
+        ),
+        "rows": [],
+        "columns": [],
+        "sql": "",
+        "chart_config": None,
+        "intent": "capability_gap",
+        "capability_gap": {
+            "kind": "capability_gap",
+            "message_vi": f"Câu này cần {missing_str} — workspace chưa có dữ liệu đó.",
+            "missing_tables": missing_tables,
+            "missing_labels": missing_labels,
+            "unlock_hint": f"Import dữ liệu {missing_str} để mở khóa câu hỏi này.",
+        },
+        "cached": False,
+    }
+
+
+def _check_coverage_gap(
+    planner: Any,
+    db_path: str,
+    org_id: str,
+    template: str,
+) -> dict[str, Any] | None:
+    """M3 (brief): planner coverage guard.
+
+    Called immediately after build_query_plan — before SQL generation. If required
+    dimension tables or cost columns are missing, return a capability_gap dict so the
+    pipeline short-circuits without generating SQL.
+
+    Fail-open: any exception returns None (pipeline continues).
+    Heavy_industry uses its own established path — guard skipped there.
+    """
+    if template == "heavy_industry":
+        return None
+    try:
+        dimensions = [str(d).lower().strip() for d in (planner.dimensions or [])]
+        kpis      = [str(k).lower().strip() for k in (planner.kpis or [])]
+
+        # Anchor check: guard only fires when at least one primary fact table has data.
+        # If the workspace is completely empty, _maybe_empty_table_insight handles it
+        # post-SQL. This prevents false capability_gap on fresh/test DBs.
+        _TEMPLATE_PRIMARY_FACT: dict[str, str] = {
+            "commerce_logistics":       "fact_sales",
+            "mechanical_manufacturing": "fact_production_run",
+            "real_estate_services":     "fact_transaction",
+        }
+        primary_fact = _TEMPLATE_PRIMARY_FACT.get(template)
+        if primary_fact and not _coverage_table_has_rows(primary_fact, db_path, org_id):
+            return None  # empty workspace — defer to post-SQL empty-table insight
+
+        missing_tables: list[str] = []
+        missing_labels: list[str] = []
+        seen_tables: set[str] = set()
+
+        # Dimension-level check: does the required master table have rows?
+        for dim in dimensions:
+            if dim not in _DIMENSION_COVERAGE:
+                continue
+            table_name, label = _DIMENSION_COVERAGE[dim]
+            if table_name in seen_tables:
+                continue
+            seen_tables.add(table_name)
+            if not _coverage_table_has_rows(table_name, db_path, org_id):
+                missing_tables.append(table_name)
+                missing_labels.append(label)
+
+        # Cost KPI check: does fact table have non-zero cogs?
+        if any(k in _COST_DEPENDENT_KPIS for k in kpis):
+            if not _coverage_cogs_has_data(db_path, org_id, template):
+                missing_labels.append("dữ liệu giá vốn")
+
+        if not missing_labels:
+            return None
+
+        return _build_capability_gap_response(missing_labels, missing_tables)
+
+    except Exception:
+        return None  # fail-open: coverage check error must never block the pipeline
+
+
 async def run_pipeline(
     question: str,
     db_path: str = "./ptsc_demo.db",
@@ -1569,6 +1735,18 @@ async def run_pipeline(
     )
     prompt_entities = _prepare_entities_for_prompt(entities, question)
     planner = await build_query_plan(question, primary_intent, conversation_context)
+
+    # M3: coverage guard — short-circuit before SQL if required dimension/cost data is absent.
+    # Wired here (after planner, before SQL gen) so BOTH /api/query and /api/query/stream
+    # go through the same chokepoint. Fail-open: error in guard → pipeline continues.
+    _coverage_org_id = str((access_context or {}).get("org_id") or "default")
+    _coverage_template = get_current_org_template()
+    if _coverage_template != "heavy_industry":
+        _gap = await asyncio.to_thread(
+            _check_coverage_gap, planner, db_path, _coverage_org_id, _coverage_template
+        )
+        if _gap is not None:
+            return _gap
 
     has_previous_planner = bool(isinstance(conversation_context, dict) and conversation_context.get("previous_planner"))
     temporal_refinement_followup = has_previous_planner and _is_temporal_refinement_followup(question)

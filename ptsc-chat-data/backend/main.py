@@ -374,6 +374,9 @@ async def startup_event():
     settings.validate_required_settings()
     await init_db(DB_PATH)
     await asyncio.to_thread(run_migrations, DB_PATH)
+    # M4: apply per-tenant Postgres schema patches (idempotent, no-op on SQLite)
+    from tenant_provisioner import apply_postgres_tenant_patches
+    await asyncio.to_thread(apply_postgres_tenant_patches)
     await asyncio.to_thread(_ensure_pilot_tables)
     if str(settings.LEARNING_STORE or "").strip().lower() == "postgres":
         await asyncio.to_thread(ensure_postgres_learning_tables)

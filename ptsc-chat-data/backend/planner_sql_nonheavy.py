@@ -67,8 +67,12 @@ def _commerce_revenue_ranking(
             "revenue_net": "ROUND(SUM(s.revenue * (1 - COALESCE(s.discount_pct, 0)) * CASE WHEN s.is_returned = 1 THEN 0 ELSE 1 END), 0)",
         }
         metric_expr = metric_exprs.get(actual_metric, metric_exprs["revenue"])
+        # M2: lock gross_margin_pct when cogs is all-zero (not imported).
+        # SUM(cogs)=0 → formula would return 100%; return NULL instead.
         gross_margin_expr = (
-            "ROUND(SUM(s.revenue - s.cogs) / NULLIF(SUM(s.revenue), 0) * 100, 1) AS gross_margin_pct"
+            "CASE WHEN SUM(s.cogs) > 0 "
+            "THEN ROUND(SUM(s.revenue - s.cogs) / NULLIF(SUM(s.revenue), 0) * 100, 1) "
+            "ELSE NULL END AS gross_margin_pct"
         )
 
         sql = (
@@ -331,7 +335,7 @@ def _mechanical_production_ranking(
             "p.category AS category, "
             "ROUND(SUM(so.revenue), 0) AS sales_revenue, "
             "ROUND(SUM(so.revenue - so.cogs), 0) AS gross_profit, "
-            "ROUND((SUM(so.revenue - so.cogs)) * 100.0 / NULLIF(SUM(so.revenue), 0), 1) AS gross_margin_pct, "
+            "CASE WHEN SUM(so.cogs) > 0 THEN ROUND((SUM(so.revenue - so.cogs)) * 100.0 / NULLIF(SUM(so.revenue), 0), 1) ELSE NULL END AS gross_margin_pct, "
             "SUM(so.qty) AS total_qty "
             "FROM fact_sales_order so "
             "JOIN dim_product p ON p.product_id = so.product_id "
@@ -479,7 +483,7 @@ def _commerce_sales_metrics(
             "SELECT p.product_name AS product_name, p.category AS category, "
             "ROUND(SUM(s.revenue), 0) AS revenue, "
             "ROUND(SUM(s.revenue - s.cogs), 0) AS gross_profit, "
-            "ROUND(SUM(s.revenue - s.cogs) * 100.0 / NULLIF(SUM(s.revenue), 0), 1) AS gross_margin_pct "
+            "CASE WHEN SUM(s.cogs) > 0 THEN ROUND(SUM(s.revenue - s.cogs) * 100.0 / NULLIF(SUM(s.revenue), 0), 1) ELSE NULL END AS gross_margin_pct "
             "FROM fact_sales s "
             "JOIN dim_product p ON p.product_id = s.product_id"
         )
