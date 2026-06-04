@@ -510,7 +510,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
                   readiness={workspaceReadiness}
                   isAdmin={isAdminRole}
                   actionHref={isAdminRole ? '/dashboard/setup' : undefined}
-                  actionLabel={isAdminRole ? 'Hoàn tất setup →' : undefined}
+                  actionLabel={isAdminRole ? 'Hoàn tất setup' : undefined}
                 />
               </div>
             )}

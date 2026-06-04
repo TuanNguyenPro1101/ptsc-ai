@@ -208,6 +208,8 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
   const [docFile, setDocFile] = useState<File | null>(null);
   const [docLoading, setDocLoading] = useState(false);
   const [docError, setDocError] = useState('');
+  // Track active sheet tab per file (keyed by file_sha256)
+  const [activeSheetTab, setActiveSheetTab] = useState<Record<string, string>>({});
 
   const onboardingDone = Boolean(org.onboarding_completed_at);
   // First import = empty workspace with nothing to replace yet. Used to soften
@@ -351,7 +353,10 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
 
   const blockCount = importPreview?.summary.block_count || 0;
   const warnCount = importPreview?.summary.warn_count || 0;
-  const canContinueToReview = Boolean(importPreview?.summary.can_commit);
+  // Partial-import policy: allow proceeding to review whenever a preview exists.
+  // Block-level issues cause individual tables to be skipped — not the whole import.
+  // The commit button at step 3 is still gated on user confirmation (replaceConfirmed).
+  const canContinueToReview = Boolean(importPreview);
   const aiMappingAvailable = Boolean(importPreview?.ai_mapping_available);
   const aiMappingLockedReason = importPreview?.ai_mapping_locked_reason || (
     aiExcelImportState?.allowed && !aiExcelImportState?.enabled
@@ -478,7 +483,7 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
           ? `Đã kiểm tra file. Còn ${preview.summary.block_count} lỗi chặn cần sửa trước khi import.`
           : preview.summary.can_commit
             ? 'Mapping đã hợp lệ để sang bước review.'
-            : 'Preview đã xong. Rà soát lại mapping rồi bấm kiểm tra lại để xác nhận.',
+            : 'Preview đã xong. Rà soát lại mapping bên dưới rồi sang bước review.',
       );
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Không thể kiểm tra file upload.');
@@ -911,69 +916,81 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
                   </div>
                 </div>
 
-                {(shouldHighlightAiMapping || importPreview.suggested_action === 'ai_mapping_review') && (
-                  <div className={`rounded-2xl border px-4 py-3 text-sm ${
-                    aiMappingAvailable
-                      ? 'border-cyan-200 bg-cyan-50 text-cyan-950'
-                      : 'border-amber-200 bg-amber-50 text-amber-950'
-                  }`}>
+                {/* Only show when AI mapping is NOT available — if aiMappingAvailable, the
+                    Premium AI Excel Import box below already explains the mismatch. */}
+                {!aiMappingAvailable && (shouldHighlightAiMapping || importPreview.suggested_action === 'ai_mapping_review') && (
+                  <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
                     <p className="font-semibold">Schema đang cần review sâu hơn</p>
                     <p className="mt-2 leading-relaxed">
-                      {aiMappingAvailable
-                        ? 'Preview deterministic đã phát hiện mismatch về sheet/cột hoặc confidence còn thấp. Bạn có thể dùng AI để đề xuất mapping rồi rà lại trước khi commit.'
-                        : aiMappingLockedReason || 'Preview deterministic đang cần bạn chỉnh tay vì AI mapping chưa khả dụng cho workspace hoặc bộ file này.'}
+                      {aiMappingLockedReason || 'Preview deterministic đang cần bạn chỉnh tay vì AI mapping chưa khả dụng cho workspace hoặc bộ file này.'}
                     </p>
                   </div>
                 )}
 
                 {editedMappingPlan && (
                   <div className="rounded-2xl border border-slate-200 bg-white p-4">
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                      <div>
-                        <p className="text-sm font-semibold text-slate-900">Review mapping theo file / sheet</p>
-                        <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                          Các sheet/cột confidence thấp cần được rà lại. Sau khi chỉnh, bấm kiểm tra lại để backend xác nhận mapping plan mới.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handlePreviewImport}
-                        disabled={importFiles.length === 0 || stepLoading === 'preview'}
-                        className="rounded-xl border border-cyan-200 bg-cyan-50 px-3 py-2 text-xs font-semibold text-cyan-800 transition hover:bg-cyan-100 disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        {stepLoading === 'preview' ? 'Đang kiểm tra lại...' : 'Kiểm tra lại mapping'}
-                      </button>
-                    </div>
+                    <p className="text-sm font-semibold text-slate-900">Review mapping theo file / sheet</p>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                      Các sheet/cột confidence thấp có thể điều chỉnh bên dưới trước khi commit.
+                    </p>
 
                     <div className="mt-4 space-y-4">
-                      {editedMappingPlan.files.map((filePlan) => (
-                        <div key={filePlan.file_sha256} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                          <p className="text-sm font-semibold text-slate-900">{filePlan.file_name}</p>
-                          <p className="mt-1 text-xs text-slate-500">{filePlan.sheets.length} sheet được nhận diện</p>
-                          <div className="mt-3 space-y-3">
-                            {filePlan.sheets.map((sheet) => (
-                              <div key={`${filePlan.file_sha256}-${sheet.source_sheet}`} className="rounded-2xl border border-slate-200 bg-white p-4">
-                                <div className="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between">
-                                  <div>
-                                    <p className="text-sm font-semibold text-slate-900">{sheet.source_sheet}</p>
-                                    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                                      <span>Header dòng {sheet.header_row_index}</span>
-                                      <span>{sheet.row_count} dòng dữ liệu</span>
-                                      <span>confidence {Math.round((sheet.confidence || 0) * 100)}%</span>
-                                      <span className={`rounded-full px-2 py-0.5 font-semibold ${confidenceBadge(sheet.confidence || 0).className}`}>
-                                        {confidenceBadge(sheet.confidence || 0).label}
+                      {editedMappingPlan.files.map((filePlan) => {
+                        const activeSheet = activeSheetTab[filePlan.file_sha256] || filePlan.sheets[0]?.source_sheet || '';
+                        const activeSheetData = filePlan.sheets.find((s) => s.source_sheet === activeSheet);
+                        return (
+                          <div key={filePlan.file_sha256} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                            <p className="text-sm font-semibold text-slate-900">{filePlan.file_name}</p>
+                            <p className="mt-1 text-xs text-slate-500">{filePlan.sheets.length} sheet được nhận diện</p>
+
+                            {/* Tab strip — one tab per sheet */}
+                            {filePlan.sheets.length > 1 && (
+                              <div className="mt-3 flex flex-wrap gap-1 border-b border-slate-200 pb-0">
+                                {filePlan.sheets.map((sheet) => {
+                                  const isActive = sheet.source_sheet === activeSheet;
+                                  const badge = confidenceBadge(sheet.confidence || 0);
+                                  return (
+                                    <button
+                                      key={sheet.source_sheet}
+                                      type="button"
+                                      onClick={() => setActiveSheetTab((prev) => ({ ...prev, [filePlan.file_sha256]: sheet.source_sheet }))}
+                                      className={`-mb-px inline-flex items-center gap-1.5 rounded-t-xl border border-b-0 px-3 py-2 text-xs font-semibold transition-colors ${
+                                        isActive
+                                          ? 'border-slate-200 bg-white text-slate-900'
+                                          : 'border-transparent bg-transparent text-slate-500 hover:text-slate-700'
+                                      }`}
+                                    >
+                                      {sheet.source_sheet}
+                                      <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${badge.className}`}>
+                                        {Math.round((sheet.confidence || 0) * 100)}%
                                       </span>
-                                    </div>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {/* Active sheet content */}
+                            {activeSheetData && (
+                              <div className={`rounded-2xl border border-slate-200 bg-white p-4 ${filePlan.sheets.length > 1 ? 'rounded-tl-none mt-0 border-t-0' : 'mt-3'}`}>
+                                <div className="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between">
+                                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                                    <span>Header dòng {activeSheetData.header_row_index}</span>
+                                    <span>{activeSheetData.row_count} dòng dữ liệu</span>
+                                    <span>confidence {Math.round((activeSheetData.confidence || 0) * 100)}%</span>
+                                    <span className={`rounded-full px-2 py-0.5 font-semibold ${confidenceBadge(activeSheetData.confidence || 0).className}`}>
+                                      {confidenceBadge(activeSheetData.confidence || 0).label}
+                                    </span>
                                   </div>
                                   <label className="text-xs font-medium text-slate-600">
                                     Bảng đích
                                     <select
-                                      value={sheet.target_table || ''}
-                                      onChange={(event) => handleTargetTableChange(filePlan.file_sha256, sheet.source_sheet, event.target.value)}
+                                      value={activeSheetData.target_table || ''}
+                                      onChange={(event) => handleTargetTableChange(filePlan.file_sha256, activeSheetData.source_sheet, event.target.value)}
                                       className="mt-1 block min-w-[220px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-cyan-300 focus:outline-none focus:ring-2 focus:ring-cyan-100"
                                     >
                                       <option value="">Chưa chọn</option>
-                                      {sheet.candidate_target_tables.map((candidate) => (
+                                      {activeSheetData.candidate_target_tables.map((candidate) => (
                                         <option key={candidate.table_name} value={candidate.table_name}>
                                           {candidate.table_name} ({Math.round((candidate.confidence || 0) * 100)}%)
                                         </option>
@@ -982,11 +999,11 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
                                   </label>
                                 </div>
 
-                                {sheet.sample_rows.length > 0 && (
+                                {activeSheetData.sample_rows.length > 0 && (
                                   <div className="mt-3 rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-3 py-3">
                                     <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Mẫu dữ liệu</p>
                                     <div className="mt-2 space-y-2">
-                                      {sheet.sample_rows.map((row, index) => (
+                                      {activeSheetData.sample_rows.map((row, index) => (
                                         <pre key={index} className="overflow-x-auto whitespace-pre-wrap text-xs text-slate-600">
                                           {JSON.stringify(row, null, 2)}
                                         </pre>
@@ -996,8 +1013,8 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
                                 )}
 
                                 <div className="mt-4 grid gap-3 xl:grid-cols-2">
-                                  {sheet.column_mappings.map((mapping) => (
-                                    <div key={`${sheet.source_sheet}-${mapping.source_column}`} className="rounded-2xl border border-slate-200 bg-slate-50 px-3 py-3">
+                                  {activeSheetData.column_mappings.map((mapping) => (
+                                    <div key={`${activeSheetData.source_sheet}-${mapping.source_column}`} className="rounded-2xl border border-slate-200 bg-slate-50 px-3 py-3">
                                       <div className="flex items-start justify-between gap-3">
                                         <div>
                                           <p className="text-sm font-semibold text-slate-900">{mapping.source_column}</p>
@@ -1013,7 +1030,7 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
                                         Cột đích
                                         <select
                                           value={mapping.target_column || ''}
-                                          onChange={(event) => handleTargetColumnChange(filePlan.file_sha256, sheet.source_sheet, mapping.source_column, event.target.value)}
+                                          onChange={(event) => handleTargetColumnChange(filePlan.file_sha256, activeSheetData.source_sheet, mapping.source_column, event.target.value)}
                                           className="mt-1 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-cyan-300 focus:outline-none focus:ring-2 focus:ring-cyan-100"
                                         >
                                           <option value="">Bỏ qua cột này</option>
@@ -1028,60 +1045,69 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
                                   ))}
                                 </div>
                               </div>
-                            ))}
+                            )}
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 )}
 
-                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                  <p className="text-sm font-semibold text-slate-900">Bảng nhận diện được</p>
-                  <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                {/* Tables detected — compact pill strip */}
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
+                  <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">Bảng nhận diện được</p>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
                     {importPreview.table_summaries.map((table) => (
-                      <div key={table.table_name} className="rounded-2xl border border-slate-200 bg-white px-3 py-3">
-                        <p className="text-sm font-semibold text-slate-900">{table.table_name}</p>
-                        <p className="mt-1 text-xs text-slate-600">{table.row_count} dòng dữ liệu thực</p>
-                        <p className="mt-2 text-xs leading-relaxed text-slate-500">{table.columns.join(', ')}</p>
-                      </div>
+                      <span
+                        key={table.table_name}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium ${
+                          table.row_count > 0
+                            ? 'border-cyan-200 bg-white text-slate-800'
+                            : 'border-slate-200 bg-white text-slate-400'
+                        }`}
+                      >
+                        {table.table_name}
+                        <span className={`font-normal ${table.row_count > 0 ? 'text-cyan-600' : 'text-slate-400'}`}>
+                          {table.row_count} dòng
+                        </span>
+                      </span>
                     ))}
                   </div>
                 </div>
 
-                <div className="space-y-3">
-                  {groupedIssues.map((group) => (
-                    <div key={group.sheet} className="rounded-2xl border border-slate-200 bg-white p-4">
-                      <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-                        <p className="text-sm font-semibold text-slate-900">{group.sheet}</p>
-                        <p className="text-xs font-medium text-slate-500">{group.issues.length} issue</p>
-                      </div>
-                      <div className="mt-3 space-y-3">
-                        {group.issues.map((issue, index) => (
-                          <div
-                            key={`${group.sheet}-${issue.code}-${issue.row || 'na'}-${issue.column || 'na'}-${index}`}
-                            className={`rounded-2xl border px-3 py-3 text-sm ${
-                              issue.severity === 'block'
-                                ? 'border-rose-200 bg-rose-50 text-rose-900'
-                                : 'border-amber-200 bg-amber-50 text-amber-900'
-                            }`}
-                          >
-                            <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                              <div>
-                                <p className="font-semibold">{issue.message_vi}</p>
-                                <p className="mt-1 text-xs opacity-80">{renderIssueLocation(issue)}</p>
-                              </div>
-                              <span className="inline-flex items-center rounded-full border border-current px-2 py-0.5 text-[11px] font-bold uppercase tracking-[0.12em]">
-                                {issue.severity}
-                              </span>
-                            </div>
-                            <p className="mt-2 text-sm opacity-90">Cách sửa: {issue.fix_vi}</p>
+                {/* Issues — flat list, one row per issue */}
+                {groupedIssues.length > 0 && (
+                  <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                    {groupedIssues.flatMap((group) =>
+                      group.issues.map((issue, index) => (
+                        <div
+                          key={`${group.sheet}-${issue.code}-${issue.row || 'na'}-${issue.column || 'na'}-${index}`}
+                          className={`flex items-start gap-3 border-b border-slate-100 px-4 py-3 last:border-b-0 ${
+                            issue.severity === 'block' ? 'bg-rose-50/60' : 'bg-amber-50/60'
+                          }`}
+                        >
+                          <span className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                            issue.severity === 'block'
+                              ? 'bg-rose-100 text-rose-700'
+                              : 'bg-amber-100 text-amber-700'
+                          }`}>
+                            {issue.severity}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm text-slate-800">
+                              <span className="font-semibold">{group.sheet}</span>
+                              <span className="mx-1.5 text-slate-300">—</span>
+                              {issue.message_vi}
+                            </p>
+                            {issue.fix_vi && (
+                              <p className="mt-0.5 text-xs text-slate-500">{issue.fix_vi}</p>
+                            )}
                           </div>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1119,13 +1145,9 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
                 >
                   Sang bước review
                 </button>
-                {importPreview && !canContinueToReview && (
-                  <p className="max-w-sm text-right text-[11px] leading-relaxed text-amber-700">
-                    {blockCount > 0
-                      ? (importPreview.missing_tables?.length
-                          ? `Còn ${blockCount} lỗi chặn — file đang thiếu bảng: ${importPreview.missing_tables.join(', ')}. Thêm sheet cho các bảng này (hoặc tải template mẫu) rồi kiểm tra lại.`
-                          : `Còn ${blockCount} lỗi chặn cần xử lý trong bảng mapping bên dưới rồi bấm "Kiểm tra lại mapping".`)
-                      : 'Cần xác nhận mapping ở bảng bên dưới (sửa cột confidence thấp) rồi bấm "Kiểm tra lại mapping" trước khi sang review.'}
+                {!importPreview && (
+                  <p className="max-w-sm text-right text-[11px] leading-relaxed text-slate-500">
+                    Kiểm tra file trước để sang bước review.
                   </p>
                 )}
               </div>
@@ -1152,6 +1174,17 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
               </div>
             )}
 
+            {/* Partial-import notice: some tables will be skipped */}
+            {importPreview && !importPreview.summary.can_commit && blockCount > 0 && (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                <p className="font-semibold">Import một phần — {blockCount} lỗi chặn sẽ bỏ qua</p>
+                <p className="mt-1 leading-relaxed">
+                  Các bảng có lỗi chặn sẽ được bỏ qua. Dữ liệu hợp lệ từ các bảng còn lại vẫn được nạp vào workspace.
+                  {importPreview.summary.committable_tables_count === 0 && ' Hiện tại chưa có bảng nào đủ điều kiện — commit vẫn chạy nhưng sẽ không ghi dữ liệu.'}
+                </p>
+              </div>
+            )}
+
             <div className="grid gap-4 lg:grid-cols-[minmax(0,1.05fr),minmax(0,0.95fr)]">
               <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
                 <p className="text-sm font-semibold text-slate-900">Tóm tắt import</p>
@@ -1168,10 +1201,12 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
                 <div className="mt-4 rounded-2xl border border-slate-200 bg-white px-4 py-3">
                   <p className="text-sm font-semibold text-slate-900">Kết quả validation</p>
                   <p className="mt-2 text-sm text-slate-700">
-                    {blockCount > 0
-                      ? `Còn ${blockCount} lỗi chặn. Quay lại bước upload để sửa trước khi commit.`
-                      : importPreview?.summary.can_commit
-                        ? `Không còn lỗi chặn. Có ${warnCount} cảnh báo không chặn.`
+                    {importPreview?.summary.can_commit
+                      ? importPreview.summary.skipped_tables_count > 0
+                        ? `Import một phần: ${importPreview.summary.committable_tables_count} bảng đủ điều kiện, ${importPreview.summary.skipped_tables_count} bảng bị bỏ qua. ${warnCount > 0 ? `${warnCount} cảnh báo phụ.` : ''}`
+                        : `Sẵn sàng commit. ${warnCount > 0 ? `${warnCount} cảnh báo không chặn.` : 'Không có lỗi.'}`
+                      : blockCount > 0
+                        ? `Còn ${blockCount} lỗi chặn — chưa có bảng nào đủ điều kiện import.`
                         : 'Cần xác nhận lại mapping ở bước upload trước khi commit.'}
                   </p>
                   {importFiles.length > 0 ? (
@@ -1205,7 +1240,7 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
                   <button
                     type="button"
                     onClick={handleConfirmImport}
-                    disabled={stepLoading === 'commit' || blockCount > 0 || !replaceConfirmed || importFiles.length === 0 || !importPreview?.summary.can_commit}
+                    disabled={stepLoading === 'commit' || !replaceConfirmed || importFiles.length === 0}
                     className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {stepLoading === 'commit' ? 'Đang import...' : 'Commit import vào workspace'}
