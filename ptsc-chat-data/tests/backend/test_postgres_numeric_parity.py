@@ -459,15 +459,19 @@ def test_briefing_vs_chat_heavy_revenue(pg_mode, seeded_tenants):
     schema = tenant["schema"]
 
     # --- Chat path: real deterministic builder for a total-revenue question ---
-    import metric_registry
-    _orig_get_template = metric_registry.get_current_org_template
-    metric_registry.get_current_org_template = lambda: "heavy_industry"  # type: ignore
-    try:
-        from planner import heuristic_plan
-        from planner_sql import build_deterministic_sql
+    # Set the heavy template via the public request-context scope (read live by
+    # get_current_org_template / planner_sql._is_heavy_industry). NOTE: monkeypatching
+    # metric_registry.get_current_org_template does NOT work here — planner_sql does
+    # `from metric_registry import get_current_org_template` (by-value), so the builder's
+    # heavy/non-heavy routing never saw the patch and only passed when request_context
+    # happened to default to heavy. A prior test (e.g. test_postgres_sql_path probing a
+    # mechanical tenant) leaving request_context non-heavy flipped it to the non-heavy
+    # path → empty SQL. request_context_scope is leak-proof for this.
+    from request_context import RequestContext, request_context_scope
+    from planner import heuristic_plan
+    from planner_sql import build_deterministic_sql
+    with request_context_scope(RequestContext(org_id="heavy_industry")):
         chat_builder_sql = build_deterministic_sql(heuristic_plan("tổng doanh thu"), None)
-    finally:
-        metric_registry.get_current_org_template = _orig_get_template  # restore (collection-safe)
     assert chat_builder_sql, "planner produced no deterministic SQL for a revenue question"
     # The builder yields a top-N ranking of revenue per project; drop its LIMIT so
     # the wrapped SUM is the full company total (comparable to the briefing total).

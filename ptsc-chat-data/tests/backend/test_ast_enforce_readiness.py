@@ -40,8 +40,6 @@ def _all_builder_sql() -> list[tuple[str, str]]:
     """Generate SQL from all deterministic builders across templates."""
     from planner import heuristic_plan
     from planner_sql import build_deterministic_sql
-    from metric_registry import get_current_org_template
-    from config import settings
 
     questions = {
         "heavy_industry": [
@@ -66,24 +64,25 @@ def _all_builder_sql() -> list[tuple[str, str]]:
         ],
     }
 
-    import metric_registry
+    from request_context import RequestContext, request_context_scope
 
     results: list[tuple[str, str]] = []
-    # This helper runs at COLLECTION time (it feeds @pytest.mark.parametrize), so
-    # any global mutation here leaks into the whole session. Save + restore the
-    # template detector in finally, otherwise every later heavy-path test sees the
-    # last loop value ("mechanical_manufacturing") and ~100 tests fail.
-    _original_get_template = metric_registry.get_current_org_template
-    try:
-        for template, qs in questions.items():
-            metric_registry.get_current_org_template = lambda t=template: t  # type: ignore
+    # This helper runs at COLLECTION time (it feeds @pytest.mark.parametrize), so any
+    # global mutation here leaks into the whole session. Set the active template via the
+    # public request-context scope (read live by get_current_org_template) instead of
+    # monkeypatching metric_registry.get_current_org_template. The monkeypatch leaks:
+    # planner_sql / planner_sql_nonheavy do `from metric_registry import
+    # get_current_org_template` (by-value); if either is first lazily imported while the
+    # patch is active, its name binds permanently to the lambda and the finally-restore
+    # (which only resets metric_registry's attribute) cannot undo it — every later
+    # non-heavy builder then sees "mechanical_manufacturing" and coverage tests fail.
+    for template, qs in questions.items():
+        with request_context_scope(RequestContext(org_id=template)):
             for q in qs:
                 plan = heuristic_plan(q)
                 sql = build_deterministic_sql(plan, None)
                 if sql:
                     results.append((f"{template}: {q}", sql))
-    finally:
-        metric_registry.get_current_org_template = _original_get_template
 
     return results
 
