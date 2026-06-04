@@ -302,6 +302,56 @@ def test_mechanical_trend_6m_oee_runs_on_postgres(pg_mode, tenants):
     assert isinstance(rows, list)
 
 
+def test_mechanical_otd_by_customer_runs_on_postgres(pg_mode, tenants):
+    """P0: OTD by customer must execute on Postgres with date-safe comparisons."""
+    from planner_sql_nonheavy import _mechanical_otd
+
+    plan = _mech_plan(kpis=["otd_pct"], dimensions=["customer_name"])
+    sql = _mechanical_otd(plan, None, 10)
+    assert sql, "OTD builder must produce SQL for customer breakdown"
+    assert "::date" in sql or "date(" in sql, "must cast date columns safely"
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    rows = _exec(pg_mode, schema, sql)
+    assert isinstance(rows, list)
+
+
+def test_mechanical_otd_aggregate_runs_on_postgres(pg_mode, tenants):
+    """P0: aggregate OTD / late-order / lead-time query should be Postgres-safe."""
+    from planner_sql_nonheavy import _mechanical_otd
+
+    plan = _mech_plan(kpis=["order_lead_time_days"], dimensions=[])
+    sql = _mechanical_otd(plan, None, 10)
+    assert sql
+    assert "::date" in sql or "date(" in sql
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    rows = _exec(pg_mode, schema, sql)
+    assert isinstance(rows, list)
+
+
+def test_mechanical_mtbf_mttr_runs_on_postgres(pg_mode, tenants):
+    """P1b: reliability builder must run on a real Postgres tenant."""
+    from planner_sql_nonheavy import _mechanical_mtbf_mttr
+
+    plan = _mech_plan(kpis=["mtbf_hours"], dimensions=["machine_name"])
+    sql = _mechanical_mtbf_mttr(plan, None, 10)
+    assert sql, "MTBF/MTTR builder must produce SQL"
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    rows = _exec(pg_mode, schema, sql)
+    assert isinstance(rows, list)
+
+
+def test_mechanical_defect_pareto_runs_on_postgres(pg_mode, tenants):
+    """P1a: defect Pareto builder must execute on Postgres."""
+    from planner_sql_nonheavy import _mechanical_defect_pareto
+
+    plan = _mech_plan(kpis=["defect_by_reason"], dimensions=[])
+    sql = _mechanical_defect_pareto(plan, None, 10)
+    assert sql, "defect Pareto builder must produce SQL"
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    rows = _exec(pg_mode, schema, sql)
+    assert isinstance(rows, list)
+
+
 # ─── Partial-import guardrail: Postgres savepoint isolation (CTO regression) ───
 # extract_tables() captures ANY token after FROM/JOIN — including CTE references —
 # into tables_used. On Postgres a failed probe (e.g. SELECT 1 FROM <cte_name>)

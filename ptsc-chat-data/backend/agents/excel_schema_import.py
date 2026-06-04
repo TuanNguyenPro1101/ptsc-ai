@@ -21,6 +21,7 @@ from config import settings
 from data_uploader import import_excel, import_excel_to_postgres
 from import_mapping_store import (
     create_mapping_plan,
+    find_reusable_mapping_plan,
     get_mapping_plan,
     is_mapping_plan_expired,
     update_mapping_plan,
@@ -79,6 +80,31 @@ _GENERAL_COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
     "customer_name": ("customer name", "ten khach hang", "ten kh", "client name", "ten cong ty"),
     "segment": ("segment", "phan khuc", "phan khuc thi truong", "nhom kh"),
     "region": ("region", "vung", "khu vuc", "tinh thanh"),
+}
+
+_TEMPLATE_COLUMN_ALIASES: dict[str, dict[str, tuple[str, ...]]] = {
+    "mechanical_manufacturing": {
+        "machine_code": ("ma may", "ky hieu may", "mc", "may sx"),
+        "run_date": ("ngay sx", "ngay san xuat", "ngay chay", "ngay"),
+        "incident_date": ("ngay su co", "ngay dung may", "ngay dung", "ngay"),
+        "shift": ("ca", "kip", "ca lam", "ca sx"),
+        "planned_qty": ("kh", "ke hoach", "sl ke hoach", "san luong ke hoach", "target"),
+        "actual_qty": ("sl", "sl thuc te", "thuc xuat", "san luong thuc te", "output"),
+        "defect_qty": ("phe", "hang loi", "hang hong", "sl loi", "loi", "ng"),
+        "defect_reason": ("nguyen nhan loi", "ly do loi", "nhom loi", "loi cong doan", "defect reason"),
+        "downtime_minutes": ("tg dung", "tg dung may", "phut dung", "thoi gian dung", "stop min"),
+        "duration_minutes": ("tg dung", "tg dung may", "phut dung", "thoi gian dung", "stop min"),
+        "reason_code": ("ma nguyen nhan", "nhom nguyen nhan", "code su co"),
+        "reason_desc": ("ly do dung", "nguyen nhan dung", "mo ta su co", "ghi chu su co", "ghi chu loi"),
+        "sku": ("ma sp", "sp", "ma hang", "ma ban thanh pham", "san pham"),
+        "customer_code": ("ma kh", "kh", "ma khach hang"),
+        "customer_name": ("ten kh", "ten khach hang"),
+        "unit_price": ("don gia", "gia ban"),
+        "revenue": ("thanh tien", "tong tien", "doanh thu", "gia tri"),
+        "cogs": ("gia von", "chi phi von"),
+        "promised_date": ("ngay hen giao", "han giao", "ngay giao du kien", "promised date"),
+        "actual_ship_date": ("ngay giao thuc te", "giao thuc te", "ngay giao", "actual ship date"),
+    },
 }
 
 _TABLE_ALIASES: dict[str, tuple[str, ...]] = {
@@ -274,12 +300,12 @@ def _sheet_rows(source: SourceFile) -> list[dict[str, Any]]:
     return sheets
 
 
-def _detect_header_row(rows: list[list[Any]], *, template_specs: tuple[ImportTableSpec, ...]) -> int:
+def _detect_header_row(rows: list[list[Any]], *, template: str, template_specs: tuple[ImportTableSpec, ...]) -> int:
     known_aliases: set[str] = set()
     for spec in template_specs:
         known_aliases.update(_table_aliases(spec))
         for column in spec.columns:
-            known_aliases.update(_column_aliases(spec.table_name, column.column_name, column.label_vi))
+            known_aliases.update(_column_aliases(spec.table_name, column.column_name, column.label_vi, template=template))
 
     best_index = 1
     best_score = -1.0
@@ -306,9 +332,10 @@ def _profile_sheet(
     *,
     rows: list[list[Any]],
     source_sheet: str,
+    template: str,
     template_specs: tuple[ImportTableSpec, ...],
 ) -> dict[str, Any]:
-    header_row_index = _detect_header_row(rows, template_specs=template_specs)
+    header_row_index = _detect_header_row(rows, template=template, template_specs=template_specs)
     header_row = rows[header_row_index - 1] if len(rows) >= header_row_index else []
     headers = [_normalize(cell) for cell in header_row]
     normalized_headers = [header for header in headers if header]
@@ -342,6 +369,7 @@ def _profile_sheet(
         primitive_types[header] = _infer_type(values[:20])
 
     return {
+        "template_slug": template,
         "source_sheet": source_sheet,
         "header_row_index": header_row_index,
         "row_count": data_row_count,
@@ -361,6 +389,7 @@ def _profile_sources(sources: list[SourceFile], template: str) -> list[dict[str,
             prof = _profile_sheet(
                 rows=raw_sheet["rows"],
                 source_sheet=str(raw_sheet["source_sheet"]),
+                template=template,
                 template_specs=specs,
             )
             if prof["headers"] or prof["row_count"] > 0:
@@ -376,16 +405,72 @@ def _profile_sources(sources: list[SourceFile], template: str) -> list[dict[str,
     return profiles
 
 
-def _column_aliases(table_name: str, column_name: str, label_vi: str) -> set[str]:
+def _source_signature(profiles: list[dict[str, Any]]) -> str:
+    signature_payload = []
+    for file_profile in profiles:
+        signature_payload.append(
+            {
+                "sheet_count": len(file_profile.get("sheets") or []),
+                "sheets": [
+                    {
+                        "source_sheet": str(sheet.get("source_sheet") or ""),
+                        "header_row_index": int(sheet.get("header_row_index") or 1),
+                        "headers": list(sheet.get("headers") or []),
+                        "primitive_types": dict(sheet.get("primitive_types") or {}),
+                    }
+                    for sheet in (file_profile.get("sheets") or [])
+                ],
+            }
+        )
+    raw = json.dumps(signature_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _column_aliases(table_name: str, column_name: str, label_vi: str, *, template: str = "") -> set[str]:
     aliases = {
         _normalize(column_name),
         _normalize(column_name.replace("_", " ")),
         _normalize(label_vi),
     }
     aliases.update(_normalize(value) for value in _GENERAL_COLUMN_ALIASES.get(column_name, ()))
+    aliases.update(
+        _normalize(value)
+        for value in (_TEMPLATE_COLUMN_ALIASES.get(template, {}) or {}).get(column_name, ())
+    )
     if table_name == "fact_sales_order" and column_name == "status":
         aliases.update({_normalize("order status"), _normalize("trang thai don hang")})
     return {alias for alias in aliases if alias}
+
+
+def _column_alias_priority(
+    header: str,
+    *,
+    column_name: str,
+    label_vi: str,
+    template: str,
+) -> tuple[int, int]:
+    normalized_header = _normalize(header)
+    if not normalized_header:
+        return (0, 0)
+
+    template_aliases = {
+        _normalize(value)
+        for value in (_TEMPLATE_COLUMN_ALIASES.get(template, {}) or {}).get(column_name, ())
+        if _normalize(value)
+    }
+    if normalized_header in template_aliases:
+        return (2, 1)
+
+    exact_aliases = {
+        _normalize(column_name),
+        _normalize(column_name.replace("_", " ")),
+        _normalize(label_vi),
+    }
+    exact_aliases.update(_normalize(value) for value in _GENERAL_COLUMN_ALIASES.get(column_name, ()))
+    if normalized_header in {alias for alias in exact_aliases if alias}:
+        return (1, 1)
+
+    return (0, 0)
 
 
 def _table_aliases(spec: ImportTableSpec) -> set[str]:
@@ -399,19 +484,25 @@ def _table_aliases(spec: ImportTableSpec) -> set[str]:
     return {alias for alias in aliases if alias}
 
 
-def _best_column_candidates(header: str, primitive_type: str, spec: ImportTableSpec) -> list[dict[str, Any]]:
+def _best_column_candidates(header: str, primitive_type: str, spec: ImportTableSpec, *, template: str) -> list[dict[str, Any]]:
     candidates: list[dict[str, Any]] = []
     for column in spec.columns:
         alias_score = max(
-            (_string_similarity(header, alias) for alias in _column_aliases(spec.table_name, column.column_name, column.label_vi)),
+            (_string_similarity(header, alias) for alias in _column_aliases(spec.table_name, column.column_name, column.label_vi, template=template)),
             default=0.0,
+        )
+        alias_origin_rank, exact_alias_rank = _column_alias_priority(
+            header,
+            column_name=column.column_name,
+            label_vi=column.label_vi,
+            template=template,
         )
         type_boost = 0.0
         if primitive_type == column.data_type:
             type_boost = 0.12
         elif primitive_type in {"integer", "number"} and column.data_type in {"integer", "number"}:
             type_boost = 0.08
-        score = min(alias_score + type_boost, 1.0)
+        score = alias_score if alias_score >= 0.99 else min(alias_score + type_boost, 1.0)
         candidates.append(
             {
                 "target_column": column.column_name,
@@ -420,9 +511,23 @@ def _best_column_candidates(header: str, primitive_type: str, spec: ImportTableS
                 "required": bool(column.required),
                 "data_type": column.data_type,
                 "comment": str(column.comment or ""),
+                "_alias_origin_rank": alias_origin_rank,
+                "_exact_alias_rank": exact_alias_rank,
             }
         )
-    return sorted(candidates, key=lambda item: item["confidence"], reverse=True)
+    ordered = sorted(
+        candidates,
+        key=lambda item: (
+            item["confidence"],
+            item["_alias_origin_rank"],
+            item["_exact_alias_rank"],
+        ),
+        reverse=True,
+    )
+    for item in ordered:
+        item.pop("_alias_origin_rank", None)
+        item.pop("_exact_alias_rank", None)
+    return ordered
 
 
 def _score_table(sheet_profile: dict[str, Any], spec: ImportTableSpec) -> dict[str, Any]:
@@ -438,7 +543,7 @@ def _score_table(sheet_profile: dict[str, Any], spec: ImportTableSpec) -> dict[s
     header_scores = []
     for header in headers:
         primitive_type = str((sheet_profile.get("primitive_types") or {}).get(header) or "text")
-        candidates = _best_column_candidates(header, primitive_type, spec)
+        candidates = _best_column_candidates(header, primitive_type, spec, template=str(sheet_profile.get("template_slug") or ""))
         header_scores.append(candidates[0]["confidence"] if candidates else 0.0)
     matched = [score for score in header_scores if score >= 0.45]
     avg_match = sum(matched) / len(matched) if matched else 0.0
@@ -567,6 +672,7 @@ def _target_column_required(spec: ImportTableSpec | None, target_column: str | N
 
 def _build_column_mappings(
     *,
+    template: str,
     headers: list[str],
     primitive_types: dict[str, str],
     spec: ImportTableSpec | None,
@@ -579,7 +685,7 @@ def _build_column_mappings(
 
     for header in headers:
         primitive_type = str(primitive_types.get(header) or "text")
-        candidates = _best_column_candidates(header, primitive_type, spec) if spec else []
+        candidates = _best_column_candidates(header, primitive_type, spec, template=template) if spec else []
         column_candidates[header] = candidates
         best = candidates[0] if candidates else None
         valid_targets = {candidate["target_column"] for candidate in candidates}
@@ -671,6 +777,7 @@ def _build_sheet_plan(
     )
     spec = specs_by_table.get(initial_target_table or best_table_name)
     column_candidates, column_mappings = _build_column_mappings(
+        template=template,
         headers=headers,
         primitive_types=primitive_types,
         spec=spec,
@@ -723,6 +830,7 @@ def _build_sheet_plan(
             }
             final_spec = specs_by_table.get((forced_target_table or best_table_name) if (forced_target_table or best_table_name) in specs_by_table else best_table_name)
             column_candidates, column_mappings = _build_column_mappings(
+                template=template,
                 headers=headers,
                 primitive_types=primitive_types,
                 spec=final_spec,
@@ -1225,6 +1333,8 @@ def build_preview_payload(
 ) -> dict[str, Any]:
     sources = _load_sources(file_entries)
     profiles = _profile_sources(sources, template)
+    source_signature = _source_signature(profiles)
+    reused_plan = False
     if provided_plan_id:
         stored = get_mapping_plan(provided_plan_id, org_id=org_id)
         if stored and not is_mapping_plan_expired(stored):
@@ -1250,16 +1360,38 @@ def build_preview_payload(
                 markdown_sidecar=markdown_sidecar,
             )
     else:
-        plan_payload = _build_plan_payload(
-            template=template,
-            description=description,
-            org_id=org_id,
-            profiles=profiles,
-            edited_plan=edited_plan,
-            enable_ai_mapping=enable_ai_mapping,
-            explicit_ai_request=explicit_ai_request,
-            markdown_sidecar=markdown_sidecar,
+        cached = (
+            find_reusable_mapping_plan(
+                template_slug=template,
+                source_signature=source_signature,
+                org_id=org_id,
+            )
+            if edited_plan is None
+            else None
         )
+        if cached:
+            reused_plan = True
+            plan_payload = _build_plan_payload(
+                template=template,
+                description=description or str((cached.get("plan_json") or {}).get("description") or ""),
+                org_id=org_id,
+                profiles=profiles,
+                edited_plan=cached.get("plan_json") or {},
+                enable_ai_mapping=False,
+                explicit_ai_request=False,
+                markdown_sidecar=markdown_sidecar,
+            )
+        else:
+            plan_payload = _build_plan_payload(
+                template=template,
+                description=description,
+                org_id=org_id,
+                profiles=profiles,
+                edited_plan=edited_plan,
+                enable_ai_mapping=enable_ai_mapping,
+                explicit_ai_request=explicit_ai_request,
+                markdown_sidecar=markdown_sidecar,
+            )
 
     tables, block_issues, committable_tables, skipped_tables = _canonical_tables_from_plan(plan_payload, sources, template)
     # Preview always writes all tables (for visual inspection); commit writes only committable ones
@@ -1285,6 +1417,7 @@ def build_preview_payload(
         stored = update_mapping_plan(
             provided_plan_id,
             org_id=org_id,
+            source_signature=source_signature,
             plan_json=plan_payload,
             file_hashes=file_hashes,
             status="draft",
@@ -1292,13 +1425,21 @@ def build_preview_payload(
     else:
         stored = create_mapping_plan(
             template_slug=template,
+            source_signature=source_signature,
             file_hashes=file_hashes,
             plan_json=plan_payload,
             org_id=org_id,
             status="draft",
         )
     plan_payload["plan_id"] = stored["id"]
-    update_mapping_plan(stored["id"], org_id=org_id, plan_json=plan_payload, file_hashes=file_hashes, status="draft")
+    update_mapping_plan(
+        stored["id"],
+        org_id=org_id,
+        source_signature=source_signature,
+        plan_json=plan_payload,
+        file_hashes=file_hashes,
+        status="draft",
+    )
 
     # Merge all issues (block_issues + skipped-table messages) into the error list
     all_mapping_issues = list(block_issues)
@@ -1337,6 +1478,7 @@ def build_preview_payload(
     preview_payload["mapping_plan"] = plan_payload
     preview_payload["requires_mapping_confirmation"] = requires_confirmation
     preview_payload["requires_ai_mapping"] = _plan_requires_ai_mapping(plan_payload, preview_payload)
+    preview_payload["mapping_plan_reused"] = reused_plan
     preview_payload["ai_mapping_available"] = False
     preview_payload["ai_mapping_locked_reason"] = None
     preview_payload["suggested_action"] = _suggested_action(
@@ -1348,6 +1490,8 @@ def build_preview_payload(
         *list(preview_payload.get("notes") or []),
         "Mapping plan được lưu theo checksum file để chống stale preview.",
     ]
+    if reused_plan:
+        preview_payload["notes"].append("Đã tái sử dụng mapping plan theo chữ ký header/sheet, không cần gọi lại AI mapping.")
     if skipped_tables:
         skipped_names = ", ".join(str(s.get("table") or "") for s in skipped_tables if s.get("table"))
         preview_payload["notes"].append(

@@ -1062,14 +1062,20 @@ def _metric_alias_candidates(metric: str) -> set[str]:
         "sales_revenue": {"sales_revenue", "revenue", "order_count", "customer_count", "gross_profit", "gross_margin_pct", "total_qty"},
         "oee": {"oee", "yield_rate", "actual_qty"},
         "defect_rate": {"defect_rate_pct", "defect_qty", "defect_rate"},
+        "defect_by_reason": {"defect_by_reason", "defect_qty", "defect_share_pct", "cumulative_share_pct", "reason_rank"},
         "production_yield": {"production_yield", "actual_qty", "yield_rate"},
         "downtime_hours_by_reason": {"downtime_hours", "incident_count", "duration_minutes"},
+        "mtbf_hours": {"mtbf_hours", "runtime_hours", "unplanned_incident_count"},
+        "mttr_hours": {"mttr_hours", "repair_hours", "unplanned_incident_count"},
         "inventory_on_hand_days": {"qty_on_hand", "inventory_value", "qty_wip"},
         "wip_value": {"wip_value", "qty_wip"},
         "ar_days_outstanding": {"outstanding_amount", "max_days_outstanding", "days_outstanding"},
         "gross_margin_by_sku": {"gross_margin_pct", "gross_profit", "sales_revenue", "revenue"},
         "sales_by_customer": {"sales_revenue", "revenue", "order_count"},
         "sales_by_channel": {"sales_revenue", "revenue", "order_count"},
+        "otd_pct": {"otd_pct", "on_time_delivery_pct", "on_time_order_count", "shipped_order_count"},
+        "late_order_rate": {"late_order_rate", "late_order_count", "shipped_order_count"},
+        "order_lead_time_days": {"order_lead_time_days", "lead_time_days", "avg_lead_time_days", "shipped_order_count"},
     }
     return mapping.get(metric, {metric})
 
@@ -1515,6 +1521,18 @@ _COST_DEPENDENT_KPIS: frozenset[str] = frozenset({
     "bien_loi_nhuan", "loi_nhuan_gop",
 })
 
+_OTD_DEPENDENT_KPIS: frozenset[str] = frozenset({
+    "otd_pct", "late_order_rate", "order_lead_time_days",
+})
+
+_DEFECT_REASON_DEPENDENT_KPIS: frozenset[str] = frozenset({
+    "defect_by_reason",
+})
+
+_RELIABILITY_DEPENDENT_KPIS: frozenset[str] = frozenset({
+    "mtbf_hours", "mttr_hours",
+})
+
 
 def _coverage_table_has_rows(table_name: str, db_path: str, org_id: str) -> bool:
     """Synchronous check: does the table have ≥1 row? Fail-open (True) on any error."""
@@ -1571,6 +1589,31 @@ def _coverage_cogs_has_data(db_path: str, org_id: str, template: str) -> bool:
         return True  # fail-open
 
 
+def _coverage_where_has_rows(table_name: str, predicate_sql: str, db_path: str, org_id: str) -> bool:
+    """Synchronous existence probe with a fixed predicate. Fail-open on errors."""
+    try:
+        connector = str(getattr(settings, "DATA_CONNECTOR", "sqlite") or "sqlite").strip().lower()
+        sql = f"SELECT 1 FROM {table_name} WHERE {predicate_sql} LIMIT 1"
+        if connector == "postgres":
+            from postgres_pool import acquire
+
+            db_url = str(getattr(settings, "DATABASE_URL", "") or "").strip()
+            if not org_id or not db_url:
+                return True
+            with acquire(db_url, org_id=org_id, include_public=False) as conn:
+                with conn.transaction():
+                    row = conn.execute(sql).fetchone()
+            return row is not None
+        else:
+            import sqlite3 as _sqlite3
+
+            with _sqlite3.connect(db_path) as _conn:
+                row = _conn.execute(sql).fetchone()
+            return row is not None
+    except Exception:
+        return True
+
+
 def _build_capability_gap_response(
     question: str,
     planner: Any,
@@ -1592,6 +1635,15 @@ def _build_capability_gap_response(
         planner_dump = planner.model_dump() if planner is not None else {}
     except Exception:
         planner_dump = {}
+    requested_metric = ""
+    try:
+        requested_metric = str(
+            getattr(planner, "ranking_metric", "")
+            or ((getattr(planner, "kpis", []) or [""])[0])
+            or ""
+        ).strip().lower()
+    except Exception:
+        requested_metric = ""
     try:
         entity_dump = [e.model_dump() for e in (entities or [])]
     except Exception:
@@ -1607,7 +1659,7 @@ def _build_capability_gap_response(
         "planner_profile": None,
         "plan_violations": [],
         "data_gap": {
-            "requested_metric": "",
+            "requested_metric": requested_metric,
             "missing_fields": missing_labels,
             "available_metrics": [],
             "suggested_questions": [unlock_hint],
@@ -1693,11 +1745,47 @@ def _check_coverage_gap(
             if not _coverage_cogs_has_data(db_path, org_id, template):
                 missing_labels.append("dữ liệu giá vốn")
 
+        if template == "mechanical_manufacturing":
+            if any(k in _OTD_DEPENDENT_KPIS for k in kpis):
+                has_otd_data = _coverage_where_has_rows(
+                    "fact_sales_order",
+                    "status = 'shipped' AND actual_ship_date IS NOT NULL AND promised_date IS NOT NULL",
+                    db_path,
+                    org_id,
+                )
+                if not has_otd_data:
+                    missing_labels.append("ngày giao thực tế / dữ liệu giao hàng thực tế")
+
+            if any(k in _DEFECT_REASON_DEPENDENT_KPIS for k in kpis):
+                has_defect_reason = _coverage_where_has_rows(
+                    "fact_production_run",
+                    "defect_reason IS NOT NULL AND TRIM(defect_reason) <> ''",
+                    db_path,
+                    org_id,
+                )
+                if not has_defect_reason:
+                    missing_labels.append("nhóm nguyên nhân lỗi")
+
+            if any(k in _RELIABILITY_DEPENDENT_KPIS for k in kpis):
+                has_unplanned_downtime = _coverage_where_has_rows(
+                    "fact_downtime",
+                    "reason_code IS NOT NULL AND reason_code <> 'planned_pm'",
+                    db_path,
+                    org_id,
+                )
+                if not has_unplanned_downtime:
+                    missing_tables.append("fact_downtime")
+                    missing_labels.append("dữ liệu sự cố dừng máy ngoài planned_pm")
+
         if not missing_labels:
             return None
 
         return _build_capability_gap_response(
-            question, planner, entities, missing_labels, missing_tables
+            question,
+            planner,
+            entities,
+            list(dict.fromkeys(missing_labels)),
+            list(dict.fromkeys(missing_tables)),
         )
 
     except Exception:

@@ -16,6 +16,7 @@ import sqlite3
 from dataclasses import dataclass
 import re
 import tempfile
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -174,6 +175,82 @@ _NUMERIC_PLACEHOLDERS = {
     "n/a", "na", "tbd", "tba", "--", "-", "?",
     "__vd__001", "__vd__002",
 }
+
+_MECHANICAL_REASON_CODE_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("planned_pm", ("bao tri", "bao duong", "planned pm", "preventive", "pm", "dinh ky")),
+    ("changeover", ("doi khuon", "setup", "set up", "changeover", "canh chinh", "offset")),
+    ("electrical", ("mat dien", "dien", "cb", "cam bien", "sensor", "bien tan")),
+    ("tooling", ("mon dao", "gay dao", "dao", "tool", "insert", "jig", "fixture")),
+    ("material", ("ket phoi", "phoi", "thieu vat tu", "vat tu", "nguyen lieu", "loi lieu")),
+    ("mechanical", ("hong co", "ket co", "gay truc", "gay", "co khi", "bearing", "bac dan", "vong bi")),
+)
+
+_MECHANICAL_DEFECT_REASON_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("tooling", ("mon dao", "gay dao", "dao", "tool", "insert", "jig", "fixture")),
+    ("material", ("phoi", "vat lieu", "nguyen lieu", "thieu lieu", "rong xop", "lech mau")),
+    ("machine_setup", ("doi khuon", "setup", "set up", "offset", "chuong trinh", "canh chinh")),
+    ("operator", ("thao tac", "lap sai", "gan sai", "van hanh", "operator")),
+    ("dimension", ("kich thuoc", "dung sai", "tolerance", "meo", "ovality", "oval")),
+    ("surface_finish", ("be mat", "xuoc", "ba via", "surface", "rough", "tray xuoc")),
+    ("measurement", ("do luong", "calip", "caliper", "gauge", "inspection", "qc")),
+    ("machine", ("rung", "vibration", "ket", "sai hanh trinh", "sensor")),
+)
+
+
+def _normalize_classifier_text(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    if not text:
+        return ""
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    text = text.replace("đ", "d")
+    text = re.sub(r"[^a-z0-9]+", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _classify_keyword_reason(raw_text: Any, keyword_map: tuple[tuple[str, tuple[str, ...]], ...]) -> str:
+    normalized = _normalize_classifier_text(raw_text)
+    if not normalized:
+        return ""
+    for canonical, keywords in keyword_map:
+        if any(keyword in normalized for keyword in keywords):
+            return canonical
+    return ""
+
+
+def _resolve_mechanical_reason_code(raw_code: Any, raw_desc: Any) -> tuple[str, str]:
+    code = _text({"value": raw_code}, "value")
+    desc = _text({"value": raw_desc}, "value")
+    canonical_code = code.strip().lower()
+    allowed = {"mechanical", "electrical", "tooling", "material", "changeover", "planned_pm", "unknown"}
+    if canonical_code in allowed:
+        return canonical_code, desc
+    combined = " ".join(part for part in (code, desc) if part).strip()
+    classified = _classify_keyword_reason(combined, _MECHANICAL_REASON_CODE_KEYWORDS)
+    preserved_desc = desc or code
+    return (classified or "unknown"), preserved_desc
+
+
+def _resolve_mechanical_defect_reason(raw_reason: Any) -> str | None:
+    text = _text({"value": raw_reason}, "value")
+    if not text:
+        return None
+    normalized = text.strip().lower()
+    allowed = {
+        "tooling",
+        "material",
+        "machine_setup",
+        "operator",
+        "dimension",
+        "surface_finish",
+        "measurement",
+        "machine",
+        "unknown",
+    }
+    if normalized in allowed:
+        return normalized
+    classified = _classify_keyword_reason(text, _MECHANICAL_DEFECT_REASON_KEYWORDS)
+    return classified or "unknown"
 
 
 def _number(row: dict[str, Any], column: str, default: float = 0.0) -> float:
@@ -1237,8 +1314,8 @@ def _import_mechanical_mfg_tables(
             """
             INSERT INTO fact_production_run (
                 run_id, machine_id, product_id, run_date, shift,
-                planned_qty, actual_qty, defect_qty, downtime_minutes, setup_minutes, run_time_minutes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                planned_qty, actual_qty, defect_qty, defect_reason, downtime_minutes, setup_minutes, run_time_minutes
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 str(_require(row, "run_id", "fact_production_run")),
@@ -1249,6 +1326,7 @@ def _import_mechanical_mfg_tables(
                 _number(row, "planned_qty", 0.0),
                 _number(row, "actual_qty", 0.0),
                 _number(row, "defect_qty", 0.0),
+                _resolve_mechanical_defect_reason(row.get("defect_reason")),
                 _number(row, "downtime_minutes", 0.0),
                 _number(row, "setup_minutes", 0.0),
                 _number(row, "run_time_minutes", 0.0),
@@ -1262,6 +1340,7 @@ def _import_mechanical_mfg_tables(
         if machine_id is None:
             dropped_items.append({"sheet": "fact_downtime", "fk_column": "machine_code", "target_table": "dim_machine", "count": 1})
             continue
+        reason_code, reason_desc = _resolve_mechanical_reason_code(row.get("reason_code"), row.get("reason_desc"))
         conn.execute(
             """
             INSERT INTO fact_downtime (
@@ -1273,8 +1352,8 @@ def _import_mechanical_mfg_tables(
                 machine_id,
                 _date(row, "incident_date"),
                 _number(row, "duration_minutes", 0.0),
-                _text(row, "reason_code", "unknown"),  # optional: default 'unknown' for partial import
-                _text(row, "reason_desc"),
+                reason_code,
+                reason_desc,
                 _text(row, "shift"),
             ),
         )
@@ -1316,9 +1395,9 @@ def _import_mechanical_mfg_tables(
         conn.execute(
             """
             INSERT INTO fact_sales_order (
-                order_id, product_id, customer_id, order_date, promised_date,
+                order_id, product_id, customer_id, order_date, promised_date, actual_ship_date,
                 qty, unit_price, discount_pct, revenue, cogs, channel, status
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 str(_require(row, "order_id", "fact_sales_order")),
@@ -1326,6 +1405,7 @@ def _import_mechanical_mfg_tables(
                 customer_id,
                 _date(row, "order_date"),
                 _date(row, "promised_date", "") or None,
+                _date(row, "actual_ship_date", "") or None,
                 _number(row, "qty", 0.0),
                 _number(row, "unit_price", 0.0),
                 _number(row, "discount_pct", 0.0),

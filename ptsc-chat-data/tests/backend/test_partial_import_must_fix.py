@@ -242,6 +242,11 @@ def _make_planner(dimensions=None, kpis=None, intent="generic"):
     plan.dimensions = dimensions or []
     plan.kpis = kpis or []
     plan.intent = intent
+    plan.ranking_metric = ""
+    plan.query_mode = "generic"
+    plan.detail_level = ""
+    plan.time_grain = "none"
+    plan.coverage_profile = []
     return plan
 
 
@@ -303,6 +308,61 @@ def test_m3_capability_gap_for_margin_when_no_cogs():
     assert result is not None
     assert result["query_mode"] == "capability_gap"
     assert "giá vốn" in result["capability_gap"]["message_vi"]
+
+
+def test_m3_mechanical_otd_gap_when_actual_ship_date_missing():
+    """Mechanical P0: OTD asks for actual_ship_date; missing data must short-circuit to capability_gap."""
+    from sql_engine import _check_coverage_gap
+
+    planner = _make_planner(dimensions=["customer_name"], kpis=["otd_pct"])
+    with patch("sql_engine._coverage_table_has_rows", return_value=True), \
+         patch("sql_engine._coverage_where_has_rows", return_value=False):
+        result = _check_coverage_gap(planner, "/tmp/test.db", "default", "mechanical_manufacturing")
+
+    assert result is not None
+    assert result["query_mode"] == "capability_gap"
+    assert result["data_gap"]["requested_metric"] == "otd_pct"
+    assert "ngày giao thực tế" in result["capability_gap"]["message_vi"]
+
+
+def test_m3_mechanical_defect_pareto_gap_when_reason_missing():
+    """Mechanical P1a: defect Pareto must be blocked when defect_reason is absent."""
+    from sql_engine import _check_coverage_gap
+
+    planner = _make_planner(dimensions=[], kpis=["defect_by_reason"])
+
+    def _where_side_effect(table_name: str, predicate_sql: str, db_path: str, org_id: str) -> bool:
+        if table_name == "fact_production_run" and "defect_reason" in predicate_sql:
+            return False
+        return True
+
+    with patch("sql_engine._coverage_table_has_rows", return_value=True), \
+         patch("sql_engine._coverage_where_has_rows", side_effect=_where_side_effect):
+        result = _check_coverage_gap(planner, "/tmp/test.db", "default", "mechanical_manufacturing")
+
+    assert result is not None
+    assert result["query_mode"] == "capability_gap"
+    assert "nguyên nhân lỗi" in result["capability_gap"]["message_vi"]
+
+
+def test_m3_mechanical_mtbf_gap_when_unplanned_downtime_missing():
+    """Mechanical P1b: MTBF/MTTR need unplanned downtime evidence, not just production rows."""
+    from sql_engine import _check_coverage_gap
+
+    planner = _make_planner(dimensions=["machine_name"], kpis=["mtbf_hours"])
+
+    def _where_side_effect(table_name: str, predicate_sql: str, db_path: str, org_id: str) -> bool:
+        if table_name == "fact_downtime":
+            return False
+        return True
+
+    with patch("sql_engine._coverage_table_has_rows", return_value=True), \
+         patch("sql_engine._coverage_where_has_rows", side_effect=_where_side_effect):
+        result = _check_coverage_gap(planner, "/tmp/test.db", "default", "mechanical_manufacturing")
+
+    assert result is not None
+    assert result["query_mode"] == "capability_gap"
+    assert "fact_downtime" in result["capability_gap"]["missing_tables"]
 
 
 def test_m3_heavy_industry_bypasses_guard():

@@ -291,6 +291,19 @@ INSERT INTO fact_production_run (run_id, machine_id, product_id, run_date, shift
   ('RUN-00199', 1, 11, '2026-04-14', 'day', 92.0, 80.0, 2.0, 23.5, 21.9, 461.9),
   ('RUN-00200', 1, 13, '2026-04-14', 'night', 87.0, 85.0, 5.0, 7.7, 24.1, 439.7);
 
+UPDATE fact_production_run
+SET defect_reason = CASE
+  WHEN defect_qty <= 0 THEN NULL
+  WHEN ABS(id % 7) = 0 THEN 'tooling'
+  WHEN ABS(id % 7) = 1 THEN 'machine_setup'
+  WHEN ABS(id % 7) = 2 THEN 'surface_finish'
+  WHEN ABS(id % 7) = 3 THEN 'dimension'
+  WHEN ABS(id % 7) = 4 THEN 'operator'
+  WHEN ABS(id % 7) = 5 THEN 'measurement'
+  ELSE 'machine'
+END
+WHERE defect_qty > 0;
+
 -- fact_downtime (30 rows)
 INSERT INTO fact_downtime (downtime_id, machine_id, incident_date, start_time, end_time, duration_minutes, reason_code, reason_desc, shift) VALUES
   ('DT-0001', 4, '2026-03-24', '08:00', '10:00', 106.0, 'changeover', 'Sự cố changeover', 'night'),
@@ -1009,6 +1022,15 @@ INSERT INTO fact_sales_order (id, order_id, product_id, customer_id, order_date,
   (498, 'SO-20260498', 7, 20, '2026-04-05', '2026-04-23', 19, 4500000, 0.03, 82935000.0, 39900000, 'direct', 'shipped'),
   (499, 'SO-20260499', 9, 19, '2026-05-05', '2026-05-12', 30, 180000, 0.03, 5238000.0, 2550000, 'export', 'confirmed'),
   (500, 'SO-20260500', 4, 24, '2026-03-27', '2026-04-25', 44, 2500000, 0, 110000000, 52800000, 'export', 'shipped');
+
+UPDATE fact_sales_order
+SET actual_ship_date = CASE
+  WHEN status != 'shipped' THEN NULL
+  WHEN ABS(id % 5) = 0 THEN date(promised_date, '+2 day')
+  WHEN ABS(id % 4) = 0 THEN date(promised_date, '-1 day')
+  ELSE promised_date
+END
+WHERE status = 'shipped';
 
 -- fact_invoice (400 rows)
 INSERT INTO fact_invoice (invoice_id, order_id, customer_id, invoice_date, due_date, gross_amount, vat_amount, net_amount, paid_amount, status) VALUES

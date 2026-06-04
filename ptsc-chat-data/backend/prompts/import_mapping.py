@@ -7,7 +7,7 @@ may only choose among candidate tables/columns already proposed by the backend.
 
 from __future__ import annotations
 
-IMPORT_SCHEMA_MAPPING_PROMPT_VERSION = "import-mapping-v2-premium-excel-agent"
+IMPORT_SCHEMA_MAPPING_PROMPT_VERSION = "import-mapping-v3-mechanical-pilot"
 
 IMPORT_SCHEMA_MAPPING_SYSTEM_PROMPT = """\
 Bạn là chuyên gia mapping schema nhập liệu cho ORCA cho các workspace premium.
@@ -65,6 +65,16 @@ Ví dụ mapping mechanical/manufacturing:
 - `Downtime`, `Thời gian dừng`, `Stop Min` -> `downtime_minutes` hoặc `duration_minutes` tùy table
 - `Reason`, `Lý do dừng`, `Stop Reason` -> `reason_desc`
 - `Product`, `SKU`, `Mã hàng` -> `sku`
+- `KH`, `Kế hoạch`, `SL KH` -> `planned_qty`
+- `SL`, `SL thực xuất`, `Sản lượng thực tế` -> `actual_qty`
+- `Phế`, `Hàng lỗi`, `SL lỗi`, `NG` -> `defect_qty`
+- `Nguyên nhân lỗi`, `Lý do lỗi`, `Nhóm lỗi` -> `defect_reason`
+- `TG dừng`, `TG dừng máy`, `Phút dừng` -> `downtime_minutes` hoặc `duration_minutes` tùy table
+- `Mã nguyên nhân`, `Nhóm nguyên nhân`, `Code sự cố` -> `reason_code`
+- `Ngày hẹn giao`, `Hạn giao`, `Ngày giao dự kiến` -> `promised_date`
+- `Ngày giao thực tế`, `Giao thực tế`, `Actual ship date` -> `actual_ship_date`
+- `Mã KH`, `KH`, `Mã khách hàng` -> `customer_code`
+- `Tên KH`, `Khách hàng`, `Tên khách hàng` -> `customer_name`
 """
 
 

@@ -32,6 +32,7 @@ _EXPECTED_COUNTS = {
     "heavy_industry": 21,
     "commerce_logistics": 18,
     "real_estate_services": 15,
+    "mechanical_manufacturing": 18,
     "vas_metrics": 5,  # _shared
 }
 
@@ -67,8 +68,8 @@ def all_metrics_by_file():
 
 
 @pytest.fixture(scope="module")
-def all_71_metrics():
-    """All 71 metrics across 5 files (59 legacy + 12 mechanical_manufacturing)."""
+def all_77_metrics():
+    """All 77 metrics across 5 files (59 legacy + 18 mechanical_manufacturing)."""
     try:
         import yaml
     except ImportError:
@@ -221,9 +222,9 @@ def test_update_org_definitions_persists_approved_by(tmp_path, monkeypatch):
 # F-SEM.2b — source_tables non-empty + valid for all 71 metrics
 # ---------------------------------------------------------------------------
 
-def test_all_71_metrics_have_source_tables(all_71_metrics):
+def test_all_77_metrics_have_source_tables(all_77_metrics):
     """Every metric across all 5 template files must have source_tables non-empty."""
-    for fname, metrics in all_71_metrics.items():
+    for fname, metrics in all_77_metrics.items():
         for m in metrics:
             name = m.get("name", "?")
             src = m.get("source_tables")
@@ -232,12 +233,12 @@ def test_all_71_metrics_have_source_tables(all_71_metrics):
             assert len(src) > 0, f"{fname}/{name}: source_tables must not be empty"
 
 
-def test_all_source_tables_entries_are_in_allowed_tables(all_71_metrics):
+def test_all_source_tables_entries_are_in_allowed_tables(all_77_metrics):
     """Every table listed in source_tables must exist in ALLOWED_TABLES (semantic.py)."""
     allowed = _load_allowed_tables()
     assert len(allowed) > 0, "Could not parse ALLOWED_TABLES from semantic.py"
     violations: list[str] = []
-    for fname, metrics in all_71_metrics.items():
+    for fname, metrics in all_77_metrics.items():
         for m in metrics:
             name = m.get("name", "?")
             for tbl in m.get("source_tables") or []:
@@ -247,7 +248,7 @@ def test_all_source_tables_entries_are_in_allowed_tables(all_71_metrics):
 
 
 def test_source_tables_total_coverage():
-    """Sanity check: 71 metrics across 5 files all have the field."""
+    """Sanity check: 77 metrics across 5 files all have the field."""
     try:
         import yaml
     except ImportError:
@@ -256,4 +257,4 @@ def test_source_tables_total_coverage():
     for fpath in _ALL_METRICS_FILES:
         data = yaml.safe_load(fpath.read_text())
         total += len(data.get("metrics", []))
-    assert total == 71, f"Expected 71 metrics total, got {total}"
+    assert total == 77, f"Expected 77 metrics total, got {total}"

@@ -767,6 +767,40 @@ def _m029_mech_product_id_nullable(conn: sqlite3.Connection) -> None:
     pass
 
 
+def _m030_mech_optional_pilot_columns(conn: sqlite3.Connection) -> None:
+    """Mechanical pilot optional columns for OTD + defect Pareto."""
+    _add_column_if_missing(conn, "fact_sales_order", "actual_ship_date", "TEXT")
+    _add_column_if_missing(conn, "fact_production_run", "defect_reason", "TEXT")
+
+
+def _m031_import_mapping_plan_source_signature(conn: sqlite3.Connection) -> None:
+    """Add reusable-header signature support to import_mapping_plans."""
+    _add_column_if_missing(conn, "import_mapping_plans", "source_signature", "TEXT NOT NULL DEFAULT ''")
+    conn.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_import_mapping_plans_org_template_signature
+            ON import_mapping_plans(org_id, template_slug, source_signature)
+        """
+    )
+
+
+def _m032_org_memory_seed_state(conn: sqlite3.Connection) -> None:
+    """Track one-time template seed application so deleted seed entries stay deleted."""
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS org_memory_seed_state (
+            tenant_id TEXT NOT NULL,
+            template_slug TEXT NOT NULL,
+            seed_version TEXT NOT NULL,
+            seeded_at TEXT NOT NULL DEFAULT (datetime('now')),
+            PRIMARY KEY (tenant_id, template_slug, seed_version)
+        );
+        CREATE INDEX IF NOT EXISTS idx_org_memory_seed_state_tenant
+            ON org_memory_seed_state(tenant_id, template_slug);
+        """
+    )
+
+
 _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_tenant_id", _m001_tenant_id),
     ("002_org_identity", _m002_org_identity),
@@ -797,6 +831,9 @@ _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("027_import_mapping_plans", _m027_import_mapping_plans),
     ("028_org_feature_settings", _m028_org_feature_settings),
     ("029_mech_product_id_nullable", _m029_mech_product_id_nullable),
+    ("030_mech_optional_pilot_columns", _m030_mech_optional_pilot_columns),
+    ("031_import_mapping_plan_source_signature", _m031_import_mapping_plan_source_signature),
+    ("032_org_memory_seed_state", _m032_org_memory_seed_state),
 ]
 
 

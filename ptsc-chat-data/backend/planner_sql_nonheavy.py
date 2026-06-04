@@ -24,7 +24,7 @@ from planner_sql import (
 )
 from planner_text import sql_safe, time_bucket
 from schemas import QueryPlan
-from sql_dialect import date_cast, month_bucket, month_offset, string_agg
+from sql_dialect import date_cast, date_diff_days, month_bucket, month_offset, string_agg
 
 
 # ---------------------------------------------------------------------------
@@ -386,6 +386,94 @@ def _mechanical_downtime(
     return None
 
 
+def _mechanical_mtbf_mttr(
+    plan: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+    limit: int,
+) -> str | None:
+    """P1b: MTBF / MTTR from fact_production_run + fact_downtime without new tables."""
+    metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
+    dimension = plan.dimensions[0] if plan.dimensions else ""
+
+    if metric not in ("mtbf_hours", "mttr_hours"):
+        return None
+
+    sort_clause = "mtbf_hours DESC" if metric == "mtbf_hours" else "mttr_hours DESC"
+
+    if dimension in ("machine_name", "machine"):
+        return (
+            "WITH runtime AS ("
+            "SELECT pr.machine_id, ROUND(SUM(pr.run_time_minutes) / 60.0, 2) AS runtime_hours "
+            "FROM fact_production_run pr GROUP BY pr.machine_id"
+            "), incidents AS ("
+            "SELECT dt.machine_id, COUNT(*) AS unplanned_incident_count, "
+            "ROUND(SUM(dt.duration_minutes) / 60.0, 2) AS repair_hours "
+            "FROM fact_downtime dt "
+            "WHERE dt.reason_code IS NOT NULL AND dt.reason_code <> 'planned_pm' "
+            "GROUP BY dt.machine_id"
+            ") "
+            "SELECT m.machine_name AS machine_name, "
+            "m.production_line AS production_line, "
+            "rt.runtime_hours AS runtime_hours, "
+            "inc.repair_hours AS repair_hours, "
+            "inc.unplanned_incident_count AS unplanned_incident_count, "
+            "ROUND(rt.runtime_hours / NULLIF(inc.unplanned_incident_count, 0), 2) AS mtbf_hours, "
+            "ROUND(inc.repair_hours / NULLIF(inc.unplanned_incident_count, 0), 2) AS mttr_hours "
+            "FROM incidents inc "
+            "JOIN runtime rt ON rt.machine_id = inc.machine_id "
+            "JOIN dim_machine m ON m.machine_id = inc.machine_id "
+            f"ORDER BY {sort_clause} LIMIT {limit}"
+        )
+
+    if dimension == "production_line":
+        sql = (
+            "WITH runtime AS ("
+            "SELECT m.production_line AS production_line, ROUND(SUM(pr.run_time_minutes) / 60.0, 2) AS runtime_hours "
+            "FROM fact_production_run pr "
+            "JOIN dim_machine m ON m.machine_id = pr.machine_id "
+            "GROUP BY m.production_line"
+            "), incidents AS ("
+            "SELECT m.production_line AS production_line, COUNT(*) AS unplanned_incident_count, "
+            "ROUND(SUM(dt.duration_minutes) / 60.0, 2) AS repair_hours "
+            "FROM fact_downtime dt "
+            "JOIN dim_machine m ON m.machine_id = dt.machine_id "
+            "WHERE dt.reason_code IS NOT NULL AND dt.reason_code <> 'planned_pm' "
+            "GROUP BY m.production_line"
+            ") "
+            "SELECT inc.production_line AS production_line, "
+            "rt.runtime_hours AS runtime_hours, "
+            "inc.repair_hours AS repair_hours, "
+            "inc.unplanned_incident_count AS unplanned_incident_count, "
+            "ROUND(rt.runtime_hours / NULLIF(inc.unplanned_incident_count, 0), 2) AS mtbf_hours, "
+            "ROUND(inc.repair_hours / NULLIF(inc.unplanned_incident_count, 0), 2) AS mttr_hours "
+            "FROM incidents inc "
+            "JOIN runtime rt ON rt.production_line = inc.production_line"
+        )
+        sql = apply_where_clause(
+            sql,
+            build_followup_where_clause(conversation_context, {"production_line": "inc.production_line"}),
+        )
+        return f"{sql} ORDER BY {sort_clause} LIMIT {limit}"
+
+    return (
+        "WITH runtime AS ("
+        "SELECT ROUND(SUM(pr.run_time_minutes) / 60.0, 2) AS runtime_hours "
+        "FROM fact_production_run pr"
+        "), incidents AS ("
+        "SELECT COUNT(*) AS unplanned_incident_count, "
+        "ROUND(SUM(dt.duration_minutes) / 60.0, 2) AS repair_hours "
+        "FROM fact_downtime dt "
+        "WHERE dt.reason_code IS NOT NULL AND dt.reason_code <> 'planned_pm'"
+        ") "
+        "SELECT rt.runtime_hours AS runtime_hours, "
+        "inc.repair_hours AS repair_hours, "
+        "inc.unplanned_incident_count AS unplanned_incident_count, "
+        "ROUND(rt.runtime_hours / NULLIF(inc.unplanned_incident_count, 0), 2) AS mtbf_hours, "
+        "ROUND(inc.repair_hours / NULLIF(inc.unplanned_incident_count, 0), 2) AS mttr_hours "
+        "FROM runtime rt CROSS JOIN incidents inc"
+    )
+
+
 # ---------------------------------------------------------------------------
 # Real Estate & Services builders
 # ---------------------------------------------------------------------------
@@ -598,6 +686,39 @@ def _mechanical_customer_ar_defect(
     return None
 
 
+def _mechanical_defect_pareto(
+    plan: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+    limit: int,
+) -> str | None:
+    """P1a: defect Pareto by defect_reason."""
+    metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
+    dimension = plan.dimensions[0] if plan.dimensions else ""
+
+    if metric != "defect_by_reason" and dimension not in ("defect_reason", "reason_code"):
+        return None
+
+    return (
+        "WITH defect_agg AS ("
+        "SELECT COALESCE(NULLIF(TRIM(pr.defect_reason), ''), 'unknown') AS defect_reason, "
+        "SUM(pr.defect_qty) AS defect_qty, "
+        "SUM(pr.actual_qty) AS actual_qty "
+        "FROM fact_production_run pr "
+        "WHERE pr.defect_qty IS NOT NULL AND pr.defect_qty > 0 "
+        "GROUP BY COALESCE(NULLIF(TRIM(pr.defect_reason), ''), 'unknown')"
+        ") "
+        "SELECT defect_reason AS defect_reason, "
+        "defect_qty AS defect_qty, "
+        "actual_qty AS actual_qty, "
+        "ROUND(defect_qty * 100.0 / NULLIF(SUM(defect_qty) OVER (), 0), 2) AS defect_share_pct, "
+        "ROUND(SUM(defect_qty) OVER (ORDER BY defect_qty DESC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) "
+        "* 100.0 / NULLIF(SUM(defect_qty) OVER (), 0), 2) AS cumulative_share_pct, "
+        "ROW_NUMBER() OVER (ORDER BY defect_qty DESC) AS reason_rank "
+        "FROM defect_agg "
+        f"ORDER BY defect_qty DESC LIMIT {limit}"
+    )
+
+
 def _mechanical_inventory(
     plan: QueryPlan,
     conversation_context: dict[str, Any] | None,
@@ -712,6 +833,115 @@ def _mechanical_lead_time(
         "SUM(pr.actual_qty) AS total_qty "
         "FROM fact_production_run pr "
         "WHERE pr.actual_qty > 0"
+    )
+
+
+# ---------------------------------------------------------------------------
+# OTD / actual order lead time / late-order
+# ---------------------------------------------------------------------------
+
+def _mechanical_otd(
+    plan: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+    limit: int,
+) -> str | None:
+    """P0: on-time delivery / late-order / actual lead-time from fact_sales_order."""
+    metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
+    dimension = plan.dimensions[0] if plan.dimensions else ""
+
+    if metric not in ("otd_pct", "late_order_rate", "order_lead_time_days"):
+        return None
+
+    shipped_where = (
+        "so.status = 'shipped' "
+        "AND so.actual_ship_date IS NOT NULL "
+        "AND so.promised_date IS NOT NULL "
+        "AND so.order_date IS NOT NULL"
+    )
+    on_time_case = (
+        "CASE WHEN "
+        f"{date_cast('so.actual_ship_date')} <= {date_cast('so.promised_date')} "
+        "THEN 1 ELSE 0 END"
+    )
+    late_case = (
+        "CASE WHEN "
+        f"{date_cast('so.actual_ship_date')} > {date_cast('so.promised_date')} "
+        "THEN 1 ELSE 0 END"
+    )
+    otd_expr = f"ROUND(SUM({on_time_case}) * 100.0 / NULLIF(COUNT(DISTINCT so.order_id), 0), 2)"
+    late_expr = f"ROUND(SUM({late_case}) * 100.0 / NULLIF(COUNT(DISTINCT so.order_id), 0), 2)"
+    lead_expr = f"ROUND(AVG({date_diff_days('so.actual_ship_date', 'so.order_date')}), 2)"
+    order_clause = {
+        "otd_pct": "otd_pct DESC",
+        "late_order_rate": "late_order_rate DESC",
+        "order_lead_time_days": "order_lead_time_days DESC",
+    }.get(metric, "otd_pct DESC")
+
+    if dimension in ("customer_name", "customer"):
+        sql = (
+            "SELECT c.customer_name AS customer_name, "
+            "c.channel AS channel, "
+            "COUNT(DISTINCT so.order_id) AS shipped_order_count, "
+            f"SUM({on_time_case}) AS on_time_order_count, "
+            f"{otd_expr} AS otd_pct, "
+            f"{late_expr} AS late_order_rate, "
+            f"{lead_expr} AS order_lead_time_days "
+            "FROM fact_sales_order so "
+            "JOIN dim_customer c ON c.customer_id = so.customer_id "
+            f"WHERE {shipped_where}"
+        )
+        sql = apply_where_clause(
+            sql,
+            build_followup_where_clause(conversation_context, {"customer_name": "c.customer_name", "channel": "c.channel"}),
+        )
+        return f"{sql} GROUP BY c.customer_name, c.channel ORDER BY {order_clause} LIMIT {limit}"
+
+    if dimension in ("product_name", "product", "sku"):
+        sql = (
+            "SELECT p.sku AS sku, "
+            "p.product_name AS product_name, "
+            "p.category AS category, "
+            "COUNT(DISTINCT so.order_id) AS shipped_order_count, "
+            f"SUM({on_time_case}) AS on_time_order_count, "
+            f"{otd_expr} AS otd_pct, "
+            f"{late_expr} AS late_order_rate, "
+            f"{lead_expr} AS order_lead_time_days "
+            "FROM fact_sales_order so "
+            "JOIN dim_product p ON p.product_id = so.product_id "
+            f"WHERE {shipped_where}"
+        )
+        sql = apply_where_clause(
+            sql,
+            build_followup_where_clause(conversation_context, {"product_name": "p.product_name", "sku": "p.sku", "category": "p.category"}),
+        )
+        return f"{sql} GROUP BY p.sku, p.product_name, p.category ORDER BY {order_clause} LIMIT {limit}"
+
+    if dimension == "channel":
+        sql = (
+            "SELECT so.channel AS channel, "
+            "COUNT(DISTINCT so.order_id) AS shipped_order_count, "
+            f"SUM({on_time_case}) AS on_time_order_count, "
+            f"{otd_expr} AS otd_pct, "
+            f"{late_expr} AS late_order_rate, "
+            f"{lead_expr} AS order_lead_time_days "
+            "FROM fact_sales_order so "
+            f"WHERE {shipped_where}"
+        )
+        sql = apply_where_clause(
+            sql,
+            build_followup_where_clause(conversation_context, {"channel": "so.channel"}),
+        )
+        return f"{sql} GROUP BY so.channel ORDER BY {order_clause} LIMIT {limit}"
+
+    return (
+        "SELECT "
+        "COUNT(DISTINCT so.order_id) AS shipped_order_count, "
+        f"SUM({on_time_case}) AS on_time_order_count, "
+        f"{otd_expr} AS otd_pct, "
+        f"{late_expr} AS late_order_rate, "
+        f"{lead_expr} AS order_lead_time_days "
+        "FROM fact_sales_order so "
+        f"WHERE {shipped_where}"
     )
 
 
@@ -1239,7 +1469,16 @@ def build_nonheavy_deterministic_sql(
         result = _mechanical_lead_time(plan, conversation_context, limit)
         if result:
             return result
+        result = _mechanical_otd(plan, conversation_context, limit)
+        if result:
+            return result
+        result = _mechanical_defect_pareto(plan, conversation_context, limit)
+        if result:
+            return result
         result = _mechanical_production_ranking(plan, conversation_context, limit)
+        if result:
+            return result
+        result = _mechanical_mtbf_mttr(plan, conversation_context, limit)
         if result:
             return result
         result = _mechanical_downtime(plan, conversation_context, limit)

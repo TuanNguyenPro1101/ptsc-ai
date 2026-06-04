@@ -750,6 +750,10 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
                 "downtime_hours_by_reason" in mechanical_kpis
                 and any(token in normalized_for_template for token in ("reason", "nguyen nhan", "dung may", "downtime"))
             )
+            or (
+                "defect_by_reason" in mechanical_kpis
+                and any(token in normalized_for_template for token in ("pareto", "nguyen nhan loi", "ly do loi", "defect reason"))
+            )
             or {"oee", "defect_rate", "downtime_hours_by_reason"}.issubset(mechanical_kpis)
         )
         if deterministic_mechanical_hard_pattern:

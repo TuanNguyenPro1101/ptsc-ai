@@ -140,8 +140,8 @@ def _mechanical_workbook_bytes() -> bytes:
             ["CUS-001", "Honda Viet Nam", "automotive", "oem", "mien_nam", 5000000000],
         ],
         "fact_production_run": [
-            ["run_id", "machine_code", "sku", "run_date", "shift", "planned_qty", "actual_qty", "defect_qty", "downtime_minutes", "setup_minutes", "run_time_minutes"],
-            ["RUN-001", "MC-001", "SKU-001", "2026-05-01", "day", 1200, 1140, 18, 35, 20, 480],
+            ["run_id", "machine_code", "sku", "run_date", "shift", "planned_qty", "actual_qty", "defect_qty", "defect_reason", "downtime_minutes", "setup_minutes", "run_time_minutes"],
+            ["RUN-001", "MC-001", "SKU-001", "2026-05-01", "day", 1200, 1140, 18, "tooling", 35, 20, 480],
         ],
         "fact_downtime": [
             ["downtime_id", "machine_code", "incident_date", "duration_minutes", "reason_code", "reason_desc", "shift"],
@@ -152,8 +152,8 @@ def _mechanical_workbook_bytes() -> bytes:
             ["SKU-001", "2026-05-01", 680, 95, 210, 82000],
         ],
         "fact_sales_order": [
-            ["order_id", "sku", "customer_code", "order_date", "qty", "unit_price", "discount_pct", "revenue", "cogs", "channel", "status"],
-            ["SO-001", "SKU-001", "CUS-001", "2026-05-01", 400, 135000, 0.03, 52380000, 32800000, "oem", "confirmed"],
+            ["order_id", "sku", "customer_code", "order_date", "promised_date", "actual_ship_date", "qty", "unit_price", "discount_pct", "revenue", "cogs", "channel", "status"],
+            ["SO-001", "SKU-001", "CUS-001", "2026-05-01", "2026-05-08", "2026-05-07", 400, 135000, 0.03, 52380000, 32800000, "oem", "shipped"],
         ],
         "fact_invoice": [
             ["invoice_id", "order_id", "customer_code", "invoice_date", "due_date", "gross_amount", "vat_amount", "net_amount", "paid_amount", "status"],
@@ -443,6 +443,9 @@ def test_build_preview_payload_ai_mapping_enriches_messy_sheet(monkeypatch, tmp_
     source = tmp_path / "messy_downtime.xlsx"
     source.write_bytes(_messy_downtime_workbook_bytes())
 
+    monkeypatch.setattr(main.settings, "DB_PATH", str(tmp_path / "workspace_import_preview_ai_map.db"))
+    monkeypatch.setattr(main.settings, "DATA_CONNECTOR", "sqlite")
+    monkeypatch.setattr(main.settings, "DATABASE_URL", "")
     monkeypatch.setattr(main.settings, "AI_EXCEL_IMPORT_ENABLED", True)
     monkeypatch.setattr(main.settings, "AI_EXCEL_IMPORT_MODEL", "gpt-test")
     monkeypatch.setattr(
@@ -467,7 +470,7 @@ def test_build_preview_payload_ai_mapping_enriches_messy_sheet(monkeypatch, tmp_
     preview_payload = build_preview_payload(
         file_entries=[{"file_name": source.name, "file_size_bytes": source.stat().st_size, "path": str(source)}],
         template="mechanical_manufacturing",
-        org_id="mechanical-org",
+        org_id="mechanical-org-ai-map",
         plan="growth",
         enable_ai_mapping=True,
         explicit_ai_request=True,
@@ -479,7 +482,8 @@ def test_build_preview_payload_ai_mapping_enriches_messy_sheet(monkeypatch, tmp_
         for item in sheet_plan["column_mappings"]
     }
 
-    assert preview_payload["mapping_plan"]["prompt_version"] == "import-mapping-v2-premium-excel-agent"
+    assert preview_payload["mapping_plan"]["prompt_version"] == "import-mapping-v3-mechanical-pilot"
+    assert preview_payload["mapping_plan_reused"] is False
     assert sheet_plan["target_table"] == "fact_downtime"
     assert mapped_targets["ma may"] == "machine_code"
     assert mapped_targets["ngay su co"] == "incident_date"
@@ -491,6 +495,9 @@ def test_ai_mapping_confidence_tracks_llm_when_llm_changes_target_table(monkeypa
     source = tmp_path / "messy_downtime.xlsx"
     source.write_bytes(_messy_downtime_workbook_bytes())
 
+    monkeypatch.setattr(main.settings, "DB_PATH", str(tmp_path / "workspace_import_preview_ai_confidence.db"))
+    monkeypatch.setattr(main.settings, "DATA_CONNECTOR", "sqlite")
+    monkeypatch.setattr(main.settings, "DATABASE_URL", "")
     monkeypatch.setattr(main.settings, "AI_EXCEL_IMPORT_ENABLED", True)
     monkeypatch.setattr(main.settings, "AI_EXCEL_IMPORT_MODEL", "gpt-test")
     monkeypatch.setattr(
@@ -511,7 +518,7 @@ def test_ai_mapping_confidence_tracks_llm_when_llm_changes_target_table(monkeypa
     preview_payload = build_preview_payload(
         file_entries=[{"file_name": source.name, "file_size_bytes": source.stat().st_size, "path": str(source)}],
         template="mechanical_manufacturing",
-        org_id="mechanical-org",
+        org_id="mechanical-org-ai-confidence",
         plan="growth",
         enable_ai_mapping=True,
         explicit_ai_request=True,

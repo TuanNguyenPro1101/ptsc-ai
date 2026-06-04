@@ -122,6 +122,74 @@ metrics:
     last_reviewed: "2026-05-18"
     approved_by: "brian.nguyen@thegeng.com"
 
+  - name: defect_by_reason
+    label: Defect Pareto theo nguyên nhân
+    description: |
+      Tổng defect_qty phân theo defect_reason trên fact_production_run.
+      Dùng để xác định nhóm nguyên nhân lỗi chiếm tỷ trọng lớn nhất.
+    formula:
+      type: sql
+      expression: |
+        SUM(r.defect_qty)
+        FROM fact_production_run r
+        WHERE r.defect_reason IS NOT NULL AND TRIM(r.defect_reason) <> ''
+        GROUP BY r.defect_reason
+    grain: day
+    owner: "QC Team"
+    tags: [quality, defect, pareto, production]
+    aliases: [nguyên nhân lỗi, defect pareto, pareto lỗi, defect reason, nhóm lỗi]
+    source_tables: [fact_production_run]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  - name: mtbf_hours
+    label: MTBF (giờ giữa hai sự cố)
+    description: |
+      Mean Time Between Failures = tổng run_time_minutes / số lần dừng máy ngoài planned_pm.
+      Dùng để theo dõi độ tin cậy của máy hoặc dây chuyền.
+    formula:
+      type: sql
+      expression: |
+        (SELECT SUM(r.run_time_minutes) / 60.0 FROM fact_production_run r)
+        / NULLIF(
+          (SELECT COUNT(*) FROM fact_downtime d WHERE d.reason_code IS NOT NULL AND d.reason_code <> 'planned_pm'),
+          0
+        )
+    grain: week
+    owner: "Maintenance Team"
+    tags: [maintenance, reliability, production]
+    aliases: [mtbf, độ tin cậy máy, thời gian giữa hỏng hóc, reliability]
+    source_tables: [fact_production_run, fact_downtime]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  - name: mttr_hours
+    label: MTTR (giờ sửa chữa trung bình)
+    description: |
+      Mean Time To Repair = tổng duration_minutes / số lần dừng máy ngoài planned_pm.
+      Dùng để đánh giá tốc độ khôi phục máy sau sự cố.
+    formula:
+      type: sql
+      expression: |
+        (SELECT SUM(d.duration_minutes) / 60.0 FROM fact_downtime d WHERE d.reason_code IS NOT NULL AND d.reason_code <> 'planned_pm')
+        / NULLIF(
+          (SELECT COUNT(*) FROM fact_downtime d WHERE d.reason_code IS NOT NULL AND d.reason_code <> 'planned_pm'),
+          0
+        )
+    grain: week
+    owner: "Maintenance Team"
+    tags: [maintenance, reliability, repair]
+    aliases: [mttr, thời gian sửa chữa, thời gian khôi phục, repair time]
+    source_tables: [fact_downtime]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
+
   - name: inventory_on_hand_days
     label: Số ngày tồn kho
     description: |
@@ -185,6 +253,77 @@ metrics:
     owner: "Sales Team"
     tags: [revenue, sales, financial, core]
     aliases: [doanh thu, revenue, sales, doanh số, net revenue, bán hàng]
+    source_tables: [fact_sales_order]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  - name: otd_pct
+    label: Tỷ lệ giao hàng đúng hạn
+    description: |
+      On-time delivery = số đơn shipped có actual_ship_date <= promised_date / tổng đơn shipped có actual_ship_date.
+      Dùng để theo dõi cam kết giao hàng theo khách, SKU hoặc kênh.
+    formula:
+      type: sql
+      expression: |
+        CAST(SUM(CASE WHEN o.actual_ship_date <= o.promised_date THEN 1 ELSE 0 END) AS REAL)
+        / NULLIF(COUNT(o.order_id), 0)
+        FROM fact_sales_order o
+        WHERE o.status = 'shipped'
+          AND o.actual_ship_date IS NOT NULL
+          AND o.promised_date IS NOT NULL
+    grain: month
+    owner: "Planning Team"
+    tags: [delivery, otd, sales, service]
+    aliases: [otd, giao hàng đúng hạn, đúng hẹn, giao đúng hẹn, on time delivery]
+    source_tables: [fact_sales_order]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  - name: order_lead_time_days
+    label: Lead time đơn hàng thực tế
+    description: |
+      Số ngày trung bình từ order_date tới actual_ship_date cho các đơn shipped.
+      Giúp theo dõi thời gian đáp ứng khách hàng thực tế.
+    formula:
+      type: sql
+      expression: |
+        AVG(julianday(o.actual_ship_date) - julianday(o.order_date))
+        FROM fact_sales_order o
+        WHERE o.status = 'shipped'
+          AND o.actual_ship_date IS NOT NULL
+          AND o.order_date IS NOT NULL
+    grain: month
+    owner: "Planning Team"
+    tags: [delivery, lead_time, sales]
+    aliases: [lead time đơn hàng, order lead time, thời gian giao thực tế, cycle giao hàng]
+    source_tables: [fact_sales_order]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-05-18"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  - name: late_order_rate
+    label: Tỷ lệ đơn giao trễ
+    description: |
+      Tỷ lệ đơn shipped có actual_ship_date > promised_date trên tổng đơn shipped có actual_ship_date.
+      Dùng để phát hiện nhóm khách/SKU/channel đang kéo OTD xuống.
+    formula:
+      type: sql
+      expression: |
+        CAST(SUM(CASE WHEN o.actual_ship_date > o.promised_date THEN 1 ELSE 0 END) AS REAL)
+        / NULLIF(COUNT(o.order_id), 0)
+        FROM fact_sales_order o
+        WHERE o.status = 'shipped'
+          AND o.actual_ship_date IS NOT NULL
+          AND o.promised_date IS NOT NULL
+    grain: month
+    owner: "Planning Team"
+    tags: [delivery, delay, sales]
+    aliases: [đơn trễ, giao trễ, late order, late order rate, tỷ lệ giao trễ]
     source_tables: [fact_sales_order]
     approval_status: approved
     version: "1.0"

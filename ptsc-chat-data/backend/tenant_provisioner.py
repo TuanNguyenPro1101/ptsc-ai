@@ -224,6 +224,7 @@ def apply_postgres_tenant_patches(database_url: str | None = None) -> None:
 
     Current patches:
       P001: fact_production_run.product_id DROP NOT NULL (all schemas, mech partial import).
+      P002: add fact_sales_order.actual_ship_date + fact_production_run.defect_reason.
     """
     import logging
     from config import settings
@@ -262,6 +263,42 @@ def apply_postgres_tenant_patches(database_url: str | None = None) -> None:
                         ) THEN
                             EXECUTE format(
                                 'ALTER TABLE %I.fact_production_run ALTER COLUMN product_id DROP NOT NULL',
+                                r.schema_name
+                            );
+                        END IF;
+                    END LOOP;
+                END;
+                $$
+            """)
+            conn.execute("""
+                DO $$
+                DECLARE
+                    r RECORD;
+                BEGIN
+                    FOR r IN
+                        SELECT schema_name
+                        FROM information_schema.schemata
+                        WHERE schema_name = 'public' OR schema_name LIKE 'org_%'
+                        ORDER BY schema_name
+                    LOOP
+                        IF EXISTS (
+                            SELECT 1 FROM information_schema.tables
+                            WHERE table_schema = r.schema_name
+                              AND table_name   = 'fact_sales_order'
+                        ) THEN
+                            EXECUTE format(
+                                'ALTER TABLE %I.fact_sales_order ADD COLUMN IF NOT EXISTS actual_ship_date DATE',
+                                r.schema_name
+                            );
+                        END IF;
+
+                        IF EXISTS (
+                            SELECT 1 FROM information_schema.tables
+                            WHERE table_schema = r.schema_name
+                              AND table_name   = 'fact_production_run'
+                        ) THEN
+                            EXECUTE format(
+                                'ALTER TABLE %I.fact_production_run ADD COLUMN IF NOT EXISTS defect_reason TEXT',
                                 r.schema_name
                             );
                         END IF;
