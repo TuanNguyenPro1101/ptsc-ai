@@ -60,7 +60,9 @@ CREATE TABLE IF NOT EXISTS fact_production_run (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     run_id              TEXT NOT NULL UNIQUE,
     machine_id          INTEGER NOT NULL REFERENCES dim_machine(machine_id),
-    product_id          INTEGER NOT NULL REFERENCES dim_product(product_id),
+    -- Nullable FK: partial import inserts runs without product master.
+    -- Queries join dim_product only when populated.
+    product_id          INTEGER REFERENCES dim_product(product_id),
     run_date            TEXT NOT NULL,   -- ISO 8601 YYYY-MM-DD
     shift               TEXT NOT NULL DEFAULT 'day',  -- day / night / overtime
     planned_qty         REAL NOT NULL DEFAULT 0,

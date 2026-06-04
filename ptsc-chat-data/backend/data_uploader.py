@@ -190,7 +190,12 @@ def _number(row: dict[str, Any], column: str, default: float = 0.0) -> float:
         return default
     if text.upper().startswith(EXAMPLE_ROW_SENTINEL):
         return default
-    return float(text.replace(",", ""))
+    try:
+        return float(text.replace(",", ""))
+    except (ValueError, TypeError):
+        # Non-numeric string in a numeric column (e.g. reason_desc mapped to downtime_minutes
+        # by the AI mapper). Return default rather than crashing the import.
+        return default
 
 
 def _date(row: dict[str, Any], column: str, default: str = "2024-01-01") -> str:
@@ -828,21 +833,21 @@ def _import_commerce_tables(
         loaded["fact_inventory"] = len(tables["fact_inventory"])
 
     for row in tables.get("fact_sales", []):
-        sku = str(_require(row, "sku", "fact_sales"))
-        customer_code = str(_require(row, "customer_code", "fact_sales"))
-        product_id = product_ids.get(sku)
-        customer_id = customer_ids.get(customer_code)
-        if product_id is None:
-            dropped_items.append({"sheet": "fact_sales", "fk_column": "sku", "target_table": "dim_product", "count": 1})
-            continue
-        if customer_id is None:
-            dropped_items.append({"sheet": "fact_sales", "fk_column": "customer_code", "target_table": "dim_customer", "count": 1})
-            continue
+        # Partial import: sku/customer_code are optional — FK may be null when master tables
+        # not yet imported. Revenue/cogs are used directly if provided; otherwise computed.
+        sku = _text(row, "sku")
+        customer_code = _text(row, "customer_code")
+        product_id = product_ids.get(sku) if sku else None
+        customer_id = customer_ids.get(customer_code) if customer_code else None
         qty = _number(row, "qty", 0.0)
         unit_price = _number(row, "unit_price", 0.0)
         discount_pct = _number(row, "discount_pct", 0.0)
-        revenue = qty * unit_price * (1 - discount_pct)
-        cogs = qty * float(product_costs.get(sku, 0.0))
+        # Prefer directly-imported revenue/cogs (from messy files like "Thành tiền", "Giá vốn");
+        # fall back to computing from unit_price × qty and unit_cost × qty.
+        revenue_raw = _number(row, "revenue", None)
+        cogs_raw = _number(row, "cogs", None)
+        revenue = revenue_raw if revenue_raw is not None else qty * unit_price * (1 - discount_pct)
+        cogs = cogs_raw if cogs_raw is not None else qty * float(product_costs.get(sku or "", 0.0))
         conn.execute(
             """
             INSERT INTO fact_sales (
@@ -1215,11 +1220,11 @@ def _import_mechanical_mfg_tables(
         machine_id = machine_ids.get(_text(row, "machine_code"))
         product_id = product_ids.get(_text(row, "sku"))
         if machine_id is None:
+            # machine_code is a hard required FK — no dim_machine row = drop
             dropped_items.append({"sheet": "fact_production_run", "fk_column": "machine_code", "target_table": "dim_machine", "count": 1})
             continue
-        if product_id is None:
-            dropped_items.append({"sheet": "fact_production_run", "fk_column": "sku", "target_table": "dim_product", "count": 1})
-            continue
+        # product_id is optional FK: partial import without dim_product inserts NULL
+        # (fact_production_run.product_id is nullable per schema.sql)
         conn.execute(
             """
             INSERT INTO fact_production_run (
@@ -1260,7 +1265,7 @@ def _import_mechanical_mfg_tables(
                 machine_id,
                 _date(row, "incident_date"),
                 _number(row, "duration_minutes", 0.0),
-                str(_require(row, "reason_code", "fact_downtime")),
+                _text(row, "reason_code", "unknown"),  # optional: default 'unknown' for partial import
                 _text(row, "reason_desc"),
                 _text(row, "shift"),
             ),

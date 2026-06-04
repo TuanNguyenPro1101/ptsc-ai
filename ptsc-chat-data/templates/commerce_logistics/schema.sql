@@ -70,14 +70,16 @@ CREATE TABLE IF NOT EXISTS fact_inventory (
 CREATE TABLE IF NOT EXISTS fact_sales (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     order_id        TEXT NOT NULL,
-    product_id      INTEGER NOT NULL REFERENCES dim_product(product_id),
-    customer_id     INTEGER NOT NULL REFERENCES dim_customer(customer_id),
+    -- Nullable FKs: partial import inserts sales without product/customer master.
+    -- Queries join dim_product/dim_customer only when those tables are populated.
+    product_id      INTEGER REFERENCES dim_product(product_id),
+    customer_id     INTEGER REFERENCES dim_customer(customer_id),
     order_date      TEXT NOT NULL,
     qty             REAL NOT NULL DEFAULT 1,
     unit_price      REAL NOT NULL DEFAULT 0,
     discount_pct    REAL NOT NULL DEFAULT 0,
-    revenue         REAL NOT NULL DEFAULT 0,   -- qty * unit_price * (1 - discount_pct)
-    cogs            REAL NOT NULL DEFAULT 0,   -- qty * unit_cost
+    revenue         REAL NOT NULL DEFAULT 0,   -- imported directly or qty * unit_price * (1 - discount_pct)
+    cogs            REAL NOT NULL DEFAULT 0,   -- imported directly or qty * unit_cost
     channel         TEXT,
     is_returned     INTEGER NOT NULL DEFAULT 0
 );

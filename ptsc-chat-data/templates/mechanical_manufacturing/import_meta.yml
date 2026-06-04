@@ -14,7 +14,7 @@
     "fact_downtime": { "pk": "downtime_id", "foreign_keys": { "machine_code": "dim_machine.machine_code" } },
     "fact_inventory_on_hand": { "pk": ["sku", "snapshot_date"], "foreign_keys": { "sku": "dim_product.sku" } },
     "fact_sales_order": {
-      "pk": ["order_id", "sku", "customer_code"],
+      "pk": "order_id",
       "tier": "core",
       "foreign_keys": { "sku": "dim_product.sku", "customer_code": "dim_customer.customer_code" }
     },
