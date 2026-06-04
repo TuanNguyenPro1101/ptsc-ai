@@ -17,11 +17,14 @@ if str(BACKEND_DIR) not in sys.path:
 import main
 from agents.excel_schema_import import build_preview_payload, commit_with_mapping
 from artifact_store import get_artifact
+from config import settings as config_settings
 from data_connector import build_data_connector
 from import_mapping_store import get_mapping_plan
 from org_store import create_org_with_admin, get_org
+from planner_sql_nonheavy import _mechanical_defect_pareto, _mechanical_mtbf_mttr, _mechanical_otd
 from postgres_pool import close_all_pools
 from request_context import RequestContext, request_context_scope
+from schemas import QueryPlan
 from tenant_provisioner import drop_tenant
 from workspace_dataset import resolve_workspace_db_path
 
@@ -195,6 +198,16 @@ def _messy_downtime_workbook_bytes() -> bytes:
     buffer = BytesIO()
     workbook.save(buffer)
     return buffer.getvalue()
+
+
+def _mechanical_gold_fixture_path() -> Path:
+    return Path(__file__).resolve().parents[2] / "scripts" / "test_data" / "co_khi_dai_phat_t3.xlsx"
+
+
+def _mech_plan(**kwargs):
+    defaults = dict(intent="generic", query_mode="ranking", strategy="deterministic", kpis=[], dimensions=[], limit=10)
+    defaults.update(kwargs)
+    return QueryPlan(**defaults)
 
 
 def test_workspace_import_commit_creates_isolated_sqlite_mart(tmp_path) -> None:
@@ -527,6 +540,87 @@ def test_ai_mapping_confidence_tracks_llm_when_llm_changes_target_table(monkeypa
     sheet_plan = preview_payload["mapping_plan"]["files"][0]["sheets"][0]
     assert sheet_plan["target_table"] == "dim_machine"
     assert sheet_plan["confidence"] == pytest.approx(0.61)
+
+
+def test_mechanical_gold_fixture_imports_known_kpis_without_ai(monkeypatch, tmp_path) -> None:
+    source = _mechanical_gold_fixture_path()
+    meta_db = tmp_path / "mechanical_gold_meta.db"
+    mart_db = tmp_path / "mechanical_gold.sqlite"
+
+    monkeypatch.setattr(config_settings, "DB_PATH", str(meta_db))
+    monkeypatch.setattr(config_settings, "DATA_CONNECTOR", "sqlite")
+    monkeypatch.setattr(config_settings, "DATABASE_URL", "")
+
+    file_entries = [{"file_name": source.name, "file_size_bytes": source.stat().st_size, "path": str(source)}]
+    preview_payload = build_preview_payload(
+        file_entries=file_entries,
+        template="mechanical_manufacturing",
+        org_id="mechanical-gold-fixture",
+        plan="growth",
+        enable_ai_mapping=False,
+        explicit_ai_request=False,
+    )
+
+    expected_tables = {
+        "dim_machine",
+        "dim_product",
+        "dim_customer",
+        "fact_production_run",
+        "fact_downtime",
+        "fact_sales_order",
+    }
+    assert expected_tables.issubset(set(preview_payload["committable_tables"]))
+    assert preview_payload["summary"]["can_commit"] is True
+    assert preview_payload["skipped_tables"] == []
+
+    result, applied_plan = commit_with_mapping(
+        file_entries=file_entries,
+        template="mechanical_manufacturing",
+        org_id="mechanical-gold-fixture",
+        plan="growth",
+        connector="sqlite",
+        sqlite_db_path=str(mart_db),
+        allow_partial=True,
+    )
+
+    assert expected_tables.issubset(set(applied_plan["imported_tables"]))
+    assert result.tables["fact_sales_order"] == 8
+
+    conn = sqlite3.connect(mart_db)
+    conn.row_factory = sqlite3.Row
+    try:
+        order = dict(
+            conn.execute(
+                "SELECT order_id, revenue, cogs, actual_ship_date "
+                "FROM fact_sales_order WHERE order_id = 'SO002'"
+            ).fetchone()
+        )
+        assert order["revenue"] == pytest.approx(14400000.0)
+        assert order["cogs"] == pytest.approx(9000000.0)
+
+        otd_row = dict(conn.execute(_mechanical_otd(_mech_plan(kpis=["otd_pct"]), None, 10)).fetchone())
+        assert otd_row["shipped_order_count"] == 7
+        assert otd_row["on_time_order_count"] == 4
+        assert otd_row["otd_pct"] == pytest.approx(57.14, abs=0.01)
+        assert otd_row["shipped_order_count"] - otd_row["on_time_order_count"] == 3
+
+        defect_row = dict(
+            conn.execute(
+                _mechanical_defect_pareto(
+                    _mech_plan(kpis=["defect_by_reason"], dimensions=["defect_reason"]),
+                    None,
+                    10,
+                )
+            ).fetchone()
+        )
+        assert defect_row["defect_reason"] == "mòn dao"
+        assert defect_row["defect_qty"] == pytest.approx(50.0)
+        assert defect_row["reason_rank"] == 1
+
+        mtbf_row = dict(conn.execute(_mechanical_mtbf_mttr(_mech_plan(kpis=["mtbf_hours"]), None, 10)).fetchone())
+        assert mtbf_row["unplanned_incident_count"] == 5
+    finally:
+        conn.close()
 
 
 def test_import_ai_map_route_requires_premium_tier(tmp_path) -> None:
