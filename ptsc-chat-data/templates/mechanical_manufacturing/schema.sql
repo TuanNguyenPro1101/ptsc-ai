@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS fact_production_run (
     planned_qty         REAL NOT NULL DEFAULT 0,
     actual_qty          REAL NOT NULL DEFAULT 0,
     defect_qty          REAL NOT NULL DEFAULT 0,
-    defect_reason       TEXT,            -- tooling / material / machine_setup / operator / dimension / surface_finish / measurement / machine / unknown
+    defect_reason       TEXT,            -- free-text defect reason from shop floor (e.g. mon dao, loi be mat)
     downtime_minutes    REAL NOT NULL DEFAULT 0,
     setup_minutes       REAL NOT NULL DEFAULT 0,       -- changeover time
     run_time_minutes    REAL NOT NULL DEFAULT 0        -- net production time

@@ -56,7 +56,7 @@ _GENERAL_COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
     "duration_minutes": ("downtime", "stop min", "thoi gian dung", "duration"),
     "reason_desc": ("reason", "stop reason", "ly do dung", "ly do", "mo ta su co"),
     "reason_code": ("reason code", "ma nguyen nhan", "stop code"),
-    "sku": ("sku", "product", "ma hang", "ma san pham", "item code", "sp", "ma sp", "san pham", "ten sp"),
+    "sku": ("sku", "ma hang", "ma san pham", "item code", "sp", "ma sp", "product code", "item sku"),
     "customer_code": ("customer", "ma khach hang", "customer code", "client", "ma kh", "khach hang", "kh"),
     "order_id": ("order", "so", "ma don hang", "sales order", "so don", "ma don", "so hd", "invoice no"),
     "invoice_id": ("invoice", "hoa don", "ma hoa don"),
@@ -72,10 +72,10 @@ _GENERAL_COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
     "qty": ("qty", "so luong", "sl", "quantity", "so sp", "don vi"),
     "channel": ("channel", "kenh", "kenh ban hang", "kenh phan phoi", "sales channel"),
     # dim_product — shared
-    "product_name": ("product name", "ten san pham", "ten hang hoa", "item name", "ten sp", "ten hang"),
+    "product_name": ("product name", "ten san pham", "ten hang hoa", "item name", "ten sp", "ten hang", "san pham"),
     "category": ("category", "nhom", "phan loai", "loai hang", "danh muc"),
     "brand": ("brand", "thuong hieu", "nha san xuat", "hang sx"),
-    "unit_cost": ("unit cost", "gia nhap", "chi phi don vi", "import price", "cost price"),
+    "unit_cost": ("unit cost", "gia nhap", "chi phi don vi", "import price", "cost price", "gia von"),
     # dim_customer — shared
     "customer_name": ("customer name", "ten khach hang", "ten kh", "client name", "ten cong ty"),
     "segment": ("segment", "phan khuc", "phan khuc thi truong", "nhom kh"),
@@ -85,25 +85,35 @@ _GENERAL_COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
 _TEMPLATE_COLUMN_ALIASES: dict[str, dict[str, tuple[str, ...]]] = {
     "mechanical_manufacturing": {
         "machine_code": ("ma may", "ky hieu may", "mc", "may sx"),
+        "production_line": ("chuyen", "line", "day chuyen", "production line"),
+        "capacity_per_hour": ("cong suat gio", "cong suat/gio", "san luong gio", "capacity per hour"),
+        "maintenance_cycle_days": ("chu ky bt", "chu ky bt ngay", "chu ky bao tri", "bao tri ngay", "maintenance cycle"),
         "run_date": ("ngay sx", "ngay san xuat", "ngay chay", "ngay"),
         "incident_date": ("ngay su co", "ngay dung may", "ngay dung", "ngay"),
         "shift": ("ca", "kip", "ca lam", "ca sx"),
+        "run_id": ("ma lenh", "ma lenh sx", "lenh sx", "ma ca", "run id"),
         "planned_qty": ("kh", "ke hoach", "sl ke hoach", "san luong ke hoach", "target"),
         "actual_qty": ("sl", "sl thuc te", "thuc xuat", "san luong thuc te", "output"),
         "defect_qty": ("phe", "hang loi", "hang hong", "sl loi", "loi", "ng"),
         "defect_reason": ("nguyen nhan loi", "ly do loi", "nhom loi", "loi cong doan", "defect reason"),
         "downtime_minutes": ("tg dung", "tg dung may", "phut dung", "thoi gian dung", "stop min"),
-        "duration_minutes": ("tg dung", "tg dung may", "phut dung", "thoi gian dung", "stop min"),
+        "duration_minutes": ("tg dung", "tg dung may", "phut dung", "thoi gian dung", "thoi gian phut", "stop min"),
         "reason_code": ("ma nguyen nhan", "nhom nguyen nhan", "code su co"),
-        "reason_desc": ("ly do dung", "nguyen nhan dung", "mo ta su co", "ghi chu su co", "ghi chu loi"),
-        "sku": ("ma sp", "sp", "ma hang", "ma ban thanh pham", "san pham"),
+        "product_name": ("ten sp", "ten san pham", "san pham", "ten hang"),
+        "reason_desc": ("nguyen nhan", "ly do su co", "ly do dung", "nguyen nhan dung", "mo ta su co", "ghi chu su co", "ghi chu loi"),
+        "sku": ("ma sp", "sp", "ma hang", "ma ban thanh pham", "sku"),
+        "unit_cost": ("gia von", "gia thanh", "chi phi don vi"),
+        "unit_of_measure": ("dvt", "don vi tinh", "don vi"),
         "customer_code": ("ma kh", "kh", "ma khach hang"),
         "customer_name": ("ten kh", "ten khach hang"),
         "unit_price": ("don gia", "gia ban"),
         "revenue": ("thanh tien", "tong tien", "doanh thu", "gia tri"),
         "cogs": ("gia von", "chi phi von"),
         "promised_date": ("ngay hen giao", "han giao", "ngay giao du kien", "promised date"),
-        "actual_ship_date": ("ngay giao thuc te", "giao thuc te", "ngay giao", "actual ship date"),
+        "actual_ship_date": ("ngay giao thuc te", "ngay giao thuc", "giao thuc te", "actual ship date"),
+        "order_date": ("ngay dat", "ngay dat hang", "order date"),
+        "setup_minutes": ("setup", "setup phut", "tg setup", "thoi gian setup"),
+        "run_time_minutes": ("tg chay", "tg chay phut", "thoi gian chay", "run time", "runtime"),
     },
 }
 
@@ -473,6 +483,172 @@ def _column_alias_priority(
     return (0, 0)
 
 
+def _header_contains_phrase(header: str, *phrases: str) -> bool:
+    normalized_header = _normalize(header)
+    if not normalized_header:
+        return False
+    for phrase in phrases:
+        normalized_phrase = _normalize(phrase)
+        if normalized_phrase and normalized_phrase in normalized_header:
+            return True
+    return False
+
+
+def _is_identity_column(column_name: str) -> bool:
+    normalized = str(column_name or "").strip().lower()
+    return (
+        normalized == "sku"
+        or normalized.endswith("_id")
+        or normalized.endswith("_code")
+    )
+
+
+def _is_name_column(column_name: str) -> bool:
+    normalized = str(column_name or "").strip().lower()
+    return normalized.endswith("_name") or normalized in {"product_name", "customer_name", "machine_name"}
+
+
+def _semantic_score_adjustment(
+    header: str,
+    *,
+    table_name: str,
+    column_name: str,
+) -> float:
+    normalized_header = _normalize(header)
+    tokens = _token_set(header)
+    if not normalized_header:
+        return 0.0
+
+    adjustment = 0.0
+
+    header_is_name = bool({"ten", "name"} & tokens)
+    header_is_identity = bool({"ma", "code", "id"} & tokens) or normalized_header == "sku" or "sku" in tokens
+    header_is_dateish = bool({"ngay", "date"} & tokens)
+
+    if header_is_name:
+        if _is_identity_column(column_name):
+            adjustment -= 0.55
+        if _is_name_column(column_name):
+            adjustment += 0.22
+
+    if header_is_identity:
+        if _is_name_column(column_name):
+            adjustment -= 0.3
+        if _is_identity_column(column_name):
+            adjustment += 0.18
+
+    if "lenh" in tokens:
+        if column_name == "run_id":
+            adjustment += 0.46
+        elif column_name.endswith("_id"):
+            adjustment += 0.18
+
+    if ("order" in tokens or "don" in tokens) and header_is_identity:
+        if column_name == "order_id":
+            adjustment += 0.42
+        if column_name == "order_date":
+            adjustment -= 0.35
+
+    if "invoice" in tokens and header_is_identity:
+        if column_name == "invoice_id":
+            adjustment += 0.38
+        if column_name == "invoice_date":
+            adjustment -= 0.28
+
+    if header_is_dateish and not header_is_identity:
+        if column_name.endswith("_date"):
+            adjustment += 0.12
+        if _is_identity_column(column_name):
+            adjustment -= 0.1
+
+    if "chuyen" in tokens or "line" in tokens:
+        if column_name == "production_line":
+            adjustment += 0.5
+        elif _is_identity_column(column_name):
+            adjustment -= 0.15
+
+    if _header_contains_phrase(header, "cong suat", "capacity per hour"):
+        if column_name == "capacity_per_hour":
+            adjustment += 0.48
+        elif column_name == "production_line":
+            adjustment -= 0.12
+
+    if _header_contains_phrase(header, "chu ky", "bao tri", "maintenance cycle"):
+        if column_name == "maintenance_cycle_days":
+            adjustment += 0.48
+
+    if normalized_header == "dvt" or _header_contains_phrase(header, "don vi tinh"):
+        if column_name == "unit_of_measure":
+            adjustment += 0.55
+        elif column_name in {"unit_price", "unit_cost"}:
+            adjustment -= 0.18
+
+    if _header_contains_phrase(header, "gia von", "cost price", "unit cost"):
+        if column_name in {"unit_cost", "cogs"}:
+            adjustment += 0.34
+        if column_name == "unit_price":
+            adjustment -= 0.24
+
+    if _header_contains_phrase(header, "don gia", "unit price"):
+        if column_name == "unit_price":
+            adjustment += 0.3
+        if column_name in {"unit_cost", "cogs"}:
+            adjustment -= 0.12
+
+    if "giao" in tokens or "ship" in tokens:
+        if column_name == "actual_ship_date":
+            adjustment += 0.28
+        if column_name == "promised_date":
+            adjustment += 0.16
+        if column_name == "order_date":
+            adjustment -= 0.28
+
+    if "hen" in tokens or "promised" in tokens:
+        if column_name == "promised_date":
+            adjustment += 0.24
+        if column_name == "actual_ship_date":
+            adjustment -= 0.08
+
+    if "thuc" in tokens or "actual" in tokens:
+        if column_name == "actual_ship_date":
+            adjustment += 0.24
+        if column_name == "promised_date":
+            adjustment -= 0.16
+
+    if "dat" in tokens or "order" in tokens:
+        if column_name == "order_date":
+            adjustment += 0.26
+        if column_name in {"actual_ship_date", "promised_date"}:
+            adjustment -= 0.14
+
+    if "setup" in tokens:
+        if column_name == "setup_minutes":
+            adjustment += 0.45
+
+    if "chay" in tokens or _header_contains_phrase(header, "run time", "runtime"):
+        if column_name == "run_time_minutes":
+            adjustment += 0.4
+        if column_name == "run_date":
+            adjustment -= 0.1
+
+    if "dung" in tokens or "downtime" in tokens or "stop" in tokens:
+        if column_name in {"downtime_minutes", "duration_minutes"}:
+            adjustment += 0.3
+        if column_name.endswith("_qty"):
+            adjustment -= 0.24
+
+    if "phut" in tokens or "minute" in tokens or "minutes" in tokens:
+        if column_name in {"downtime_minutes", "duration_minutes", "setup_minutes", "run_time_minutes"}:
+            adjustment += 0.12
+        if column_name.endswith("_qty"):
+            adjustment -= 0.12
+
+    if table_name == "fact_production_run" and column_name == "run_id" and _header_contains_phrase(header, "ma lenh", "run id"):
+        adjustment += 0.2
+
+    return adjustment
+
+
 def _table_aliases(spec: ImportTableSpec) -> set[str]:
     aliases = {
         _normalize(spec.table_name),
@@ -502,7 +678,13 @@ def _best_column_candidates(header: str, primitive_type: str, spec: ImportTableS
             type_boost = 0.12
         elif primitive_type in {"integer", "number"} and column.data_type in {"integer", "number"}:
             type_boost = 0.08
-        score = alias_score if alias_score >= 0.99 else min(alias_score + type_boost, 1.0)
+        semantic_adjustment = _semantic_score_adjustment(
+            header,
+            table_name=spec.table_name,
+            column_name=column.column_name,
+        )
+        score = alias_score if alias_score >= 0.99 else alias_score + type_boost
+        score = min(max(score + semantic_adjustment, 0.0), 1.0)
         candidates.append(
             {
                 "target_column": column.column_name,
@@ -511,6 +693,7 @@ def _best_column_candidates(header: str, primitive_type: str, spec: ImportTableS
                 "required": bool(column.required),
                 "data_type": column.data_type,
                 "comment": str(column.comment or ""),
+                "_semantic_rank": round(semantic_adjustment, 4),
                 "_alias_origin_rank": alias_origin_rank,
                 "_exact_alias_rank": exact_alias_rank,
             }
@@ -519,12 +702,14 @@ def _best_column_candidates(header: str, primitive_type: str, spec: ImportTableS
         candidates,
         key=lambda item: (
             item["confidence"],
+            item["_semantic_rank"],
             item["_alias_origin_rank"],
             item["_exact_alias_rank"],
         ),
         reverse=True,
     )
     for item in ordered:
+        item.pop("_semantic_rank", None)
         item.pop("_alias_origin_rank", None)
         item.pop("_exact_alias_rank", None)
     return ordered
@@ -1234,11 +1419,7 @@ def _build_plan_payload(
     specs = build_import_table_specs(template)
     specs_by_table = {spec.table_name: spec for spec in specs}
     files_payload = []
-    requires_confirmation = (
-        bool(edited_plan.get("requires_mapping_confirmation"))
-        if isinstance(edited_plan, dict) and "requires_mapping_confirmation" in edited_plan
-        else False
-    )
+    requires_confirmation = False
     edited_files_by_hash = {
         str(item.get("file_sha256") or ""): item
         for item in (edited_plan.get("files") or [])
@@ -1369,7 +1550,13 @@ def build_preview_payload(
             if edited_plan is None
             else None
         )
-        if cached:
+        cached_prompt_version = str((cached or {}).get("plan_json", {}).get("prompt_version") or "")
+        can_reuse_cached_plan = bool(cached) and not (
+            enable_ai_mapping
+            and explicit_ai_request
+            and cached_prompt_version != IMPORT_SCHEMA_MAPPING_PROMPT_VERSION
+        )
+        if can_reuse_cached_plan:
             reused_plan = True
             plan_payload = _build_plan_payload(
                 template=template,

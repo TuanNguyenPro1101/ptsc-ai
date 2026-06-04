@@ -1284,6 +1284,10 @@ def _import_mechanical_mfg_tables(
     machine_ids = _lookup_map(conn, "dim_machine", "machine_code", "machine_id")
     product_ids = _lookup_map(conn, "dim_product", "sku", "product_id")
     customer_ids = _lookup_map(conn, "dim_customer", "customer_code", "customer_id")
+    product_costs = {
+        str(row[1]): float(row[2] or 0.0)
+        for row in conn.execute("SELECT product_id, sku, unit_cost FROM dim_product").fetchall()
+    }
 
     for row in tables.get("dim_bom", []):
         conn.execute(
@@ -1326,7 +1330,7 @@ def _import_mechanical_mfg_tables(
                 _number(row, "planned_qty", 0.0),
                 _number(row, "actual_qty", 0.0),
                 _number(row, "defect_qty", 0.0),
-                _resolve_mechanical_defect_reason(row.get("defect_reason")),
+                _text(row, "defect_reason") or None,
                 _number(row, "downtime_minutes", 0.0),
                 _number(row, "setup_minutes", 0.0),
                 _number(row, "run_time_minutes", 0.0),
@@ -1384,7 +1388,8 @@ def _import_mechanical_mfg_tables(
         loaded["fact_inventory_on_hand"] = len(tables["fact_inventory_on_hand"])
 
     for row in tables.get("fact_sales_order", []):
-        product_id = product_ids.get(_text(row, "sku"))
+        sku = _text(row, "sku")
+        product_id = product_ids.get(sku)
         customer_id = customer_ids.get(_text(row, "customer_code"))
         if product_id is None:
             dropped_items.append({"sheet": "fact_sales_order", "fk_column": "sku", "target_table": "dim_product", "count": 1})
@@ -1392,6 +1397,13 @@ def _import_mechanical_mfg_tables(
         if customer_id is None:
             dropped_items.append({"sheet": "fact_sales_order", "fk_column": "customer_code", "target_table": "dim_customer", "count": 1})
             continue
+        qty = _number(row, "qty", 0.0)
+        unit_price = _number(row, "unit_price", 0.0)
+        discount_pct = _number(row, "discount_pct", 0.0)
+        revenue_raw = _number(row, "revenue", None)
+        cogs_raw = _number(row, "cogs", None)
+        revenue = revenue_raw if revenue_raw is not None else qty * unit_price * (1 - discount_pct)
+        cogs = cogs_raw if cogs_raw is not None else qty * float(product_costs.get(sku or "", 0.0))
         conn.execute(
             """
             INSERT INTO fact_sales_order (
@@ -1406,11 +1418,11 @@ def _import_mechanical_mfg_tables(
                 _date(row, "order_date"),
                 _date(row, "promised_date", "") or None,
                 _date(row, "actual_ship_date", "") or None,
-                _number(row, "qty", 0.0),
-                _number(row, "unit_price", 0.0),
-                _number(row, "discount_pct", 0.0),
-                _number(row, "revenue", 0.0),
-                _number(row, "cogs", 0.0),
+                qty,
+                unit_price,
+                discount_pct,
+                revenue,
+                cogs,
                 _text(row, "channel"),
                 _text(row, "status", "confirmed"),
             ),
