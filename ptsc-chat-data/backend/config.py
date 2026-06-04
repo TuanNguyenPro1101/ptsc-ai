@@ -132,7 +132,7 @@ class Settings(BaseSettings):
     WEB_SEARCH_AGENT_DEFAULT_ON: bool = True
     WEB_SEARCH_AGENT_TIERS: str = "growth,business"
     WEB_SEARCH_MODEL: str = "gpt-5"
-    WEB_SEARCH_TIMEOUT_SECONDS: float = 12.0
+    WEB_SEARCH_TIMEOUT_SECONDS: float = 60.0
     WEB_SEARCH_MAX_SOURCES: int = 6
     WEB_SEARCH_CONTEXT_SIZE: str = "medium"
     AI_EXCEL_IMPORT_ENABLED: bool = False

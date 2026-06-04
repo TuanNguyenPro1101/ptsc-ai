@@ -109,7 +109,7 @@ def get_current_org_template() -> str:
     org_id = get_current_org_id()
     if org_id in known:
         return org_id
-    if not org_id or org_id == "default":
+    if not org_id:
         return "heavy_industry"
     try:
         from org_store import get_org
@@ -118,6 +118,9 @@ def get_current_org_template() -> str:
         # ~8×/request via the various builders/planner paths).
         org = get_org(org_id, include_trial_count=False)
         industry = str((org or {}).get("industry") or "").strip()
+        # "default" pilot org: use org.industry if set, fallback heavy_industry
+        if not industry and org_id == "default":
+            return "heavy_industry"
         if industry in known:
             return industry
         if industry:

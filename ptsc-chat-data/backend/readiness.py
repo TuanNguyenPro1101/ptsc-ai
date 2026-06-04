@@ -257,6 +257,12 @@ def _postgres_has_data(*, org_id: str, candidate_tables: tuple[str, ...]) -> boo
             try:
                 row = conn.execute(f"SELECT 1 FROM {table_name} LIMIT 1").fetchone()
             except Exception:
+                # After a Postgres exception the transaction is aborted — rollback to
+                # allow subsequent queries in the same connection to proceed.
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
                 continue
             if row is not None:
                 return True

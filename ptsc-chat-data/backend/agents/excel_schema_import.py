@@ -55,20 +55,37 @@ _GENERAL_COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
     "duration_minutes": ("downtime", "stop min", "thoi gian dung", "duration"),
     "reason_desc": ("reason", "stop reason", "ly do dung", "ly do", "mo ta su co"),
     "reason_code": ("reason code", "ma nguyen nhan", "stop code"),
-    "sku": ("sku", "product", "ma hang", "ma san pham", "item code"),
-    "customer_code": ("customer", "ma khach hang", "customer code", "client"),
-    "order_id": ("order", "so", "ma don hang", "sales order", "so don"),
+    "sku": ("sku", "product", "ma hang", "ma san pham", "item code", "sp", "ma sp", "san pham", "ten sp"),
+    "customer_code": ("customer", "ma khach hang", "customer code", "client", "ma kh", "khach hang", "kh"),
+    "order_id": ("order", "so", "ma don hang", "sales order", "so don", "ma don", "so hd", "invoice no"),
     "invoice_id": ("invoice", "hoa don", "ma hoa don"),
     "run_date": ("run date", "ngay san xuat", "production date", "ngay"),
     "incident_date": ("incident date", "ngay su co", "downtime date", "ngay"),
     "snapshot_date": ("snapshot date", "ngay snapshot", "as of date", "ngay chup"),
-    "order_date": ("order date", "ngay dat hang", "sales date"),
+    "order_date": ("order date", "ngay dat hang", "sales date", "ngay ban", "ngay", "date", "ngay giao dich"),
+    # fact_sales — commerce / retail
+    "revenue": ("revenue", "doanh thu", "thanh tien", "tong tien", "net amount", "so tien", "gia tri don hang"),
+    "cogs": ("cogs", "gia von", "chi phi von", "cost of goods", "gia tri von", "gia nhap", "cost"),
+    "unit_price": ("unit price", "don gia", "gia ban", "price", "don gia ban"),
+    "discount_pct": ("discount", "chiet khau", "ck", "discount pct", "phan tram ck"),
+    "qty": ("qty", "so luong", "sl", "quantity", "so sp", "don vi"),
+    "channel": ("channel", "kenh", "kenh ban hang", "kenh phan phoi", "sales channel"),
+    # dim_product — shared
+    "product_name": ("product name", "ten san pham", "ten hang hoa", "item name", "ten sp", "ten hang"),
+    "category": ("category", "nhom", "phan loai", "loai hang", "danh muc"),
+    "brand": ("brand", "thuong hieu", "nha san xuat", "hang sx"),
+    "unit_cost": ("unit cost", "gia nhap", "chi phi don vi", "import price", "cost price"),
+    # dim_customer — shared
+    "customer_name": ("customer name", "ten khach hang", "ten kh", "client name", "ten cong ty"),
+    "segment": ("segment", "phan khuc", "phan khuc thi truong", "nhom kh"),
+    "region": ("region", "vung", "khu vuc", "tinh thanh"),
 }
 
 _TABLE_ALIASES: dict[str, tuple[str, ...]] = {
     "fact_production_run": ("production run", "production runs", "output", "san xuat", "ca san xuat"),
     "fact_downtime": ("downtime", "downtime export", "stop time", "su co", "dung may"),
     "fact_inventory_on_hand": ("inventory", "inventory on hand", "ton kho", "stock on hand"),
+    "fact_sales": ("sales", "ban hang", "doanh so", "don hang ban", "sales data", "ket qua ban hang"),
     "fact_sales_order": ("sales order", "orders", "don hang", "ban hang"),
     "fact_invoice": ("invoice", "hoa don", "billing"),
     "fact_ar_aging": ("ar aging", "cong no", "aging", "accounts receivable"),
@@ -88,7 +105,18 @@ class SourceFile:
 
 
 def _serialize_cell(value: Any) -> Any:
-    if hasattr(value, "isoformat") and not isinstance(value, str):
+    if isinstance(value, str):
+        return value
+    # Serialize date/datetime to YYYY-MM-DD so the canonical CSV inspector validates correctly
+    try:
+        from datetime import datetime as _dt, date as _date
+        if isinstance(value, _dt):
+            return value.date().isoformat()
+        if isinstance(value, _date):
+            return value.isoformat()
+    except Exception:
+        pass
+    if hasattr(value, "isoformat"):
         return value.isoformat()
     return value
 
@@ -897,22 +925,27 @@ def _canonical_tables_from_plan(
                 if any(value not in {None, ""} for value in mapped_row.values()):
                     target_rows.append(mapped_row)
 
-            # Data-level check (brief requirement): if ANY row has empty required-column value,
-            # the ENTIRE table is skipped — we don't drop rows lẻ from a table.
-            empty_req_cols: list[str] = []
-            for trow in target_rows:
-                for col in required_col_names:
-                    val = trow.get(col)
-                    if val is None or str(val).strip() == "":
-                        if col not in empty_req_cols:
-                            empty_req_cols.append(col)
-            if empty_req_cols:
+            # Data-level filter: drop individual rows that are missing a required-column value
+            # (e.g. summary/total rows in messy spreadsheets). Keep the valid rows; only skip
+            # the entire table when NO valid rows survive.
+            valid_rows = [
+                trow for trow in target_rows
+                if all(
+                    trow.get(col) is not None and str(trow.get(col)).strip() != ""
+                    for col in required_col_names
+                )
+            ]
+            dropped = len(target_rows) - len(valid_rows)
+            if dropped:
+                tables[target_table] = valid_rows
+                target_rows = valid_rows
+            if not valid_rows:
                 committable_tables.discard(target_table)
                 tables.pop(target_table, None)
                 skipped_tables.append({
                     "table": target_table,
                     "reason": "empty_required_values",
-                    "missing_columns": empty_req_cols,
+                    "missing_columns": list(required_col_names),
                 })
 
     # Duplicate business-key check on committable tables only
@@ -973,7 +1006,11 @@ def _write_canonical_dir(
             writer = csv.DictWriter(handle, fieldnames=[column.column_name for column in spec.columns])
             writer.writeheader()
             for row in rows:
-                writer.writerow({field: row.get(field, "") for field in writer.fieldnames})
+                writer.writerow({
+                    field: _serialize_cell(row.get(field, "")) if row.get(field, "") not in {None, ""}
+                    else ""
+                    for field in writer.fieldnames
+                })
     return base_dir
 
 

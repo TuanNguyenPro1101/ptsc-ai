@@ -1735,7 +1735,12 @@ async def run_pipeline(
         sql = await _generate_sql_from_payload(user_payload)
 
     planner_intent = str((planner.intent or "")).strip().lower()
-    if (not uses_external_sql_generator) and planner_intent in INTENT_GUARDRAIL_INTENTS and not _sql_matches_intent(sql, planner_intent):
+    # INTENT_GUARDRAIL_INTENTS enforces heavy_industry-specific table schema (dim_asset,
+    # dim_vendor, etc.). Skip for non-heavy templates where these intents are meaningless
+    # and the LLM planner may have incorrectly assigned a heavy intent (e.g. "asset") to
+    # a commerce/real_estate/mechanical question.
+    _is_heavy_intent_guardrail_applicable = get_current_org_template() == "heavy_industry"
+    if (not uses_external_sql_generator) and _is_heavy_intent_guardrail_applicable and planner_intent in INTENT_GUARDRAIL_INTENTS and not _sql_matches_intent(sql, planner_intent):
         correction_attempts += 1
         correction_reasons.append("planner_intent_mismatch")
         correction_payload = {

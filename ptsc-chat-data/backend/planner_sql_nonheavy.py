@@ -56,8 +56,10 @@ def _commerce_revenue_ranking(
     dimension = plan.dimensions[0] if plan.dimensions else ""
     metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
 
-    # Revenue by product
-    if dimension in ("product_name", "") and metric in ("revenue_by_channel", "revenue", "gross_profit", "revenue_net", ""):
+    # Revenue by product (explicit product/SKU dimension only)
+    # Uses LEFT JOIN so partial-import orgs (product_id NULL) still return rows;
+    # COALESCE falls back to raw sku column when dim_product is absent.
+    if dimension == "product_name" and metric in ("revenue_by_channel", "revenue", "gross_profit", "revenue_net", ""):
         actual_metric = metric if metric in ("gross_profit", "revenue_net") else "revenue"
         metric_exprs = {
             "revenue": "ROUND(SUM(s.revenue), 0)",
@@ -65,16 +67,18 @@ def _commerce_revenue_ranking(
             "revenue_net": "ROUND(SUM(s.revenue * (1 - COALESCE(s.discount_pct, 0)) * CASE WHEN s.is_returned = 1 THEN 0 ELSE 1 END), 0)",
         }
         metric_expr = metric_exprs.get(actual_metric, metric_exprs["revenue"])
-        dim_field = "p.product_name" if dimension in ("product_name", "") else "s.channel"
-        dim_alias = "product_name" if dimension in ("product_name", "") else "channel"
+        gross_margin_expr = (
+            "ROUND(SUM(s.revenue - s.cogs) / NULLIF(SUM(s.revenue), 0) * 100, 1) AS gross_margin_pct"
+        )
 
         sql = (
-            f"SELECT {dim_field} AS {dim_alias}, "
+            f"SELECT COALESCE(p.product_name, 'Chưa phân loại') AS product_name, "
             f"{metric_expr} AS {actual_metric}, "
+            f"{gross_margin_expr}, "
             "ROUND(SUM(s.cogs), 0) AS cogs, "
             "COUNT(DISTINCT s.order_id) AS order_count "
             "FROM fact_sales s "
-            "JOIN dim_product p ON p.product_id = s.product_id"
+            "LEFT JOIN dim_product p ON p.product_id = s.product_id"
         )
         sql = apply_where_clause(
             sql,
@@ -83,7 +87,10 @@ def _commerce_revenue_ranking(
                 {"product_name": "p.product_name", "channel": "s.channel", "customer_id": "s.customer_id"},
             ),
         )
-        return f"{sql} GROUP BY {dim_field} ORDER BY {actual_metric} DESC LIMIT {limit}"
+        return (
+            f"{sql} GROUP BY COALESCE(p.product_name, 'Chưa phân loại') "
+            f"ORDER BY {actual_metric} DESC LIMIT {limit}"
+        )
 
     # Revenue by channel
     if dimension == "channel" or (dimension == "" and metric == "revenue_by_channel"):

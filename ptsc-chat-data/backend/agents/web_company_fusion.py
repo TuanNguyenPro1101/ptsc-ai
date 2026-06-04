@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any
 from urllib.parse import urlparse
+
+_logger = logging.getLogger(__name__)
 
 from artifact_store import create_artifact
 from config import settings
@@ -21,29 +24,9 @@ from pii import mask as _pii_mask
 
 _SPACE_RE = re.compile(r"\s+")
 _URL_RE = re.compile(r"https?://[^\s)>\]]+")
-_DOMAIN_RE = re.compile(r"\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b", flags=re.IGNORECASE)
-_NUMBER_RE = re.compile(
-    r"\b\d[\d.,]*(?:\s*(?:vnd|vnđ|đ|usd|eur|%|ty|tỷ|trieu|triệu|nghin|nghìn))?\b",
-    flags=re.IGNORECASE,
-)
-# Long figures (>=5 digits, e.g. financial amounts) are stripped from the public web
-# query as defense-in-depth — they are sensitive and useless for search. 4-digit years
-# (e.g. 2026) are kept on purpose for temporal relevance.
+# Long figures (>=5 digits) stripped from search queries — sensitive and useless for search.
+# 4-digit years (e.g. 2026) kept on purpose for temporal relevance.
 _LONG_NUMBER_RE = re.compile(r"\d[\d.,]{3,}\d")
-
-_SOURCE_ALIAS_TO_DOMAIN = {
-    "moit": "moit.gov.vn",
-    "gso": "gso.gov.vn",
-    "vasi": "vasi.org.vn",
-    "vneconomy": "vneconomy.vn",
-    "bao dau tu": "baodautu.vn",
-    "báo đầu tư": "baodautu.vn",
-    "mta vietnam": "mta-vietnam.com",
-    "mta-vietnam": "mta-vietnam.com",
-    "linkedin": "linkedin.com",
-    "facebook": "facebook.com",
-    "wikipedia": "wikipedia.org",
-}
 
 
 def _normalize_domain(value: str) -> str:
@@ -56,64 +39,8 @@ def _normalize_domain(value: str) -> str:
     return raw.lstrip(".")
 
 
-def _question_source_domains(question: str) -> list[str]:
-    normalized_question = str(question or "").strip().lower()
-    matches: list[str] = []
-
-    for url in _URL_RE.findall(normalized_question):
-        host = _normalize_domain(urlparse(url).netloc)
-        if host:
-            matches.append(host)
-
-    for token in _DOMAIN_RE.findall(normalized_question):
-        host = _normalize_domain(token)
-        if host:
-            matches.append(host)
-
-    for alias, domain in _SOURCE_ALIAS_TO_DOMAIN.items():
-        if alias in normalized_question:
-            matches.append(domain)
-
-    deduped: list[str] = []
-    seen: set[str] = set()
-    for item in matches:
-        if item in seen:
-            continue
-        seen.add(item)
-        deduped.append(item)
-    return deduped[:12]
-
-
 def _strip_text(value: str) -> str:
     return _SPACE_RE.sub(" ", str(value or "")).strip()
-
-
-def _public_web_query(question: str, source_domains: list[str]) -> str:
-    """Build a search query that avoids tenant rows/entities by design."""
-    masked = _pii_mask(str(question or ""))
-    masked = _URL_RE.sub(" ", masked)
-    masked = _NUMBER_RE.sub(" ", masked)
-    normalized = masked.lower()
-    topics: list[str] = ["bối cảnh công khai"]
-
-    if re.search(r"cơ\s*khí|co\s*khi|manufacturing|sản\s*xuất|san\s*xuat|chế\s*tạo|che\s*tao", normalized):
-        topics.append("ngành cơ khí chế tạo và sản xuất Việt Nam")
-    if re.search(r"thị\s*trường|thi\s*truong|market|ngành|nganh|benchmark", normalized):
-        topics.append("bối cảnh thị trường")
-    if re.search(r"rủi\s*ro|rui\s*ro|risk", normalized):
-        topics.append("rủi ro ngành")
-    if re.search(r"lợi\s*nhuận|loi\s*nhuan|biên\s*lợi\s*nhuận|bien\s*loi\s*nhuan|profit|margin", normalized):
-        topics.append("biên lợi nhuận doanh nghiệp sản xuất")
-    if re.search(r"nguyên\s*vật\s*liệu|nguyen\s*vat\s*lieu|steel|thép|thep|chi\s*phí|chi\s*phi|cost", normalized):
-        topics.append("chi phí nguyên vật liệu")
-    if re.search(r"moit|gso|vasi|vneconomy|báo\s*đầu\s*tư|bao\s*dau\s*tu|mta", normalized):
-        topics.append("nguồn Việt Nam")
-
-    if len(topics) == 1:
-        topics.append("thị trường doanh nghiệp Việt Nam")
-    if source_domains:
-        topics.append("ưu tiên nguồn " + ", ".join(source_domains[:6]))
-    return _strip_text("; ".join(dict.fromkeys(topics)))[:360]
 
 
 def _safe_excerpt(text: str, start_index: int, end_index: int) -> str:
@@ -170,23 +97,31 @@ def _extract_search_urls(response: Any) -> list[str]:
     return urls
 
 
+_MAX_SOURCES_PER_DOMAIN = 2
+
+
 def _dedupe_external_sources(
     citations: list[dict[str, Any]],
     search_urls: list[str],
 ) -> list[dict[str, Any]]:
     merged: list[dict[str, Any]] = []
-    seen: set[str] = set()
+    seen_urls: set[str] = set()
+    domain_counts: dict[str, int] = {}
 
     for index, item in enumerate(citations):
         url = str(item.get("url") or "").strip()
-        if not url or url in seen:
+        if not url or url in seen_urls:
             continue
-        seen.add(url)
+        domain = str(item.get("domain") or _normalize_domain(urlparse(url).netloc))
+        if domain_counts.get(domain, 0) >= _MAX_SOURCES_PER_DOMAIN:
+            continue
+        seen_urls.add(url)
+        domain_counts[domain] = domain_counts.get(domain, 0) + 1
         merged.append(
             {
-                "title": str(item.get("title") or item.get("domain") or "Web source"),
+                "title": str(item.get("title") or domain or "Web source"),
                 "url": url,
-                "domain": str(item.get("domain") or _normalize_domain(urlparse(url).netloc)),
+                "domain": domain,
                 "excerpt": str(item.get("excerpt") or ""),
                 "confidence": round(max(0.45, 0.98 - index * 0.08), 4),
                 "published_at": None,
@@ -196,10 +131,13 @@ def _dedupe_external_sources(
 
     for index, url in enumerate(search_urls):
         normalized_url = str(url or "").strip()
-        if not normalized_url or normalized_url in seen:
+        if not normalized_url or normalized_url in seen_urls:
             continue
-        seen.add(normalized_url)
         domain = _normalize_domain(urlparse(normalized_url).netloc)
+        if domain_counts.get(domain, 0) >= _MAX_SOURCES_PER_DOMAIN:
+            continue
+        seen_urls.add(normalized_url)
+        domain_counts[domain] = domain_counts.get(domain, 0) + 1
         merged.append(
             {
                 "title": domain or "Web source",
@@ -466,7 +404,8 @@ def run_web_company_fusion(
                     sql_summary=sql_summary,
                     rag_summary=rag_summary,
                 )
-        except Exception:
+        except Exception as _exc:
+            _logger.warning("web_search_failed model=%s error=%s", model_name, _exc, exc_info=True)
             resolved_status = "failed"
             resolved_notice = (
                 resolved_notice

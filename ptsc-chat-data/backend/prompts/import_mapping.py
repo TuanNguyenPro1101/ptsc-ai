@@ -38,6 +38,25 @@ Không có prose ngoài JSON.
 """
 
 IMPORT_SCHEMA_MAPPING_FEWSHOT = """\
+Ví dụ mapping commerce / bán lẻ / logistics:
+- `Mã đơn`, `Số đơn`, `Mã đơn hàng`, `Ma Don`, `Order ID` -> `order_id`
+- `Ngày bán`, `Ngày đặt`, `Ngày GD`, `Ngay Ban` -> `order_date`
+- `Kênh`, `Kênh bán`, `Kenh` -> `channel`
+- `SP`, `Mã SP`, `Mã hàng`, `SKU` -> `sku`
+- `SL`, `Số lượng`, `Qty` -> `qty`
+- `Thành tiền`, `Doanh thu`, `Tổng tiền`, `Thanh Tien` -> `revenue`
+- `Giá vốn`, `Chi phí vốn`, `COGS`, `Gia Von` -> `cogs`
+- `Đơn giá`, `Giá bán`, `Don Gia` -> `unit_price`
+- `Chiết khấu`, `CK%`, `Discount` -> `discount_pct`
+- `Mã KH`, `Mã khách hàng`, `Customer Code` -> `customer_code`
+- `Tên KH`, `Tên khách hàng`, `Customer Name` -> `customer_name`
+- `Phân khúc`, `Nhóm KH` -> `segment`
+- `Code SP`, `Mã SP`, `Item Code` -> `sku`
+- `Tên hàng hóa`, `Tên SP`, `Product Name` -> `product_name`
+- `Nhóm`, `Phân loại`, `Danh mục` -> `category`
+- `Thương hiệu`, `Hãng SX` -> `brand`
+- `Giá nhập`, `Chi phí đơn vị` -> `unit_cost`
+
 Ví dụ mapping mechanical/manufacturing:
 - `MC`, `Machine`, `Máy`, `Mã máy` -> `machine_code`
 - `NG`, `Defect`, `Lỗi`, `Số lỗi` -> `defect_qty`

@@ -895,7 +895,13 @@ async def build_query_plan(
             force_mode="saving",
         )
         merged = _merge_kpis_with_fallback(planned, fallback)
-        refined = _apply_refinement_followup_to_fallback(question, _sanitize_plan(merged), conversation_context)
+        sanitized = _sanitize_plan(merged)
+        # If the LLM assigned a heavy_industry-only intent (asset/vendor/work_package/…)
+        # to a non-heavy template, reset to "generic" — those intents have no corresponding
+        # tables on commerce/real_estate/mechanical schemas.
+        if sanitized.intent in COMPILER_FIRST_INTENTS and get_current_org_template() != "heavy_industry":
+            sanitized = sanitized.model_copy(update={"intent": "generic"})
+        refined = _apply_refinement_followup_to_fallback(question, sanitized, conversation_context)
         return _apply_resolved_reference_to_fallback(refined, conversation_context)
     except Exception:
         return fallback

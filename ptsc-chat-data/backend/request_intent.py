@@ -17,7 +17,10 @@ GREETING_HELP_PATTERN = re.compile(
 ANALYTICS_PATTERN = re.compile(
     r"\b(top|doanh thu|loi nhuan|chi phi|bien loi nhuan|du an|hop dong|khach hang|billing|tien do|"
     r"billing gap|cong no|so sanh|xu huong|phan ra|rui ro|nhan su|nha thau|tai san|goi cong viec|kpi|"
-    r"utilization|revenue|profit|cost|project|contract|customer|vendor|asset|progress|risk)\b",
+    r"utilization|revenue|profit|cost|project|contract|customer|vendor|asset|progress|risk|"
+    # commerce_logistics / SMB terms
+    r"don hang|san pham|sku|ton kho|giao hang|kenh|shipment|inventory|order|ban hang|doanh so|"
+    r"gia von|cogs|margin|loi nhuan gop|chi tiet|phan tich)\b",
     flags=re.IGNORECASE,
 )
 
