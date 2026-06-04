@@ -56,10 +56,13 @@ def _commerce_revenue_ranking(
     dimension = plan.dimensions[0] if plan.dimensions else ""
     metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
 
-    # Revenue by product (explicit product/SKU dimension only)
+    # Revenue by product (also the default for an unspecified dimension — keeps the
+    # core "tổng doanh thu / doanh thu tháng này" questions on the deterministic path).
     # Uses LEFT JOIN so partial-import orgs (product_id NULL) still return rows;
-    # COALESCE falls back to raw sku column when dim_product is absent.
-    if dimension == "product_name" and metric in ("revenue_by_channel", "revenue", "gross_profit", "revenue_net", ""):
+    # COALESCE labels unmatched rows. When the question explicitly asks for a product
+    # ranking but dim_product is absent, the M3 coverage guard (sql_engine) short-circuits
+    # to a capability_gap before we get here — so this builder never silently lumps.
+    if dimension in ("product_name", "") and metric in ("revenue_by_channel", "revenue", "gross_profit", "revenue_net", ""):
         actual_metric = metric if metric in ("gross_profit", "revenue_net") else "revenue"
         metric_exprs = {
             "revenue": "ROUND(SUM(s.revenue), 0)",
