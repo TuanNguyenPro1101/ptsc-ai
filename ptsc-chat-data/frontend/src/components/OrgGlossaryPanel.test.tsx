@@ -1,22 +1,31 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, waitFor, fireEvent, cleanup } from '@testing-library/react';
 
 vi.mock('../api', () => ({
   listOrgMemory: vi.fn(),
   createOrgMemoryEntry: vi.fn(),
+  updateOrgMemoryEntry: vi.fn(),
   approveOrgMemoryEntry: vi.fn(),
+  deleteOrgMemoryEntry: vi.fn(),
   deprecateOrgMemoryEntry: vi.fn(),
 }));
 
-import { listOrgMemory, createOrgMemoryEntry, approveOrgMemoryEntry } from '../api';
+import { listOrgMemory, createOrgMemoryEntry, updateOrgMemoryEntry, approveOrgMemoryEntry, deleteOrgMemoryEntry } from '../api';
 import { OrgGlossaryPanel } from './OrgGlossaryPanel';
 
 const mockList = listOrgMemory as unknown as ReturnType<typeof vi.fn>;
 const mockCreate = createOrgMemoryEntry as unknown as ReturnType<typeof vi.fn>;
+const mockUpdate = updateOrgMemoryEntry as unknown as ReturnType<typeof vi.fn>;
 const mockApprove = approveOrgMemoryEntry as unknown as ReturnType<typeof vi.fn>;
+const mockDelete = deleteOrgMemoryEntry as unknown as ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   vi.clearAllMocks();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
 });
 
 describe('OrgGlossaryPanel', () => {
@@ -36,8 +45,8 @@ describe('OrgGlossaryPanel', () => {
   it('renders entries with status badges', async () => {
     mockList.mockResolvedValue({
       entries: [
-        { id: '1', tenant_id: 't1', category: 'glossary', key: 'tồn đọng', value: 'backlog_value', aliases_json: [], status: 'approved', confidence: null, source: '', created_by: '', approved_by: 'admin', created_at: '2024-01-01' },
-        { id: '2', tenant_id: 't1', category: 'metric_definition', key: 'doanh thu', value: 'revenue', aliases_json: [], status: 'proposed', confidence: null, source: 'feedback_dislike', created_by: '', approved_by: '', created_at: '2024-01-02' },
+        { id: '1', tenant_id: 't1', category: 'glossary', key: 'tồn đọng', value: 'backlog_value', aliases: [], status: 'approved', confidence: null, source: '', created_by: '', approved_by: 'admin', created_at: '2024-01-01' },
+        { id: '2', tenant_id: 't1', category: 'metric_definition', key: 'doanh thu', value: 'revenue', aliases: [], status: 'proposed', confidence: null, source: 'feedback_dislike', created_by: '', approved_by: '', created_at: '2024-01-02' },
       ],
       count: 2,
     });
@@ -70,7 +79,7 @@ describe('OrgGlossaryPanel', () => {
   it('approves a proposed entry', async () => {
     mockList.mockResolvedValue({
       entries: [
-        { id: '1', tenant_id: 't1', category: 'glossary', key: 'pending', value: '', aliases_json: [], status: 'proposed', confidence: null, source: '', created_by: '', approved_by: '', created_at: '2024-01-01' },
+        { id: '1', tenant_id: 't1', category: 'glossary', key: 'pending', value: '', aliases: [], status: 'proposed', confidence: null, source: '', created_by: '', approved_by: '', created_at: '2024-01-01' },
       ],
       count: 1,
     });
@@ -81,6 +90,45 @@ describe('OrgGlossaryPanel', () => {
     fireEvent.click(approveBtns[0]);
     await waitFor(() => {
       expect(mockApprove).toHaveBeenCalled();
+    });
+  });
+
+  it('updates an existing entry inline', async () => {
+    mockList.mockResolvedValue({
+      entries: [
+        { id: 'seed-1', tenant_id: 't1', category: 'glossary', key: 'đúng hẹn', value: 'OTD', aliases: ['otd'], status: 'approved', confidence: 1, source: 'template_seed', created_by: '', approved_by: 'admin', created_at: '2024-01-01' },
+      ],
+      count: 1,
+    });
+    mockUpdate.mockResolvedValue({ id: 'seed-1', tenant_id: 't1', category: 'glossary', key: 'giao đúng hẹn', value: 'OTD đã chốt', aliases: ['otd'], status: 'approved', confidence: 1, source: 'template_seed', created_by: '', approved_by: 'admin', created_at: '2024-01-01' });
+
+    render(<OrgGlossaryPanel isAdmin={true} />);
+    await waitFor(() => screen.getByText('đúng hẹn'));
+    fireEvent.click(screen.getByRole('button', { name: 'Sửa' }));
+    fireEvent.change(screen.getByDisplayValue('đúng hẹn'), { target: { value: 'giao đúng hẹn' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu' }));
+
+    await waitFor(() => {
+      expect(mockUpdate).toHaveBeenCalledWith('seed-1', expect.objectContaining({ key: 'giao đúng hẹn' }));
+    });
+  });
+
+  it('deletes an entry after confirmation', async () => {
+    mockList.mockResolvedValue({
+      entries: [
+        { id: 'seed-2', tenant_id: 't1', category: 'glossary', key: 'phế phẩm', value: 'defect', aliases: [], status: 'approved', confidence: 1, source: 'template_seed', created_by: '', approved_by: 'admin', created_at: '2024-01-01' },
+      ],
+      count: 1,
+    });
+    mockDelete.mockResolvedValue(undefined);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    render(<OrgGlossaryPanel isAdmin={true} />);
+    await waitFor(() => screen.getByText('phế phẩm'));
+    fireEvent.click(screen.getByRole('button', { name: 'Xóa' }));
+
+    await waitFor(() => {
+      expect(mockDelete).toHaveBeenCalledWith('seed-2');
     });
   });
 });

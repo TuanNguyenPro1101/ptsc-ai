@@ -597,6 +597,9 @@ export interface PersonaItem {
   narrative_style: string;
   default_period: string | null;
   default_metrics: string[];
+  time_horizon?: string | null;
+  decision_context?: string | null;
+  example_insight?: string | null;
 }
 
 export async function listPersonas(templateSlug: string): Promise<PersonaItem[]> {
@@ -1202,9 +1205,35 @@ export async function createOrgMemoryEntry(body: {
   return normalizeApiPayload(await res.json());
 }
 
+export async function updateOrgMemoryEntry(id: string, body: {
+  category?: string;
+  key?: string;
+  value?: string;
+  aliases?: string[];
+  source?: string;
+  confidence?: number;
+  status?: string;
+}): Promise<import('./types').OrgMemoryEntry> {
+  const res = await apiFetch(`/org-memory/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
 export async function approveOrgMemoryEntry(id: string): Promise<void> {
   const res = await apiFetch(`/org-memory/${encodeURIComponent(id)}/approve`, {
     method: 'POST',
+    headers: pilotHeaders(),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+}
+
+export async function deleteOrgMemoryEntry(id: string): Promise<void> {
+  const res = await apiFetch(`/org-memory/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
     headers: pilotHeaders(),
   });
   if (!res.ok) throw new Error(await parseErrorMessage(res));

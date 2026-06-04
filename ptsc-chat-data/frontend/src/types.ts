@@ -3,7 +3,7 @@ export interface EntityResolution {
   canonical: string;
   entity_type: "project" | "contract" | "customer" | "asset";
   confidence: number;
-  resolution_method: "alias" | "fuzzy" | "exact";
+  resolution_method: "alias" | "fuzzy" | "exact" | "org_memory_alias";
 }
 
 export interface ActionItem {
@@ -836,7 +836,7 @@ export interface OrgMemoryEntry {
   category: 'glossary' | 'entity_alias' | 'metric_definition';
   key: string;
   value: string;
-  aliases_json: string[];
+  aliases: string[];
   status: 'proposed' | 'approved' | 'deprecated';
   confidence?: number | null;
   source: string;

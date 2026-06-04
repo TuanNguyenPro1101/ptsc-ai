@@ -90,9 +90,17 @@ export function PersonaSelector({ templateSlug, storageKey = DEFAULT_PERSONA_STO
 
   // Tooltip ngắn gọn cho user — dùng label + focus, không dùng narrative_style (prompt text)
   const tooltipTitle = selectedPersona?.label ?? 'Neutral / Executive';
-  const tooltipDesc = selectedPersona?.focus?.length
-    ? `Tập trung vào: ${selectedPersona.focus.join(', ')}.`
-    : 'Góc nhìn điều hành tổng quát, phù hợp cho mọi câu hỏi.';
+  const tooltipParts: string[] = [];
+  if (selectedPersona?.focus?.length) {
+    tooltipParts.push(`Tập trung vào: ${selectedPersona.focus.join(', ')}.`);
+  }
+  if (selectedPersona?.time_horizon) {
+    tooltipParts.push(`Horizon quyết định: ${selectedPersona.time_horizon}.`);
+  }
+  if (selectedPersona?.decision_context) {
+    tooltipParts.push(selectedPersona.decision_context);
+  }
+  const tooltipDesc = tooltipParts.join(' ') || 'Góc nhìn điều hành tổng quát, phù hợp cho mọi câu hỏi.';
 
   const allOptions = [
     { id: '', label: 'Neutral', description: 'Insight điều hành trung lập' },

@@ -2,7 +2,9 @@ import { useState, useEffect, useCallback } from 'react';
 import {
   listOrgMemory,
   createOrgMemoryEntry,
+  updateOrgMemoryEntry,
   approveOrgMemoryEntry,
+  deleteOrgMemoryEntry,
   deprecateOrgMemoryEntry,
 } from '../api';
 import type { OrgMemoryEntry } from '../types';
@@ -23,6 +25,11 @@ const STATUS_COLORS: Record<string, string> = {
   proposed: 'bg-amber-100 text-amber-800',
   approved: 'bg-emerald-100 text-emerald-800',
   deprecated: 'bg-slate-200 text-slate-500',
+};
+
+const SOURCE_LABELS: Record<string, string> = {
+  template_seed: 'Mẫu ngành',
+  feedback_dislike: 'Từ phản hồi',
 };
 
 interface Props {
@@ -93,6 +100,29 @@ export function OrgGlossaryPanel({ isAdmin }: Props) {
       load();
     } catch {
       setError('Không thể ngưng.');
+    }
+  };
+
+  const handleUpdate = async (
+    id: string,
+    payload: { key?: string; value?: string; aliases?: string[] }
+  ) => {
+    try {
+      await updateOrgMemoryEntry(id, payload);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Không thể cập nhật mục.');
+      throw e;
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    try {
+      await deleteOrgMemoryEntry(id);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Không thể xóa mục.');
+      throw e;
     }
   };
 
@@ -229,6 +259,8 @@ export function OrgGlossaryPanel({ isAdmin }: Props) {
               key={entry.id}
               entry={entry}
               onApprove={handleApprove}
+              onUpdate={handleUpdate}
+              onDelete={handleDelete}
               onDeprecate={handleDeprecate}
             />
           ))}
@@ -258,6 +290,8 @@ export function OrgGlossaryPanel({ isAdmin }: Props) {
               key={entry.id}
               entry={entry}
               onApprove={handleApprove}
+              onUpdate={handleUpdate}
+              onDelete={handleDelete}
               onDeprecate={handleDeprecate}
             />
           ))}
@@ -270,12 +304,111 @@ export function OrgGlossaryPanel({ isAdmin }: Props) {
 function EntryRow({
   entry,
   onApprove,
+  onUpdate,
+  onDelete,
   onDeprecate,
 }: {
   entry: OrgMemoryEntry;
   onApprove: (id: string) => void;
+  onUpdate: (id: string, payload: { key?: string; value?: string; aliases?: string[] }) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
   onDeprecate: (id: string) => void;
 }) {
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [draftKey, setDraftKey] = useState(entry.key);
+  const [draftValue, setDraftValue] = useState(entry.value || '');
+  const [draftAliases, setDraftAliases] = useState((entry.aliases || []).join(', '));
+
+  useEffect(() => {
+    setDraftKey(entry.key);
+    setDraftValue(entry.value || '');
+    setDraftAliases((entry.aliases || []).join(', '));
+    setEditing(false);
+  }, [entry.id, entry.key, entry.value, entry.aliases]);
+
+  const saveEdit = async () => {
+    if (!draftKey.trim()) return;
+    setSaving(true);
+    try {
+      await onUpdate(entry.id, {
+        key: draftKey.trim(),
+        value: draftValue.trim(),
+        aliases: draftAliases
+          .split(',')
+          .map((item) => item.trim())
+          .filter(Boolean),
+      });
+      setEditing(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const removeEntry = async () => {
+    const confirmed = typeof window === 'undefined'
+      || typeof window.confirm !== 'function'
+      || window.confirm(`Xóa mục "${entry.key}" khỏi từ điển doanh nghiệp?`);
+    if (!confirmed) return;
+    setSaving(true);
+    try {
+      await onDelete(entry.id);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const sourceLabel = SOURCE_LABELS[entry.source] || '';
+
+  if (editing) {
+    return (
+      <div className="border border-cyan-200 rounded-lg p-3 bg-cyan-50/60 space-y-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="text-[11px] text-slate-500">
+            Từ khóa
+            <input
+              value={draftKey}
+              onChange={(e) => setDraftKey(e.target.value)}
+              className="mt-1 w-full rounded-md border border-cyan-200 bg-white px-2 py-1.5 text-sm text-slate-700 focus:outline-none focus:ring-1 focus:ring-cyan-300"
+            />
+          </label>
+          <label className="text-[11px] text-slate-500">
+            Aliases
+            <input
+              value={draftAliases}
+              onChange={(e) => setDraftAliases(e.target.value)}
+              className="mt-1 w-full rounded-md border border-cyan-200 bg-white px-2 py-1.5 text-sm text-slate-700 focus:outline-none focus:ring-1 focus:ring-cyan-300"
+            />
+          </label>
+        </div>
+        <label className="block text-[11px] text-slate-500">
+          Giá trị / Định nghĩa
+          <input
+            value={draftValue}
+            onChange={(e) => setDraftValue(e.target.value)}
+            className="mt-1 w-full rounded-md border border-cyan-200 bg-white px-2 py-1.5 text-sm text-slate-700 focus:outline-none focus:ring-1 focus:ring-cyan-300"
+          />
+        </label>
+        <div className="flex gap-2">
+          <button
+            onClick={saveEdit}
+            disabled={saving || !draftKey.trim()}
+            className="px-3 py-1.5 text-xs font-medium bg-cyan-700 text-white rounded-md hover:bg-cyan-800 disabled:opacity-50 transition-colors"
+          >
+            {saving ? 'Đang lưu...' : 'Lưu'}
+          </button>
+          <button
+            onClick={() => setEditing(false)}
+            disabled={saving}
+            className="px-3 py-1.5 text-xs font-medium border border-slate-300 text-slate-600 rounded-md hover:bg-white transition-colors"
+          >
+            Hủy
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="border border-slate-200 rounded-lg p-3 flex items-center gap-3 hover:bg-slate-50 transition-colors">
       <div className="flex-1 min-w-0">
@@ -286,9 +419,19 @@ function EntryRow({
           <span className={`text-[11px] px-1.5 py-0.5 rounded ${STATUS_COLORS[entry.status] || ''}`}>
             {STATUS_LABELS[entry.status] || entry.status}
           </span>
+          {sourceLabel && (
+            <span className="text-[11px] px-1.5 py-0.5 rounded bg-cyan-100 text-cyan-800">
+              {sourceLabel}
+            </span>
+          )}
         </div>
         <p className="text-sm font-medium text-slate-800 mt-0.5 truncate">{entry.key}</p>
         {entry.value && <p className="text-xs text-slate-500 truncate">{entry.value}</p>}
+        {!!entry.aliases?.length && (
+          <p className="text-[11px] text-slate-400 mt-1 truncate">
+            Alias: {entry.aliases.join(', ')}
+          </p>
+        )}
       </div>
       <div className="flex gap-1.5 flex-none">
         {entry.status === 'proposed' && (
@@ -299,6 +442,20 @@ function EntryRow({
             Duyệt
           </button>
         )}
+        <button
+          onClick={() => setEditing(true)}
+          disabled={saving}
+          className="px-2 py-1 text-[11px] font-medium border border-cyan-200 text-cyan-700 rounded hover:bg-cyan-50 transition-colors"
+        >
+          Sửa
+        </button>
+        <button
+          onClick={removeEntry}
+          disabled={saving}
+          className="px-2 py-1 text-[11px] font-medium border border-rose-200 text-rose-700 rounded hover:bg-rose-50 transition-colors"
+        >
+          Xóa
+        </button>
         {entry.status !== 'deprecated' && (
           <button
             onClick={() => onDeprecate(entry.id)}
