@@ -270,9 +270,14 @@ def test_m3_capability_gap_when_dim_product_missing():
         result = _check_coverage_gap(planner, "/tmp/test.db", "default", "commerce_logistics")
 
     assert result is not None
-    assert result["intent"] == "capability_gap"
-    assert "danh mục sản phẩm" in result["answer"]
+    assert result["query_mode"] == "capability_gap"
+    assert "danh mục sản phẩm" in result["capability_gap"]["message_vi"]
     assert "dim_product" in result["capability_gap"]["missing_tables"]
+    # Must carry the full run_pipeline result shape, else the /api/query[/stream]
+    # handlers raise KeyError on res["question"] / res["entity_resolutions"].
+    for required_key in ("question", "sql", "columns", "rows", "entity_resolutions", "data_gap"):
+        assert required_key in result, f"capability_gap result missing '{required_key}'"
+    assert result["data_gap"]["missing_fields"]
 
 
 def test_m3_no_gap_for_revenue_query_without_product_dimension():
@@ -296,8 +301,8 @@ def test_m3_capability_gap_for_margin_when_no_cogs():
         result = _check_coverage_gap(planner, "/tmp/test.db", "default", "commerce_logistics")
 
     assert result is not None
-    assert result["intent"] == "capability_gap"
-    assert "giá vốn" in result["answer"]
+    assert result["query_mode"] == "capability_gap"
+    assert "giá vốn" in result["capability_gap"]["message_vi"]
 
 
 def test_m3_heavy_industry_bypasses_guard():
@@ -425,3 +430,139 @@ def test_m5_dim_master_duplicate_still_blocks():
     assert "dim_product" not in committable_tables, "dim_product must be BLOCK-demoted for duplicate SKU"
     dup_blocks = [i for i in block_issues if i.get("code") == "duplicate_business_key_across_files"]
     assert dup_blocks, "duplicate_business_key BLOCK issue must be present for dim_product"
+
+
+# ─── M3 integration: real DB (no mocks) + full result shape + mechanical anchor ──
+
+
+def test_m3_integration_real_db_commerce_gap(tmp_path):
+    """M3 integration (no mock of _coverage_table_has_rows): fact_sales has rows,
+    dim_product empty → capability_gap built from the REAL sqlite coverage queries,
+    and it carries the full run_pipeline result shape (no KeyError downstream)."""
+    import sqlite3
+    from sql_engine import _check_coverage_gap
+
+    db = str(tmp_path / "cov.db")
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE fact_sales (id INTEGER PRIMARY KEY, revenue REAL, cogs REAL, product_id INTEGER)")
+    conn.execute("CREATE TABLE dim_product (product_id INTEGER PRIMARY KEY, product_name TEXT)")  # empty
+    conn.executemany("INSERT INTO fact_sales (revenue, cogs) VALUES (?,?)", [(1000, 600), (2000, 1200)])
+    conn.commit()
+    conn.close()
+
+    planner = _make_planner(dimensions=["product_name"], kpis=["revenue"])
+    result = _check_coverage_gap(
+        planner, db, "default", "commerce_logistics", question="top sản phẩm theo doanh thu",
+    )
+    assert result is not None
+    assert result["query_mode"] == "capability_gap"
+    assert "dim_product" in result["capability_gap"]["missing_tables"]
+    assert result["question"] == "top sản phẩm theo doanh thu"
+    for required_key in ("sql", "columns", "rows", "entity_resolutions", "data_gap"):
+        assert required_key in result
+
+
+def test_m3_integration_mechanical_anchor_spans_sales_order(tmp_path):
+    """M3 I2: the mechanical anchor must span fact_sales_order, not just
+    fact_production_run. With production empty but sales present (cogs all-zero) +
+    a margin KPI → the guard still fires (giá vốn gap). Pre-fix the anchor only
+    checked fact_production_run, returned None, and the question fell through."""
+    import sqlite3
+    from sql_engine import _check_coverage_gap
+
+    db = str(tmp_path / "mech.db")
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE fact_production_run (id INTEGER PRIMARY KEY, planned_qty REAL)")  # empty
+    conn.execute("CREATE TABLE fact_sales_order (id INTEGER PRIMARY KEY, revenue REAL, cogs REAL)")
+    conn.executemany("INSERT INTO fact_sales_order (revenue, cogs) VALUES (?,?)", [(1000, 0), (2000, 0)])
+    conn.commit()
+    conn.close()
+
+    planner = _make_planner(dimensions=[], kpis=["gross_margin_pct"])
+    result = _check_coverage_gap(
+        planner, db, "default", "mechanical_manufacturing", question="biên lợi nhuận",
+    )
+    assert result is not None, "anchor must treat fact_sales_order as non-empty for mechanical"
+    assert result["query_mode"] == "capability_gap"
+    assert "giá vốn" in result["capability_gap"]["message_vi"]
+
+
+def test_m3_capability_gap_surfaces_through_query_stream(monkeypatch, tmp_path):
+    """M3 (brief AC): a capability_gap from the shared pipeline must reach the client
+    through /api/query/stream WITHOUT crashing the response builder.
+
+    The stream handler reads res["question"]/res["entity_resolutions"] by subscript —
+    a partial gap dict raises KeyError → 500. This guards the full-shape contract +
+    the stream wiring (the same class of bug as the web-search streaming regression).
+    """
+    import main
+    from fastapi.testclient import TestClient
+    from schemas import RequestIntentDecision
+    from sql_engine import _build_capability_gap_response
+
+    gap = _build_capability_gap_response(
+        question="top sản phẩm theo doanh thu",
+        planner=None,
+        entities=None,
+        missing_labels=["danh mục sản phẩm"],
+        missing_tables=["dim_product"],
+    )
+
+    def fake_classify(question, template_slug=None):
+        return RequestIntentDecision(
+            request_intent="analytics_query", confidence=0.9, reason="t",
+            blocked=False, suggested_questions=[],
+        )
+
+    async def fake_pipeline(question, db_path, followup_context, access_context):
+        return gap
+
+    async def fake_postprocess(**kwargs):
+        return None, []
+
+    original_db = main.DB_PATH
+    original_settings_db = main.settings.DB_PATH
+    original_app_key = main.settings.APP_API_KEY
+    original_api_key = main.settings.OPENAI_API_KEY
+    main.DB_PATH = str(tmp_path / "capgap.db")
+    main.settings.DB_PATH = main.DB_PATH
+    main.settings.APP_API_KEY = "local-secret"
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+
+    monkeypatch.setattr(main, "classify_request_intent", fake_classify)
+    monkeypatch.setattr(main, "_run_pipeline_with_access", fake_pipeline)
+    monkeypatch.setattr(main, "_resolve_postprocess_results", fake_postprocess)
+
+    headers = {
+        "X-App-Key": "local-secret",
+        str(main.settings.AUTH_USER_HEADER or "X-App-User"): "owner@example.com",
+        str(main.settings.AUTH_ROLE_HEADER or "X-App-Role"): "Admin",
+        str(main.settings.AUTH_ORG_HEADER or "X-App-Org-Id"): "capgap-org",
+    }
+    try:
+        with TestClient(main.app) as client:
+            create_res = client.post(
+                "/api/auth/post-signup",
+                headers={"X-App-Key": "local-secret"},
+                json={
+                    "user_id": "owner@example.com", "email": "owner@example.com",
+                    "org_name": "CapGap Org", "org_id": "capgap-org",
+                    "industry": "commerce_logistics", "role": "admin", "plan": "growth",
+                },
+            )
+            assert create_res.status_code == 200, create_res.text
+
+            response = client.post(
+                "/api/query/stream",
+                headers=headers,
+                json={"question": "top sản phẩm theo doanh thu", "session_id": "capgap_stream_1"},
+            )
+            # The decisive assertion: no KeyError/500 — the gap is surfaced, not crashed.
+            assert response.status_code == 200, response.text
+            # And the gap message reaches the client (rendered via data_gap insight).
+            assert "danh mục sản phẩm" in response.text
+    finally:
+        main.DB_PATH = original_db
+        main.settings.DB_PATH = original_settings_db
+        main.settings.APP_API_KEY = original_app_key
+        main.settings.OPENAI_API_KEY = original_api_key

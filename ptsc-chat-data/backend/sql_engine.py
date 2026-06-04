@@ -1572,29 +1572,65 @@ def _coverage_cogs_has_data(db_path: str, org_id: str, template: str) -> bool:
 
 
 def _build_capability_gap_response(
+    question: str,
+    planner: Any,
+    entities: Any,
     missing_labels: list[str],
     missing_tables: list[str],
 ) -> dict[str, Any]:
-    missing_str = " và ".join(missing_labels)
-    return {
-        "answer": (
-            f"Câu này cần {missing_str} — workspace chưa có dữ liệu đó. "
-            f"Import {missing_str} để mở khóa câu hỏi này."
-        ),
-        "rows": [],
+    """Full run_pipeline-shaped result for an M3 coverage gap.
+
+    Mirrors the clarification short-circuit return so every key the downstream
+    response builders read (question, sql, columns, rows, entity_resolutions, …)
+    is present — a partial dict here raises KeyError in the /api/query[/stream]
+    handlers. The user-facing message is rendered from ``data_gap`` by
+    ``_build_missing_data_insight`` (same path as other missing-data answers).
+    """
+    missing_str = " và ".join(missing_labels) if missing_labels else "dữ liệu liên quan"
+    unlock_hint = f"Import {missing_str} để mở khóa câu hỏi này."
+    try:
+        planner_dump = planner.model_dump() if planner is not None else {}
+    except Exception:
+        planner_dump = {}
+    try:
+        entity_dump = [e.model_dump() for e in (entities or [])]
+    except Exception:
+        entity_dump = []
+    return _json_safe({
+        "question": question,
+        "sql": None,
         "columns": [],
-        "sql": "",
-        "chart_config": None,
-        "intent": "capability_gap",
+        "column_labels": {},
+        "rows": [],
+        "query_mode": "capability_gap",
+        "planner": planner_dump,
+        "planner_profile": None,
+        "plan_violations": [],
+        "data_gap": {
+            "requested_metric": "",
+            "missing_fields": missing_labels,
+            "available_metrics": [],
+            "suggested_questions": [unlock_hint],
+        },
+        "correction_attempted": False,
+        "correction_attempts": 0,
+        "correction_reasons": ["capability_gap"],
+        "sql_generation_attempts": 0,
+        "entity_resolutions": entity_dump,
+        "rbac_filters_applied": [],
+        "decision": None,
+        "few_shot_examples_used": [],
+        "semantic_sql_cache_hit": None,
+        "cached": False,
+        "tables_used": [],
         "capability_gap": {
             "kind": "capability_gap",
             "message_vi": f"Câu này cần {missing_str} — workspace chưa có dữ liệu đó.",
             "missing_tables": missing_tables,
             "missing_labels": missing_labels,
-            "unlock_hint": f"Import dữ liệu {missing_str} để mở khóa câu hỏi này.",
+            "unlock_hint": unlock_hint,
         },
-        "cached": False,
-    }
+    })
 
 
 def _check_coverage_gap(
@@ -1602,6 +1638,8 @@ def _check_coverage_gap(
     db_path: str,
     org_id: str,
     template: str,
+    question: str = "",
+    entities: Any = None,
 ) -> dict[str, Any] | None:
     """M3 (brief): planner coverage guard.
 
@@ -1618,16 +1656,20 @@ def _check_coverage_gap(
         dimensions = [str(d).lower().strip() for d in (planner.dimensions or [])]
         kpis      = [str(k).lower().strip() for k in (planner.kpis or [])]
 
-        # Anchor check: guard only fires when at least one primary fact table has data.
-        # If the workspace is completely empty, _maybe_empty_table_insight handles it
-        # post-SQL. This prevents false capability_gap on fresh/test DBs.
-        _TEMPLATE_PRIMARY_FACT: dict[str, str] = {
-            "commerce_logistics":       "fact_sales",
-            "mechanical_manufacturing": "fact_production_run",
-            "real_estate_services":     "fact_transaction",
+        # Anchor check: guard only fires when at least one of the template's primary
+        # fact tables has data. If the workspace is completely empty,
+        # _maybe_empty_table_insight handles it post-SQL. This prevents false
+        # capability_gap on fresh/test DBs. Mechanical sales/margin questions read
+        # fact_sales_order (not fact_production_run), so both count as "non-empty".
+        _TEMPLATE_PRIMARY_FACTS: dict[str, tuple[str, ...]] = {
+            "commerce_logistics":       ("fact_sales",),
+            "mechanical_manufacturing": ("fact_production_run", "fact_sales_order"),
+            "real_estate_services":     ("fact_transaction",),
         }
-        primary_fact = _TEMPLATE_PRIMARY_FACT.get(template)
-        if primary_fact and not _coverage_table_has_rows(primary_fact, db_path, org_id):
+        primary_facts = _TEMPLATE_PRIMARY_FACTS.get(template, ())
+        if primary_facts and not any(
+            _coverage_table_has_rows(t, db_path, org_id) for t in primary_facts
+        ):
             return None  # empty workspace — defer to post-SQL empty-table insight
 
         missing_tables: list[str] = []
@@ -1654,7 +1696,9 @@ def _check_coverage_gap(
         if not missing_labels:
             return None
 
-        return _build_capability_gap_response(missing_labels, missing_tables)
+        return _build_capability_gap_response(
+            question, planner, entities, missing_labels, missing_tables
+        )
 
     except Exception:
         return None  # fail-open: coverage check error must never block the pipeline
@@ -1743,7 +1787,8 @@ async def run_pipeline(
     _coverage_template = get_current_org_template()
     if _coverage_template != "heavy_industry":
         _gap = await asyncio.to_thread(
-            _check_coverage_gap, planner, db_path, _coverage_org_id, _coverage_template
+            _check_coverage_gap, planner, db_path, _coverage_org_id, _coverage_template,
+            question, entities,
         )
         if _gap is not None:
             return _gap
