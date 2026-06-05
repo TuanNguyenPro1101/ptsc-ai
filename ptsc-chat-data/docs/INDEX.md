@@ -38,7 +38,8 @@ Navigation hub for everything in `ptsc-chat-data/docs/`. ORCA is a multi-tenant 
 
 ## I want to deploy
 
-- [DEPLOYMENT.md](DEPLOYMENT.md) — required env vars, production gating, smoke suite
+- **[runbook/prod-deploy.md](runbook/prod-deploy.md) — the real prod deploy flow** (push v7 → Railway BE + Vercel FE; merge procedure; feature flags; CI-bypass caveat; verify via CLI; rollback)
+- [DEPLOYMENT.md](DEPLOYMENT.md) — required env vars, production gating, smoke suite (Docker/Cloud-Run examples are legacy)
 - [RAG.md](RAG.md) — document ingestion/search for contracts, policies, letters, audit reports
 - [rollout-roadmap.md](rollout-roadmap.md) — phased rollout plan + gating decisions (legacy PTSC pilot reference)
 - [runbook/](runbook/) — operational runbooks (secret rotation, etc.)

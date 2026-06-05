@@ -1,5 +1,14 @@
 # Deployment
 
+> **The actual prod deploy flow lives in [runbook/prod-deploy.md](runbook/prod-deploy.md)** —
+> push to `v7-fast-track` auto-deploys the backend (Railway `orca-ai` → api.orca.thegeng.com)
+> and frontend (Vercel `orca-ai` → orca.thegeng.com) from the same push. That runbook is
+> authoritative for the merge→push→verify procedure, the Railway env feature flags
+> (`MARKITDOWN_ENABLED`/`AI_EXCEL_IMPORT_ENABLED` ON; web-search/Firecrawl flag-off), the
+> ⚠️ **CI-bypass caveat** (v7's `lint`+`backend-tests` checks are chronically red — bypassed;
+> the CTO local-gate re-run is the real safety net), and rollback. The Docker-Compose /
+> Cloud-Run examples lower in this file are **legacy** (kept for reference / self-host).
+
 > Replaces the previous `production-checklist.md`. Same content, with the smoke-suite expectations and deployment hardening notes pulled in.
 
 ## Required Environment Settings
