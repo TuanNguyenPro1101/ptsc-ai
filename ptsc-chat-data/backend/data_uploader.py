@@ -23,14 +23,15 @@ from typing import Any
 from import_reader import read_import_source_details
 from import_specs import EXAMPLE_ROW_SENTINEL
 from observability import utcnow, utcnow_iso
-from semantic import SCHEMA_DDL, load_template_schema_ddl
+from semantic import load_template_schema_ddl
 
 _TEMPLATES_DIR = Path(__file__).resolve().parents[1] / "templates"
 
 
 def _get_contract(template: str):
     """Load the data contract for the given template name."""
-    import importlib.util, sys
+    import importlib.util
+    import sys
 
     contract_path = _TEMPLATES_DIR / template / "data_contract.py"
     if not contract_path.exists():
@@ -404,6 +405,16 @@ def _runtime_import_tables(template: str) -> tuple[str, ...]:
     return _RUNTIME_IMPORT_TABLES
 
 
+def _runtime_delete_tables(template: str) -> tuple[str, ...]:
+    if template == "commerce_logistics":
+        return _COMMERCE_RUNTIME_DELETE_TABLES
+    if template == "real_estate_services":
+        return _REAL_ESTATE_RUNTIME_DELETE_TABLES
+    if template == "mechanical_manufacturing":
+        return _MECHANICAL_MFG_RUNTIME_DELETE_TABLES
+    return _DELETE_ORDER
+
+
 def _quote_ident(identifier: str) -> str:
     return '"' + str(identifier).replace('"', '""') + '"'
 
@@ -490,6 +501,19 @@ def _reset_postgres_sequences(pg_conn: Any, table_name: str) -> None:
         )
 
 
+def _clear_postgres_runtime_tables(
+    pg_conn: Any,
+    template: str,
+    *,
+    only_tables: set[str] | None = None,
+) -> None:
+    """Delete runtime tables in FK-safe order without CASCADE data loss."""
+    for table_name in _runtime_delete_tables(template):
+        if only_tables is not None and table_name not in only_tables:
+            continue
+        pg_conn.execute(f"DELETE FROM {_quote_ident(table_name)}")
+
+
 def import_excel_to_postgres(
     source_path: str | Path,
     *,
@@ -531,8 +555,7 @@ def import_excel_to_postgres(
         try:
             with acquire(database_url, org_id=org_id, include_public=False) as pg_conn:
                 if replace and tables_to_copy:
-                    truncate_targets = ", ".join(_quote_ident(t) for t in tables_to_copy)
-                    pg_conn.execute(f"TRUNCATE TABLE {truncate_targets} RESTART IDENTITY CASCADE")
+                    _clear_postgres_runtime_tables(pg_conn, template, only_tables=set(tables_to_copy))
 
                 for table_name in tables_to_copy:
                     count = _copy_table_sqlite_to_postgres(sqlite_conn, pg_conn, table_name)
@@ -1510,7 +1533,6 @@ def import_excel(
 
     # Validate using template contract
     try:
-        contract = _get_contract(template)
         validator = _get_validator(template)
         if template == "heavy_industry":
             errors = validator(schema)

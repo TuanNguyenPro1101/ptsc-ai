@@ -8,7 +8,7 @@ from typing import Any
 
 from config import settings
 from import_reader import ReadImportSourceResult, read_import_source_details
-from import_specs import ImportColumnSpec, ImportForeignKeySpec, ImportTableSpec, build_import_table_specs
+from import_specs import ImportColumnSpec, ImportTableSpec, build_import_table_specs
 from llm import generate_text_sync
 
 _CURRENCY_MARKERS = {"đ", "₫", "$", "usd", "vnd", "eur"}
@@ -205,6 +205,7 @@ def inspect_import_source(
     file_name: str,
     file_size_bytes: int,
     plan: str,
+    existing_reference_values: dict[str, set[str]] | None = None,
 ) -> dict[str, Any]:
     limit = upload_limit_bytes(plan)
     if limit is not None and int(file_size_bytes or 0) > limit:
@@ -214,7 +215,6 @@ def inspect_import_source(
 
     specs = build_import_table_specs(template)
     parsed = read_import_source_details(source_path, template=template)
-    spec_map = {spec.table_name: spec for spec in specs}
     issues: list[dict[str, Any]] = []
 
     pk_sets: dict[str, set[str]] = {}
@@ -226,6 +226,16 @@ def inspect_import_source(
                 if cell:
                     values.add(cell)
         pk_sets[spec.table_name] = values
+
+    for table_name, values in (existing_reference_values or {}).items():
+        normalized_table = str(table_name or "").strip()
+        if not normalized_table:
+            continue
+        pk_sets.setdefault(normalized_table, set()).update(
+            str(value or "").strip()
+            for value in values
+            if str(value or "").strip()
+        )
 
     # Track fk_missing rows per sheet for predicted_dropped_rows (Workstream B)
     fk_missing_row_nums: dict[str, set[int]] = {}  # sheet → set of row numbers with ≥1 fk_missing
@@ -275,7 +285,6 @@ def inspect_import_source(
             )
 
         seen_pk: set[str] = set()
-        columns_by_name = {column.column_name: column for column in spec.columns}
         _data_row_count = 0
         for row in parsed_table.rows:
             if row.is_example:

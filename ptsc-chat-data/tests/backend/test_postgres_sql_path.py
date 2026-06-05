@@ -228,6 +228,21 @@ def test_mechanical_lead_time_aggregate_runs_on_postgres(pg_mode, tenants):
     assert isinstance(rows, list)
 
 
+def test_mechanical_lead_time_by_customer_avoids_order_line_fanout_and_runs_on_postgres(pg_mode, tenants):
+    """B1: customer lead-time pre-aggregates product lead time before sales joins."""
+    from planner_sql_nonheavy import _mechanical_lead_time
+
+    plan = _mech_plan(kpis=["production_lead_time_days"], dimensions=["customer_name"])
+    sql = _mechanical_lead_time(plan, None, 10)
+    assert sql
+    assert "customer_products AS" in sql
+    assert "SELECT DISTINCT so.customer_id, so.product_id" in sql
+    assert "JOIN fact_sales_order so ON so.product_id = pr.product_id" not in sql
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    rows = _exec(pg_mode, schema, sql)
+    assert isinstance(rows, list)
+
+
 def test_mechanical_channel_mom_runs_on_postgres(pg_mode, tenants):
     """B2: MoM channel comparison — date_cast on TEXT order_date must not raise."""
     from planner_sql_nonheavy import _mechanical_channel_mom
@@ -248,6 +263,21 @@ def test_mechanical_production_line_runs_on_postgres(pg_mode, tenants):
     plan = _mech_plan(kpis=["production_yield"], dimensions=["production_line"])
     sql = _mechanical_production_line(plan, None, 10)
     assert sql
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    rows = _exec(pg_mode, schema, sql)
+    assert isinstance(rows, list)
+
+
+def test_mechanical_machine_product_revenue_builder_runs_on_postgres(pg_mode, tenants):
+    """P0-2: machine/product revenue uses pre-aggregation, not sales×production fan-out."""
+    from planner_sql_nonheavy import _mechanical_production_ranking
+
+    plan = _mech_plan(kpis=["sales_revenue"], dimensions=["machine_name"], query_mode="risk")
+    sql = _mechanical_production_ranking(plan, None, 10)
+    assert sql
+    assert "sales_by_product" in sql
+    assert "production_by_machine_product" in sql
+    assert "JOIN fact_sales_order so ON so.product_id = pr.product_id" not in sql
     schema = f"org_{tenants['mechanical_manufacturing']}"
     rows = _exec(pg_mode, schema, sql)
     assert isinstance(rows, list)

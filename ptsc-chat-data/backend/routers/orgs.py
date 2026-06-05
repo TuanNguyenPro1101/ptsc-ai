@@ -15,6 +15,7 @@ from typing import Any
 
 import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from artifact_store import create_artifact
 from cache import cache
@@ -142,6 +143,23 @@ def _coerce_upload_list(
         seen.add(marker)
         deduped.append(item)
     return deduped
+
+
+async def _multipart_uploads(request: Request) -> list[UploadFile]:
+    """Collect file uploads from all client shapes: file, repeated files, files[]."""
+    form = await request.form()
+    uploads: list[UploadFile] = []
+    seen: set[int] = set()
+    for field_name in ("file", "files", "files[]"):
+        for item in form.getlist(field_name):
+            if not isinstance(item, StarletteUploadFile):
+                continue
+            marker = id(item)
+            if marker in seen:
+                continue
+            seen.add(marker)
+            uploads.append(item)  # type: ignore[arg-type]
+    return uploads
 
 
 def _parse_optional_mapping_plan(mapping_plan_json: str | None) -> dict[str, Any] | None:
@@ -640,9 +658,8 @@ async def apply_current_org_template(
 
 @router.post("/api/orgs/current/data/import-preview", response_model=DataImportPreviewResponse)
 async def current_org_data_import_preview(
+    request: Request,
     access_context: dict[str, Any] = Depends(_require_admin_role),
-    file: UploadFile | None = File(None),
-    files: list[UploadFile] | None = File(None),
     description: str = Form(""),
     mapping_plan_id: str = Form(""),
     mapping_plan_json: str = Form(""),
@@ -651,7 +668,7 @@ async def current_org_data_import_preview(
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
 
-    uploads = _coerce_upload_list(file=file, files=files)
+    uploads = await _multipart_uploads(request)
     if not uploads:
         raise HTTPException(status_code=400, detail="At least one import file is required")
 
@@ -693,9 +710,8 @@ async def current_org_data_import_preview(
 
 @router.post("/api/orgs/current/data/import-ai-map", response_model=DataImportPreviewResponse)
 async def current_org_data_import_ai_map(
+    request: Request,
     access_context: dict[str, Any] = Depends(_require_admin_role),
-    file: UploadFile | None = File(None),
-    files: list[UploadFile] | None = File(None),
     description: str = Form(""),
     mapping_plan_id: str = Form(""),
     mapping_plan_json: str = Form(""),
@@ -705,7 +721,7 @@ async def current_org_data_import_ai_map(
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
 
-    uploads = _coerce_upload_list(file=file, files=files)
+    uploads = await _multipart_uploads(request)
     if not uploads:
         raise HTTPException(status_code=400, detail="At least one import file is required")
 
@@ -776,9 +792,8 @@ async def current_org_data_import_ai_map(
 
 @router.post("/api/orgs/current/data/import", response_model=DataImportCommitResponse)
 async def current_org_data_import(
+    request: Request,
     access_context: dict[str, Any] = Depends(_require_admin_role),
-    file: UploadFile | None = File(None),
-    files: list[UploadFile] | None = File(None),
     mapping_plan_id: str = Form(""),
     mapping_plan_json: str = Form(""),
 ):
@@ -787,7 +802,7 @@ async def current_org_data_import(
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
 
-    uploads = _coerce_upload_list(file=file, files=files)
+    uploads = await _multipart_uploads(request)
     if not uploads:
         raise HTTPException(status_code=400, detail="At least one import file is required")
     template_slug = str(org.get("industry") or "heavy_industry")

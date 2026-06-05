@@ -127,6 +127,7 @@ KPI_PRIORITY = {
 TEMPLATE_KPI_KEYWORDS = {
     "mechanical_manufacturing": [
         # Narrow patterns first — prevent over-broad matches hijacking routing
+        ("production_yield", re.compile(r"(th[uư]c\s*t[eế].*(k[eế]\s*ho[aạ]ch|plan)|actual.*plan|planned.*actual|so\s*v[oớ]i\s*k[eế]\s*ho[aạ]ch|[dđ][aạ]t\s*k[eế]\s*ho[aạ]ch)", flags=re.IGNORECASE)),
         ("oee", re.compile(r"(\boee\b|hi[eệ]u\s*su[aấ]t\s*thi[eế]t\s*b[iị]|overall\s*equipment|availability|performance|quality)", flags=re.IGNORECASE)),
         ("defect_by_reason", re.compile(r"(nguy[eê]n\s*nh[aâ]n\s*l[oỗ]i|pareto.*l[oỗ]i|l[oỗ]i.*nguy[eê]n\s*nh[aâ]n|defect\s*(?:reason|pareto))", flags=re.IGNORECASE)),
         ("defect_rate", re.compile(r"(t[yỷ]\s*l[eệ]\s*l[oỗ]i|defect|ph[eế]\s*ph[aẩ]m|\bng\b|scrap)", flags=re.IGNORECASE)),
