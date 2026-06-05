@@ -64,6 +64,7 @@ const STEP_INDEX_BY_ID: Record<string, number> = {
   review: 2,
   done: 3,
 };
+const ISSUE_PREVIEW_LIMIT = 2;
 
 const TEMPLATE_ORDER = [
   'heavy_industry',
@@ -203,6 +204,7 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
   const [docError, setDocError] = useState('');
   // Track active sheet tab per file (keyed by file_sha256)
   const [activeSheetTab, setActiveSheetTab] = useState<Record<string, string>>({});
+  const [expandedIssueGroups, setExpandedIssueGroups] = useState<Record<string, boolean>>({});
 
   const onboardingDone = Boolean(org.onboarding_completed_at);
   // First import = empty workspace with nothing to replace yet. Used to soften
@@ -1072,37 +1074,61 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
                   </div>
                 </div>
 
-                {/* Issues — flat list, one row per issue */}
+                {/* Issues — grouped and collapsed by default for large messy imports */}
                 {groupedIssues.length > 0 && (
-                  <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
-                    {groupedIssues.flatMap((group) =>
-                      group.issues.map((issue, index) => (
-                        <div
-                          key={`${group.sheet}-${issue.code}-${issue.row || 'na'}-${issue.column || 'na'}-${index}`}
-                          className={`flex items-start gap-3 border-b border-slate-100 px-4 py-3 last:border-b-0 ${
-                            issue.severity === 'block' ? 'bg-rose-50/60' : 'bg-amber-50/60'
-                          }`}
-                        >
-                          <span className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
-                            issue.severity === 'block'
-                              ? 'bg-rose-100 text-rose-700'
-                              : 'bg-amber-100 text-amber-700'
-                          }`}>
-                            {issue.severity}
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <p className="text-sm text-slate-800">
-                              <span className="font-semibold">{group.sheet}</span>
-                              <span className="mx-1.5 text-slate-300">—</span>
-                              {issue.message_vi}
-                            </p>
-                            {issue.fix_vi && (
-                              <p className="mt-0.5 text-xs text-slate-500">{issue.fix_vi}</p>
+                  <div className="space-y-3">
+                    {groupedIssues.map((group) => {
+                      const expanded = Boolean(expandedIssueGroups[group.sheet]);
+                      const visibleIssues = expanded ? group.issues : group.issues.slice(0, ISSUE_PREVIEW_LIMIT);
+                      const groupBlockCount = group.issues.filter((issue) => issue.severity === 'block').length;
+                      const groupWarnCount = group.issues.length - groupBlockCount;
+                      return (
+                        <div key={group.sheet} className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                          <div className="flex flex-col gap-2 border-b border-slate-100 bg-slate-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                            <div>
+                              <p className="text-sm font-semibold text-slate-900">{group.sheet}</p>
+                              <p className="mt-0.5 text-xs text-slate-500">
+                                {groupBlockCount} block · {groupWarnCount} warn
+                              </p>
+                            </div>
+                            {group.issues.length > ISSUE_PREVIEW_LIMIT && (
+                              <button
+                                type="button"
+                                onClick={() => setExpandedIssueGroups((current) => ({
+                                  ...current,
+                                  [group.sheet]: !expanded,
+                                }))}
+                                className="self-start rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 sm:self-auto"
+                              >
+                                {expanded ? 'Thu gọn' : `Xem ${group.issues.length - ISSUE_PREVIEW_LIMIT} cảnh báo`}
+                              </button>
                             )}
                           </div>
+                          {visibleIssues.map((issue, index) => (
+                            <div
+                              key={`${group.sheet}-${issue.code}-${issue.row || 'na'}-${issue.column || 'na'}-${index}`}
+                              className={`flex items-start gap-3 border-b border-slate-100 px-4 py-3 last:border-b-0 ${
+                                issue.severity === 'block' ? 'bg-rose-50/60' : 'bg-amber-50/60'
+                              }`}
+                            >
+                              <span className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                                issue.severity === 'block'
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : 'bg-amber-100 text-amber-700'
+                              }`}>
+                                {issue.severity}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-sm text-slate-800">{issue.message_vi}</p>
+                                {issue.fix_vi && (
+                                  <p className="mt-0.5 text-xs text-slate-500">{issue.fix_vi}</p>
+                                )}
+                              </div>
+                            </div>
+                          ))}
                         </div>
-                      ))
-                    )}
+                      );
+                    })}
                   </div>
                 )}
               </div>
