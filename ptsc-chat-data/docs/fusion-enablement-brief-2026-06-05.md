@@ -65,12 +65,17 @@
 **Fix:** prompt trung lập template (bỏ tên hợp đồng heavy cụ thể; dùng placeholder chung); yêu cầu rõ "nếu có cả SQL lẫn tài liệu, PHẢI nêu số định lượng từ SQL **và** điều khoản/thông số từ tài liệu, không bỏ một bên"; gom citation table+text cùng file (đồng bộ P2-3 brief import). Bump prompt version nếu prompt có `*_PROMPT_VERSION` (ADR-011).
 **DoD:** 6.1 → câu trả lời chứa **cả** biên lợi nhuận/доanh thu SKU (SQL) **và** MOQ/lead time/đơn giá (báo giá, RAG) + citation 2 nguồn; eval hybrid chấm "both-sides-present".
 
-### F4 — Tier-gate growth/business (biến hybrid thành moat trả phí) — **cần §3 chốt**
-**Locus:** routing `routers/query.py:456` + `:735` (điểm vào `_handle_hybrid_query`); tier helper `feature_settings_store._effective_org_tier`; mẫu gate xem AI-import (`AI_EXCEL_IMPORT_TIERS`).
-**Hiện trạng:** hybrid chạy mọi tier (ungated). Founder muốn growth/business.
-**Fix:** thêm cổng tier ngay trước khi vào hybrid: `org_tier ∈ SQL_RAG_FUSION_TIERS` (env default `growth,business`) + master `ENABLE_SQL_RAG_FUSION` (flag Railway, theo mô hình code-default + prod-opt-in). starter/trial → **degrade nhã**: trả nhánh primary (SQL **hoặc** RAG tuỳ intent chính) + 1 dòng gợi ý "Phân tích kết hợp dữ liệu + tài liệu là tính năng gói Growth/Business" — **KHÔNG** phải block PVN cũ, **KHÔNG** câm.
-**⚠️ Đây là THAY ĐỔI hành vi hiện có** (starter đang được hybrid sẽ mất) → cần §3 chốt mô hình trước khi code.
-**DoD:** growth/business → fusion đầy đủ; starter/trial → single-modality + hint nâng cấp (test theo từng tier); flag off (`ENABLE_SQL_RAG_FUSION=false`) → toàn bộ về single-modality an toàn; tài liệu hoá flag trong `docs/runbook/prod-deploy.md` (bảng feature-flag).
+### F4 — Tier-gate **chỉ câu trả lời ghép** về growth/business (mô hình §3 đã chốt — phương án 2)
+**Mô hình (CTO+founder chốt 2026-06-05):** moat = **"câu trả lời ghép số + tài liệu trong MỘT lượt"** (`fuse_responses`). Routing 1 phía (SQL **hoặc** RAG theo intent chính) **vẫn free cho starter/trial** — KHÔNG cắt tính năng đang có.
+**Locus:** điểm vào hybrid `routers/query.py:456` + `:735`; điểm fuse `_query_pipeline.py:1060-1062` (`if fusion.sql_answer and fusion.rag_answer: fuse_responses(...)`); tier helper `feature_settings_store._effective_org_tier`; mẫu gate xem AI-import (`AI_EXCEL_IMPORT_TIERS`).
+**Fix — gate Ở ĐIỂM VÀO hybrid (cách sạch nhất để hiện thực phương án 2):** thêm điều kiện tier vào cả 2 route `query.py:456`+`:735`:
+```
+request_intent.hybrid_mode and intent in {analytics_query, document_lookup} and _org_tier_allows_fusion(access_context)
+```
+- **growth/business** → vào `_handle_hybrid_query` → chạy 2 pipeline + `fuse_responses` (câu ghép đầy đủ).
+- **starter/trial** → KHÔNG vào hybrid → rơi xuống **đường primary sẵn có** (analytics→SQL pipeline; document_lookup→`_handle_document_lookup` RAG-only). Tự nhiên ra "routing 1 phía", **không** chạy thừa pipeline thứ 2, **không** block PVN, **không** câm. Khi đáng lẽ là ca hybrid (đã detect `hybrid_mode=True` nhưng bị gate) → **append 1 dòng** "Phân tích kết hợp dữ liệu + tài liệu là tính năng gói Growth/Business" (set cờ ở decision để biết đây là hybrid-candidate bị gate).
+- **Flag:** `ENABLE_SQL_RAG_FUSION` (master, Railway env, code-default theo hiện trạng) + `SQL_RAG_FUSION_TIERS` (default `growth,business`). `_org_tier_allows_fusion` = `ENABLE_SQL_RAG_FUSION and org_tier ∈ SQL_RAG_FUSION_TIERS`.
+**DoD:** growth/business → câu ghép đầy đủ (SQL số + RAG điều khoản, 1 lượt); starter/trial → đúng đường primary 1 phía + hint nâng cấp khi là hybrid-candidate (test **từng tier**); `ENABLE_SQL_RAG_FUSION=false` → mọi tier về single-modality an toàn; tài liệu hoá 2 flag trong `docs/runbook/prod-deploy.md` (bảng feature-flag). Verify gate ở **cả 2 endpoint** (bài học web-search §F6).
 
 ### F5 — Đúng số ở SQL side của fusion (**PHỤ THUỘC import P0-2**)
 **Locus:** `_query_pipeline.py:1028-1034` `sql_runner` → `_run_pipeline_with_access` → planner builders (`planner_sql_nonheavy.py`). Cùng pipeline với chat thường.
@@ -86,13 +91,11 @@
 
 ---
 
-## 3. Quyết định sản phẩm cần CTO chốt (trước F4)
+## 3. Quyết định sản phẩm — ✅ ĐÃ CHỐT (2026-06-05)
 
-**Mô hình tier-gate cho fusion** — chọn 1:
-1. **Gate toàn bộ hybrid** về growth/business (starter/trial mất cả hybrid nhẹ lẫn nặng). Đơn giản, moat rõ — nhưng starter đang có trải nghiệm hybrid nhẹ sẽ bị thu hẹp.
-2. **Gate chỉ "fused narrative"** (`fuse_responses` ghép 2 nguồn) về growth/business; starter/trial vẫn được single-modality routing (SQL **hoặc** RAG theo intent chính) như hiện tại, chỉ không có câu trả lời ghép. Mềm hơn, ít regression starter.
+**Mô hình tier-gate: phương án 2 (founder + CTO chốt).** Moat = **"câu trả lời ghép số + tài liệu trong MỘT lượt"** (`fuse_responses`) → khoá cho **growth/business**. Routing 1 phía (SQL **hoặc** RAG theo intent chính) **vẫn free cho starter/trial** — không cắt tính năng đang có, ít regression. Phương án 1 (gate toàn bộ hybrid) **bị loại** vì sẽ thu hẹp trải nghiệm starter hiện tại.
 
-**Đề xuất CTO:** phương án **2** (moat = "câu trả lời ghép số + tài liệu trong một lượt", còn routing 1 phía vẫn miễn phí) — vừa rõ giá trị trả phí vừa không cắt tính năng đang có của starter. Cần founder xác nhận.
+→ Hiện thực ở **F4** (gate ở điểm vào `_handle_hybrid_query`; non-paid rơi xuống đường primary sẵn có + hint nâng cấp).
 
 ---
 
