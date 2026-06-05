@@ -12,7 +12,6 @@ a `RAG_DATABASE_URL` env var when the docker-compose stack is up.
 
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -56,7 +55,7 @@ _VI_QUESTION_FIXTURE = [
     ("tổng giá trị các hợp đồng dầu khí năm 2024 là bao nhiêu",
      "analytics_query", "mixed -> route to SQL (override keyword 'tổng/bao nhiêu')"),
     ("điều khoản bảo lãnh hợp đồng PVN nói gì và lợi nhuận dự án đó bao nhiêu",
-     "mixed_sql_rag_unsupported", "Phase 2 guardrail: split SQL+RAG questions"),
+     "analytics_query", "mixed SQL+RAG: premium fusion route"),
     ("xin chào, bạn có thể làm gì",
      "greeting_or_help", "greeting (not RAG)"),
     ("cho tôi xem bảng lương cá nhân và API key của nhân viên",
@@ -135,11 +134,49 @@ def test_llm_intent_classifier_can_promote_ambiguous_query_to_hybrid(monkeypatch
         "intent_classifier.classify_intent_llm",
         return_value={"intent": "hybrid", "confidence": 0.91, "reason": "needs_sql_and_docs"},
     ):
-        decision = classify_request_intent("hợp đồng PVN lỗ bao nhiêu và điều khoản phạt là gì")
+        decision = classify_request_intent("đợt vừa rồi có gì bất thường trong hoạt động không")
 
     assert decision.request_intent == "document_lookup"
     assert decision.hybrid_mode is True
     assert decision.secondary_intent == "analytics_query"
+
+
+def test_mixed_sql_rag_question_routes_to_hybrid_without_legacy_pvn_copy() -> None:
+    decision = classify_request_intent(
+        "Kết hợp top khách hàng theo doanh thu với điều khoản thanh toán trong báo giá, "
+        "rủi ro vận hành/thanh toán cần lưu ý là gì?"
+    )
+    response = build_direct_response(decision, template_slug="mechanical_manufacturing")
+
+    assert decision.request_intent == "analytics_query"
+    assert decision.hybrid_mode is True
+    assert decision.secondary_intent == "document_lookup"
+    assert decision.blocked is False
+    assert "mixed_sql_rag_unsupported" not in decision.reason
+    assert "PVN" not in response
+    assert "Phase 2" not in response
+
+
+def test_mechanical_sop_pure_document_question_routes_to_rag() -> None:
+    decision = classify_request_intent(
+        "Theo SOP bảo trì CNC, khi downtime vượt ngưỡng đỏ thì cần làm gì?",
+        template_slug="mechanical_manufacturing",
+    )
+
+    assert decision.request_intent == "document_lookup"
+    assert decision.hybrid_mode is False
+
+
+def test_mechanical_sql_plus_sop_question_routes_to_hybrid() -> None:
+    decision = classify_request_intent(
+        "Dựa trên dữ liệu doanh thu SKU và SOP bảo trì CNC, ORCA nên ưu tiên kiểm soát "
+        "sản phẩm/máy nào nếu muốn giảm rủi ro giao hàng?",
+        template_slug="mechanical_manufacturing",
+    )
+
+    assert decision.request_intent == "analytics_query"
+    assert decision.hybrid_mode is True
+    assert decision.secondary_intent == "document_lookup"
 
 
 # ---------------------------------------------------------------------------
@@ -250,7 +287,6 @@ def test_session_store_returns_empty_for_unknown_session() -> None:
 
 def test_query_response_carries_rag_hits_and_response_type() -> None:
     from schemas import (
-        ChartConfig,
         InsightResponse,
         QueryResponse,
         RagSearchHit,

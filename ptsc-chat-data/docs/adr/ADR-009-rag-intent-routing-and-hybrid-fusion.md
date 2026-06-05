@@ -21,6 +21,11 @@ Hybrid is the moat: no single-modality competitor can answer it against custom D
 
 ## Decision
 
+**Amendment 2026-06-05 (mechanical Growth pilot hardening):**
+- The legacy `mixed_sql_rag_unsupported` dead-end is retired from routing. Mixed SQL+document questions now route to `hybrid_mode=True` when RAG is enabled.
+- The fused SQL+RAG answer path is a premium capability: `ENABLE_SQL_RAG_FUSION` controls the deployment gate, and `SQL_RAG_FUSION_TIERS` defaults to `growth,business`. Starter/Trial workspaces keep the primary one-sided route (SQL or RAG) instead of receiving a fused answer.
+- SMB document vocabulary such as `SOP`, `bảo trì`, `bảo dưỡng`, `datasheet`, `catalog`, `thông số kỹ thuật`, and `biên bản` is part of RAG/hybrid intent routing.
+
 1. **Intent classification lives in `backend/request_intent.py`** (`classify_request_intent`). It returns a `RequestIntentDecision` with fields `request_intent ∈ {analytics_query, document_lookup, ...}` and `hybrid_mode: bool`. Vietnamese-keyword heuristics + override patterns for strong analytics signals.
 
 2. **The planner branches on intent before SQL planning.** In `/api/query/stream`:
@@ -66,7 +71,8 @@ Hybrid is the moat: no single-modality competitor can answer it against custom D
 ## References
 
 - `backend/request_intent.py` — `classify_request_intent`
-- `backend/main.py` `_handle_document_lookup`, `_handle_hybrid_query`
+- `backend/routers/_query_pipeline.py` `_handle_document_lookup`, `_handle_hybrid_query`
+- `backend/feature_settings_store.py` — SQL+RAG fusion tier gate
 - `backend/fusion.py` — hybrid merge logic
 - `backend/conversation_context.py`, `backend/conversation_store.py` — `last_rag_doc_ids` breadcrumb
 - `frontend/src/components/RagAnswerCard.tsx`

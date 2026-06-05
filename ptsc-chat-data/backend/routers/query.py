@@ -20,7 +20,7 @@ from fastapi.responses import StreamingResponse
 
 from config import settings
 from document_store import search_documents
-from feature_settings_store import resolve_web_search_feature_state
+from feature_settings_store import resolve_sql_rag_fusion_feature_state, resolve_web_search_feature_state
 from mdm import mdm_resolver
 from observability import (
     abort_trace,
@@ -31,7 +31,7 @@ from observability import (
     record_stage_latency,
     reset_trace,
 )
-from request_intent import build_direct_response, classify_request_intent
+from request_intent import build_direct_response
 from routers._audit import _append_audit_log, _append_query_log, _emit_runtime_alerts
 from routers._deps import (
     _build_access_context,
@@ -186,6 +186,39 @@ def _apply_web_search_intent_override(req: QueryRequest, request_intent: Any, ac
     if not (feature_state.get("allowed") and feature_state.get("enabled")):
         return request_intent
     return request_intent.model_copy(update={"request_intent": "web_company_fusion"})
+
+
+def _apply_sql_rag_fusion_tier_gate(request_intent: Any, access_context: dict[str, Any]) -> Any:
+    """Gate only the fused SQL+RAG path; preserve the primary one-sided route."""
+    if not getattr(request_intent, "hybrid_mode", False):
+        return request_intent
+    if getattr(request_intent, "request_intent", "") not in {"analytics_query", "document_lookup"}:
+        return request_intent
+
+    org_id = str(access_context.get("org_id") or "default")
+    org: dict[str, Any] | None = None
+    try:
+        org = get_org(org_id)
+    except Exception:
+        org = None
+    feature_state = resolve_sql_rag_fusion_feature_state(org_id=org_id, org=org)
+    if feature_state.get("allowed") and feature_state.get("enabled"):
+        return request_intent
+
+    locked_reason = str(feature_state.get("locked_reason") or "SQL+RAG fusion locked").strip()
+    reason = str(getattr(request_intent, "reason", "") or "hybrid_detected").strip()
+    suggestions = list(getattr(request_intent, "suggested_questions", []) or [])
+    if not suggestions:
+        suggestions = [
+            "Tách câu hỏi thành phần phân tích số liệu trước",
+            "Sau đó hỏi riêng phần điều khoản hoặc tài liệu liên quan",
+        ]
+    return request_intent.model_copy(update={
+        "hybrid_mode": False,
+        "secondary_intent": None,
+        "reason": f"{reason}|sql_rag_fusion_locked:{locked_reason}",
+        "suggested_questions": suggestions,
+    })
 
 
 def _resolve_web_search_runtime(
@@ -445,6 +478,7 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
         request_intent = _classify_request_intent_for_workspace(_main, req.question, template_slug)
         record_stage_latency("intent", int((time.perf_counter() - intent_started) * 1000))
         request_intent = _apply_web_search_intent_override(req, request_intent, access_context)
+        request_intent = _apply_sql_rag_fusion_tier_gate(request_intent, access_context)
         followup_context = _resolve_followup_context(
             _main.session_context_store,
             req.session_id,
@@ -712,6 +746,7 @@ async def query_stream(req: QueryRequest, request: Request):
             request_intent = _classify_request_intent_for_workspace(_main, req.question, template_slug)
             record_stage_latency("intent", int((time.perf_counter() - intent_started) * 1000))
             request_intent = _apply_web_search_intent_override(req, request_intent, access_context)
+            request_intent = _apply_sql_rag_fusion_tier_gate(request_intent, access_context)
             sanitized_request_intent = _sanitize_public_request_intent(request_intent)
             record_stage_latency("time_to_first_sse", int((time.time() - start) * 1000))
             yield _sse_envelope(

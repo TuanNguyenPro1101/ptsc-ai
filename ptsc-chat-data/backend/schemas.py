@@ -113,7 +113,6 @@ class ChartSelection(BaseModel):
 class RequestIntentDecision(BaseModel):
     request_intent: Literal[
         "analytics_query",
-        "mixed_sql_rag_unsupported",
         "document_lookup",
         "web_company_fusion",
         "greeting_or_help",

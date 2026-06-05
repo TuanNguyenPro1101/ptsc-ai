@@ -48,8 +48,10 @@ Both fire from the **same** push. No manual deploy step. `DATA_CONNECTOR=postgre
 
 ## Feature flags = Railway env vars (NOT code)
 
-Code defaults every optional feature **OFF** (`backend/config.py`); prod **opts in**
-via Railway → service → Variables. Changing a var triggers a redeploy of the same commit.
+Code defaults most optional features **OFF** (`backend/config.py`); prod **opts in**
+via Railway → service → Variables. The exception is internal SQL+RAG fusion:
+it is code-default ON but tier-gated to Growth/Business so Starter/Trial keep
+single-modality SQL or RAG. Changing a var triggers a redeploy of the same commit.
 
 **Current prod config (2026-06-05):**
 
@@ -58,6 +60,8 @@ via Railway → service → Variables. Changing a var triggers a redeploy of the
 | `MARKITDOWN_ENABLED` | `true` | PDF/DOCX → clean markdown for RAG chunking + AI-import xlsx sidecar. Safe: dep in `requirements.txt`, **silent fallback** to old extractors on any failure. |
 | `AI_EXCEL_IMPORT_ENABLED` | `true` | Premium AI column-mapping for messy Excel. Tier-gated. |
 | `AI_EXCEL_IMPORT_TIERS` | *(unset)* → code default `growth,business` | **`starter` and `trial` are excluded** — AI import is growth/business only. |
+| `ENABLE_SQL_RAG_FUSION` | *(unset)* → code default `true` | Premium fused answer for mixed SQL + RAG questions. Single SQL/RAG routes still work when locked. |
+| `SQL_RAG_FUSION_TIERS` | *(unset)* → code default `growth,business` | **`starter` and `trial` fall back to the primary one-sided route** instead of fused answers. |
 | `WEB_SEARCH_AGENT_ENABLED` | *(unset → false)* | Web search/fusion — **deferred, ship flag-off.** |
 | `WEB_FUSION_ENABLED` | *(unset → false)* | " |
 | `FIRECRAWL_ENABLED` | *(unset → false)* | URL→RAG via self-hosted Firecrawl — **deferred, ship flag-off.** |

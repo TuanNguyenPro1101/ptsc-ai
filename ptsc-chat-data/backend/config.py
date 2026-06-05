@@ -118,6 +118,10 @@ class Settings(BaseSettings):
     RAG_SYNTHESIS_CACHE_TTL_SECONDS: int = 3600
     RAG_MAX_DISPLAY_SOURCES: int = 3
     RAG_LLM_RERANKER_ENABLED: bool = False
+    # Premium SQL+RAG fusion. Single-modality SQL/RAG remains available to
+    # lower tiers; only the fused answer path is gated by tier.
+    ENABLE_SQL_RAG_FUSION: bool = True
+    SQL_RAG_FUSION_TIERS: str = "growth,business"
     # LLM-based intent classifier for ambiguous RAG routing only.
     ENABLE_LLM_INTENT_CLASSIFIER: bool = True
     LLM_INTENT_MODEL: str = "gpt-5.4-nano-2026-03-17"
@@ -237,6 +241,14 @@ class Settings(BaseSettings):
         return [
             tier.strip().lower()
             for tier in str(self.AI_EXCEL_IMPORT_TIERS or "").split(",")
+            if tier.strip()
+        ] or ["growth", "business"]
+
+    @property
+    def sql_rag_fusion_tiers_list(self) -> list[str]:
+        return [
+            tier.strip().lower()
+            for tier in str(self.SQL_RAG_FUSION_TIERS or "").split(",")
             if tier.strip()
         ] or ["growth", "business"]
 

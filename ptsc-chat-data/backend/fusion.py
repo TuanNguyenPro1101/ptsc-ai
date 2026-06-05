@@ -10,7 +10,7 @@ C5.3 — fuse_responses: LLM narrative that cites both data and documents
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from llm import generate_text_sync
@@ -130,8 +130,8 @@ async def run_hybrid_pipelines(
 # ---------------------------------------------------------------------------
 
 _FUSION_PROMPT_TEMPLATE = """\
-Bạn là trợ lý phân tích doanh nghiệp. Hãy trả lời câu hỏi dưới đây bằng cách \
-kết hợp kết quả SQL (dữ liệu định lượng) và các đoạn văn bản tài liệu (định tính).
+Bạn là trợ lý phân tích doanh nghiệp cho ORCA. Hãy trả lời câu hỏi dưới đây bằng cách \
+kết hợp kết quả SQL (dữ liệu định lượng của workspace) và các đoạn tài liệu nội bộ.
 
 Câu hỏi: {question}
 
@@ -142,13 +142,13 @@ Kết quả SQL:
 {rag_passages}
 
 Yêu cầu:
-- Trả lời mạch lạc bằng tiếng Việt, chính xác và có insight; độ dài theo mức phức tạp của câu hỏi.
-- Trích dẫn số liệu cụ thể từ kết quả SQL (ví dụ: "doanh thu Q1 là 4,2 tỷ đồng").
-- Trích dẫn nguồn tài liệu khi nhắc đến điều khoản/quy định (ví dụ: "theo HĐ Bình Minh §3.2, ...").
-- Nếu tài liệu không liên quan đến câu hỏi, chỉ dùng kết quả SQL.
-- Không bịa số liệu ngoài kết quả SQL đã cung cấp.
-- Được dùng markdown nhẹ: **bold** cho số liệu/điều khoản quan trọng, bảng markdown khi so sánh nhiều đối tượng.
-- Không chép raw data dài. Ưu tiên: kết luận trực tiếp → bằng chứng SQL + tài liệu → ý nghĩa/hành động nếu cần.
+- Mở đầu bằng kết luận trực tiếp dựa trên dữ liệu SQL: đối tượng nào nổi bật, số liệu chính là gì.
+- Sau đó dùng tài liệu để bổ sung bối cảnh, điều khoản, SOP, MOQ, lead time hoặc rủi ro vận hành; luôn gắn citation [1], [2] nếu có.
+- Nếu cả hai nguồn đều có bằng chứng, câu trả lời phải có cả số liệu SQL và bằng chứng tài liệu. Không chỉ tóm tắt tài liệu.
+- Nếu SQL không đủ dữ liệu hoặc tài liệu không liên quan, nói rõ phần thiếu và chỉ kết luận trong phạm vi nguồn còn lại.
+- Không bịa số liệu, không suy diễn điều khoản ngoài các nguồn đã cung cấp.
+- Được dùng bảng markdown ngắn khi so sánh nhiều đối tượng. Không chép raw data dài.
+- Ưu tiên cấu trúc: Kết luận → Bằng chứng SQL → Bằng chứng tài liệu → Rủi ro/hành động.
 """
 
 

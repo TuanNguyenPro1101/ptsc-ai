@@ -3,16 +3,17 @@
 Pure-logic tests only — no LLM calls, no external deps.
 """
 import asyncio
+import inspect
 import sys
 from pathlib import Path
-
-import pytest
 
 BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import fusion as F
+from routers import query as query_router
+from schemas import RequestIntentDecision
 
 
 # ---------------------------------------------------------------------------
@@ -123,3 +124,58 @@ class TestSummaryHelpers:
 
     def test_summarise_rag_empty(self):
         assert F._summarise_rag({}) == "(không có tài liệu liên quan)"
+
+
+# ---------------------------------------------------------------------------
+# Premium tier gate — fused path only, primary SQL/RAG route preserved
+# ---------------------------------------------------------------------------
+
+def _hybrid_decision() -> RequestIntentDecision:
+    return RequestIntentDecision(
+        request_intent="analytics_query",
+        confidence=0.86,
+        reason="mixed_document_and_analytics_hybrid",
+        blocked=False,
+        secondary_intent="document_lookup",
+        hybrid_mode=True,
+        suggested_questions=[],
+    )
+
+
+def test_sql_rag_fusion_gate_keeps_hybrid_for_allowed_tier(monkeypatch) -> None:
+    monkeypatch.setattr(
+        query_router,
+        "resolve_sql_rag_fusion_feature_state",
+        lambda *, org_id=None, org=None: {"allowed": True, "enabled": True},
+    )
+    monkeypatch.setattr(query_router, "get_org", lambda org_id: {"org_id": org_id, "plan": "growth"})
+
+    gated = query_router._apply_sql_rag_fusion_tier_gate(_hybrid_decision(), {"org_id": "growth-org"})
+
+    assert gated.hybrid_mode is True
+    assert gated.secondary_intent == "document_lookup"
+
+
+def test_sql_rag_fusion_gate_preserves_primary_route_for_locked_tier(monkeypatch) -> None:
+    monkeypatch.setattr(
+        query_router,
+        "resolve_sql_rag_fusion_feature_state",
+        lambda *, org_id=None, org=None: {
+            "allowed": False,
+            "enabled": False,
+            "locked_reason": "Cần nâng cấp lên Growth.",
+        },
+    )
+    monkeypatch.setattr(query_router, "get_org", lambda org_id: {"org_id": org_id, "plan": "starter"})
+
+    gated = query_router._apply_sql_rag_fusion_tier_gate(_hybrid_decision(), {"org_id": "starter-org"})
+
+    assert gated.request_intent == "analytics_query"
+    assert gated.hybrid_mode is False
+    assert gated.secondary_intent is None
+    assert "sql_rag_fusion_locked" in gated.reason
+
+
+def test_sql_rag_fusion_gate_is_applied_in_both_query_endpoints() -> None:
+    assert "_apply_sql_rag_fusion_tier_gate" in inspect.getsource(query_router.query)
+    assert "_apply_sql_rag_fusion_tier_gate" in inspect.getsource(query_router.query_stream)

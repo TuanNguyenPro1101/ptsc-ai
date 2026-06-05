@@ -13,6 +13,7 @@ from request_context import get_current_org_id, get_current_user_id
 
 FEATURE_KEY_WEB_SEARCH = "web_search"
 FEATURE_KEY_AI_EXCEL_IMPORT = "ai_excel_import"
+FEATURE_KEY_SQL_RAG_FUSION = "sql_rag_fusion"
 
 _pg_tables_ensured = False
 _pg_tables_lock = threading.Lock()
@@ -286,6 +287,23 @@ def resolve_ai_excel_import_feature_state(*, org_id: str | None = None, org: dic
         system_locked_reason="AI Excel Import đang bị tắt ở cấp hệ thống.",
         tier_locked_reason=(
             "Workspace hiện tại chưa có quyền dùng AI Excel Import. "
+            f"Cần nâng cấp lên {', '.join(t.title() for t in required_tiers)}."
+        ),
+    )
+
+
+def resolve_sql_rag_fusion_feature_state(*, org_id: str | None = None, org: dict[str, Any] | None = None) -> dict[str, Any]:
+    required_tiers = settings.sql_rag_fusion_tiers_list
+    return _resolve_feature_state(
+        FEATURE_KEY_SQL_RAG_FUSION,
+        org_id=org_id,
+        org=org,
+        deployment_enabled=bool(settings.ENABLE_SQL_RAG_FUSION),
+        required_tiers=required_tiers,
+        default_enabled=True,
+        system_locked_reason="SQL + RAG Fusion đang bị tắt ở cấp hệ thống.",
+        tier_locked_reason=(
+            "Workspace hiện tại chưa có quyền dùng câu trả lời ghép SQL + tài liệu. "
             f"Cần nâng cấp lên {', '.join(t.title() for t in required_tiers)}."
         ),
     )
