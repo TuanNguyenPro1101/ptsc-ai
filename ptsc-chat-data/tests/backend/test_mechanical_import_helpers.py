@@ -12,7 +12,11 @@ BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from agents.excel_schema_import import _best_column_candidates, build_preview_payload
+from agents.excel_schema_import import (
+    DETERMINISTIC_IMPORT_PROMPT_VERSION,
+    _best_column_candidates,
+    build_preview_payload,
+)
 from prompts.import_mapping import IMPORT_SCHEMA_MAPPING_PROMPT_VERSION
 from data_uploader import _resolve_mechanical_defect_reason, _resolve_mechanical_reason_code
 from import_specs import build_import_table_specs
@@ -197,7 +201,90 @@ def test_explicit_ai_mapping_does_not_reuse_cached_deterministic_plan(tmp_path) 
             explicit_ai_request=True,
         )
 
-    assert deterministic["mapping_plan"]["prompt_version"] == "import-deterministic-v2"
+    assert deterministic["mapping_plan"]["prompt_version"] == DETERMINISTIC_IMPORT_PROMPT_VERSION
     assert ai_payload["mapping_plan"]["prompt_version"] == IMPORT_SCHEMA_MAPPING_PROMPT_VERSION
     assert ai_payload["mapping_plan_reused"] is False
     assert llm_calls == ["called"], "explicit AI mapping must bypass a cached deterministic plan once"
+
+
+def test_stale_deterministic_cached_plan_is_not_reused(tmp_path) -> None:
+    """A cached deterministic plan from an OLDER matcher version must be discarded, not
+    replayed as forced edits. Regression for the onboarding gap where a pre-R2 cached
+    plan (mis-mapping 'Tên SP' -> sku) overrode the corrected R2 aliases on the live
+    HTTP path. The deterministic gold-fixture test cannot catch this because it runs on a
+    fresh org with no cached plan; this test seeds the stale plan explicitly."""
+    import copy as _copy
+
+    from import_mapping_store import create_mapping_plan, get_mapping_plan
+
+    db_path = tmp_path / "stale_plan_cache.db"
+    fixture = Path(__file__).resolve().parents[2] / "scripts" / "test_data" / "co_khi_dai_phat_t3.xlsx"
+    file_entries = [{"file_name": fixture.name, "file_size_bytes": fixture.stat().st_size, "path": str(fixture)}]
+    org_id = "stale-cache-org"
+
+    def _ten_sp_target(payload: dict) -> str | None:
+        for file_plan in (payload.get("mapping_plan") or {}).get("files", []):
+            for sheet in file_plan.get("sheets", []):
+                if sheet.get("target_table") == "dim_product":
+                    for mapping in sheet.get("column_mappings", []):
+                        if mapping.get("source_column") == "ten sp":
+                            return mapping.get("target_column")
+        return None
+
+    def _preview() -> dict:
+        return build_preview_payload(
+            file_entries=file_entries,
+            template="mechanical_manufacturing",
+            org_id=org_id,
+            plan="growth",
+            enable_ai_mapping=False,
+            explicit_ai_request=False,
+        )
+
+    with patch("agents.excel_schema_import.settings") as mock_settings, patch(
+        "import_mapping_store.settings"
+    ) as store_settings:
+        for cfg in (mock_settings, store_settings):
+            cfg.DB_PATH = str(db_path)
+            cfg.DATA_CONNECTOR = "sqlite"
+            cfg.DATABASE_URL = ""
+        mock_settings.AI_EXCEL_IMPORT_MAX_ROWS_PER_SHEET_SAMPLE = 20
+        mock_settings.AI_EXCEL_IMPORT_TIMEOUT_SECONDS = 30.0
+        mock_settings.AI_EXCEL_IMPORT_MODEL = "gpt-test"
+        mock_settings.MODEL = "gpt-test"
+
+        # 1) Fresh deterministic preview maps the messy header correctly (R2 aliases).
+        first = _preview()
+        assert first["mapping_plan_reused"] is False
+        assert _ten_sp_target(first) == "product_name"
+
+        # 2) An identical re-preview reuses the same-version cached plan (no over-invalidation).
+        second = _preview()
+        assert second["mapping_plan_reused"] is True
+        assert _ten_sp_target(second) == "product_name"
+
+        # 3) Seed a STALE (older matcher version) plan that mis-maps 'ten sp' -> sku.
+        stored = get_mapping_plan(first["mapping_plan_id"], org_id=org_id)
+        assert stored is not None
+        stale_plan_json = _copy.deepcopy(stored["plan_json"])
+        stale_plan_json["prompt_version"] = "import-deterministic-v2"
+        for file_plan in stale_plan_json.get("files", []):
+            for sheet in file_plan.get("sheets", []):
+                if sheet.get("target_table") == "dim_product":
+                    for mapping in sheet.get("column_mappings", []):
+                        if mapping.get("source_column") == "ten sp":
+                            mapping["target_column"] = "sku"
+        create_mapping_plan(
+            template_slug="mechanical_manufacturing",
+            source_signature=stored["source_signature"],
+            file_hashes=stored["file_hashes"],
+            plan_json=stale_plan_json,
+            org_id=org_id,
+            status="draft",
+        )
+
+        # 4) Re-preview must DISCARD the stale plan and recompute with the current matcher.
+        third = _preview()
+        assert third["mapping_plan_reused"] is False, "stale-version cached plan must not be reused"
+        assert _ten_sp_target(third) == "product_name", "R2 aliases must win over a stale cached mis-map"
+        assert third["mapping_plan"]["prompt_version"] == DETERMINISTIC_IMPORT_PROMPT_VERSION

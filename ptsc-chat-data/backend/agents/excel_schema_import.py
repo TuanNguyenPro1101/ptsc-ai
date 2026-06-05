@@ -43,6 +43,13 @@ _CONFIDENCE_REVIEW_THRESHOLD = 0.60
 _TABLE_AMBIGUITY_GAP_THRESHOLD = 0.08
 _DEFAULT_UI_SAMPLE_ROWS = 3
 
+# Version stamp for deterministic (non-AI) mapping plans. Bump this whenever the
+# deterministic matcher's behaviour changes (alias tables, anti-collision scoring,
+# candidate generation) so that cached plans from an older matcher are invalidated
+# instead of being replayed as forced edits. Mirrors IMPORT_SCHEMA_MAPPING_PROMPT_VERSION
+# for the AI path. v3: R2 mechanical alias coverage + anti-collision scoring.
+DETERMINISTIC_IMPORT_PROMPT_VERSION = "import-deterministic-v3"
+
 _EMAIL_RE = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", flags=re.IGNORECASE)
 _PHONE_RE = re.compile(r"(?<!\d)(?:\+?\d[\d\s().-]{7,}\d)(?!\d)")
 _LONG_DIGIT_RE = re.compile(r"\b\d{9,}\b")
@@ -1478,7 +1485,7 @@ def _build_plan_payload(
         "description": description,
         "requires_mapping_confirmation": requires_confirmation,
         "generated_at": utcnow().isoformat(),
-        "prompt_version": IMPORT_SCHEMA_MAPPING_PROMPT_VERSION if enable_ai_mapping else "import-deterministic-v2",
+        "prompt_version": IMPORT_SCHEMA_MAPPING_PROMPT_VERSION if enable_ai_mapping else DETERMINISTIC_IMPORT_PROMPT_VERSION,
         "files": files_payload,
     }
 
@@ -1551,11 +1558,14 @@ def build_preview_payload(
             else None
         )
         cached_prompt_version = str((cached or {}).get("plan_json", {}).get("prompt_version") or "")
-        can_reuse_cached_plan = bool(cached) and not (
-            enable_ai_mapping
-            and explicit_ai_request
-            and cached_prompt_version != IMPORT_SCHEMA_MAPPING_PROMPT_VERSION
+        # Only reuse a cached plan whose matcher version matches what we'd generate now.
+        # A stale plan (older alias/scoring version) must be discarded and recomputed —
+        # otherwise its column_mappings get replayed as forced edits and silently override
+        # the current matcher. This applies to BOTH the deterministic and AI paths.
+        expected_prompt_version = (
+            IMPORT_SCHEMA_MAPPING_PROMPT_VERSION if enable_ai_mapping else DETERMINISTIC_IMPORT_PROMPT_VERSION
         )
+        can_reuse_cached_plan = bool(cached) and cached_prompt_version == expected_prompt_version
         if can_reuse_cached_plan:
             reused_plan = True
             plan_payload = _build_plan_payload(
