@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import datetime as _dt
 import hashlib
+import json
 import logging
 import tempfile
 import secrets
@@ -13,13 +14,19 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 
+from artifact_store import create_artifact
 from cache import cache
 from config import settings
-from data_uploader import import_excel, import_excel_to_postgres
 from definitions_store import get_org_definitions, update_org_definitions
-from import_preview import preview_import_source
+from feature_settings_store import (
+    FEATURE_KEY_AI_EXCEL_IMPORT,
+    FEATURE_KEY_WEB_SEARCH,
+    resolve_ai_excel_import_feature_state,
+    resolve_web_search_feature_state,
+    upsert_feature_setting,
+)
 from llm import generate_text_sync
 from mdm import mdm_resolver
 from observability import utcnow, utcnow_iso
@@ -38,6 +45,7 @@ from org_store import (
 )
 from plan_enforcement import seat_limit_status
 from privacy_ops import delete_org_bundle, export_org_bundle, prune_audit_log
+from request_context import RequestContext, request_context_scope
 from readiness import build_org_readiness
 from routers._deps import _build_access_context, _ops_store, _raise_plan_limit_http, _require_admin_role
 from activation import TIER_FEATURES, lookup_key, redeem_key, validate_key
@@ -52,8 +60,12 @@ from schemas import (
     OrgDefinitionsResponse,
     OrgDefinitionsUpdateRequest,
     OrgDeleteResponse,
+    OrgDocumentFromUrlRequest,
     OrgDocumentRecord,
     OrgDocumentUploadResponse,
+    OrgFeatureSettingState,
+    OrgFeatureSettingUpdateRequest,
+    OrgFeatureSettingsResponse,
     OrgMemberInviteResponse,
     OrgReadinessResponse,
     OrgMemberCreateRequest,
@@ -73,9 +85,162 @@ from schemas import (
 from template_catalog import apply_template_to_org
 from usage_metrics import org_usage_summary
 from workspace_dataset import build_dataset_db_path
+from agents.excel_schema_import import build_preview_payload, commit_with_mapping
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+def _build_org_feature_settings_payload(*, org_id: str, org: dict[str, Any] | None = None) -> OrgFeatureSettingsResponse:
+    web_search = resolve_web_search_feature_state(org_id=org_id, org=org)
+    ai_excel_import = resolve_ai_excel_import_feature_state(org_id=org_id, org=org)
+    return OrgFeatureSettingsResponse(
+        org_id=org_id,
+        web_search=OrgFeatureSettingState(**web_search),
+        ai_excel_import=OrgFeatureSettingState(**ai_excel_import),
+    )
+
+
+def _resolve_ai_excel_import_runtime_state(
+    *,
+    org_id: str,
+    org: dict[str, Any] | None,
+    file_count: int,
+) -> tuple[dict[str, Any], bool, str | None]:
+    state = resolve_ai_excel_import_feature_state(org_id=org_id, org=org)
+    available = bool(state.get("allowed") and state.get("enabled"))
+    locked_reason: str | None = None
+    if not state.get("allowed"):
+        locked_reason = str(state.get("locked_reason") or "").strip() or None
+    elif not state.get("enabled"):
+        locked_reason = "Workspace admin đang tắt AI Excel Import."
+
+    max_files = max(int(settings.AI_EXCEL_IMPORT_MAX_FILES or 10), 1)
+    if available and file_count > max_files:
+        available = False
+        locked_reason = f"AI mapping hiện hỗ trợ tối đa {max_files} file cho mỗi lần import."
+
+    return state, available, locked_reason
+
+
+def _coerce_upload_list(
+    *,
+    file: UploadFile | None,
+    files: list[UploadFile] | None,
+) -> list[UploadFile]:
+    uploads: list[UploadFile] = []
+    if file is not None:
+        uploads.append(file)
+    if files:
+        uploads.extend(item for item in files if item is not None)
+    deduped: list[UploadFile] = []
+    seen: set[int] = set()
+    for item in uploads:
+        marker = id(item)
+        if marker in seen:
+            continue
+        seen.add(marker)
+        deduped.append(item)
+    return deduped
+
+
+def _parse_optional_mapping_plan(mapping_plan_json: str | None) -> dict[str, Any] | None:
+    raw = str(mapping_plan_json or "").strip()
+    if not raw:
+        return None
+    parsed = json.loads(raw)
+    if not isinstance(parsed, dict):
+        raise ValueError("mapping_plan_json must be a JSON object")
+    return parsed
+
+
+async def _materialize_upload_entries(uploads: list[UploadFile], *, temp_dir: str) -> tuple[list[dict[str, Any]], str, int]:
+    if not uploads:
+        raise ValueError("At least one import file is required")
+    entries: list[dict[str, Any]] = []
+    total_size = 0
+    for index, upload in enumerate(uploads, start=1):
+        raw = await upload.read()
+        filename = str(upload.filename or f"upload_{index}.xlsx").strip() or f"upload_{index}.xlsx"
+        total_size += len(raw)
+        temp_path = Path(temp_dir) / filename
+        temp_path.write_bytes(raw)
+        entries.append(
+            {
+                "file_name": filename,
+                "file_size_bytes": len(raw),
+                "path": str(temp_path),
+            }
+        )
+    display_name = entries[0]["file_name"] if len(entries) == 1 else f"{len(entries)} files"
+    return entries, display_name, total_size
+
+
+def _data_health_lineage(template_slug: str) -> dict[str, str]:
+    return {
+        "query_id": "",
+        "semantic_version": "",
+        "dataset_version": template_slug,
+        "cache_key": "",
+        "prompt_version": "deterministic-v2",
+    }
+
+
+def _create_pending_data_health_artifact(*, org_id: str, template_slug: str) -> dict[str, Any]:
+    artifact = create_artifact(
+        type="data_health",
+        tenant_id=org_id,
+        title=f"Data Health Report — {template_slug}",
+        status="pending",
+        summary="Data quality scan is running in the background after import.",
+        content_json={
+            "template": template_slug,
+            "status": "pending",
+            "findings": [],
+            "detailed_findings": [],
+        },
+        generated_by_capability="orca.data.quality",
+        model="deterministic",
+        prompt_version="deterministic-v2",
+        evidence=[],
+        lineage=_data_health_lineage(template_slug),
+        created_by="agent:data_quality",
+    )
+    return artifact.to_dict()
+
+
+def _launch_post_import_data_quality(
+    *,
+    org_id: str,
+    template_slug: str,
+    artifact_id: str,
+    sqlite_db_path: str | None = None,
+) -> None:
+    async def _runner() -> None:
+        from agents.data_quality import run_and_create_artifact
+
+        def _work() -> None:
+            with request_context_scope(
+                RequestContext(
+                    org_id=org_id,
+                    user_id="agent:data_quality",
+                    role="admin",
+                    department="",
+                )
+            ):
+                run_and_create_artifact(
+                    db_path=sqlite_db_path,
+                    tenant_id=org_id,
+                    template_slug=template_slug,
+                    artifact_id=artifact_id,
+                )
+
+        try:
+            await asyncio.to_thread(_work)
+        except Exception:
+            logger.exception("Post-import data quality scan failed for org=%s", org_id)
+
+    asyncio.create_task(_runner())
 
 
 def _member_response_payload(member: dict[str, Any]) -> dict[str, Any]:
@@ -150,6 +315,60 @@ async def current_org(request: Request):
     org = dict(org)
     org["role"] = str(access_context.get("role") or "")
     return OrgSummaryResponse(**org)
+
+
+@router.get("/api/orgs/current/features", response_model=OrgFeatureSettingsResponse)
+async def current_org_features(request: Request):
+    access_context = await _build_access_context(request)
+    org_id = str(access_context.get("org_id") or "default")
+    org = await asyncio.to_thread(get_org, org_id)
+    return _build_org_feature_settings_payload(org_id=org_id, org=org)
+
+
+@router.patch("/api/orgs/current/features/web-search", response_model=OrgFeatureSettingsResponse)
+async def update_current_org_web_search_feature(
+    req: OrgFeatureSettingUpdateRequest,
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
+    org_id = str(access_context.get("org_id") or "default")
+    org = await asyncio.to_thread(get_org, org_id)
+    current_state = resolve_web_search_feature_state(org_id=org_id, org=org)
+    if not settings.WEB_SEARCH_AGENT_ENABLED:
+        raise HTTPException(status_code=503, detail="Web search is disabled for this deployment")
+    if not current_state.get("allowed"):
+        raise HTTPException(status_code=403, detail=current_state.get("locked_reason") or "Current workspace tier does not allow web search")
+    await asyncio.to_thread(
+        upsert_feature_setting,
+        FEATURE_KEY_WEB_SEARCH,
+        enabled=req.enabled,
+        org_id=org_id,
+        updated_by=str(access_context.get("user_id") or "system"),
+    )
+    refreshed_org = await asyncio.to_thread(get_org, org_id)
+    return _build_org_feature_settings_payload(org_id=org_id, org=refreshed_org)
+
+
+@router.patch("/api/orgs/current/features/ai-excel-import", response_model=OrgFeatureSettingsResponse)
+async def update_current_org_ai_excel_import_feature(
+    req: OrgFeatureSettingUpdateRequest,
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
+    org_id = str(access_context.get("org_id") or "default")
+    org = await asyncio.to_thread(get_org, org_id)
+    current_state = resolve_ai_excel_import_feature_state(org_id=org_id, org=org)
+    if not settings.AI_EXCEL_IMPORT_ENABLED:
+        raise HTTPException(status_code=503, detail="AI Excel Import is disabled for this deployment")
+    if not current_state.get("allowed"):
+        raise HTTPException(status_code=403, detail=current_state.get("locked_reason") or "Current workspace tier does not allow AI Excel Import")
+    await asyncio.to_thread(
+        upsert_feature_setting,
+        FEATURE_KEY_AI_EXCEL_IMPORT,
+        enabled=req.enabled,
+        org_id=org_id,
+        updated_by=str(access_context.get("user_id") or "system"),
+    )
+    refreshed_org = await asyncio.to_thread(get_org, org_id)
+    return _build_org_feature_settings_payload(org_id=org_id, org=refreshed_org)
 
 
 @router.post("/api/orgs/current/activate", response_model=OrgActivationResponse)
@@ -422,85 +641,209 @@ async def apply_current_org_template(
 @router.post("/api/orgs/current/data/import-preview", response_model=DataImportPreviewResponse)
 async def current_org_data_import_preview(
     access_context: dict[str, Any] = Depends(_require_admin_role),
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(None),
+    files: list[UploadFile] | None = File(None),
+    description: str = Form(""),
+    mapping_plan_id: str = Form(""),
+    mapping_plan_json: str = Form(""),
 ):
     org = await asyncio.to_thread(get_org, str(access_context.get("org_id") or "default"))
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
 
-    raw = await file.read()
-    filename = str(file.filename or "upload.xlsx").strip() or "upload.xlsx"
+    uploads = _coerce_upload_list(file=file, files=files)
+    if not uploads:
+        raise HTTPException(status_code=400, detail="At least one import file is required")
 
     with tempfile.TemporaryDirectory(prefix="orca-import-preview-") as temp_dir:
-        temp_path = Path(temp_dir) / filename
-        temp_path.write_bytes(raw)
         try:
+            file_entries, _, _ = await _materialize_upload_entries(uploads, temp_dir=temp_dir)
+            edited_plan = _parse_optional_mapping_plan(mapping_plan_json)
             payload = await asyncio.to_thread(
-                preview_import_source,
-                source_path=temp_path,
+                build_preview_payload,
+                file_entries=file_entries,
                 template=str(org.get("industry") or "heavy_industry"),
-                file_name=filename,
-                file_size_bytes=len(raw),
+                org_id=str(access_context.get("org_id") or "default"),
                 plan=str(org.get("plan") or "trial"),
+                description=str(description or ""),
+                provided_plan_id=str(mapping_plan_id or "").strip() or None,
+                edited_plan=edited_plan,
+                enable_ai_mapping=False,
+                explicit_ai_request=False,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid mapping_plan_json: {exc}") from exc
+    _, ai_mapping_available, ai_mapping_locked_reason = _resolve_ai_excel_import_runtime_state(
+        org_id=str(access_context.get("org_id") or "default"),
+        org=org,
+        file_count=len(file_entries),
+    )
+    payload["ai_mapping_available"] = ai_mapping_available
+    payload["ai_mapping_locked_reason"] = ai_mapping_locked_reason
+    if payload.get("requires_ai_mapping") and not ai_mapping_available:
+        payload["suggested_action"] = (
+            "upgrade_for_ai_mapping"
+            if ai_mapping_locked_reason and "nâng cấp" in ai_mapping_locked_reason.lower()
+            else "manual_mapping_review"
+        )
     return DataImportPreviewResponse(**payload)
 
 
-@router.post("/api/orgs/current/data/import", response_model=DataImportCommitResponse)
-async def current_org_data_import(
+@router.post("/api/orgs/current/data/import-ai-map", response_model=DataImportPreviewResponse)
+async def current_org_data_import_ai_map(
     access_context: dict[str, Any] = Depends(_require_admin_role),
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(None),
+    files: list[UploadFile] | None = File(None),
+    description: str = Form(""),
+    mapping_plan_id: str = Form(""),
+    mapping_plan_json: str = Form(""),
 ):
     org_id = str(access_context.get("org_id") or "default")
     org = await asyncio.to_thread(get_org, org_id)
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
 
-    raw = await file.read()
-    filename = str(file.filename or "upload.xlsx").strip() or "upload.xlsx"
+    uploads = _coerce_upload_list(file=file, files=files)
+    if not uploads:
+        raise HTTPException(status_code=400, detail="At least one import file is required")
+
+    with tempfile.TemporaryDirectory(prefix="orca-import-ai-map-") as temp_dir:
+        try:
+            file_entries, _, _ = await _materialize_upload_entries(uploads, temp_dir=temp_dir)
+            feature_state, ai_mapping_available, ai_mapping_locked_reason = _resolve_ai_excel_import_runtime_state(
+                org_id=org_id,
+                org=org,
+                file_count=len(file_entries),
+            )
+            if not settings.AI_EXCEL_IMPORT_ENABLED:
+                raise HTTPException(status_code=503, detail="AI Excel Import is disabled for this deployment")
+            if not feature_state.get("allowed"):
+                raise HTTPException(status_code=403, detail=feature_state.get("locked_reason") or "Current workspace tier does not allow AI Excel Import")
+            if not feature_state.get("enabled"):
+                raise HTTPException(status_code=403, detail="AI Excel Import đang bị tắt cho workspace này.")
+            if not ai_mapping_available:
+                raise HTTPException(status_code=422, detail=ai_mapping_locked_reason or "AI Excel Import hiện chưa sẵn sàng cho bộ file này.")
+
+            edited_plan = _parse_optional_mapping_plan(mapping_plan_json)
+
+            # Build MarkItDown sidecar for xlsx files to give AI mapping extra context.
+            # Sidecar is capped to 2000 chars in build_import_schema_mapping_prompt.
+            # Falls back silently if MarkItDown is disabled or fails.
+            xlsx_sidecar = ""
+            if settings.MARKITDOWN_ENABLED:
+                from document_markdown import convert_upload_to_markdown as _md_convert
+                sidecar_parts: list[str] = []
+                for fe in file_entries:
+                    fe_path = str(fe.get("path") or "")
+                    if fe_path.lower().endswith(".xlsx") and fe_path:
+                        try:
+                            _res = _md_convert(
+                                file_path=Path(fe_path),
+                                filename=str(fe.get("file_name") or fe_path),
+                                mime_type=None,
+                                org_id=org_id,
+                                purpose="excel_sidecar",
+                            )
+                            if _res.conversion_status == "converted" and _res.markdown.strip():
+                                sidecar_parts.append(_res.markdown.strip())
+                        except Exception:
+                            pass
+                xlsx_sidecar = "\n\n---\n\n".join(sidecar_parts)
+
+            payload = await asyncio.to_thread(
+                build_preview_payload,
+                file_entries=file_entries,
+                template=str(org.get("industry") or "heavy_industry"),
+                org_id=org_id,
+                plan=str(org.get("plan") or "trial"),
+                description=str(description or ""),
+                provided_plan_id=str(mapping_plan_id or "").strip() or None,
+                edited_plan=edited_plan,
+                enable_ai_mapping=True,
+                explicit_ai_request=True,
+                markdown_sidecar=xlsx_sidecar,
+            )
+            payload["ai_mapping_available"] = ai_mapping_available
+            payload["ai_mapping_locked_reason"] = ai_mapping_locked_reason
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid mapping_plan_json: {exc}") from exc
+    return DataImportPreviewResponse(**payload)
+
+
+@router.post("/api/orgs/current/data/import", response_model=DataImportCommitResponse)
+async def current_org_data_import(
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+    file: UploadFile | None = File(None),
+    files: list[UploadFile] | None = File(None),
+    mapping_plan_id: str = Form(""),
+    mapping_plan_json: str = Form(""),
+):
+    org_id = str(access_context.get("org_id") or "default")
+    org = await asyncio.to_thread(get_org, org_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    uploads = _coerce_upload_list(file=file, files=files)
+    if not uploads:
+        raise HTTPException(status_code=400, detail="At least one import file is required")
     template_slug = str(org.get("industry") or "heavy_industry")
     connector = str(settings.DATA_CONNECTOR or "").strip().lower()
     if connector not in {"sqlite", "postgres"}:
         raise HTTPException(status_code=501, detail="Full import commit is currently implemented for SQLite and Postgres workspaces only.")
 
     with tempfile.TemporaryDirectory(prefix="orca-import-commit-") as temp_dir:
-        temp_path = Path(temp_dir) / filename
-        temp_path.write_bytes(raw)
         try:
+            file_entries, filename, total_size = await _materialize_upload_entries(uploads, temp_dir=temp_dir)
+            parsed_mapping_plan = _parse_optional_mapping_plan(mapping_plan_json)
             preview = await asyncio.to_thread(
-                preview_import_source,
-                source_path=temp_path,
+                build_preview_payload,
+                file_entries=file_entries,
                 template=template_slug,
-                file_name=filename,
-                file_size_bytes=len(raw),
+                org_id=org_id,
                 plan=str(org.get("plan") or "trial"),
+                description="",
+                provided_plan_id=str(mapping_plan_id or "").strip() or None,
+                edited_plan=parsed_mapping_plan,
+                enable_ai_mapping=False,
+                explicit_ai_request=False,
             )
             preview_summary = preview.get("summary") if isinstance(preview, dict) else {}
-            if int((preview_summary or {}).get("block_count") or 0) > 0:
+            # Partial import: allow commit when ≥1 table is committable, even if others are blocked.
+            # Only gate on zero-committable (nobody can proceed) — not on individual table blocks.
+            committable_count = int((preview_summary or {}).get("committable_tables_count") or 0)
+            if committable_count == 0:
                 raise HTTPException(status_code=422, detail=preview)
-            if connector == "postgres":
-                result = await asyncio.to_thread(
-                    import_excel_to_postgres,
-                    temp_path,
-                    database_url=str(settings.DATABASE_URL or ""),
-                    org_id=org_id,
-                    template=template_slug,
-                    replace=True,
-                )
-            else:
-                dataset_db_path = build_dataset_db_path(org_id, template_slug, utcnow().strftime("%Y%m%d%H%M%S"))
-                result = await asyncio.to_thread(
-                    import_excel,
-                    temp_path,
-                    dataset_db_path,
-                    template=template_slug,
-                    replace=True,
-                    backup=False,
-                )
+            dataset_db_path = (
+                build_dataset_db_path(org_id, template_slug, utcnow().strftime("%Y%m%d%H%M%S"))
+                if connector == "sqlite"
+                else None
+            )
+            result, applied_plan = await asyncio.to_thread(
+                commit_with_mapping,
+                file_entries=file_entries,
+                template=template_slug,
+                org_id=org_id,
+                plan=str(org.get("plan") or "trial"),
+                connector=connector,
+                mapping_plan_id=str(mapping_plan_id or "").strip() or None,
+                mapping_plan_json=parsed_mapping_plan,
+                database_url=str(settings.DATABASE_URL or ""),
+                sqlite_db_path=dataset_db_path,
+            )
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            detail = str(exc)
+            if detail.startswith("{"):
+                try:
+                    raise HTTPException(status_code=422, detail=json.loads(detail)) from exc
+                except json.JSONDecodeError:
+                    pass
+            raise HTTPException(status_code=400, detail=detail) from exc
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid mapping_plan_json: {exc}") from exc
 
     if connector == "postgres":
         await asyncio.to_thread(reset_org_dataset_state, org_id=org_id)
@@ -520,18 +863,38 @@ async def current_org_data_import(
     )
     if connector == "sqlite":
         await mdm_resolver.load_from_db(result.db_path)
-    from schemas import DataImportDroppedRowsItem
+    pending_data_health = _create_pending_data_health_artifact(org_id=org_id, template_slug=template_slug)
+    _launch_post_import_data_quality(
+        org_id=org_id,
+        template_slug=template_slug,
+        artifact_id=str(pending_data_health.get("id") or ""),
+        sqlite_db_path=result.db_path if connector == "sqlite" else None,
+    )
+    from schemas import DataImportDroppedRowsItem, DataImportSkippedTable
     dropped_rows_payload = [
         DataImportDroppedRowsItem(**item)
         for item in (result.dropped_rows or [])
     ]
+    skipped_tables_payload = [
+        DataImportSkippedTable(
+            table=str(s.get("table") or ""),
+            reason=str(s.get("reason") or ""),
+            missing_columns=list(s.get("missing_columns") or []),
+        )
+        for s in (applied_plan.get("skipped_tables") or [])
+    ]
+    skipped_note = ""
+    if skipped_tables_payload:
+        names = ", ".join(s.table for s in skipped_tables_payload if s.table)
+        skipped_note = f"Import một phần: {len(applied_plan.get('imported_tables') or [])} bảng được nhập, {len(skipped_tables_payload)} bảng bị bỏ qua ({names})."
     return DataImportCommitResponse(
         org=OrgSummaryResponse(**(updated_org or org)),
         batch_id=result.batch_id,
         file_name=filename,
-        file_size_bytes=len(raw),
+        file_size_bytes=total_size,
         template_slug=template_slug,
         imported_tables=result.tables,
+        skipped_tables=skipped_tables_payload,
         warnings=result.warnings,
         activated=True,
         notes=[
@@ -541,19 +904,28 @@ async def current_org_data_import(
             "Subsequent SQLite queries for this workspace now resolve against the imported mart automatically."
             if connector == "sqlite"
             else "Subsequent Postgres queries for this workspace now resolve against the tenant schema only.",
+            *([skipped_note] if skipped_note else []),
             *preview.get("notes", []),
         ],
         dropped_rows=dropped_rows_payload,
         dropped_total=result.dropped_total,
+        mapping_plan_id=str(applied_plan.get("plan_id") or "") or None,
+        data_health_status="pending",
+        data_health_artifact_id=str(pending_data_health.get("id") or "") or None,
     )
 
 
 @router.get("/api/orgs/current/data-coverage")
 async def current_org_data_coverage(access_context: dict[str, Any] = Depends(_require_admin_role)):
-    """D.2 (P1): capability map — which tables are populated + which starter questions are answerable."""
-    from readiness import get_populated_tables_map
+    """D.2 (P1): capability map — column-level coverage + which starter questions are answerable.
+
+    Lưu ý #2 compliance: 'answerable' only when all source tables have ≥1 non-null value
+    in every required column. Table with rows but all-NULL required columns → locked.
+    """
+    from readiness import get_populated_tables_map, get_column_coverage_map
     import json as _json
     from pathlib import Path as _Path
+    from sql_engine import _table_label_vi
 
     org_id = str(access_context.get("org_id") or "default")
     org = await asyncio.to_thread(get_org, org_id)
@@ -564,12 +936,31 @@ async def current_org_data_coverage(access_context: dict[str, Any] = Depends(_re
     if not template_slug:
         return {"tables": {}, "questions": []}
 
-    tables_populated = await asyncio.to_thread(
-        get_populated_tables_map,
-        org_id=org_id,
-        template_slug=template_slug,
-        active_sqlite_db_path=str(org.get("active_sqlite_db_path") or ""),
+    active_db_path = str(org.get("active_sqlite_db_path") or "")
+
+    tables_populated, column_coverage = await asyncio.gather(
+        asyncio.to_thread(
+            get_populated_tables_map,
+            org_id=org_id,
+            template_slug=template_slug,
+            active_sqlite_db_path=active_db_path,
+        ),
+        asyncio.to_thread(
+            get_column_coverage_map,
+            org_id=org_id,
+            template_slug=template_slug,
+            active_sqlite_db_path=active_db_path,
+        ),
     )
+
+    def _table_effectively_populated(table_name: str) -> bool:
+        """Column-level check: table has rows AND all required columns have non-null data."""
+        if not tables_populated.get(table_name):
+            return False
+        col_cov = column_coverage.get(table_name, {})
+        if not col_cov:
+            return True  # no required columns → row presence is sufficient
+        return all(col_cov.values())
 
     # Load starter questions and metrics to compute answerable/locked
     templates_dir = _Path(__file__).resolve().parents[2] / "templates"
@@ -578,7 +969,6 @@ async def current_org_data_coverage(access_context: dict[str, Any] = Depends(_re
         q_path = templates_dir / template_slug / "starter_questions.json"
         if q_path.exists():
             _q_doc = _json.loads(q_path.read_text(encoding="utf-8"))
-            # starter_questions.json is an object {"questions": [...]}, not a top-level list.
             if isinstance(_q_doc, dict):
                 questions_raw = _q_doc.get("questions") or []
             elif isinstance(_q_doc, list):
@@ -606,14 +996,34 @@ async def current_org_data_coverage(access_context: dict[str, Any] = Depends(_re
         expected_metric = str(q.get("expected_metric") or "").strip()
         mode = str(q.get("mode") or "").strip().lower()
         if mode == "document_lookup" or not expected_metric:
-            questions_out.append({"id": q_id, "text": q_text, "status": "answerable", "needs_tables": []})
+            questions_out.append({"id": q_id, "text": q_text, "status": "answerable", "needs_tables": [], "needs_tables_labels": []})
             continue
         source_tables = metrics_by_id.get(expected_metric, [])
-        needs_tables = [t for t in source_tables if not tables_populated.get(t)]
+        # Column-level gate: needs a table that isn't effectively populated
+        needs_tables = [t for t in source_tables if not _table_effectively_populated(t)]
+        needs_tables_labels = [_table_label_vi(template_slug, t) for t in needs_tables]
         status = "locked" if needs_tables else "answerable"
-        questions_out.append({"id": q_id, "text": q_text, "status": status, "needs_tables": needs_tables})
+        questions_out.append({
+            "id": q_id,
+            "text": q_text,
+            "status": status,
+            "needs_tables": needs_tables,
+            "needs_tables_labels": needs_tables_labels,  # human-readable, no technical table names shown
+        })
 
-    return {"tables": tables_populated, "questions": questions_out}
+    # Add column-level coverage detail to the tables payload
+    tables_with_coverage = {
+        t: {
+            "populated": tables_populated.get(t, False),
+            "effectively_populated": _table_effectively_populated(t),
+            "null_required_columns": [
+                col for col, has_data in (column_coverage.get(t) or {}).items() if not has_data
+            ],
+        }
+        for t in tables_populated
+    }
+
+    return {"tables": tables_populated, "tables_coverage": tables_with_coverage, "questions": questions_out}
 
 
 @router.get("/api/orgs/current/definitions", response_model=OrgDefinitionsResponse)
@@ -830,12 +1240,85 @@ async def upload_current_org_document(
         tmp.write(raw)
         tmp_path = tmp.name
 
+    # Probe MarkItDown status before ingestion (tmp file is present at this point).
+    # When MARKITDOWN_ENABLED=False this is instant (skipped). When enabled, this and
+    # read_document both run MarkItDown on the same local file — acceptable for upload.
+    md_status = ""
+    md_warning = ""
+    if settings.MARKITDOWN_ENABLED and suffix in {".pdf", ".docx"}:
+        from document_markdown import convert_upload_to_markdown as _md_convert
+        _probe = await asyncio.to_thread(
+            _md_convert,
+            file_path=Path(tmp_path),
+            filename=filename,
+            mime_type=None,
+            org_id=org_id,
+            purpose="rag",
+        )
+        md_status = _probe.conversion_status
+        md_warning = _probe.warnings[0] if _probe.warnings else ""
+
     try:
         result = await asyncio.to_thread(
             ingest_document,
             tmp_path,
             title=title,
             metadata={"source": "user_upload", "file_size_bytes": len(raw)},
+            tenant_id=org_id,
+        )
+    except RagDocLimitError as exc:
+        raise HTTPException(status_code=402, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        Path(tmp_path).unlink(missing_ok=True)
+
+    return OrgDocumentUploadResponse(
+        doc_id=result.doc_id,
+        title=result.title,
+        doc_type=result.doc_type,
+        chunks=result.chunks,
+        conversion_status=md_status,
+        conversion_warning=md_warning,
+    )
+
+
+@router.post("/api/orgs/current/documents/from-url", response_model=OrgDocumentUploadResponse)
+async def add_current_org_document_from_url(
+    req: OrgDocumentFromUrlRequest,
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
+    """Ingest a web URL as a standalone RAG document. The URL is scraped to markdown
+    by a self-hosted Firecrawl, then ingested through the same pipeline as a file
+    upload — so it counts against the org's per-tier RAG doc limit identically."""
+    if not settings.FIRECRAWL_ENABLED:
+        raise HTTPException(status_code=403, detail="Tính năng thêm tài liệu từ URL đang tắt.")
+    from document_store import RagDocLimitError, ingest_document
+    from firecrawl_client import FirecrawlError, FirecrawlUnavailable, scrape_url
+
+    org_id = str(access_context.get("org_id") or "default")
+    url = str(req.url or "").strip()
+    if not url:
+        raise HTTPException(status_code=400, detail="Thiếu URL.")
+
+    try:
+        scraped = await asyncio.to_thread(scrape_url, url)
+    except FirecrawlUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except FirecrawlError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".md", mode="w", encoding="utf-8") as tmp:
+        tmp.write(scraped.markdown)
+        tmp_path = tmp.name
+
+    try:
+        result = await asyncio.to_thread(
+            ingest_document,
+            tmp_path,
+            title=scraped.title,
+            doc_type="webpage",
+            metadata={"source": "web_url", "source_url": scraped.source_url},
             tenant_id=org_id,
         )
     except RagDocLimitError as exc:

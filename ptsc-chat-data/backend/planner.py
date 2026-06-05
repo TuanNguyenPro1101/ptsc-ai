@@ -674,6 +674,20 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
         hard_reasoning = False
     kpis = detect_kpis(question, intent=intent)
     explicit_kpis = list(kpis)
+    search_text = match_text(question)
+    if (
+        intent == "project"
+        and query_mode == "ranking"
+        and re.search(r"(profit|loi\s*nhuan|lợi\s*nhuận)", search_text, flags=re.IGNORECASE)
+        and re.search(r"(top\s*\d+|cao\s*nhat|cao\s*nhất|xep\s*hang|xếp\s*hạng)", search_text, flags=re.IGNORECASE)
+    ):
+        kpis = normalize_fields([
+            "profit",
+            "margin",
+            "project_progress",
+            *[kpi for kpi in kpis if kpi not in {"profit", "margin", "duration_vs_plan", "project_progress"}],
+        ])[:3]
+        explicit_kpis = list(kpis)
 
     if is_contract_type_count_question(question):
         return _sanitize_plan(
@@ -736,6 +750,10 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
                 "downtime_hours_by_reason" in mechanical_kpis
                 and any(token in normalized_for_template for token in ("reason", "nguyen nhan", "dung may", "downtime"))
             )
+            or (
+                "defect_by_reason" in mechanical_kpis
+                and any(token in normalized_for_template for token in ("pareto", "nguyen nhan loi", "ly do loi", "defect reason"))
+            )
             or {"oee", "defect_rate", "downtime_hours_by_reason"}.issubset(mechanical_kpis)
         )
         if deterministic_mechanical_hard_pattern:
@@ -764,6 +782,8 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
 
 
 def _heuristic_confidence(plan: QueryPlan, question: str) -> float:
+    if str(plan.rationale or "").strip().lower().startswith("heuristic-demo-"):
+        return 0.99
     if plan.hard_reasoning or plan.complexity == "hard":
         return 0.2
 
@@ -805,15 +825,12 @@ async def build_query_plan(
     demo_followup_context = previous_rationale in {"heuristic-demo-q1", "heuristic-demo-q2"}
     if (
         (should_use_demo_script_plan(question) or demo_followup_context)
-        and
-        fallback.rationale == "heuristic-planner"
         and isinstance(conversation_context, dict)
         and isinstance(conversation_context.get("previous_planner"), dict)
     ):
         previous_planner = conversation_context.get("previous_planner") or {}
         if (
             previous_rationale == "heuristic-demo-q1"
-            and fallback.query_mode in {"comparison", "generic", "breakdown"}
             and (
                 fallback.intent == "customer"
                 or "khach" in normalized_question
@@ -829,7 +846,6 @@ async def build_query_plan(
             )
         elif (
             previous_rationale == "heuristic-demo-q2"
-            and fallback.intent in {"customer", "contract", "generic"}
             and "billing" in normalize_text(question)
         ):
             fallback = heuristic_plan(
@@ -883,7 +899,13 @@ async def build_query_plan(
             force_mode="saving",
         )
         merged = _merge_kpis_with_fallback(planned, fallback)
-        refined = _apply_refinement_followup_to_fallback(question, _sanitize_plan(merged), conversation_context)
+        sanitized = _sanitize_plan(merged)
+        # If the LLM assigned a heavy_industry-only intent (asset/vendor/work_package/…)
+        # to a non-heavy template, reset to "generic" — those intents have no corresponding
+        # tables on commerce/real_estate/mechanical schemas.
+        if sanitized.intent in COMPILER_FIRST_INTENTS and get_current_org_template() != "heavy_industry":
+            sanitized = sanitized.model_copy(update={"intent": "generic"})
+        refined = _apply_refinement_followup_to_fallback(question, sanitized, conversation_context)
         return _apply_resolved_reference_to_fallback(refined, conversation_context)
     except Exception:
         return fallback

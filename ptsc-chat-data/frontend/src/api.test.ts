@@ -10,6 +10,7 @@ import {
   createCurrentOrgPortalSession,
   createBriefing,
   declinePendingInvite,
+  getCurrentOrgFeatures,
   getCurrentOrgReadiness,
   getCurrentOrgSetupState,
   getCurrentOrgUsage,
@@ -20,10 +21,13 @@ import {
   listCurrentOrgMembers,
   listTemplates,
   previewCurrentOrgImport,
+  runCurrentOrgImportAiMap,
   selectCurrentOrgPlan,
   sendTestBriefing,
   updateBriefing,
+  updateCurrentOrgAiExcelImportFeature,
   updateCurrentOrgDefinitions,
+  updateCurrentOrgWebSearchFeature,
   updateCurrentOrgProfile,
   updateCurrentOrgSetupState,
 } from './api';
@@ -143,6 +147,23 @@ describe('api.askQuestion', () => {
       session_id: 'session_1',
       persona_id: 'ceo',
       clarification_entity_set_id: 'turn_1.project',
+    });
+  });
+
+  it('sends web_search_mode when provided', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => baseResponse,
+    } as Response);
+
+    await askQuestion('So sánh với nguồn web', 'session_1', 'ceo', undefined, 'off');
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      question: 'So sánh với nguồn web',
+      session_id: 'session_1',
+      persona_id: 'ceo',
+      web_search_mode: 'off',
     });
   });
 
@@ -599,6 +620,109 @@ describe('api.askQuestion', () => {
     );
   });
 
+  it('reads and updates workspace web search feature state', async () => {
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          org_id: 'org_alpha',
+          ai_excel_import: {
+            feature_key: 'ai_excel_import',
+            allowed: true,
+            enabled: true,
+            locked_reason: null,
+            required_tiers: ['growth', 'business'],
+            org_tier: 'growth',
+          },
+          web_search: {
+            feature_key: 'web_search',
+            allowed: true,
+            enabled: true,
+            locked_reason: null,
+            required_tiers: ['growth', 'business'],
+            org_tier: 'growth',
+          },
+        }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          org_id: 'org_alpha',
+          ai_excel_import: {
+            feature_key: 'ai_excel_import',
+            allowed: true,
+            enabled: true,
+            locked_reason: null,
+            required_tiers: ['growth', 'business'],
+            org_tier: 'growth',
+          },
+          web_search: {
+            feature_key: 'web_search',
+            allowed: true,
+            enabled: false,
+            locked_reason: null,
+            required_tiers: ['growth', 'business'],
+            org_tier: 'growth',
+          },
+        }),
+      } as Response);
+
+    const current = await getCurrentOrgFeatures();
+    const updated = await updateCurrentOrgWebSearchFeature(false);
+
+    expect(current.web_search.enabled).toBe(true);
+    expect(updated.web_search.enabled).toBe(false);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      expect.stringMatching(/\/api\/orgs\/current\/features$/),
+      expect.objectContaining({ headers: expect.any(Object) }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      expect.stringMatching(/\/api\/orgs\/current\/features\/web-search$/),
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({ enabled: false }),
+      }),
+    );
+  });
+
+  it('updates workspace ai excel import feature state', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        org_id: 'org_alpha',
+        ai_excel_import: {
+          feature_key: 'ai_excel_import',
+          allowed: true,
+          enabled: false,
+          locked_reason: null,
+          required_tiers: ['growth', 'business'],
+          org_tier: 'growth',
+        },
+        web_search: {
+          feature_key: 'web_search',
+          allowed: true,
+          enabled: true,
+          locked_reason: null,
+          required_tiers: ['growth', 'business'],
+          org_tier: 'growth',
+        },
+      }),
+    } as Response);
+
+    const updated = await updateCurrentOrgAiExcelImportFeature(false);
+
+    expect(updated.ai_excel_import.enabled).toBe(false);
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringMatching(/\/api\/orgs\/current\/features\/ai-excel-import$/),
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({ enabled: false }),
+      }),
+    );
+  });
+
   it('reads and updates onboarding setup state', async () => {
     fetchMock
       .mockResolvedValueOnce({
@@ -752,6 +876,10 @@ describe('api.askQuestion', () => {
         notes: [],
         ai_summary: null,
         summary: { block_count: 0, warn_count: 0, can_commit: true },
+        requires_ai_mapping: false,
+        ai_mapping_available: true,
+        ai_mapping_locked_reason: null,
+        suggested_action: 'ready_for_commit',
       }),
     } as Response);
 
@@ -762,6 +890,38 @@ describe('api.askQuestion', () => {
     expect(preview.summary.can_commit).toBe(true);
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringMatching(/\/api\/orgs\/current\/data\/import-preview$/),
+      expect.objectContaining({ method: 'POST', body: expect.any(FormData) }),
+    );
+  });
+
+  it('creates an ai import mapping request with multipart form data', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        file_name: 'messy.xlsx',
+        file_size_bytes: 128,
+        template_slug: 'mechanical_manufacturing',
+        plan: 'growth',
+        supported: true,
+        table_summaries: [{ table_name: 'fact_downtime', row_count: 1, columns: ['machine_code'] }],
+        missing_tables: [],
+        errors: [],
+        notes: [],
+        ai_summary: null,
+        summary: { block_count: 0, warn_count: 1, can_commit: true },
+        requires_ai_mapping: false,
+        ai_mapping_available: true,
+        ai_mapping_locked_reason: null,
+        suggested_action: 'ready_for_commit',
+      }),
+    } as Response);
+
+    const file = new File(['fake'], 'messy.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const preview = await runCurrentOrgImportAiMap(file);
+
+    expect(preview.ai_mapping_available).toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringMatching(/\/api\/orgs\/current\/data\/import-ai-map$/),
       expect.objectContaining({ method: 'POST', body: expect.any(FormData) }),
     );
   });

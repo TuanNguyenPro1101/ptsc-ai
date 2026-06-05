@@ -300,3 +300,103 @@ def test_mechanical_trend_6m_oee_runs_on_postgres(pg_mode, tenants):
     schema = f"org_{tenants['mechanical_manufacturing']}"
     rows = _exec(pg_mode, schema, sql)
     assert isinstance(rows, list)
+
+
+def test_mechanical_otd_by_customer_runs_on_postgres(pg_mode, tenants):
+    """P0: OTD by customer must execute on Postgres with date-safe comparisons."""
+    from planner_sql_nonheavy import _mechanical_otd
+
+    plan = _mech_plan(kpis=["otd_pct"], dimensions=["customer_name"])
+    sql = _mechanical_otd(plan, None, 10)
+    assert sql, "OTD builder must produce SQL for customer breakdown"
+    assert "::date" in sql or "date(" in sql, "must cast date columns safely"
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    rows = _exec(pg_mode, schema, sql)
+    assert isinstance(rows, list)
+
+
+def test_mechanical_otd_aggregate_runs_on_postgres(pg_mode, tenants):
+    """P0: aggregate OTD / late-order / lead-time query should be Postgres-safe."""
+    from planner_sql_nonheavy import _mechanical_otd
+
+    plan = _mech_plan(kpis=["order_lead_time_days"], dimensions=[])
+    sql = _mechanical_otd(plan, None, 10)
+    assert sql
+    assert "::date" in sql or "date(" in sql
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    rows = _exec(pg_mode, schema, sql)
+    assert isinstance(rows, list)
+
+
+def test_mechanical_mtbf_mttr_runs_on_postgres(pg_mode, tenants):
+    """P1b: reliability builder must run on a real Postgres tenant."""
+    from planner_sql_nonheavy import _mechanical_mtbf_mttr
+
+    plan = _mech_plan(kpis=["mtbf_hours"], dimensions=["machine_name"])
+    sql = _mechanical_mtbf_mttr(plan, None, 10)
+    assert sql, "MTBF/MTTR builder must produce SQL"
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    rows = _exec(pg_mode, schema, sql)
+    assert isinstance(rows, list)
+
+
+def test_mechanical_defect_pareto_runs_on_postgres(pg_mode, tenants):
+    """P1a: defect Pareto builder must execute on Postgres."""
+    from planner_sql_nonheavy import _mechanical_defect_pareto
+
+    plan = _mech_plan(kpis=["defect_by_reason"], dimensions=[])
+    sql = _mechanical_defect_pareto(plan, None, 10)
+    assert sql, "defect Pareto builder must produce SQL"
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    rows = _exec(pg_mode, schema, sql)
+    assert isinstance(rows, list)
+
+
+# ─── Partial-import guardrail: Postgres savepoint isolation (CTO regression) ───
+# extract_tables() captures ANY token after FROM/JOIN — including CTE references —
+# into tables_used. On Postgres a failed probe (e.g. SELECT 1 FROM <cte_name>)
+# aborts the whole transaction; every later probe in the same acquire() block then
+# fails with InFailedSqlTransaction and is swallowed, silently disabling the
+# column-level guardrail on prod. SQLite has no such semantics, so the SQLite-only
+# unit tests stay green while prod is broken. These two tests pin the savepoint fix.
+
+
+def test_guardrail_survives_bogus_cte_name_before_real_empty_table(pg_mode, tenants):
+    """A bogus (CTE-style) name preceding a real EMPTY table must NOT poison the
+    real table's probe — the guardrail must still fire 'cần bổ sung dữ liệu'."""
+    import asyncio
+    import routers._query_pipeline as qp
+
+    org_id = tenants["mechanical_manufacturing"]
+    result = asyncio.run(
+        qp._maybe_empty_table_insight(
+            tables_used=["aaa_bogus_cte_ref", "fact_production_run"],  # bogus FIRST
+            db_path="",
+            access_context={"org_id": org_id, "role": "admin"},
+            org={"industry": "mechanical_manufacturing", "org_id": org_id},
+        )
+    )
+    assert result is not None, (
+        "Guardrail must still fire for the real empty table even though a bogus "
+        "CTE name preceded it — savepoint must isolate the failed probe."
+    )
+    assert "Setup" in str(result.summary)
+
+
+def test_column_coverage_map_survives_bogus_probe(pg_mode, tenants):
+    """get_column_coverage_map must report real tables correctly even if an earlier
+    probe raises (savepoint isolation) — not collapse every column to False."""
+    from readiness import get_column_coverage_map
+
+    org_id = tenants["mechanical_manufacturing"]
+    coverage = get_column_coverage_map(
+        org_id=org_id,
+        template_slug="mechanical_manufacturing",
+        active_sqlite_db_path="",
+    )
+    # A provisioned-but-empty tenant: every required column exists physically but has
+    # no rows → all False. The point is the map is fully populated (no abort cascade
+    # truncating it) and did not raise.
+    assert isinstance(coverage, dict) and coverage, "coverage map must be populated"
+    assert "fact_production_run" in coverage
+    assert all(v is False for v in coverage["fact_production_run"].values())

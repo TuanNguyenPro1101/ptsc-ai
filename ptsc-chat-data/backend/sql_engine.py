@@ -17,6 +17,7 @@ from metric_registry import effective_metric_names, get_current_org_template, me
 from semantic import SCHEMA_DDL, SCHEMA_COLUMNS, ALLOWED_TABLES, field_labels, load_current_schema_ddl, load_template_schema_ddl
 from planner import build_query_plan, build_deterministic_sql, heuristic_plan
 from config import settings
+import asyncio
 import aiosqlite
 import sqlite3
 import re
@@ -400,34 +401,41 @@ def _parse_temporal_hint(question: str) -> dict[str, int] | None:
     raw = str(question or "")
     normalized = normalize_text(raw)
     now = datetime.now()
+    current_year_marker = bool(re.search(r"(năm\s*nay|nam\s*nay|current\s*year)", raw, flags=re.IGNORECASE))
 
     quarter_match = re.search(r"(?:quy|quý|q)\s*([1-4])(?:\s*(?:nam|năm)?\s*(20\d{2}))?", raw, flags=re.IGNORECASE)
     if not quarter_match:
         quarter_match = re.search(r"(?:quy|q)\s*([1-4])(?:\s*(20\d{2}))?", normalized, flags=re.IGNORECASE)
     if quarter_match:
         quarter = int(quarter_match.group(1))
-        year = int(quarter_match.group(2)) if quarter_match.group(2) else now.year
-        return {"year": year, "quarter": quarter}
+        explicit_year = bool(quarter_match.group(2))
+        hint = {"year": int(quarter_match.group(2)) if explicit_year else now.year, "quarter": quarter}
+        if not explicit_year or current_year_marker:
+            hint["_relative_year"] = 1
+        return hint
 
     month_match = re.search(r"(?:thang|tháng|month)\s*(1[0-2]|[1-9])(?:\s*(?:nam|năm)?\s*(20\d{2}))?", raw, flags=re.IGNORECASE)
     if not month_match:
         month_match = re.search(r"(?:thang|month)\s*(1[0-2]|[1-9])(?:\s*(20\d{2}))?", normalized, flags=re.IGNORECASE)
     if month_match:
         month = int(month_match.group(1))
-        year = int(month_match.group(2)) if month_match.group(2) else now.year
-        return {"year": year, "month": month}
+        explicit_year = bool(month_match.group(2))
+        hint = {"year": int(month_match.group(2)) if explicit_year else now.year, "month": month}
+        if not explicit_year or current_year_marker:
+            hint["_relative_year"] = 1
+        return hint
 
     year_match = re.search(r"\b(20\d{2})\b", raw)
     if year_match:
         return {"year": int(year_match.group(1))}
 
     if re.search(r"(năm\s*nay|nam\s*nay|current\s*year)", raw, flags=re.IGNORECASE):
-        return {"year": now.year}
+        return {"year": now.year, "_relative_year": 1}
     if re.search(r"(quý\s*này|quy\s*nay|current\s*quarter)", raw, flags=re.IGNORECASE):
         quarter = ((now.month - 1) // 3) + 1
-        return {"year": now.year, "quarter": quarter}
+        return {"year": now.year, "quarter": quarter, "_relative_year": 1, "_relative_quarter": 1}
     if re.search(r"(tháng\s*này|thang\s*nay|current\s*month)", raw, flags=re.IGNORECASE):
-        return {"year": now.year, "month": now.month}
+        return {"year": now.year, "month": now.month, "_relative_year": 1, "_relative_month": 1}
     return None
 
 
@@ -445,41 +453,118 @@ def _is_temporal_refinement_followup(question: str) -> bool:
     )
 
 
-def _build_temporal_sql_clause(date_expr: str, hint: dict[str, int]) -> str | None:
-    from sql_dialect import current_dialect, year_bucket
+def _temporal_exprs(date_expr: str, dialect: str) -> tuple[str, str, str]:
+    if dialect == "postgres":
+        return (
+            f"to_char(({date_expr})::date, 'YYYY')",
+            f"EXTRACT(QUARTER FROM ({date_expr})::date)::int",
+            f"EXTRACT(MONTH FROM ({date_expr})::date)::int",
+        )
+    return (
+        f"strftime('%Y', {date_expr})",
+        f"((cast(strftime('%m', {date_expr}) as integer) - 1) / 3 + 1)",
+        f"cast(strftime('%m', {date_expr}) as integer)",
+    )
+
+
+def _temporal_condition_for_expr(date_expr: str, hint: dict[str, int], dialect: str) -> str | None:
     year = hint.get("year")
     quarter = hint.get("quarter")
     month = hint.get("month")
+    year_expr, quarter_expr, month_expr = _temporal_exprs(date_expr, dialect)
 
-    if current_dialect() == "postgres":
-        if year and quarter:
-            return (
-                f"to_char(({date_expr})::date, 'YYYY') = '{year:04d}' "
-                f"AND EXTRACT(QUARTER FROM ({date_expr})::date)::int = {quarter}"
-            )
-        if year and month:
-            return (
-                f"to_char(({date_expr})::date, 'YYYY') = '{year:04d}' "
-                f"AND EXTRACT(MONTH FROM ({date_expr})::date)::int = {month}"
-            )
-        if year:
-            return f"to_char(({date_expr})::date, 'YYYY') = '{year:04d}'"
+    if year and quarter:
+        return f"{year_expr} = '{year:04d}' AND {quarter_expr} = {quarter}"
+    if year and month:
+        return f"{year_expr} = '{year:04d}' AND {month_expr} = {month}"
+    if year:
+        return f"{year_expr} = '{year:04d}'"
+    return None
+
+
+def _latest_temporal_condition(
+    date_expr: str,
+    hint: dict[str, int],
+    *,
+    source_table: str,
+    date_field: str,
+    dialect: str,
+) -> str | None:
+    if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", source_table or ""):
+        return None
+    if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", date_field or ""):
         return None
 
-    # SQLite path
-    if year and quarter:
+    table_date_expr = date_field
+    year_expr, quarter_expr, month_expr = _temporal_exprs(date_expr, dialect)
+    table_year_expr, table_quarter_expr, table_month_expr = _temporal_exprs(table_date_expr, dialect)
+    quarter = hint.get("quarter")
+    month = hint.get("month")
+
+    if month:
+        if hint.get("_relative_month"):
+            if dialect == "postgres":
+                latest_period = f"(SELECT to_char(MAX(({table_date_expr})::date), 'YYYY-MM') FROM {source_table})"
+                return f"to_char(({date_expr})::date, 'YYYY-MM') = {latest_period}"
+            latest_period = f"(SELECT strftime('%Y-%m', MAX({table_date_expr})) FROM {source_table})"
+            return f"strftime('%Y-%m', {date_expr}) = {latest_period}"
         return (
-            f"strftime('%Y', {date_expr}) = '{year:04d}' "
-            f"AND ((cast(strftime('%m', {date_expr}) as integer) - 1) / 3 + 1) = {quarter}"
+            f"{month_expr} = {month} AND {year_expr} = "
+            f"(SELECT MAX({table_year_expr}) FROM {source_table} WHERE {table_month_expr} = {month})"
         )
-    if year and month:
+
+    if quarter:
+        if hint.get("_relative_quarter"):
+            if dialect == "postgres":
+                latest_year = f"(SELECT to_char(MAX(({table_date_expr})::date), 'YYYY') FROM {source_table})"
+                latest_quarter = f"(SELECT EXTRACT(QUARTER FROM MAX(({table_date_expr})::date))::int FROM {source_table})"
+            else:
+                latest_year = f"(SELECT strftime('%Y', MAX({table_date_expr})) FROM {source_table})"
+                latest_quarter = f"(SELECT ((cast(strftime('%m', MAX({table_date_expr})) as integer) - 1) / 3 + 1) FROM {source_table})"
+            return f"{year_expr} = {latest_year} AND {quarter_expr} = {latest_quarter}"
         return (
-            f"strftime('%Y', {date_expr}) = '{year:04d}' "
-            f"AND cast(strftime('%m', {date_expr}) as integer) = {month}"
+            f"{quarter_expr} = {quarter} AND {year_expr} = "
+            f"(SELECT MAX({table_year_expr}) FROM {source_table} WHERE {table_quarter_expr} = {quarter})"
         )
-    if year:
-        return f"strftime('%Y', {date_expr}) = '{year:04d}'"
-    return None
+
+    return f"{year_expr} = (SELECT MAX({table_year_expr}) FROM {source_table})"
+
+
+def _build_temporal_sql_clause(
+    date_expr: str,
+    hint: dict[str, int],
+    *,
+    source_table: str | None = None,
+    date_field: str | None = None,
+) -> str | None:
+    from sql_dialect import current_dialect
+
+    dialect = current_dialect()
+    current_clause = _temporal_condition_for_expr(date_expr, hint, dialect)
+    if not current_clause:
+        return None
+
+    is_relative = bool(
+        hint.get("_relative_year") or hint.get("_relative_quarter") or hint.get("_relative_month")
+    )
+    if not is_relative or not source_table or not date_field:
+        return current_clause
+
+    table_current_clause = _temporal_condition_for_expr(date_field, hint, dialect)
+    latest_clause = _latest_temporal_condition(
+        date_expr,
+        hint,
+        source_table=source_table,
+        date_field=date_field,
+        dialect=dialect,
+    )
+    if not table_current_clause or not latest_clause:
+        return current_clause
+
+    return (
+        f"({current_clause} OR (NOT EXISTS (SELECT 1 FROM {source_table} "
+        f"WHERE {table_current_clause}) AND {latest_clause}))"
+    )
 
 
 def _inject_where_condition(sql: str, condition: str) -> str:
@@ -511,6 +596,8 @@ def _apply_compiler_temporal_filter(question: str, planner: QueryPlan, sql: str)
     if not hint:
         return sql
 
+    source_table: str | None = None
+    date_field: str | None = None
     if planner.intent in STRICT_SCHEMA_INTENTS:
         metric_name = (planner.ranking_metric or (planner.kpis[0] if planner.kpis else "")).strip().lower()
         spec = REGISTRY.metric_by_name.get(metric_name)
@@ -525,6 +612,8 @@ def _apply_compiler_temporal_filter(question: str, planner: QueryPlan, sql: str)
             if table_name == spec.source_table and alias != spec.source_table:
                 source_alias = alias
                 break
+        source_table = spec.source_table
+        date_field = spec.date_field
         date_expr = f"{source_alias}.{spec.date_field}"
     else:
         # Q1/Q6 fix: apply temporal filter for project/customer/contract intents
@@ -535,17 +624,26 @@ def _apply_compiler_temporal_filter(question: str, planner: QueryPlan, sql: str)
                 (a for a, t in alias_map.items() if t == "fact_project_finance" and a != "fact_project_finance"),
                 "f",
             )
+            source_table = "fact_project_finance"
+            date_field = "date"
             date_expr = f"{fpf_alias}.date"
         elif "fact_contract_billing" in sql_lower:
             fcb_alias = next(
                 (a for a, t in alias_map.items() if t == "fact_contract_billing" and a != "fact_contract_billing"),
                 "b",
             )
+            source_table = "fact_contract_billing"
+            date_field = "billing_date"
             date_expr = f"{fcb_alias}.billing_date"
         else:
             return sql
 
-    temporal_clause = _build_temporal_sql_clause(date_expr, hint)
+    temporal_clause = _build_temporal_sql_clause(
+        date_expr,
+        hint,
+        source_table=source_table,
+        date_field=date_field,
+    )
     if not temporal_clause:
         return sql
 
@@ -964,14 +1062,20 @@ def _metric_alias_candidates(metric: str) -> set[str]:
         "sales_revenue": {"sales_revenue", "revenue", "order_count", "customer_count", "gross_profit", "gross_margin_pct", "total_qty"},
         "oee": {"oee", "yield_rate", "actual_qty"},
         "defect_rate": {"defect_rate_pct", "defect_qty", "defect_rate"},
+        "defect_by_reason": {"defect_by_reason", "defect_qty", "defect_share_pct", "cumulative_share_pct", "reason_rank"},
         "production_yield": {"production_yield", "actual_qty", "yield_rate"},
         "downtime_hours_by_reason": {"downtime_hours", "incident_count", "duration_minutes"},
+        "mtbf_hours": {"mtbf_hours", "runtime_hours", "unplanned_incident_count"},
+        "mttr_hours": {"mttr_hours", "repair_hours", "unplanned_incident_count"},
         "inventory_on_hand_days": {"qty_on_hand", "inventory_value", "qty_wip"},
         "wip_value": {"wip_value", "qty_wip"},
         "ar_days_outstanding": {"outstanding_amount", "max_days_outstanding", "days_outstanding"},
         "gross_margin_by_sku": {"gross_margin_pct", "gross_profit", "sales_revenue", "revenue"},
         "sales_by_customer": {"sales_revenue", "revenue", "order_count"},
         "sales_by_channel": {"sales_revenue", "revenue", "order_count"},
+        "otd_pct": {"otd_pct", "on_time_delivery_pct", "on_time_order_count", "shipped_order_count"},
+        "late_order_rate": {"late_order_rate", "late_order_count", "shipped_order_count"},
+        "order_lead_time_days": {"order_lead_time_days", "lead_time_days", "avg_lead_time_days", "shipped_order_count"},
     }
     return mapping.get(metric, {metric})
 
@@ -1397,6 +1501,297 @@ def _filter_entities_for_output(
     return filtered[:3]
 
 
+# ─── M3: planner-level coverage guard ──────────────────────────────────────────
+
+# Dimension keyword → (required_table, user-friendly label)
+_DIMENSION_COVERAGE: dict[str, tuple[str, str]] = {
+    "product_name": ("dim_product", "danh mục sản phẩm"),
+    "product":      ("dim_product", "danh mục sản phẩm"),
+    "sku":          ("dim_product", "danh mục sản phẩm"),
+    "customer_name":("dim_customer", "danh mục khách hàng"),
+    "customer":     ("dim_customer", "danh mục khách hàng"),
+    "machine_name": ("dim_machine", "danh sách máy móc"),
+    "machine":      ("dim_machine", "danh sách máy móc"),
+    "machine_type": ("dim_machine", "danh sách máy móc"),
+}
+
+# KPIs that require non-zero cogs data to produce meaningful numbers
+_COST_DEPENDENT_KPIS: frozenset[str] = frozenset({
+    "gross_margin_pct", "gross_margin", "gross_profit", "margin",
+    "bien_loi_nhuan", "loi_nhuan_gop",
+})
+
+_OTD_DEPENDENT_KPIS: frozenset[str] = frozenset({
+    "otd_pct", "late_order_rate", "order_lead_time_days",
+})
+
+_DEFECT_REASON_DEPENDENT_KPIS: frozenset[str] = frozenset({
+    "defect_by_reason",
+})
+
+_RELIABILITY_DEPENDENT_KPIS: frozenset[str] = frozenset({
+    "mtbf_hours", "mttr_hours",
+})
+
+
+def _coverage_table_has_rows(table_name: str, db_path: str, org_id: str) -> bool:
+    """Synchronous check: does the table have ≥1 row? Fail-open (True) on any error."""
+    try:
+        connector = str(getattr(settings, "DATA_CONNECTOR", "sqlite") or "sqlite").strip().lower()
+        if connector == "postgres":
+            from postgres_pool import acquire
+            db_url = str(getattr(settings, "DATABASE_URL", "") or "").strip()
+            if not org_id or not db_url:
+                return True
+            with acquire(db_url, org_id=org_id, include_public=False) as conn:
+                with conn.transaction():
+                    row = conn.execute(f"SELECT 1 FROM {table_name} LIMIT 1").fetchone()
+            return row is not None
+        else:
+            import sqlite3 as _sqlite3
+            with _sqlite3.connect(db_path) as _conn:
+                row = _conn.execute(f"SELECT 1 FROM {table_name} LIMIT 1").fetchone()
+            return row is not None
+    except Exception:
+        return True  # fail-open: can't verify → allow pipeline
+
+
+def _coverage_cogs_has_data(db_path: str, org_id: str, template: str) -> bool:
+    """Synchronous check: does the template's sales table have non-zero cogs? Fail-open (True)."""
+    table_col: dict[str, tuple[str, str]] = {
+        "commerce_logistics":      ("fact_sales", "cogs"),
+        "mechanical_manufacturing":("fact_sales_order", "cogs"),
+    }
+    if template not in table_col:
+        return True  # unknown template → fail-open
+    table, col = table_col[template]
+    try:
+        connector = str(getattr(settings, "DATA_CONNECTOR", "sqlite") or "sqlite").strip().lower()
+        if connector == "postgres":
+            from postgres_pool import acquire
+            db_url = str(getattr(settings, "DATABASE_URL", "") or "").strip()
+            if not org_id or not db_url:
+                return True
+            with acquire(db_url, org_id=org_id, include_public=False) as conn:
+                with conn.transaction():
+                    row = conn.execute(
+                        f"SELECT 1 FROM {table} WHERE {col} IS NOT NULL AND {col} > 0 LIMIT 1"
+                    ).fetchone()
+            return row is not None
+        else:
+            import sqlite3 as _sqlite3
+            with _sqlite3.connect(db_path) as _conn:
+                row = _conn.execute(
+                    f"SELECT 1 FROM {table} WHERE {col} IS NOT NULL AND {col} > 0 LIMIT 1"
+                ).fetchone()
+            return row is not None
+    except Exception:
+        return True  # fail-open
+
+
+def _coverage_where_has_rows(table_name: str, predicate_sql: str, db_path: str, org_id: str) -> bool:
+    """Synchronous existence probe with a fixed predicate. Fail-open on errors."""
+    try:
+        connector = str(getattr(settings, "DATA_CONNECTOR", "sqlite") or "sqlite").strip().lower()
+        sql = f"SELECT 1 FROM {table_name} WHERE {predicate_sql} LIMIT 1"
+        if connector == "postgres":
+            from postgres_pool import acquire
+
+            db_url = str(getattr(settings, "DATABASE_URL", "") or "").strip()
+            if not org_id or not db_url:
+                return True
+            with acquire(db_url, org_id=org_id, include_public=False) as conn:
+                with conn.transaction():
+                    row = conn.execute(sql).fetchone()
+            return row is not None
+        else:
+            import sqlite3 as _sqlite3
+
+            with _sqlite3.connect(db_path) as _conn:
+                row = _conn.execute(sql).fetchone()
+            return row is not None
+    except Exception:
+        return True
+
+
+def _build_capability_gap_response(
+    question: str,
+    planner: Any,
+    entities: Any,
+    missing_labels: list[str],
+    missing_tables: list[str],
+) -> dict[str, Any]:
+    """Full run_pipeline-shaped result for an M3 coverage gap.
+
+    Mirrors the clarification short-circuit return so every key the downstream
+    response builders read (question, sql, columns, rows, entity_resolutions, …)
+    is present — a partial dict here raises KeyError in the /api/query[/stream]
+    handlers. The user-facing message is rendered from ``data_gap`` by
+    ``_build_missing_data_insight`` (same path as other missing-data answers).
+    """
+    missing_str = " và ".join(missing_labels) if missing_labels else "dữ liệu liên quan"
+    unlock_hint = f"Import {missing_str} để mở khóa câu hỏi này."
+    try:
+        planner_dump = planner.model_dump() if planner is not None else {}
+    except Exception:
+        planner_dump = {}
+    requested_metric = ""
+    try:
+        requested_metric = str(
+            getattr(planner, "ranking_metric", "")
+            or ((getattr(planner, "kpis", []) or [""])[0])
+            or ""
+        ).strip().lower()
+    except Exception:
+        requested_metric = ""
+    try:
+        entity_dump = [e.model_dump() for e in (entities or [])]
+    except Exception:
+        entity_dump = []
+    return _json_safe({
+        "question": question,
+        "sql": None,
+        "columns": [],
+        "column_labels": {},
+        "rows": [],
+        "query_mode": "capability_gap",
+        "planner": planner_dump,
+        "planner_profile": None,
+        "plan_violations": [],
+        "data_gap": {
+            "requested_metric": requested_metric,
+            "missing_fields": missing_labels,
+            "available_metrics": [],
+            "suggested_questions": [unlock_hint],
+        },
+        "correction_attempted": False,
+        "correction_attempts": 0,
+        "correction_reasons": ["capability_gap"],
+        "sql_generation_attempts": 0,
+        "entity_resolutions": entity_dump,
+        "rbac_filters_applied": [],
+        "decision": None,
+        "few_shot_examples_used": [],
+        "semantic_sql_cache_hit": None,
+        "cached": False,
+        "tables_used": [],
+        "capability_gap": {
+            "kind": "capability_gap",
+            "message_vi": f"Câu này cần {missing_str} — workspace chưa có dữ liệu đó.",
+            "missing_tables": missing_tables,
+            "missing_labels": missing_labels,
+            "unlock_hint": unlock_hint,
+        },
+    })
+
+
+def _check_coverage_gap(
+    planner: Any,
+    db_path: str,
+    org_id: str,
+    template: str,
+    question: str = "",
+    entities: Any = None,
+) -> dict[str, Any] | None:
+    """M3 (brief): planner coverage guard.
+
+    Called immediately after build_query_plan — before SQL generation. If required
+    dimension tables or cost columns are missing, return a capability_gap dict so the
+    pipeline short-circuits without generating SQL.
+
+    Fail-open: any exception returns None (pipeline continues).
+    Heavy_industry uses its own established path — guard skipped there.
+    """
+    if template == "heavy_industry":
+        return None
+    try:
+        dimensions = [str(d).lower().strip() for d in (planner.dimensions or [])]
+        kpis      = [str(k).lower().strip() for k in (planner.kpis or [])]
+
+        # Anchor check: guard only fires when at least one of the template's primary
+        # fact tables has data. If the workspace is completely empty,
+        # _maybe_empty_table_insight handles it post-SQL. This prevents false
+        # capability_gap on fresh/test DBs. Mechanical sales/margin questions read
+        # fact_sales_order (not fact_production_run), so both count as "non-empty".
+        _TEMPLATE_PRIMARY_FACTS: dict[str, tuple[str, ...]] = {
+            "commerce_logistics":       ("fact_sales",),
+            "mechanical_manufacturing": ("fact_production_run", "fact_sales_order"),
+            "real_estate_services":     ("fact_transaction",),
+        }
+        primary_facts = _TEMPLATE_PRIMARY_FACTS.get(template, ())
+        if primary_facts and not any(
+            _coverage_table_has_rows(t, db_path, org_id) for t in primary_facts
+        ):
+            return None  # empty workspace — defer to post-SQL empty-table insight
+
+        missing_tables: list[str] = []
+        missing_labels: list[str] = []
+        seen_tables: set[str] = set()
+
+        # Dimension-level check: does the required master table have rows?
+        for dim in dimensions:
+            if dim not in _DIMENSION_COVERAGE:
+                continue
+            table_name, label = _DIMENSION_COVERAGE[dim]
+            if table_name in seen_tables:
+                continue
+            seen_tables.add(table_name)
+            if not _coverage_table_has_rows(table_name, db_path, org_id):
+                missing_tables.append(table_name)
+                missing_labels.append(label)
+
+        # Cost KPI check: does fact table have non-zero cogs?
+        if any(k in _COST_DEPENDENT_KPIS for k in kpis):
+            if not _coverage_cogs_has_data(db_path, org_id, template):
+                missing_labels.append("dữ liệu giá vốn")
+
+        if template == "mechanical_manufacturing":
+            if any(k in _OTD_DEPENDENT_KPIS for k in kpis):
+                has_otd_data = _coverage_where_has_rows(
+                    "fact_sales_order",
+                    "status = 'shipped' AND actual_ship_date IS NOT NULL AND promised_date IS NOT NULL",
+                    db_path,
+                    org_id,
+                )
+                if not has_otd_data:
+                    missing_labels.append("ngày giao thực tế / dữ liệu giao hàng thực tế")
+
+            if any(k in _DEFECT_REASON_DEPENDENT_KPIS for k in kpis):
+                has_defect_reason = _coverage_where_has_rows(
+                    "fact_production_run",
+                    "defect_reason IS NOT NULL AND TRIM(defect_reason) <> ''",
+                    db_path,
+                    org_id,
+                )
+                if not has_defect_reason:
+                    missing_labels.append("nhóm nguyên nhân lỗi")
+
+            if any(k in _RELIABILITY_DEPENDENT_KPIS for k in kpis):
+                has_unplanned_downtime = _coverage_where_has_rows(
+                    "fact_downtime",
+                    "reason_code IS NOT NULL AND reason_code <> 'planned_pm'",
+                    db_path,
+                    org_id,
+                )
+                if not has_unplanned_downtime:
+                    missing_tables.append("fact_downtime")
+                    missing_labels.append("dữ liệu sự cố dừng máy ngoài planned_pm")
+
+        if not missing_labels:
+            return None
+
+        return _build_capability_gap_response(
+            question,
+            planner,
+            entities,
+            list(dict.fromkeys(missing_labels)),
+            list(dict.fromkeys(missing_tables)),
+        )
+
+    except Exception:
+        return None  # fail-open: coverage check error must never block the pipeline
+
+
 async def run_pipeline(
     question: str,
     db_path: str = "./ptsc_demo.db",
@@ -1472,6 +1867,19 @@ async def run_pipeline(
     )
     prompt_entities = _prepare_entities_for_prompt(entities, question)
     planner = await build_query_plan(question, primary_intent, conversation_context)
+
+    # M3: coverage guard — short-circuit before SQL if required dimension/cost data is absent.
+    # Wired here (after planner, before SQL gen) so BOTH /api/query and /api/query/stream
+    # go through the same chokepoint. Fail-open: error in guard → pipeline continues.
+    _coverage_org_id = str((access_context or {}).get("org_id") or "default")
+    _coverage_template = get_current_org_template()
+    if _coverage_template != "heavy_industry":
+        _gap = await asyncio.to_thread(
+            _check_coverage_gap, planner, db_path, _coverage_org_id, _coverage_template,
+            question, entities,
+        )
+        if _gap is not None:
+            return _gap
 
     has_previous_planner = bool(isinstance(conversation_context, dict) and conversation_context.get("previous_planner"))
     temporal_refinement_followup = has_previous_planner and _is_temporal_refinement_followup(question)
@@ -1638,7 +2046,12 @@ async def run_pipeline(
         sql = await _generate_sql_from_payload(user_payload)
 
     planner_intent = str((planner.intent or "")).strip().lower()
-    if (not uses_external_sql_generator) and planner_intent in INTENT_GUARDRAIL_INTENTS and not _sql_matches_intent(sql, planner_intent):
+    # INTENT_GUARDRAIL_INTENTS enforces heavy_industry-specific table schema (dim_asset,
+    # dim_vendor, etc.). Skip for non-heavy templates where these intents are meaningless
+    # and the LLM planner may have incorrectly assigned a heavy intent (e.g. "asset") to
+    # a commerce/real_estate/mechanical question.
+    _is_heavy_intent_guardrail_applicable = get_current_org_template() == "heavy_industry"
+    if (not uses_external_sql_generator) and _is_heavy_intent_guardrail_applicable and planner_intent in INTENT_GUARDRAIL_INTENTS and not _sql_matches_intent(sql, planner_intent):
         correction_attempts += 1
         correction_reasons.append("planner_intent_mismatch")
         correction_payload = {

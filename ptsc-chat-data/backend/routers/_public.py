@@ -159,7 +159,10 @@ def _to_public_query_response(response: QueryResponse) -> PublicQueryResponse:
         request_intent=_sanitize_public_request_intent(response.request_intent),
         direct_response=_mask_public_identifier_text(response.direct_response or "") or None,
         rag_hits=_sanitize_public_rag_hits(response.rag_hits),
+        external_sources=list(response.external_sources or []),
         response_type=response.response_type,
+        web_search_status=response.web_search_status,
+        web_search_notice=response.web_search_notice,
     )
 
 

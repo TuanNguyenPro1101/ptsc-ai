@@ -80,7 +80,7 @@ class EntityResolution(BaseModel):
         "work_package",
     ]
     confidence: float
-    resolution_method: Literal["alias", "fuzzy", "exact"]
+    resolution_method: Literal["alias", "fuzzy", "exact", "org_memory_alias"]
 
 class ActionItem(BaseModel):
     title: str
@@ -115,6 +115,7 @@ class RequestIntentDecision(BaseModel):
         "analytics_query",
         "mixed_sql_rag_unsupported",
         "document_lookup",
+        "web_company_fusion",
         "greeting_or_help",
         "out_of_scope",
     ]
@@ -152,6 +153,37 @@ class RagSearchHit(BaseModel):
 class RagSearchResponse(BaseModel):
     question: str
     hits: list[RagSearchHit]
+
+
+class ExternalSourceHit(BaseModel):
+    title: str
+    url: str
+    domain: str
+    excerpt: str = ""
+    confidence: float = 0.0
+    published_at: Optional[str] = None
+    source_type: Literal["web"] = "web"
+
+
+class OrgFeatureSettingState(BaseModel):
+    feature_key: Literal["web_search", "ai_excel_import"]
+    allowed: bool
+    enabled: bool
+    locked_reason: Optional[str] = None
+    required_tiers: list[str] = Field(default_factory=list)
+    org_tier: str = ""
+    updated_at: Optional[str] = None
+    updated_by: Optional[str] = None
+
+
+class OrgFeatureSettingsResponse(BaseModel):
+    org_id: str
+    web_search: OrgFeatureSettingState
+    ai_excel_import: OrgFeatureSettingState
+
+
+class OrgFeatureSettingUpdateRequest(BaseModel):
+    enabled: bool
 
 
 class MetricUnit(BaseModel):
@@ -401,7 +433,10 @@ class QueryResponse(BaseModel):
     rbac_filters_applied: list[dict[str, Any]] = Field(default_factory=list)
     decision: Optional[DecisionLayerMetadata] = None
     rag_hits: list[RagSearchHit] = Field(default_factory=list)
-    response_type: Literal["analytics", "rag", "direct"] = "analytics"
+    external_sources: list[ExternalSourceHit] = Field(default_factory=list)
+    response_type: Literal["analytics", "rag", "direct", "web_fusion"] = "analytics"
+    web_search_status: Optional[Literal["enabled", "off", "locked", "failed"]] = None
+    web_search_notice: Optional[str] = None
     evidence: Optional[EvidencePackage] = None
 
 
@@ -431,17 +466,32 @@ class PublicQueryResponse(BaseModel):
     request_intent: Optional[RequestIntentDecision] = None
     direct_response: Optional[str] = None
     rag_hits: list[PublicRagSearchHit] = Field(default_factory=list)
-    response_type: Literal["analytics", "rag", "direct"] = "analytics"
+    external_sources: list[ExternalSourceHit] = Field(default_factory=list)
+    response_type: Literal["analytics", "rag", "direct", "web_fusion"] = "analytics"
+    web_search_status: Optional[Literal["enabled", "off", "locked", "failed"]] = None
+    web_search_notice: Optional[str] = None
 
 
 class StreamEnvelope(BaseModel):
-    event: Literal["request_intent", "message", "table", "insight", "charts", "done", "error"]
+    event: Literal[
+        "request_intent",
+        "message",
+        "rag_sources",
+        "web_sources",
+        "table",
+        "insight",
+        "insight_summary_delta",
+        "charts",
+        "done",
+        "error",
+    ]
     data: dict[str, Any]
 
 class QueryRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=500)
     session_id: str = Field(..., min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")
     persona_id: Optional[str] = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    web_search_mode: Literal["auto", "off"] = "auto"
     clarification_entity_set_id: Optional[str] = Field(
         default=None,
         max_length=128,
@@ -456,6 +506,9 @@ class PersonaItem(BaseModel):
     narrative_style: str = ""
     default_period: Optional[str] = None
     default_metrics: list[str] = Field(default_factory=list)
+    time_horizon: Optional[str] = None
+    decision_context: Optional[str] = None
+    example_insight: Optional[str] = None
 
 
 class PersonaListResponse(BaseModel):
@@ -663,6 +716,12 @@ class OrgDocumentUploadResponse(BaseModel):
     title: str
     doc_type: str
     chunks: int
+    conversion_status: str = ""   # "converted" | "skipped" | "failed" | ""
+    conversion_warning: str = ""  # non-empty only when conversion_status != "converted"
+
+
+class OrgDocumentFromUrlRequest(BaseModel):
+    url: str = Field(..., min_length=1, max_length=2048)
 
 
 class OrgProfileUpdateRequest(BaseModel):
@@ -892,6 +951,64 @@ class DataImportInspectionSummary(BaseModel):
     block_count: int = 0
     warn_count: int = 0
     can_commit: bool = True
+    committable_tables_count: int = 0
+    skipped_tables_count: int = 0
+
+
+class DataImportCandidateTargetTable(BaseModel):
+    table_name: str
+    confidence: float = 0.0
+
+
+class DataImportCandidateTargetColumn(BaseModel):
+    target_column: str
+    label_vi: str = ""
+    confidence: float = 0.0
+    required: bool = False
+    data_type: str = "text"
+
+
+class DataImportColumnMapping(BaseModel):
+    source_column: str
+    target_column: Optional[str] = None
+    confidence: float = 0.0
+    transform_type: str = "text"
+    required: bool = False
+    decision_status: Literal["suggested", "needs_confirmation", "confirmed", "unresolved"] = "suggested"
+    candidate_target_columns: list[DataImportCandidateTargetColumn] = Field(default_factory=list)
+
+
+class DataImportSheetMapping(BaseModel):
+    source_sheet: str
+    target_table: Optional[str] = None
+    confidence: float = 0.0
+    header_row_index: int = 1
+    row_count: int = 0
+    sample_rows: list[dict[str, Any]] = Field(default_factory=list)
+    source_headers: list[str] = Field(default_factory=list)
+    column_mappings: list[DataImportColumnMapping] = Field(default_factory=list)
+    ignored_columns: list[str] = Field(default_factory=list)
+    issues: list[DataImportIssue] = Field(default_factory=list)
+    candidate_target_tables: list[DataImportCandidateTargetTable] = Field(default_factory=list)
+
+
+class DataImportFileMapping(BaseModel):
+    file_name: str
+    file_sha256: str
+    file_size_bytes: int
+    description: str = ""
+    sheets: list[DataImportSheetMapping] = Field(default_factory=list)
+
+
+class DataImportMappingPlan(BaseModel):
+    plan_id: str = ""
+    org_id: str = ""
+    template_slug: str
+    description: str = ""
+    requires_mapping_confirmation: bool = False
+    generated_at: str = ""
+    prompt_version: str = ""
+    files: list[DataImportFileMapping] = Field(default_factory=list)
 
 
 class DataImportPreviewResponse(BaseModel):
@@ -907,6 +1024,13 @@ class DataImportPreviewResponse(BaseModel):
     ai_summary: Optional[str] = None
     predicted_dropped_rows: dict[str, int] = Field(default_factory=dict)
     summary: DataImportInspectionSummary = Field(default_factory=DataImportInspectionSummary)
+    mapping_plan_id: Optional[str] = None
+    mapping_plan: Optional[DataImportMappingPlan] = None
+    requires_mapping_confirmation: bool = False
+    requires_ai_mapping: bool = False
+    ai_mapping_available: bool = False
+    ai_mapping_locked_reason: Optional[str] = None
+    suggested_action: str = "review"
 
 
 class DataImportDroppedRowsItem(BaseModel):
@@ -916,6 +1040,12 @@ class DataImportDroppedRowsItem(BaseModel):
     count: int
 
 
+class DataImportSkippedTable(BaseModel):
+    table: str
+    reason: str  # "missing_required_columns" | "target_table_unresolved" | "duplicate_business_key" | ...
+    missing_columns: list[str] = Field(default_factory=list)
+
+
 class DataImportCommitResponse(BaseModel):
     org: OrgSummaryResponse
     batch_id: str
@@ -923,11 +1053,15 @@ class DataImportCommitResponse(BaseModel):
     file_size_bytes: int
     template_slug: str
     imported_tables: dict[str, int] = Field(default_factory=dict)
+    skipped_tables: list[DataImportSkippedTable] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     activated: bool = False
     notes: list[str] = Field(default_factory=list)
     dropped_rows: list[DataImportDroppedRowsItem] = Field(default_factory=list)
     dropped_total: int = 0
+    mapping_plan_id: Optional[str] = None
+    data_health_status: Literal["pending", "saved", "failed", "skipped"] = "skipped"
+    data_health_artifact_id: Optional[str] = None
 
 
 class OrgMetricDefinition(BaseModel):

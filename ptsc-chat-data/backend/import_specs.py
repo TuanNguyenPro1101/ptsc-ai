@@ -195,6 +195,7 @@ _CONTEXTUAL_COLUMN_EXAMPLES: dict[str, dict[str, dict[str, tuple[Any, Any]]]] = 
             "planned_qty": (1200, 900),
             "actual_qty": (1140, 860),
             "defect_qty": (18, 12),
+            "defect_reason": ("tooling", "dimension"),
             "downtime_minutes": (35, 48),
             "setup_minutes": (20, 30),
             "run_time_minutes": (480, 450),
@@ -211,6 +212,7 @@ _CONTEXTUAL_COLUMN_EXAMPLES: dict[str, dict[str, dict[str, tuple[Any, Any]]]] = 
         },
         "fact_sales_order": {
             "qty": (400, 250),
+            "actual_ship_date": ("2026-05-06", "2026-05-10"),
             "unit_price": (135000, 390000),
             "discount_pct": (0.03, 0.08),
             "revenue": (52380000, 89700000),

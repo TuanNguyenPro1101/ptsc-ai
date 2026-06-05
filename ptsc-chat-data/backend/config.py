@@ -5,6 +5,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ENV_FILE = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", ".env")
 _BASE_DIR = _Path(__file__).resolve().parent.parent  # ptsc-chat-data/
+DEFAULT_WEB_FUSION_ALLOWED_DOMAINS = (
+    "wikipedia.org,facebook.com,linkedin.com,moit.gov.vn,gso.gov.vn,"
+    "vasi.org.vn,mta-vietnam.com,vneconomy.vn,baodautu.vn"
+)
 
 
 class Settings(BaseSettings):
@@ -119,6 +123,38 @@ class Settings(BaseSettings):
     LLM_INTENT_MODEL: str = "gpt-5.4-nano-2026-03-17"
     LLM_INTENT_CONFIDENCE_THRESHOLD: float = 0.80
     LLM_INTENT_TIMEOUT_SECONDS: float = 3.0
+    WEB_FUSION_ENABLED: bool = False
+    WEB_FUSION_ALLOWED_DOMAINS: str = ""
+    WEB_FUSION_MAX_RESULTS: int = 6
+    WEB_FUSION_TIMEOUT_SECONDS: float = 6.0
+    WEB_FUSION_MODEL: str = "gpt-5.4-nano-2026-03-17"
+    WEB_SEARCH_AGENT_ENABLED: bool = False
+    WEB_SEARCH_AGENT_DEFAULT_ON: bool = True
+    WEB_SEARCH_AGENT_TIERS: str = "growth,business"
+    WEB_SEARCH_MODEL: str = "gpt-5"
+    WEB_SEARCH_TIMEOUT_SECONDS: float = 60.0
+    WEB_SEARCH_MAX_SOURCES: int = 6
+    WEB_SEARCH_CONTEXT_SIZE: str = "medium"
+    AI_EXCEL_IMPORT_ENABLED: bool = False
+    AI_EXCEL_IMPORT_TIERS: str = "growth,business"
+    AI_EXCEL_IMPORT_MODEL: str = "gpt-5.4-mini-2026-03-17"
+    AI_EXCEL_IMPORT_TIMEOUT_SECONDS: float = 45.0
+    AI_EXCEL_IMPORT_MAX_FILES: int = 10
+    AI_EXCEL_IMPORT_MAX_ROWS_PER_SHEET_SAMPLE: int = 50
+    # MarkItDown local document normalization (RAG ingestion + AI Excel import sidecar).
+    # Disabled by default; set MARKITDOWN_ENABLED=true to activate.
+    MARKITDOWN_ENABLED: bool = False
+    MARKITDOWN_MAX_FILE_MB: int = 20
+    MARKITDOWN_MAX_OUTPUT_CHARS: int = 200000
+    MARKITDOWN_ALLOWED_EXTENSIONS: str = "pdf,docx,pptx,xlsx,csv,json,xml,html,txt,zip"
+    MARKITDOWN_ZIP_MAX_ENTRIES: int = 50
+    # Firecrawl (self-host) — scrape a URL to markdown and ingest it as a standalone
+    # RAG document (counts against the org's per-tier RAG doc limit, like a file upload).
+    # Off by default; runs as a separate service (see docs/runbook/firecrawl-selfhost.md).
+    FIRECRAWL_ENABLED: bool = False
+    FIRECRAWL_BASE_URL: str = "http://localhost:3002"
+    FIRECRAWL_API_KEY: str = ""  # blank for a self-host with USE_DB_AUTHENTICATION=false
+    FIRECRAWL_TIMEOUT_SECONDS: float = 30.0
     BILLING_TRIAL_DAYS: int = 14
     APP_BASE_URL: str = "http://localhost:5173"
     BILLING_SUCCESS_URL: str = ""
@@ -178,6 +214,31 @@ class Settings(BaseSettings):
     @property
     def production_upgrades_enabled(self) -> bool:
         return bool(self.PRODUCTION_MODE or self.ENABLE_PRODUCTION_UPGRADES)
+
+    @property
+    def web_fusion_allowed_domains_list(self) -> list[str]:
+        raw = str(self.WEB_FUSION_ALLOWED_DOMAINS or "").strip() or DEFAULT_WEB_FUSION_ALLOWED_DOMAINS
+        return [
+            domain.strip().lower()
+            for domain in raw.split(",")
+            if domain.strip()
+        ]
+
+    @property
+    def web_search_agent_tiers_list(self) -> list[str]:
+        return [
+            tier.strip().lower()
+            for tier in str(self.WEB_SEARCH_AGENT_TIERS or "").split(",")
+            if tier.strip()
+        ] or ["growth", "business"]
+
+    @property
+    def ai_excel_import_tiers_list(self) -> list[str]:
+        return [
+            tier.strip().lower()
+            for tier in str(self.AI_EXCEL_IMPORT_TIERS or "").split(",")
+            if tier.strip()
+        ] or ["growth", "business"]
 
     def validate_required_settings(self) -> None:
         if not self.OPENAI_API_KEY:
@@ -293,6 +354,30 @@ class Settings(BaseSettings):
             raise ValueError("LLM_INTENT_CONFIDENCE_THRESHOLD must be between 0 and 1")
         if self.LLM_INTENT_TIMEOUT_SECONDS <= 0:
             raise ValueError("LLM_INTENT_TIMEOUT_SECONDS must be greater than 0")
+
+        if self.WEB_FUSION_MAX_RESULTS <= 0:
+            raise ValueError("WEB_FUSION_MAX_RESULTS must be greater than 0")
+
+        if self.WEB_FUSION_TIMEOUT_SECONDS <= 0:
+            raise ValueError("WEB_FUSION_TIMEOUT_SECONDS must be greater than 0")
+
+        if self.WEB_SEARCH_TIMEOUT_SECONDS <= 0:
+            raise ValueError("WEB_SEARCH_TIMEOUT_SECONDS must be greater than 0")
+
+        if self.WEB_SEARCH_MAX_SOURCES <= 0:
+            raise ValueError("WEB_SEARCH_MAX_SOURCES must be greater than 0")
+
+        if self.AI_EXCEL_IMPORT_TIMEOUT_SECONDS <= 0:
+            raise ValueError("AI_EXCEL_IMPORT_TIMEOUT_SECONDS must be greater than 0")
+
+        if self.AI_EXCEL_IMPORT_MAX_FILES <= 0:
+            raise ValueError("AI_EXCEL_IMPORT_MAX_FILES must be greater than 0")
+
+        if self.AI_EXCEL_IMPORT_MAX_ROWS_PER_SHEET_SAMPLE <= 0:
+            raise ValueError("AI_EXCEL_IMPORT_MAX_ROWS_PER_SHEET_SAMPLE must be greater than 0")
+
+        if str(self.WEB_SEARCH_CONTEXT_SIZE or "").strip().lower() not in {"low", "medium", "high"}:
+            raise ValueError("WEB_SEARCH_CONTEXT_SIZE must be one of: low, medium, high")
 
         if self.BILLING_TRIAL_DAYS <= 0:
             raise ValueError("BILLING_TRIAL_DAYS must be greater than 0")

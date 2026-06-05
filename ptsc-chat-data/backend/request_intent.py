@@ -17,13 +17,25 @@ GREETING_HELP_PATTERN = re.compile(
 ANALYTICS_PATTERN = re.compile(
     r"\b(top|doanh thu|loi nhuan|chi phi|bien loi nhuan|du an|hop dong|khach hang|billing|tien do|"
     r"billing gap|cong no|so sanh|xu huong|phan ra|rui ro|nhan su|nha thau|tai san|goi cong viec|kpi|"
-    r"utilization|revenue|profit|cost|project|contract|customer|vendor|asset|progress|risk)\b",
+    r"utilization|revenue|profit|cost|project|contract|customer|vendor|asset|progress|risk|"
+    # commerce_logistics / SMB terms
+    r"don hang|san pham|sku|ton kho|giao hang|kenh|shipment|inventory|order|ban hang|doanh so|"
+    r"gia von|cogs|margin|loi nhuan gop|chi tiet|phan tich)\b",
     flags=re.IGNORECASE,
 )
 
 OUT_OF_SCOPE_PATTERN = re.compile(
     r"\b(thoi tiet|weather|co phieu|stock|mua ma nao|nen mua|ban co phieu|gia vang|bitcoin|crypto|"
     r"tin tuc|news|phap ly|legal|y te|medical|bong da|football|lich bay|flight)\b",
+    flags=re.IGNORECASE,
+)
+
+WEB_COMPANY_PATTERN = re.compile(
+    r"\b(cong ty|company|doanh nghiep|thuong hieu|brand|website|trang chu|homepage|about us|"
+    r"gioi thieu|lien he|press release|thong cao|tin cong ty|company news|newsroom|"
+    r"nguon web|nguon ngoai|nguon ben ngoai|internet|web search|tim tren web|"
+    r"boi canh nganh|boi canh thi truong|benchmark thi truong|tin tuc thi truong|"
+    r"moit|gso|vasi|vneconomy|bao dau tu|bao chi|thong tin tu)\b",
     flags=re.IGNORECASE,
 )
 
@@ -207,6 +219,30 @@ def _should_use_llm_intent_classifier(normalized: str) -> bool:
     return not has_doc_signal and not has_strong_analytics_signal and not _is_low_signal_question(normalized)
 
 
+def _is_web_company_question(normalized: str) -> bool:
+    if FINANCIAL_ADVICE_PATTERN.search(normalized) or SENSITIVE_DATA_PATTERN.search(normalized):
+        return False
+    if (
+        DOCUMENT_LOOKUP_PATTERN.search(normalized)
+        and not re.search(r"\b(web|website|internet|nguon|moit|gso|vasi|vneconomy|bao dau tu)\b", normalized)
+    ):
+        return False
+    if "http://" in normalized or "https://" in normalized:
+        return True
+    if WEB_COMPANY_PATTERN.search(normalized):
+        return True
+    if re.search(r"\b(tin tuc|news)\b", normalized):
+        return len(normalized.split()) >= 3
+    if re.search(r"\b(cap nhat|update)\b", normalized) and re.search(
+        r"\b(web|website|thi truong|nganh|nguon|moit|gso|vasi|vneconomy|bao dau tu|cong ty|company)\b",
+        normalized,
+    ):
+        return True
+    if re.search(r"\b(thi truong|nganh|benchmark)\b", normalized) and re.search(r"\b(du lieu noi bo|noi bo|workspace|moit|gso|vasi|vneconomy|bao dau tu|nguon)\b", normalized):
+        return True
+    return False
+
+
 def _decision_from_llm_intent(
     question: str,
     *,
@@ -261,6 +297,15 @@ def classify_request_intent(question: str, template_slug: str | None = None) -> 
     suggested = default_suggested_questions(template_slug)
 
     # Fast-path: obvious safety patterns (regex is authoritative for these)
+    if _is_web_company_question(normalized):
+        return RequestIntentDecision(
+            request_intent="web_company_fusion",
+            confidence=0.84,
+            reason="workspace_plus_web_context",
+            blocked=False,
+            suggested_questions=suggested,
+        )
+
     if (
         OUT_OF_SCOPE_PATTERN.search(normalized)
         or FINANCIAL_ADVICE_PATTERN.search(normalized)
@@ -378,6 +423,12 @@ def build_direct_response(decision: RequestIntentDecision, template_slug: str | 
             "Câu hỏi này đang trộn tra cứu tài liệu và phân tích số liệu. "
             "Ở Phase 2, hệ thống chưa ghép SQL + RAG trong một câu trả lời; vui lòng tách thành hai câu hỏi:\n"
             f"{examples}"
+        )
+
+    if decision.request_intent == "web_company_fusion":
+        return (
+            "Tôi sẽ dùng nguồn ngoài workspace trong whitelist của admin để trả lời câu hỏi về công ty/website này. "
+            "Kết quả sẽ được tách riêng khỏi dữ liệu nội bộ của workspace."
         )
 
     return ""

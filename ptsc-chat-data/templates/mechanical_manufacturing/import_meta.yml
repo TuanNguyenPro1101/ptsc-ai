@@ -14,7 +14,7 @@
     "fact_downtime": { "pk": "downtime_id", "foreign_keys": { "machine_code": "dim_machine.machine_code" } },
     "fact_inventory_on_hand": { "pk": ["sku", "snapshot_date"], "foreign_keys": { "sku": "dim_product.sku" } },
     "fact_sales_order": {
-      "pk": ["order_id", "sku", "customer_code"],
+      "pk": "order_id",
       "tier": "core",
       "foreign_keys": { "sku": "dim_product.sku", "customer_code": "dim_customer.customer_code" }
     },
@@ -35,6 +35,7 @@
     "fact_production_run.run_id": { "label_vi": "Mã ca sản xuất", "example_1": "__VD__RUN_DAY_20260115", "example_2": "__VD__RUN_NIGHT_20260116" },
     "fact_production_run.run_date": { "label_vi": "Ngày sản xuất", "format": "YYYY-MM-DD" },
     "fact_production_run.shift": { "label_vi": "Ca làm", "enum_values": ["day", "night", "overtime"], "enum_strict": false },
+    "fact_production_run.defect_reason": { "label_vi": "Lý do lỗi" },
     "fact_downtime.downtime_id": { "label_vi": "Mã sự cố", "example_1": "__VD__DT_TOOLING_01", "example_2": "__VD__DT_PM_02" },
     "fact_downtime.incident_date": { "label_vi": "Ngày sự cố", "format": "YYYY-MM-DD" },
     "fact_downtime.reason_code": { "label_vi": "Mã nguyên nhân", "enum_values": ["mechanical", "electrical", "tooling", "material", "changeover", "planned_pm"], "enum_strict": false },
@@ -43,6 +44,7 @@
     "fact_sales_order.order_id": { "label_vi": "Mã đơn hàng", "example_1": "__VD__SO_OEM_2026_01", "example_2": "__VD__SO_EXPORT_2026_02" },
     "fact_sales_order.order_date": { "label_vi": "Ngày đặt hàng", "format": "YYYY-MM-DD" },
     "fact_sales_order.promised_date": { "label_vi": "Ngày giao hứa", "format": "YYYY-MM-DD" },
+    "fact_sales_order.actual_ship_date": { "label_vi": "Ngày giao thực tế", "format": "YYYY-MM-DD" },
     "fact_sales_order.channel": { "label_vi": "Kênh bán hàng", "enum_values": ["direct", "distributor", "oem", "export"], "enum_strict": false },
     "fact_sales_order.status": { "label_vi": "Trạng thái đơn hàng", "enum_values": ["draft", "confirmed", "shipped", "cancelled"], "enum_strict": true },
     "fact_invoice.invoice_id": { "label_vi": "Mã hóa đơn", "example_1": "__VD__INV_OEM_2026_01", "example_2": "__VD__INV_EXPORT_2026_02" },

@@ -57,6 +57,8 @@ cd ptsc-chat-data\frontend && npm install && npm run dev -- --host 0.0.0.0 --por
 
 URLs: frontend http://localhost:5173 · backend health http://localhost:8000/api/health
 
+> **Running locally on the project Mac?** Backend is on **:8010** (not :8000), Postgres is the dockerized `ptsc-postgres`, auth is off (pilot headers), and there are non-obvious gotchas (no hot-reload → kill-by-port to pick up backend edits; the chat UI uses `/api/query/stream`). Read **[docs/runbook/local-dev-mac.md](ptsc-chat-data/docs/runbook/local-dev-mac.md)** before starting servers.
+
 ## Test
 
 ```bash

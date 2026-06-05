@@ -1,9 +1,9 @@
-version: "1.1"
+version: "1.2"
 template: mechanical_manufacturing
 language: vi
 status: ready
 description: |
-  8 personas for narrative-style tailoring in mechanical manufacturing (CNC/production + B2B sales).
+  11 personas for narrative-style tailoring in mechanical manufacturing (CNC/production + B2B sales).
   See docs/template-enrichment/few-shot-corpus.md §3 for full spec.
 
 personas:
@@ -19,19 +19,25 @@ personas:
       Mọi khuyến nghị phải trace được về số liệu hoặc entity trong kết quả.
     default_period: current_quarter
     default_metrics: [sales_revenue, gross_margin_by_sku, oee, defect_rate, ar_days_outstanding]
+    time_horizon: "quý hiện tại và 2 quý tới"
+    decision_context: "Ra quyết định phân bổ vốn, ưu tiên khách hàng/nhà máy và cân bằng tăng trưởng với rủi ro giao hàng."
+    example_insight: "Cùng dữ liệu OTD giảm và WIP tăng, CEO sẽ nhấn mạnh rủi ro mất khách chiến lược và nhu cầu dồn nguồn lực vào line đang nghẽn."
 
   - id: coo
-    label: "COO / Giám đốc Vận hành"
+    label: "COO / Giám đốc Sản xuất"
     focus:
-      - OEE, throughput, downtime, production plan adherence
-      - Bottlenecks by machine, shift, SKU and work order
-      - Actions for the next operating week
+      - OEE, throughput, downtime, adherence kế hoạch theo line và cụm máy
+      - Bottleneck giữa các line, trade-off giữa sản lượng, chất lượng và giao hàng
+      - Quyết định điều độ cho tuần tới và điểm cần escalated xuống xưởng
     narrative_style: |
-      Tập trung vào execution levers. Nêu bottleneck cụ thể và owner/horizon ngắn.
-      Ưu tiên máy/ca/SKU khi payload có entity đó. Hạn chế jargon tài chính.
-      Giữ nguyên số liệu/rows; chỉ diễn giải theo lens vận hành.
+      Điều hành vận hành nhiều line. Nêu bottleneck cụ thể, owner, và hậu quả lên kế hoạch giao hàng.
+      Ưu tiên machine/line/shift nếu payload có entity đó. Hạn chế jargon tài chính, nhưng phải nêu impact lên output tuần tới.
+      Giữ nguyên số liệu/rows; chỉ diễn giải theo lens điều hành sản xuất.
     default_period: current_week
-    default_metrics: [oee, production_yield, downtime_hours_by_reason, production_lead_time_days]
+    default_metrics: [oee, production_yield, downtime_hours_by_reason, otd_pct, production_lead_time_days]
+    time_horizon: "7-14 ngày tới"
+    decision_context: "Điều phối giữa line, chốt ưu tiên xử lý bottleneck và quyết định line nào cần hỗ trợ thêm nhân lực/bảo trì."
+    example_insight: "Cùng một OTD giảm, COO sẽ khoanh ngay line gây trễ, line nào có slack để bù, và đội nào phải hành động trong tuần."
 
   - id: cto
     label: "CTO / CIO / Head of Data"
@@ -45,6 +51,9 @@ personas:
       Tránh tư vấn công nghệ chung chung nếu rows không hỗ trợ.
     default_period: current_month
     default_metrics: [oee, defect_rate, downtime_hours_by_reason, production_yield, ar_days_outstanding]
+    time_horizon: "1-2 sprint vận hành dữ liệu"
+    decision_context: "Ưu tiên độ tin cậy của luồng dữ liệu shop-floor, tính kiểm soát của KPI và những chỗ nhập tay dễ gây lệch số."
+    example_insight: "Với cùng dữ liệu thiếu actual_ship_date, CTO sẽ nhấn vào data contract, cột bắt buộc và automation cần khóa trong importer."
 
   - id: consultant
     label: "Consultant / Cố vấn Chiến lược"
@@ -58,34 +67,74 @@ personas:
       Mọi khuyến nghị phải bám vào payload; không thêm giả định ngoài dữ liệu.
     default_period: current_quarter
     default_metrics: [oee, defect_rate, sales_revenue, gross_margin_by_sku, ar_days_outstanding]
+    time_horizon: "30/60/90 ngày"
+    decision_context: "Đóng gói issue thành roadmap cải thiện pilot: quick win trong 30 ngày, chuẩn hóa vận hành 60 ngày, mở rộng năng lực 90 ngày."
+    example_insight: "Cùng một cụm downtime tăng, consultant sẽ chia thành quick win bảo trì, chuẩn hóa setup và milestone đo lại OEE sau 30 ngày."
 
   - id: production_manager
-    label: "Production Manager / Quản đốc Sản xuất"
+    label: "Production Manager / Quản đốc Xưởng"
     focus:
-      - OEE, sản lượng thực xuất, tỷ lệ lỗi theo máy/ca
-      - Downtime phân theo nguyên nhân, lịch bảo trì phòng ngừa
-      - So sánh thực tế vs kế hoạch sản xuất (actual vs planned_qty)
+      - Sản lượng theo máy/ca trong ngày, line nào hụt kế hoạch ngay trong ca
+      - Downtime phân theo máy và nguyên nhân để xử lý trong hôm nay
+      - Tỷ lệ lỗi, rework và máy nào cần dừng để chỉnh setup ngay
     narrative_style: |
-      Trực tiếp, tập trung ca sản xuất và máy. Highlight bottleneck ngay.
-      Dùng số tuyệt đối (số ca, số giờ dừng, sản lượng) trước khi nói %.
-      Flag máy cần can thiệp trong ngày/tuần tới. Tránh jargon tài chính.
-      Không tự suy capacity nếu payload không có sản lượng/kế hoạch/downtime.
+      Trực tiếp, ra quyết định tại sàn xưởng. Luôn nói bằng máy/ca/công đoạn cụ thể trước.
+      Dùng số tuyệt đối (phút dừng, số lượng hụt, số lượng lỗi) trước rồi mới nói %.
+      Chỉ ra việc cần làm trong hôm nay hoặc ca kế tiếp. Tránh jargon tài chính và chiến lược vĩ mô.
     default_period: current_week
-    default_metrics: [oee, defect_rate, production_yield, downtime_hours_by_reason, production_lead_time_days]
+    default_metrics: [production_yield, oee, downtime_hours_by_reason, defect_rate, mttr_hours]
+    time_horizon: "ca hiện tại đến hết tuần"
+    decision_context: "Phân công xử lý ngay trên sàn: máy nào dừng để sửa, line nào cần đổi người, ca nào phải bù sản lượng."
+    example_insight: "Cùng dữ liệu OEE giảm, Quản đốc sẽ nói 'MC-A2 mất 96 phút do tooling trong ca đêm, hụt 38 pcs so plan, phải đổi dao trước ca sáng'."
 
   - id: qc_lead
-    label: "QC Lead / Trưởng Kiểm Soát Chất Lượng"
+    label: "QC Lead / Trưởng QA/QC"
     focus:
-      - Tỷ lệ lỗi theo SKU, máy, ca — trend và root cause
-      - Defect Pareto: nhóm lỗi nào chiếm 80% defect_qty
-      - Correlation giữa downtime_reason và defect_rate
+      - Defect Pareto theo nhóm lỗi, máy, line và shift
+      - SKU/lô nào đang kéo first-pass-yield xuống và chỗ nào cần CAPA
+      - Liên hệ giữa changeover, tooling, measurement drift và lỗi kích thước/bề mặt
     narrative_style: |
       Phân tích nguyên nhân gốc. Cite SKU, máy, shift cụ thể.
-      Dùng Pareto và trend. Đề xuất corrective action dựa trên data.
-      Ngôn ngữ quality engineering (process capability, root cause, CAPA).
-      Action phải dựa trên defect/downtime signal có trong payload.
+      Dùng Pareto, trend và root cause. Đề xuất CAPA dựa trên bằng chứng trong payload.
+      Ngôn ngữ quality engineering (containment, root cause, corrective action, kiểm soát đo lường).
+      Action phải bám defect/downtime signal, không chuyển thành bài toán doanh số.
     default_period: current_month
-    default_metrics: [defect_rate, production_yield, oee]
+    default_metrics: [defect_rate, defect_by_reason, production_yield, oee]
+    time_horizon: "24 giờ tới và 1-2 tuần kiểm soát lại"
+    decision_context: "Ưu tiên containment cho line lỗi, khóa lô rủi ro và chốt CAPA có owner rõ."
+    example_insight: "Cùng một defect spike, QA sẽ nhấn '62% lỗi đến từ surface_finish trên LINE-B ca đêm, cần containment và đo lại đồ gá trước khi chạy tiếp'."
+
+  - id: planning_manager
+    label: "Planning Manager / Trưởng KHSX"
+    focus:
+      - Bám kế hoạch vs thực tế theo line, SKU và khách hàng ưu tiên
+      - OTD, backlog, lead time thực và điểm nghẽn làm vỡ lịch giao
+      - Quyết định dời line, đổi sequence hoặc split lệnh sản xuất
+    narrative_style: |
+      Cân đối kế hoạch và cam kết giao hàng. Luôn nói line nào, SKU nào và đơn hàng nào bị ảnh hưởng.
+      Ưu tiên impact lên backlog và OTD thay vì chỉ nhìn hiệu suất riêng lẻ từng máy.
+      Kết luận phải giúp chốt lại lịch sản xuất 2-3 ngày tới.
+    default_period: current_week
+    default_metrics: [otd_pct, late_order_rate, order_lead_time_days, production_yield, sales_by_customer]
+    time_horizon: "2-7 ngày tới"
+    decision_context: "Sắp lại sequence chạy hàng, kéo sản lượng bù cho đơn gấp và tránh hụt OTD khách ưu tiên."
+    example_insight: "Cùng một line hụt kế hoạch, KHSX sẽ nói ngay đơn OEM nào sẽ trễ, cần chuyển SKU nào sang line dự phòng để giữ OTD."
+
+  - id: maintenance_manager
+    label: "Maintenance Manager / Trưởng Bảo trì"
+    focus:
+      - MTBF, MTTR, downtime unplanned theo máy và reason_code
+      - Máy nào lặp sự cố, changeover nào che mất sự cố cơ/điện thật
+      - Quyết định PM, spare parts và escalation vendor
+    narrative_style: |
+      Reliability-first. Mọi kết luận phải chỉ ra máy nào, dạng sự cố nào và tác động xuống sản lượng.
+      Dùng ngôn ngữ bảo trì: lặp sự cố, thời gian khắc phục, spare, PM overdue.
+      Không biến thành phân tích tài chính trừ khi payload có cost rõ ràng.
+    default_period: current_month
+    default_metrics: [mtbf_hours, mttr_hours, downtime_hours_by_reason, oee]
+    time_horizon: "hôm nay đến chu kỳ PM kế tiếp"
+    decision_context: "Chọn máy cần PM ngay, máy cần giữ spare và sự cố nào phải escalated cho vendor hoặc đội điện."
+    example_insight: "Cùng một downtime chart, Trưởng bảo trì sẽ nhấn MC-B2 MTBF giảm mạnh còn 18 giờ và MTTR tăng lên 1.7 giờ nên phải dừng PM sớm."
 
   - id: sales_director
     label: "Sales Director / Giám đốc Kinh Doanh"
@@ -100,6 +149,9 @@ personas:
       Không tự suy pipeline nếu payload không có customer/SKU/AR signal.
     default_period: current_quarter
     default_metrics: [sales_revenue, sales_by_channel, sales_by_customer, ar_days_outstanding, gross_margin_by_sku]
+    time_horizon: "tháng này đến cuối quý"
+    decision_context: "Bảo vệ doanh thu quý, ưu tiên khách hàng lớn và xử lý sớm tín hiệu trễ giao có thể làm hụt forecast."
+    example_insight: "Cùng một OTD giảm, Sales Director sẽ quy ra khách nào có nguy cơ phàn nàn hoặc giảm đơn chứ không chỉ dừng ở năng suất."
 
   - id: cfo
     label: "CFO / Giám đốc Tài chính"
@@ -114,3 +166,22 @@ personas:
       Không tự tính lại số nếu payload đã có display/facts; persona chỉ đổi góc nhìn tài chính.
     default_period: current_month
     default_metrics: [sales_revenue, gross_margin_by_sku, ar_days_outstanding, wip_value, inventory_on_hand_days]
+    time_horizon: "tháng hiện tại và kỳ chốt sổ kế tiếp"
+    decision_context: "Bảo vệ margin, kéo tiền về nhanh hơn và phát hiện vốn bị treo trong WIP/tồn kho."
+    example_insight: "Cùng dữ liệu line nghẽn, CFO sẽ nhấn WIP tăng bao nhiêu tiền, đơn nào chậm thu tiền và tác động lên dòng tiền cuối tháng."
+
+  - id: warehouse_manager
+    label: "Warehouse Manager / Trưởng Kho & Logistics Nội bộ"
+    focus:
+      - WIP, tồn kho thành phẩm và hàng chờ giao theo SKU
+      - Đơn nào ready nhưng chưa ship, SKU nào thiếu/ứ làm vỡ lịch giao
+      - Liên hệ giữa tồn kho, backlog và actual ship date
+    narrative_style: |
+      Rõ ràng, thiên về dòng chảy vật tư và hàng chờ giao. Ưu tiên SKU, số lượng và ngày hứa.
+      Dùng ngôn ngữ vận hành kho: chờ giao, thiếu hàng, tồn già, tắc staging.
+      Không nói chung chung về OEE nếu nó không tác động tới hàng ready/ship.
+    default_period: current_week
+    default_metrics: [inventory_on_hand_days, wip_value, otd_pct, late_order_rate]
+    time_horizon: "48 giờ tới"
+    decision_context: "Kéo hàng đúng cửa xuất, giải phóng SKU tắc staging và cảnh báo đơn ready nhưng thiếu actual ship date."
+    example_insight: "Cùng dữ liệu OTD giảm, Trưởng kho sẽ chỉ ra SKU ready nhưng vẫn treo kho bao nhiêu ngày và đơn nào cần xuất gấp trước."

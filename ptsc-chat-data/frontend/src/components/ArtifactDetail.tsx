@@ -10,9 +10,34 @@ interface Props {
 
 export function ArtifactDetailView({ artifact, onBack, onExport, onArchive }: Props) {
   const [showLineage, setShowLineage] = useState(false);
+  const content = artifact.content || {};
+  const detailedFindings = Array.isArray(content.detailed_findings)
+    ? (content.detailed_findings as Array<Record<string, any>>)
+    : [];
+  const recommendedActions = Array.isArray(content.recommended_actions)
+    ? (content.recommended_actions as unknown[])
+    : [];
+  const impactedQuestions = Array.isArray(content.impacted_questions)
+    ? (content.impacted_questions as unknown[])
+    : [];
 
   const typeLabel =
-    artifact.type === 'data_health' ? 'Sức khỏe dữ liệu' : 'Điều tra';
+    artifact.type === 'data_health'
+      ? 'Sức khỏe dữ liệu'
+      : artifact.type === 'web_fusion'
+        ? 'Nguồn web'
+        : artifact.type === 'import_plan'
+          ? 'Kế hoạch import'
+          : 'Điều tra';
+
+  const typeTone =
+    artifact.type === 'data_health'
+      ? 'bg-emerald-100 text-emerald-800'
+      : artifact.type === 'web_fusion'
+        ? 'bg-violet-100 text-violet-800'
+        : artifact.type === 'import_plan'
+          ? 'bg-amber-100 text-amber-800'
+          : 'bg-blue-100 text-blue-800';
 
   return (
     <div className="p-4 max-w-4xl mx-auto space-y-4">
@@ -30,11 +55,7 @@ export function ArtifactDetailView({ artifact, onBack, onExport, onArchive }: Pr
         <div className="flex items-start justify-between">
           <div>
             <span
-              className={`inline-block px-2 py-0.5 text-[11px] font-medium rounded ${
-                artifact.type === 'data_health'
-                  ? 'bg-emerald-100 text-emerald-800'
-                  : 'bg-blue-100 text-blue-800'
-              }`}
+              className={`inline-block px-2 py-0.5 text-[11px] font-medium rounded ${typeTone}`}
             >
               {typeLabel}
             </span>
@@ -65,7 +86,67 @@ export function ArtifactDetailView({ artifact, onBack, onExport, onArchive }: Pr
         </div>
 
         {/* Content */}
-        {artifact.content && Object.keys(artifact.content).length > 0 && (
+        {artifact.type === 'data_health' && Object.keys(content).length > 0 ? (
+          <div className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-500">Score</p>
+                <p className="mt-1 text-2xl font-bold text-slate-900">{String(content.health_score ?? '—')}</p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 sm:col-span-2">
+                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-500">Readiness</p>
+                <p className="mt-1 text-sm font-semibold text-slate-900">{String(content.readiness_label || 'Đã quét dữ liệu')}</p>
+                <p className="mt-1 text-xs text-slate-500">
+                  {String(content.checks_run ?? 0)} checks · {String(content.issues_found ?? 0)} vấn đề
+                </p>
+              </div>
+            </div>
+
+            {impactedQuestions.length > 0 && (
+              <div className="rounded-xl border border-amber-100 bg-amber-50 p-4">
+                <h3 className="text-sm font-semibold text-amber-900">KPI/câu hỏi có thể bị ảnh hưởng</h3>
+                <ul className="mt-2 space-y-1 text-sm text-amber-800">
+                  {impactedQuestions.map((item, index) => <li key={index}>• {String(item)}</li>)}
+                </ul>
+              </div>
+            )}
+
+            {detailedFindings.length > 0 && (
+              <div>
+                <h3 className="text-sm font-medium text-slate-700 mb-2">Vấn đề phát hiện</h3>
+                <div className="space-y-2">
+                  {detailedFindings.map((finding, index) => (
+                    <div key={index} className="rounded-xl border border-slate-100 bg-slate-50 p-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <p className="text-sm font-semibold text-slate-800">{String(finding.message_vi || finding.message || '')}</p>
+                        <span className={`shrink-0 rounded-full px-2 py-1 text-[11px] font-semibold ${
+                          finding.severity === 'critical' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'
+                        }`}>
+                          {String(finding.severity_label_vi || finding.severity || '')}
+                        </span>
+                      </div>
+                      {finding.suggested_fix_vi && (
+                        <p className="mt-2 text-xs text-slate-600">Gợi ý: {String(finding.suggested_fix_vi)}</p>
+                      )}
+                      {finding.impact_vi && (
+                        <p className="mt-1 text-xs text-slate-500">Ảnh hưởng: {String(finding.impact_vi)}</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {recommendedActions.length > 0 && (
+              <div className="rounded-xl border border-cyan-100 bg-cyan-50 p-4">
+                <h3 className="text-sm font-semibold text-cyan-900">Hành động đề xuất</h3>
+                <ul className="mt-2 space-y-1 text-sm text-cyan-800">
+                  {recommendedActions.map((item, index) => <li key={index}>• {String(item)}</li>)}
+                </ul>
+              </div>
+            )}
+          </div>
+        ) : artifact.content && Object.keys(artifact.content).length > 0 && (
           <div>
             <h3 className="text-sm font-medium text-slate-700 mb-2">Nội dung</h3>
             <pre className="text-xs bg-slate-50 border border-slate-100 p-3 rounded-lg overflow-x-auto whitespace-pre-wrap">

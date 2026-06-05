@@ -16,6 +16,11 @@ openpyxl>=3.1
 pypdf>=5.0
 pdfplumber>=0.11
 python-docx>=1.1
+# MarkItDown local document normalization for RAG + AI Excel import context.
+# Extras verified against microsoft/markitdown README (pdf,docx,pptx,xlsx).
+# If pip cannot resolve these extras on your markitdown version, install base:
+#   pip install markitdown
+markitdown[pdf,docx,pptx,xlsx]>=0.1.0
 PyJWT[crypto]>=2.8
 stripe>=10.0
 sentry-sdk[fastapi]>=2.0

@@ -10,6 +10,7 @@ const {
   mockListCurrentOrgMembers,
   mockListTemplates,
   mockPreviewCurrentOrgImport,
+  mockRunCurrentOrgImportAiMap,
   mockUpdateCurrentOrgProfile,
   mockUpdateCurrentOrgSetupState,
   mockGetCurrentOrgDataCoverage,
@@ -24,6 +25,7 @@ const {
   mockListCurrentOrgMembers: vi.fn(),
   mockListTemplates: vi.fn(),
   mockPreviewCurrentOrgImport: vi.fn(),
+  mockRunCurrentOrgImportAiMap: vi.fn(),
   mockUpdateCurrentOrgProfile: vi.fn(),
   mockUpdateCurrentOrgSetupState: vi.fn(),
   mockGetCurrentOrgDataCoverage: vi.fn(() => Promise.resolve({ tables: {}, questions: [] })),
@@ -45,6 +47,7 @@ vi.mock('../api', () => ({
   listCurrentOrgMembers: mockListCurrentOrgMembers,
   listTemplates: mockListTemplates,
   previewCurrentOrgImport: mockPreviewCurrentOrgImport,
+  runCurrentOrgImportAiMap: mockRunCurrentOrgImportAiMap,
   updateCurrentOrgProfile: mockUpdateCurrentOrgProfile,
   updateCurrentOrgSetupState: mockUpdateCurrentOrgSetupState,
 }));
@@ -88,7 +91,11 @@ const CLEAN_PREVIEW = {
   errors: [],
   notes: [],
   ai_summary: null,
-  summary: { block_count: 0, warn_count: 1, can_commit: true },
+  summary: { block_count: 0, warn_count: 1, can_commit: true, committable_tables_count: 1, skipped_tables_count: 0 },
+  requires_ai_mapping: false,
+  ai_mapping_available: true,
+  ai_mapping_locked_reason: null,
+  suggested_action: 'ready_for_commit',
 };
 
 describe('SetupWizard', () => {
@@ -113,6 +120,7 @@ describe('SetupWizard', () => {
       onboarding_completed_at: null,
     });
     mockPreviewCurrentOrgImport.mockResolvedValue(CLEAN_PREVIEW);
+    mockRunCurrentOrgImportAiMap.mockResolvedValue(CLEAN_PREVIEW);
     mockCommitCurrentOrgImport.mockResolvedValue({
       org: {
         ...ORG_FIXTURE,
@@ -130,13 +138,55 @@ describe('SetupWizard', () => {
     });
   });
 
+  it('shows AI mapping CTA for premium workspaces and runs the ai-map endpoint', async () => {
+    const user = userEvent.setup();
+    mockPreviewCurrentOrgImport.mockResolvedValueOnce({
+      ...CLEAN_PREVIEW,
+      requires_ai_mapping: true,
+      summary: { block_count: 1, warn_count: 1, can_commit: false },
+    });
+
+    render(
+      <SetupWizard
+        org={ORG_FIXTURE}
+        aiExcelImportState={{
+          feature_key: 'ai_excel_import',
+          allowed: true,
+          enabled: true,
+          locked_reason: null,
+          required_tiers: ['growth', 'business'],
+          org_tier: 'growth',
+        }}
+        onWorkspaceRefresh={vi.fn()}
+        onExit={vi.fn()}
+      />,
+    );
+
+    await screen.findByText('Heavy Industry');
+    await user.click(screen.getByRole('button', { name: /Heavy Industry/i }));
+    await user.click(screen.getByRole('button', { name: /Khóa template và tiếp tục/i }));
+
+    const file = new File(['demo'], 'messy.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    await user.upload(screen.getByLabelText(/Chọn file Excel để kiểm tra/i), file);
+    await user.click(screen.getByRole('button', { name: /Kiểm tra file/i }));
+    expect(await screen.findByText(/cần AI hỗ trợ/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Dùng AI để mapping/i }));
+
+    await waitFor(() => {
+      expect(mockRunCurrentOrgImportAiMap).toHaveBeenCalledWith(file);
+    });
+  });
+
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
     window.localStorage.clear();
   });
 
-  it('blocks moving to review while preview still has block errors', async () => {
+  it('allows moving to review with block errors when ≥1 table is committable (partial import)', async () => {
+    // Partial-import flow (C7): block errors on SOME sheets are not a hard stop as long as
+    // at least one table is committable — blocked sheets are skipped, valid sheets commit.
     const user = userEvent.setup();
     mockPreviewCurrentOrgImport.mockResolvedValueOnce({
       ...CLEAN_PREVIEW,
@@ -151,7 +201,50 @@ describe('SetupWizard', () => {
           fix_vi: 'Điền lại project_id.',
         },
       ],
-      summary: { block_count: 1, warn_count: 0, can_commit: false },
+      summary: { block_count: 1, warn_count: 0, can_commit: false, committable_tables_count: 1, skipped_tables_count: 1 },
+    });
+
+    render(
+      <SetupWizard
+        org={ORG_FIXTURE}
+        onWorkspaceRefresh={vi.fn()}
+        onExit={vi.fn()}
+      />,
+    );
+
+    await screen.findByText('Heavy Industry');
+    await user.click(screen.getByRole('button', { name: /Heavy Industry/i }));
+    await user.click(screen.getByRole('button', { name: /Khóa template và tiếp tục/i }));
+
+    const file = new File(['demo'], 'heavy.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    await user.upload(screen.getByLabelText(/Chọn file Excel để kiểm tra/i), file);
+    await user.click(screen.getByRole('button', { name: /Kiểm tra file/i }));
+
+    // The block error is surfaced …
+    expect(await screen.findByText('Thiếu dữ liệu bắt buộc.')).toBeInTheDocument();
+    // … but the user can still proceed to review (partial import), not hard-blocked.
+    expect(screen.getByRole('button', { name: /Sang bước review/i })).not.toBeDisabled();
+  });
+
+  it('blocks moving to review when NO table is committable (data too messy)', async () => {
+    // C7: when zero tables are committable, proceeding would import nothing — block it.
+    // ORCA has already applied its best mapping by this point, so the message tells the
+    // user the data itself needs fixing.
+    const user = userEvent.setup();
+    mockPreviewCurrentOrgImport.mockResolvedValueOnce({
+      ...CLEAN_PREVIEW,
+      errors: [
+        {
+          sheet: 'fact_project_finance',
+          row: 2,
+          column: 'project_id',
+          code: 'required_missing',
+          severity: 'block',
+          message_vi: 'Thiếu dữ liệu bắt buộc.',
+          fix_vi: 'Điền lại project_id.',
+        },
+      ],
+      summary: { block_count: 1, warn_count: 0, can_commit: false, committable_tables_count: 0, skipped_tables_count: 1 },
     });
 
     render(
@@ -171,7 +264,9 @@ describe('SetupWizard', () => {
     await user.click(screen.getByRole('button', { name: /Kiểm tra file/i }));
 
     expect(await screen.findByText('Thiếu dữ liệu bắt buộc.')).toBeInTheDocument();
+    // Zero committable → blocked, with a message that ORCA already tried its best.
     expect(screen.getByRole('button', { name: /Sang bước review/i })).toBeDisabled();
+    expect(screen.getByText(/ORCA đã thử map hết khả năng/i)).toBeInTheDocument();
   });
 
   it('runs the gated template -> preview -> review -> commit flow', async () => {

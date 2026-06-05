@@ -38,6 +38,7 @@ class TableContract:
 COMMERCE_LOGISTICS_IMPORT_CONTRACT: tuple[TableContract, ...] = (
     TableContract(
         table_name="dim_product",
+        required=False,  # partial import: table presence optional; data-coverage guards query-time
         description="Product/SKU master catalog",
         columns=[
             ColumnSpec("sku", "str", True, "GS1 SKU/GTIN code, max 14 chars"),
@@ -51,6 +52,7 @@ COMMERCE_LOGISTICS_IMPORT_CONTRACT: tuple[TableContract, ...] = (
     ),
     TableContract(
         table_name="dim_customer",
+        required=False,
         description="Customer master with segment and channel",
         columns=[
             ColumnSpec("customer_code", "str", True, "Unique customer identifier"),
@@ -62,6 +64,7 @@ COMMERCE_LOGISTICS_IMPORT_CONTRACT: tuple[TableContract, ...] = (
     ),
     TableContract(
         table_name="dim_warehouse",
+        required=False,
         description="Warehouse / fulfillment center locations",
         columns=[
             ColumnSpec("warehouse_code", "str", True, "Unique warehouse code"),
@@ -76,17 +79,23 @@ COMMERCE_LOGISTICS_IMPORT_CONTRACT: tuple[TableContract, ...] = (
         description="Sales transactions — order line level",
         columns=[
             ColumnSpec("order_id", "str", True, "Order identifier"),
-            ColumnSpec("sku", "str", True, "Product SKU (FK to dim_product)"),
-            ColumnSpec("customer_code", "str", True, "Customer code (FK to dim_customer)"),
             ColumnSpec("order_date", "date", True, "Order date ISO 8601 YYYY-MM-DD"),
             ColumnSpec("qty", "float", True, "Quantity ordered", min_val=0),
-            ColumnSpec("unit_price", "float", True, "Selling price per unit", min_val=0),
+            # FK dims are optional: partial import works without customer/product master
+            ColumnSpec("sku", "str", False, "Product SKU (FK to dim_product — optional for partial import)"),
+            ColumnSpec("customer_code", "str", False, "Customer code (FK to dim_customer — optional for partial import)"),
+            # Pricing: provide either unit_price OR revenue; both are optional so messy
+            # 'Thành tiền' files can commit without a per-unit price column.
+            ColumnSpec("unit_price", "float", False, "Selling price per unit", min_val=0),
+            ColumnSpec("revenue", "float", False, "Total line revenue (qty×unit_price×(1−discount))", min_val=0),
+            ColumnSpec("cogs", "float", False, "Cost of goods sold for the line", min_val=0),
             ColumnSpec("discount_pct", "float", False, "Discount percent 0–1", min_val=0, max_val=1),
             ColumnSpec("channel", "str", False, "Sales channel"),
         ],
     ),
     TableContract(
         table_name="fact_inventory",
+        required=False,
         description="Daily/weekly inventory snapshots per SKU per warehouse",
         columns=[
             ColumnSpec("sku", "str", True, "Product SKU"),
@@ -99,6 +108,7 @@ COMMERCE_LOGISTICS_IMPORT_CONTRACT: tuple[TableContract, ...] = (
     ),
     TableContract(
         table_name="fact_shipment",
+        required=False,
         description="Shipment records per order",
         columns=[
             ColumnSpec("shipment_id", "str", True, "Unique shipment identifier"),

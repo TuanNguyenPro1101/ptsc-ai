@@ -286,7 +286,11 @@ def inspect_import_source(
                 continue
             _data_row_count += 1
 
-            if spec.key_columns:
+            # M5: line-level fact tables (fact_*) use a surrogate PK — a file can
+            # legitimately repeat the business key (e.g. one order_id across several
+            # SKU lines). Only dim_* master tables require business-key uniqueness.
+            # Mirrors the AI-mapper path (excel_schema_import._canonical_tables_from_plan).
+            if spec.key_columns and not spec.table_name.startswith("fact_"):
                 pk_value = _composite_key(row.values, spec.key_columns)
                 if pk_value:
                     if pk_value in seen_pk:

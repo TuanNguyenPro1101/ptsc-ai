@@ -144,6 +144,82 @@ def get_populated_tables_map(
         return populated
 
 
+def get_column_coverage_map(
+    *,
+    org_id: str,
+    template_slug: str,
+    active_sqlite_db_path: str,
+) -> dict[str, dict[str, bool]]:
+    """Return {table_name: {column_name: has_non_null_data}} for all required columns.
+
+    A table is 'effectively empty' for a column if that column has only NULL values
+    even when the table has rows. This is the foundation for column-level answerable
+    classification in data-coverage and the answer-time guardrail (Task B requirement #2).
+
+    Only required=True columns are checked (optional columns don't gate answerability).
+    """
+    from import_specs import build_import_table_specs
+
+    try:
+        specs = build_import_table_specs(template_slug)
+    except Exception:
+        return {}
+
+    connector = str(settings.DATA_CONNECTOR or "sqlite").strip().lower()
+
+    if connector == "postgres":
+        if not str(settings.DATABASE_URL or "").strip():
+            return {}
+        result: dict[str, dict[str, bool]] = {}
+        with acquire(settings.DATABASE_URL, org_id=org_id, include_public=False) as conn:
+            for spec in specs:
+                col_coverage: dict[str, bool] = {}
+                for col in spec.columns:
+                    if not col.required:
+                        continue
+                    try:
+                        # Savepoint per probe: a missing table/column (schema drift,
+                        # un-provisioned table) raises and would otherwise abort the whole
+                        # transaction, making every later column report False (Postgres-only).
+                        with conn.transaction():
+                            row = conn.execute(
+                                f"SELECT 1 FROM {spec.table_name} WHERE {col.column_name} IS NOT NULL LIMIT 1"
+                            ).fetchone()
+                        col_coverage[col.column_name] = row is not None
+                    except Exception:
+                        col_coverage[col.column_name] = False
+                result[spec.table_name] = col_coverage
+        return result
+    else:
+        if not active_sqlite_db_path:
+            return {}
+        db_path = Path(active_sqlite_db_path)
+        if not db_path.exists():
+            return {}
+        conn_sqlite = sqlite3.connect(str(db_path))
+        result = {}
+        try:
+            for spec in specs:
+                if not _sqlite_table_exists(conn_sqlite, spec.table_name):
+                    result[spec.table_name] = {c.column_name: False for c in spec.columns if c.required}
+                    continue
+                col_coverage = {}
+                for col in spec.columns:
+                    if not col.required:
+                        continue
+                    try:
+                        row = conn_sqlite.execute(
+                            f"SELECT 1 FROM {spec.table_name} WHERE {col.column_name} IS NOT NULL LIMIT 1"
+                        ).fetchone()
+                        col_coverage[col.column_name] = row is not None
+                    except Exception:
+                        col_coverage[col.column_name] = False
+                result[spec.table_name] = col_coverage
+        finally:
+            conn_sqlite.close()
+        return result
+
+
 def _sqlite_has_data(*, active_sqlite_db_path: str, candidate_tables: tuple[str, ...]) -> bool:
     if not active_sqlite_db_path:
         return False
@@ -181,6 +257,12 @@ def _postgres_has_data(*, org_id: str, candidate_tables: tuple[str, ...]) -> boo
             try:
                 row = conn.execute(f"SELECT 1 FROM {table_name} LIMIT 1").fetchone()
             except Exception:
+                # After a Postgres exception the transaction is aborted — rollback to
+                # allow subsequent queries in the same connection to proceed.
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
                 continue
             if row is not None:
                 return True

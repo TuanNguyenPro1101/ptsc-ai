@@ -3,7 +3,7 @@ export interface EntityResolution {
   canonical: string;
   entity_type: "project" | "contract" | "customer" | "asset";
   confidence: number;
-  resolution_method: "alias" | "fuzzy" | "exact";
+  resolution_method: "alias" | "fuzzy" | "exact" | "org_memory_alias";
 }
 
 export interface ActionItem {
@@ -33,7 +33,7 @@ export interface ChartConfig {
 }
 
 export interface RequestIntentDecision {
-  request_intent: "analytics_query" | "document_lookup" | "mixed_sql_rag_unsupported" | "greeting_or_help" | "out_of_scope";
+  request_intent: "analytics_query" | "document_lookup" | "mixed_sql_rag_unsupported" | "web_company_fusion" | "greeting_or_help" | "out_of_scope";
   confidence: number;
   reason: string;
   blocked: boolean;
@@ -41,6 +41,8 @@ export interface RequestIntentDecision {
   secondary_intent?: string | null;
   hybrid_mode?: boolean;
 }
+
+export type WebSearchMode = "auto" | "off";
 
 export interface MetricUnit {
   family: "currency_vnd" | "ratio" | "percentage" | "count" | "identifier" | "text";
@@ -204,8 +206,21 @@ export interface QueryResponse {
   rbac_filters_applied?: Array<Record<string, any>>;
   decision?: DecisionLayerMetadata;
   rag_hits?: RagSearchHit[];
-  response_type?: "analytics" | "rag" | "direct";
+  external_sources?: ExternalSourceHit[];
+  response_type?: "analytics" | "rag" | "direct" | "web_fusion";
+  web_search_status?: "enabled" | "off" | "locked" | "failed" | null;
+  web_search_notice?: string | null;
   evidence?: EvidencePackage;
+}
+
+export interface ExternalSourceHit {
+  title: string;
+  url: string;
+  domain: string;
+  excerpt?: string;
+  confidence?: number;
+  published_at?: string | null;
+  source_type?: "web";
 }
 
 export interface RagSearchHit {
@@ -229,6 +244,7 @@ export type QueryStreamEvent =
   | { event: "request_intent"; data: { request_intent: RequestIntentDecision } }
   | { event: "message"; data: { message: string } }
   | { event: "rag_sources"; data: Partial<QueryResponse> }
+  | { event: "web_sources"; data: Partial<QueryResponse> }
   | { event: "table"; data: Partial<QueryResponse> }
   | { event: "insight"; data: { insight: InsightResponse } }
   | { event: "insight_summary_delta"; data: { delta: string } }
@@ -254,6 +270,7 @@ export interface Message {
   error?: string;
   clarifyOptions?: ClarifyOption[];
   requestText?: string;
+  webSearchMode?: WebSearchMode;
   createdAt: string;
   /** Pipeline stage derived from the live stream events (not parsed from content). */
   stage?: StreamStage;
@@ -347,6 +364,23 @@ export interface OrgSummaryResponse {
   vn_vat_rate?: number | null;
   vn_invoice_email?: string | null;
   audit_retention_days?: number | null;
+}
+
+export interface OrgFeatureSettingState {
+  feature_key: "web_search" | "ai_excel_import";
+  allowed: boolean;
+  enabled: boolean;
+  locked_reason?: string | null;
+  required_tiers: string[];
+  org_tier: string;
+  updated_at?: string | null;
+  updated_by?: string | null;
+}
+
+export interface OrgFeatureSettingsResponse {
+  org_id: string;
+  web_search: OrgFeatureSettingState;
+  ai_excel_import: OrgFeatureSettingState;
 }
 
 export interface OrgActivationResponse {
@@ -518,6 +552,66 @@ export interface DataImportInspectionSummary {
   block_count: number;
   warn_count: number;
   can_commit: boolean;
+  // Only the AI-mapper preview path (excel_schema_import) emits these; the
+  // deterministic import_inspector path omits them. Optional + guarded reads.
+  committable_tables_count?: number;
+  skipped_tables_count?: number;
+}
+
+export interface DataImportCandidateTargetTable {
+  table_name: string;
+  confidence: number;
+}
+
+export interface DataImportCandidateTargetColumn {
+  target_column: string;
+  label_vi: string;
+  confidence: number;
+  required: boolean;
+  data_type: string;
+}
+
+export interface DataImportColumnMapping {
+  source_column: string;
+  target_column?: string | null;
+  confidence: number;
+  transform_type: string;
+  required: boolean;
+  decision_status: 'suggested' | 'needs_confirmation' | 'confirmed' | 'unresolved';
+  candidate_target_columns: DataImportCandidateTargetColumn[];
+}
+
+export interface DataImportSheetMapping {
+  source_sheet: string;
+  target_table?: string | null;
+  confidence: number;
+  header_row_index: number;
+  row_count: number;
+  sample_rows: Record<string, any>[];
+  source_headers: string[];
+  column_mappings: DataImportColumnMapping[];
+  ignored_columns: string[];
+  issues: DataImportIssue[];
+  candidate_target_tables: DataImportCandidateTargetTable[];
+}
+
+export interface DataImportFileMapping {
+  file_name: string;
+  file_sha256: string;
+  file_size_bytes: number;
+  description: string;
+  sheets: DataImportSheetMapping[];
+}
+
+export interface DataImportMappingPlan {
+  plan_id: string;
+  org_id: string;
+  template_slug: string;
+  description: string;
+  requires_mapping_confirmation: boolean;
+  generated_at: string;
+  prompt_version: string;
+  files: DataImportFileMapping[];
 }
 
 export interface DataImportPreviewResponse {
@@ -533,6 +627,13 @@ export interface DataImportPreviewResponse {
   ai_summary?: string | null;
   predicted_dropped_rows: Record<string, number>;
   summary: DataImportInspectionSummary;
+  mapping_plan_id?: string | null;
+  mapping_plan?: DataImportMappingPlan | null;
+  requires_mapping_confirmation?: boolean;
+  requires_ai_mapping?: boolean;
+  ai_mapping_available?: boolean;
+  ai_mapping_locked_reason?: string | null;
+  suggested_action?: string;
 }
 
 export interface DataImportDroppedRowsItem {
@@ -549,11 +650,15 @@ export interface DataImportCommitResponse {
   file_size_bytes: number;
   template_slug: string;
   imported_tables: Record<string, number>;
+  skipped_tables?: Array<{ table: string; reason: string; missing_columns: string[] }>;
   warnings: string[];
   activated: boolean;
   notes: string[];
   dropped_rows: DataImportDroppedRowsItem[];
   dropped_total: number;
+  mapping_plan_id?: string | null;
+  data_health_status?: 'pending' | 'saved' | 'failed' | 'skipped';
+  data_health_artifact_id?: string | null;
 }
 
 export interface DataCoverageQuestion {
@@ -561,11 +666,25 @@ export interface DataCoverageQuestion {
   text: string;
   status: 'answerable' | 'locked';
   needs_tables: string[];
+  needs_tables_labels?: string[];  // human-readable Vietnamese labels (no technical names shown to user)
+}
+
+export interface DataCoverageTableCoverage {
+  populated: boolean;
+  effectively_populated: boolean;
+  null_required_columns: string[];
 }
 
 export interface DataCoverageResponse {
   tables: Record<string, boolean>;
+  tables_coverage?: Record<string, DataCoverageTableCoverage>;
   questions: DataCoverageQuestion[];
+}
+
+export interface DataImportSkippedTable {
+  table: string;
+  reason: string;
+  missing_columns: string[];
 }
 
 export interface OrgDocumentRecord {
@@ -581,6 +700,8 @@ export interface OrgDocumentUploadResponse {
   title: string;
   doc_type: string;
   chunks: number;
+  conversion_status?: string;   // "converted" | "skipped" | "failed" | ""
+  conversion_warning?: string;
 }
 
 export interface OrgMetricDefinition {
@@ -675,16 +796,16 @@ export interface BillingPortalSessionResponse {
 
 export interface ArtifactSummary {
   id: string;
-  type: 'investigation' | 'data_health';
+  type: 'investigation' | 'data_health' | 'import_plan' | 'web_fusion';
   title: string;
-  status: 'saved' | 'archived';
+  status: 'pending' | 'saved' | 'failed' | 'archived';
   summary?: string | null;
   created_by: string;
   created_at: string;
 }
 
 export interface ArtifactEvidence {
-  source_type: 'sql' | 'rag' | 'metric';
+  source_type: 'sql' | 'rag' | 'metric' | 'web';
   source_ref: string;
   citation: string;
   confidence: number;
@@ -715,7 +836,7 @@ export interface OrgMemoryEntry {
   category: 'glossary' | 'entity_alias' | 'metric_definition';
   key: string;
   value: string;
-  aliases_json: string[];
+  aliases: string[];
   status: 'proposed' | 'approved' | 'deprecated';
   confidence?: number | null;
   source: string;

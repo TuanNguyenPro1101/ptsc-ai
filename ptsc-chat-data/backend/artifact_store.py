@@ -19,6 +19,10 @@ from typing import Any
 from config import settings
 from request_context import get_current_org_id, get_current_user_id
 
+ARTIFACT_TYPES = ("investigation", "data_health", "import_plan", "web_fusion")
+ARTIFACT_STATUSES = ("pending", "saved", "failed", "archived")
+EVIDENCE_SOURCE_TYPES = ("sql", "rag", "metric", "web")
+
 
 @dataclass
 class Artifact:
@@ -139,9 +143,9 @@ _PG_TABLES_SQL = """
 CREATE TABLE IF NOT EXISTS artifacts (
     id TEXT PRIMARY KEY,
     tenant_id TEXT NOT NULL,
-    type TEXT NOT NULL CHECK (type IN ('investigation', 'data_health')),
+    type TEXT NOT NULL,
     title TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'saved' CHECK (status IN ('saved', 'archived')),
+    status TEXT NOT NULL DEFAULT 'saved',
     summary TEXT,
     created_by TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -160,7 +164,7 @@ CREATE TABLE IF NOT EXISTS artifact_content (
 CREATE TABLE IF NOT EXISTS artifact_evidence (
     id SERIAL PRIMARY KEY,
     artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
-    source_type TEXT NOT NULL CHECK (source_type IN ('sql', 'rag', 'metric')),
+    source_type TEXT NOT NULL,
     source_ref TEXT NOT NULL DEFAULT '',
     citation TEXT NOT NULL DEFAULT '',
     confidence REAL
@@ -187,6 +191,71 @@ def _ensure_pg_tables(database_url: str) -> None:
     from postgres_pool import acquire
     with acquire(database_url) as conn:
         conn.execute(_PG_TABLES_SQL)
+        conn.execute(
+            f"""
+DO $$
+DECLARE
+    rec RECORD;
+BEGIN
+    FOR rec IN
+        SELECT conname
+        FROM pg_constraint
+        WHERE conrelid = 'artifacts'::regclass
+          AND contype = 'c'
+          AND pg_get_constraintdef(oid) ILIKE '%type%'
+    LOOP
+        EXECUTE format('ALTER TABLE artifacts DROP CONSTRAINT %I', rec.conname);
+    END LOOP;
+
+    FOR rec IN
+        SELECT conname
+        FROM pg_constraint
+        WHERE conrelid = 'artifacts'::regclass
+          AND contype = 'c'
+          AND pg_get_constraintdef(oid) ILIKE '%status%'
+    LOOP
+        EXECUTE format('ALTER TABLE artifacts DROP CONSTRAINT %I', rec.conname);
+    END LOOP;
+
+    FOR rec IN
+        SELECT conname
+        FROM pg_constraint
+        WHERE conrelid = 'artifact_evidence'::regclass
+          AND contype = 'c'
+          AND pg_get_constraintdef(oid) ILIKE '%source_type%'
+    LOOP
+        EXECUTE format('ALTER TABLE artifact_evidence DROP CONSTRAINT %I', rec.conname);
+    END LOOP;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'artifacts'::regclass AND conname = 'artifacts_type_check'
+    ) THEN
+        ALTER TABLE artifacts
+        ADD CONSTRAINT artifacts_type_check
+        CHECK (type IN {ARTIFACT_TYPES!r});
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'artifacts'::regclass AND conname = 'artifacts_status_check'
+    ) THEN
+        ALTER TABLE artifacts
+        ADD CONSTRAINT artifacts_status_check
+        CHECK (status IN {ARTIFACT_STATUSES!r});
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'artifact_evidence'::regclass AND conname = 'artifact_evidence_source_type_check'
+    ) THEN
+        ALTER TABLE artifact_evidence
+        ADD CONSTRAINT artifact_evidence_source_type_check
+        CHECK (source_type IN {EVIDENCE_SOURCE_TYPES!r});
+    END IF;
+END$$;
+"""
+        )
     _pg_tables_ensured = True
 
 
@@ -204,6 +273,20 @@ def _is_postgres() -> bool:
     return str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres"
 
 
+def _validate_artifact_type(value: str) -> str:
+    normalized = str(value or "").strip()
+    if normalized not in ARTIFACT_TYPES:
+        raise ValueError(f"Unsupported artifact type: {normalized}")
+    return normalized
+
+
+def _validate_artifact_status(value: str) -> str:
+    normalized = str(value or "").strip().lower()
+    if normalized not in ARTIFACT_STATUSES:
+        raise ValueError(f"Unsupported artifact status: {normalized}")
+    return normalized
+
+
 # ---------------------------------------------------------------------------
 # CRUD operations
 # ---------------------------------------------------------------------------
@@ -212,6 +295,7 @@ def create_artifact(
     *,
     type: str,
     title: str,
+    status: str = "saved",
     summary: str | None = None,
     content_json: dict[str, Any] | None = None,
     generated_by_capability: str = "",
@@ -223,6 +307,8 @@ def create_artifact(
     created_by: str | None = None,
 ) -> Artifact:
     """Create an artifact with optional content, evidence, and lineage."""
+    validated_type = _validate_artifact_type(type)
+    validated_status = _validate_artifact_status(status)
     resolved_tenant = _current_tenant_id(tenant_id)
     resolved_creator = created_by or get_current_user_id("agent")
     artifact_id = _generate_id()
@@ -232,8 +318,9 @@ def create_artifact(
         result = _create_artifact_pg(
             artifact_id=artifact_id,
             tenant_id=resolved_tenant,
-            type=type,
+            type=validated_type,
             title=title,
+            status=validated_status,
             summary=summary,
             content_json=content_json or {},
             generated_by_capability=generated_by_capability,
@@ -248,8 +335,9 @@ def create_artifact(
         result = _create_artifact_sqlite(
             artifact_id=artifact_id,
             tenant_id=resolved_tenant,
-            type=type,
+            type=validated_type,
             title=title,
+            status=validated_status,
             summary=summary,
             content_json=content_json or {},
             generated_by_capability=generated_by_capability,
@@ -264,7 +352,7 @@ def create_artifact(
     # Proof instrumentation
     try:
         from proof_counters import artifact_created
-        artifact_created(type)
+        artifact_created(validated_type)
     except Exception:
         pass
 
@@ -277,6 +365,7 @@ def _create_artifact_sqlite(
     tenant_id: str,
     type: str,
     title: str,
+    status: str,
     summary: str | None,
     content_json: dict,
     generated_by_capability: str,
@@ -292,8 +381,8 @@ def _create_artifact_sqlite(
         _ensure_artifact_tables_sqlite(conn)
         conn.execute(
             """INSERT INTO artifacts (id, tenant_id, type, title, status, summary, created_by, created_at, updated_at)
-               VALUES (?, ?, ?, ?, 'saved', ?, ?, ?, ?)""",
-            (artifact_id, tenant_id, type, title, summary, created_by, now, now),
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (artifact_id, tenant_id, type, title, status, summary, created_by, now, now),
         )
         conn.execute(
             """INSERT INTO artifact_content (artifact_id, content_json, generated_by_capability, model, prompt_version)
@@ -319,7 +408,7 @@ def _create_artifact_sqlite(
 
     return Artifact(
         id=artifact_id, tenant_id=tenant_id, type=type, title=title,
-        status="saved", summary=summary, created_by=created_by,
+        status=status, summary=summary, created_by=created_by,
         created_at=now, updated_at=now, content=content_json,
         evidence=evidence, lineage=lineage or None,
     )
@@ -331,6 +420,7 @@ def _create_artifact_pg(
     tenant_id: str,
     type: str,
     title: str,
+    status: str,
     summary: str | None,
     content_json: dict,
     generated_by_capability: str,
@@ -344,8 +434,8 @@ def _create_artifact_pg(
     with _connect_postgres() as conn:
         conn.execute(
             """INSERT INTO artifacts (id, tenant_id, type, title, status, summary, created_by, created_at, updated_at)
-               VALUES (%s, %s, %s, %s, 'saved', %s, %s, %s::timestamptz, %s::timestamptz)""",
-            (artifact_id, tenant_id, type, title, summary, created_by, now, now),
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s::timestamptz, %s::timestamptz)""",
+            (artifact_id, tenant_id, type, title, status, summary, created_by, now, now),
         )
         conn.execute(
             """INSERT INTO artifact_content (artifact_id, content_json, generated_by_capability, model, prompt_version)
@@ -368,10 +458,176 @@ def _create_artifact_pg(
 
     return Artifact(
         id=artifact_id, tenant_id=tenant_id, type=type, title=title,
-        status="saved", summary=summary, created_by=created_by,
+        status=status, summary=summary, created_by=created_by,
         created_at=now, updated_at=now, content=content_json,
         evidence=evidence, lineage=lineage or None,
     )
+
+
+def update_artifact(
+    artifact_id: str,
+    *,
+    tenant_id: str | None = None,
+    title: str | None = None,
+    status: str | None = None,
+    summary: str | None = None,
+    content_json: dict[str, Any] | None = None,
+    generated_by_capability: str = "",
+    model: str = "",
+    prompt_version: str = "",
+    evidence: list[dict[str, Any]] | None = None,
+    lineage: dict[str, Any] | None = None,
+) -> Artifact | None:
+    current = get_artifact(artifact_id, tenant_id=tenant_id)
+    if current is None:
+        return None
+
+    resolved_tenant = _current_tenant_id(tenant_id)
+    next_title = title or current.title
+    next_status = _validate_artifact_status(status or current.status)
+    next_summary = summary if summary is not None else current.summary
+    next_content = content_json if content_json is not None else (current.content or {})
+    next_evidence = evidence if evidence is not None else list(current.evidence or [])
+    next_lineage = lineage if lineage is not None else (current.lineage or {})
+    now = _now_iso()
+
+    if _is_postgres():
+        with _connect_postgres() as conn:
+            conn.execute(
+                """
+                UPDATE artifacts
+                SET title = %s, status = %s, summary = %s, updated_at = %s::timestamptz
+                WHERE id = %s AND tenant_id = %s
+                """,
+                (next_title, next_status, next_summary, now, artifact_id, resolved_tenant),
+            )
+            conn.execute(
+                """
+                INSERT INTO artifact_content (artifact_id, content_json, generated_by_capability, model, prompt_version)
+                VALUES (%s, %s::jsonb, %s, %s, %s)
+                ON CONFLICT (artifact_id)
+                DO UPDATE SET
+                    content_json = EXCLUDED.content_json,
+                    generated_by_capability = EXCLUDED.generated_by_capability,
+                    model = EXCLUDED.model,
+                    prompt_version = EXCLUDED.prompt_version
+                """,
+                (
+                    artifact_id,
+                    json.dumps(next_content, ensure_ascii=False),
+                    generated_by_capability,
+                    model,
+                    prompt_version,
+                ),
+            )
+            conn.execute("DELETE FROM artifact_evidence WHERE artifact_id = %s", (artifact_id,))
+            for ev in next_evidence:
+                conn.execute(
+                    """
+                    INSERT INTO artifact_evidence (artifact_id, source_type, source_ref, citation, confidence)
+                    VALUES (%s, %s, %s, %s, %s)
+                    """,
+                    (
+                        artifact_id,
+                        ev.get("source_type", ""),
+                        ev.get("source_ref", ""),
+                        ev.get("citation", ""),
+                        ev.get("confidence"),
+                    ),
+                )
+            conn.execute(
+                """
+                INSERT INTO artifact_lineage (artifact_id, query_id, semantic_version, dataset_version, cache_key, prompt_version)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                ON CONFLICT (artifact_id)
+                DO UPDATE SET
+                    query_id = EXCLUDED.query_id,
+                    semantic_version = EXCLUDED.semantic_version,
+                    dataset_version = EXCLUDED.dataset_version,
+                    cache_key = EXCLUDED.cache_key,
+                    prompt_version = EXCLUDED.prompt_version
+                """,
+                (
+                    artifact_id,
+                    next_lineage.get("query_id", ""),
+                    next_lineage.get("semantic_version", ""),
+                    next_lineage.get("dataset_version", ""),
+                    next_lineage.get("cache_key", ""),
+                    next_lineage.get("prompt_version", ""),
+                ),
+            )
+    else:
+        conn = _connect_sqlite()
+        try:
+            _ensure_artifact_tables_sqlite(conn)
+            conn.execute(
+                """
+                UPDATE artifacts
+                SET title = ?, status = ?, summary = ?, updated_at = ?
+                WHERE id = ? AND tenant_id = ?
+                """,
+                (next_title, next_status, next_summary, now, artifact_id, resolved_tenant),
+            )
+            conn.execute(
+                """
+                INSERT INTO artifact_content (artifact_id, content_json, generated_by_capability, model, prompt_version)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(artifact_id)
+                DO UPDATE SET
+                    content_json = excluded.content_json,
+                    generated_by_capability = excluded.generated_by_capability,
+                    model = excluded.model,
+                    prompt_version = excluded.prompt_version
+                """,
+                (
+                    artifact_id,
+                    json.dumps(next_content, ensure_ascii=False),
+                    generated_by_capability,
+                    model,
+                    prompt_version,
+                ),
+            )
+            conn.execute("DELETE FROM artifact_evidence WHERE artifact_id = ?", (artifact_id,))
+            for ev in next_evidence:
+                conn.execute(
+                    """
+                    INSERT INTO artifact_evidence (artifact_id, source_type, source_ref, citation, confidence)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        artifact_id,
+                        ev.get("source_type", ""),
+                        ev.get("source_ref", ""),
+                        ev.get("citation", ""),
+                        ev.get("confidence"),
+                    ),
+                )
+            conn.execute(
+                """
+                INSERT INTO artifact_lineage (artifact_id, query_id, semantic_version, dataset_version, cache_key, prompt_version)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(artifact_id)
+                DO UPDATE SET
+                    query_id = excluded.query_id,
+                    semantic_version = excluded.semantic_version,
+                    dataset_version = excluded.dataset_version,
+                    cache_key = excluded.cache_key,
+                    prompt_version = excluded.prompt_version
+                """,
+                (
+                    artifact_id,
+                    next_lineage.get("query_id", ""),
+                    next_lineage.get("semantic_version", ""),
+                    next_lineage.get("dataset_version", ""),
+                    next_lineage.get("cache_key", ""),
+                    next_lineage.get("prompt_version", ""),
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    return get_artifact(artifact_id, tenant_id=resolved_tenant)
 
 
 def get_artifact(artifact_id: str, *, tenant_id: str | None = None) -> Artifact | None:
@@ -638,6 +894,8 @@ def export_artifact_html(artifact_id: str, *, tenant_id: str | None = None) -> s
         .badge {{ display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 0.8em; font-weight: 600; }}
         .badge-investigation {{ background: #dbeafe; color: #1e40af; }}
         .badge-data_health {{ background: #d1fae5; color: #065f46; }}
+        .badge-import_plan {{ background: #fef3c7; color: #92400e; }}
+        .badge-web_fusion {{ background: #ede9fe; color: #5b21b6; }}
     </style>
 </head>
 <body>

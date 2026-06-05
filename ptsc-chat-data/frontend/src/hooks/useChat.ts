@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { ChatSessionSummary, ClarifyOption, InsightResponse, Message, QueryResponse, QueryStreamEvent, StreamStage } from '../types';
+import { ChatSessionSummary, ClarifyOption, InsightResponse, Message, QueryResponse, QueryStreamEvent, StreamStage, WebSearchMode } from '../types';
 import {
   askQuestion,
   askQuestionStream,
@@ -295,7 +295,8 @@ function hasUsablePartialResponse(data: QueryResponse): boolean {
     data.columns.length ||
     data.rows.length ||
     (data.entity_resolutions?.length ?? 0) ||
-    (data.rag_hits?.length ?? 0)
+    (data.rag_hits?.length ?? 0) ||
+    (data.external_sources?.length ?? 0)
   );
 }
 
@@ -316,11 +317,28 @@ export function normalizeCompletedResponse(data: QueryResponse): QueryResponse {
 
 export function buildAssistantBubbleContent(data: QueryResponse): string {
   const sourceCount = data.rag_hits?.length || 0;
+  const externalCount = data.external_sources?.length || 0;
   if (data.response_type === 'rag') {
     if (sourceCount > 0) {
       return `Đã tìm thấy ${sourceCount} nguồn tài liệu liên quan. Xem câu trả lời chi tiết ở khung kết quả.`;
     }
     return 'Chưa tìm thấy tài liệu phù hợp. Xem chi tiết ở khung kết quả.';
+  }
+
+  if (data.response_type === 'web_fusion') {
+    if (data.web_search_status === 'locked') {
+      return data.web_search_notice || 'Workspace hiện tại chưa có quyền dùng Web Search.';
+    }
+    if (data.web_search_status === 'off') {
+      return data.web_search_notice || 'Web Search đang tắt; kết quả này chỉ dùng dữ liệu nội bộ.';
+    }
+    if (data.web_search_status === 'failed') {
+      return data.web_search_notice || 'Web Search tạm thời không khả dụng; đang dùng dữ liệu nội bộ.';
+    }
+    if (externalCount > 0) {
+      return `Đã tổng hợp ${externalCount} nguồn ngoài workspace. Xem chi tiết ở khung kết quả.`;
+    }
+    return data.web_search_notice || 'Chưa có nguồn ngoài workspace đủ phù hợp để trích dẫn cho câu hỏi này.';
   }
 
   if (data.query_mode === 'hybrid_sql_rag') {
@@ -344,6 +362,7 @@ function streamEventToStage(event: QueryStreamEvent['event']): StreamStage {
       return 'sql';
     case 'table':
     case 'rag_sources':
+    case 'web_sources':
     case 'message':
       return 'insight';
     case 'insight':
@@ -556,6 +575,20 @@ export function useChat(options: UseChatOptions = {}) {
       } as QueryResponse;
     }
 
+    if (event.event === 'web_sources') {
+      return {
+        ...base,
+        query_id: event.data.query_id || base.query_id,
+        question: event.data.question || base.question,
+        request_intent: event.data.request_intent || base.request_intent,
+        response_type: event.data.response_type || base.response_type || 'web_fusion',
+        external_sources: event.data.external_sources || base.external_sources || [],
+        web_search_status: event.data.web_search_status ?? base.web_search_status,
+        web_search_notice: event.data.web_search_notice ?? base.web_search_notice,
+        latency_ms: event.data.latency_ms ?? base.latency_ms,
+      } as QueryResponse;
+    }
+
     if (event.event === 'charts') {
       return {
         ...base,
@@ -591,7 +624,7 @@ export function useChat(options: UseChatOptions = {}) {
     return base;
   };
 
-  const sendMessage = async (text: string, opts?: { clarificationEntitySetId?: string }) => {
+  const sendMessage = async (text: string, opts?: { clarificationEntitySetId?: string; webSearchMode?: WebSearchMode }) => {
     if (!text.trim()) return;
     if (ENABLE_REQUEST_DEDUP && isRequestInFlightRef.current) return;
     if (ENABLE_REQUEST_DEDUP) {
@@ -601,9 +634,24 @@ export function useChat(options: UseChatOptions = {}) {
     setLastUserQuestion(text.trim());
 
     const now = new Date().toISOString();
-    const userMsg: Message = { id: Date.now().toString(), role: 'user', content: text, createdAt: now };
+    const userMsg: Message = {
+      id: Date.now().toString(),
+      role: 'user',
+      content: text,
+      webSearchMode: opts?.webSearchMode,
+      createdAt: now,
+    };
     const assistMsgId = (Date.now() + 1).toString();
-    const assistMsg: Message = { id: assistMsgId, role: 'assistant', content: '', isLoading: true, requestText: text, createdAt: now, stage: 'planning' };
+    const assistMsg: Message = {
+      id: assistMsgId,
+      role: 'assistant',
+      content: '',
+      isLoading: true,
+      requestText: text,
+      webSearchMode: opts?.webSearchMode,
+      createdAt: now,
+      stage: 'planning',
+    };
 
     const isFirstMessage = messagesRef.current.length === 0;
     if (isFirstMessage) {
@@ -657,11 +705,11 @@ export function useChat(options: UseChatOptions = {}) {
 
         setMessages(prev => prev.map(m =>
           m.id === assistMsgId
-            ? { ...m, data: currentData, content: statusText, isLoading: event.event !== 'done', stage: streamEventToStage(event.event) }
+            ? { ...m, data: currentData, content: statusText, isLoading: event.event !== 'done', stage: streamEventToStage(event.event), webSearchMode: opts?.webSearchMode }
             : m
         ));
         markFirstResponseVisible();
-      }, personaId, opts?.clarificationEntitySetId);
+      }, personaId, opts?.clarificationEntitySetId, opts?.webSearchMode);
 
       const normalizedFinal = normalizeCompletedResponse(streamedFinal);
       let messagesToPersist = updateMessageSnapshot(assistMsgId, message => ({
@@ -674,13 +722,14 @@ export function useChat(options: UseChatOptions = {}) {
 
       if (!streamed) {
         const fallback = normalizeCompletedResponse(
-          await askQuestion(text, sessionId, personaId, opts?.clarificationEntitySetId)
+          await askQuestion(text, sessionId, personaId, opts?.clarificationEntitySetId, opts?.webSearchMode)
         );
         messagesToPersist = updateMessageSnapshot(assistMsgId, message => ({
           ...message,
           isLoading: false,
           data: fallback,
           content: buildAssistantBubbleContent(fallback),
+          webSearchMode: opts?.webSearchMode,
         }));
         markFirstResponseVisible();
       }
@@ -739,6 +788,7 @@ export function useChat(options: UseChatOptions = {}) {
       setIsAwaitingFirstResponse(false);
     };
     const personaIdRetry = readPersonaId(personaStorageKey);
+    const retryWebSearchMode = target.webSearchMode;
 
     try {
       const streamedFinal = await askQuestionStream(target.requestText, sessionId, (event) => {
@@ -748,11 +798,11 @@ export function useChat(options: UseChatOptions = {}) {
         currentData = mergeStreamEvent(currentData, event);
         setMessages(prev => prev.map(m =>
           m.id === messageId
-            ? { ...m, data: currentData, isLoading: event.event !== 'done', content: 'Đang cập nhật kết quả...', stage: streamEventToStage(event.event) }
+            ? { ...m, data: currentData, isLoading: event.event !== 'done', content: 'Đang cập nhật kết quả...', stage: streamEventToStage(event.event), webSearchMode: retryWebSearchMode }
             : m
         ));
         markFirstResponseVisible();
-      }, personaIdRetry);
+      }, personaIdRetry, undefined, retryWebSearchMode);
 
       const normalizedFinal = normalizeCompletedResponse(streamedFinal);
       const messagesToPersist = updateMessageSnapshot(messageId, message => ({
@@ -760,6 +810,7 @@ export function useChat(options: UseChatOptions = {}) {
         isLoading: false,
         data: normalizedFinal,
         content: buildAssistantBubbleContent(normalizedFinal),
+        webSearchMode: retryWebSearchMode,
       }));
       markFirstResponseVisible();
       await persistSession(undefined, messagesToPersist);
@@ -778,12 +829,13 @@ export function useChat(options: UseChatOptions = {}) {
         return;
       }
       try {
-        const data = normalizeCompletedResponse(await askQuestion(target.requestText, sessionId, personaIdRetry));
+        const data = normalizeCompletedResponse(await askQuestion(target.requestText, sessionId, personaIdRetry, undefined, retryWebSearchMode));
         const messagesToPersist = updateMessageSnapshot(messageId, message => ({
           ...message,
           isLoading: false,
           data,
           content: buildAssistantBubbleContent(data),
+          webSearchMode: retryWebSearchMode,
         }));
         markFirstResponseVisible();
         await persistSession(undefined, messagesToPersist);
@@ -810,12 +862,12 @@ export function useChat(options: UseChatOptions = {}) {
         ? target.clarifyOptions?.find(o => o.label === option)
         : option;
       if (selected?.id) {
-        sendMessage(target.requestText, { clarificationEntitySetId: selected.id }).catch(console.error);
+        sendMessage(target.requestText, { clarificationEntitySetId: selected.id, webSearchMode: target.webSearchMode }).catch(console.error);
         return;
       }
       const label = typeof option === 'string' ? option : option.label;
       const clarified = `${label}: ${target.requestText}`;
-      sendMessage(clarified).catch(console.error);
+      sendMessage(clarified, { webSearchMode: target.webSearchMode }).catch(console.error);
     },
     [],
   );

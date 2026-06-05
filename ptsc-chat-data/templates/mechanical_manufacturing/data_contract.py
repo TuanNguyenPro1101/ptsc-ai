@@ -37,6 +37,7 @@ class TableContract:
 MECHANICAL_MANUFACTURING_IMPORT_CONTRACT: tuple[TableContract, ...] = (
     TableContract(
         table_name="dim_machine",
+        required=False,  # partial import: table presence optional; data-coverage guards query-time
         description="Machine/equipment master",
         columns=[
             ColumnSpec("machine_code", "str", True, "Unique machine identifier"),
@@ -50,6 +51,7 @@ MECHANICAL_MANUFACTURING_IMPORT_CONTRACT: tuple[TableContract, ...] = (
     ),
     TableContract(
         table_name="dim_product",
+        required=False,
         description="Product/SKU master for manufactured goods",
         columns=[
             ColumnSpec("sku", "str", True, "GS1 SKU/GTIN code, max 14 chars"),
@@ -63,6 +65,7 @@ MECHANICAL_MANUFACTURING_IMPORT_CONTRACT: tuple[TableContract, ...] = (
     ),
     TableContract(
         table_name="dim_bom",
+        required=False,
         description="Bill of Materials — parent-component relationships",
         columns=[
             ColumnSpec("sku", "str", True, "Parent product SKU"),
@@ -73,6 +76,7 @@ MECHANICAL_MANUFACTURING_IMPORT_CONTRACT: tuple[TableContract, ...] = (
     ),
     TableContract(
         table_name="dim_customer",
+        required=False,
         description="B2B customer master",
         columns=[
             ColumnSpec("customer_code", "str", True, "Unique customer identifier"),
@@ -85,6 +89,7 @@ MECHANICAL_MANUFACTURING_IMPORT_CONTRACT: tuple[TableContract, ...] = (
     ),
     TableContract(
         table_name="fact_production_run",
+        required=False,
         description="Daily production run records per machine per product",
         columns=[
             ColumnSpec("run_id", "str", True, "Unique run identifier"),
@@ -95,6 +100,7 @@ MECHANICAL_MANUFACTURING_IMPORT_CONTRACT: tuple[TableContract, ...] = (
             ColumnSpec("planned_qty", "float", True, "Planned output quantity", min_val=0),
             ColumnSpec("actual_qty", "float", True, "Actual good output quantity", min_val=0),
             ColumnSpec("defect_qty", "float", True, "Defective/scrap quantity", min_val=0),
+            ColumnSpec("defect_reason", "str", False, "Free-text defect reason from shop floor (e.g. mon dao, loi be mat, sai phoi)"),
             ColumnSpec("downtime_minutes", "float", False, "Total unplanned downtime (min)", min_val=0),
             ColumnSpec("setup_minutes", "float", False, "Changeover/setup time (min)", min_val=0),
             ColumnSpec("run_time_minutes", "float", False, "Net production time (min)", min_val=0),
@@ -102,19 +108,21 @@ MECHANICAL_MANUFACTURING_IMPORT_CONTRACT: tuple[TableContract, ...] = (
     ),
     TableContract(
         table_name="fact_downtime",
+        required=False,
         description="Machine downtime events",
         columns=[
             ColumnSpec("downtime_id", "str", True, "Unique downtime event identifier"),
             ColumnSpec("machine_code", "str", True, "FK to dim_machine.machine_code"),
             ColumnSpec("incident_date", "date", True, "ISO 8601 date of downtime incident"),
             ColumnSpec("duration_minutes", "float", True, "Total downtime duration (min)", min_val=0),
-            ColumnSpec("reason_code", "str", True, "mechanical / electrical / tooling / material / changeover / planned_pm"),
+            ColumnSpec("reason_code", "str", False, "mechanical / electrical / tooling / material / changeover / planned_pm"),  # optional: defaults to 'unknown' when absent
             ColumnSpec("reason_desc", "str", False, "Free-text description"),
             ColumnSpec("shift", "str", False, "day / night / overtime"),
         ],
     ),
     TableContract(
         table_name="fact_inventory_on_hand",
+        required=False,
         description="Daily inventory snapshot per product",
         columns=[
             ColumnSpec("sku", "str", True, "FK to dim_product.sku"),
@@ -127,23 +135,27 @@ MECHANICAL_MANUFACTURING_IMPORT_CONTRACT: tuple[TableContract, ...] = (
     ),
     TableContract(
         table_name="fact_sales_order",
+        required=False,
         description="Sales order lines",
         columns=[
             ColumnSpec("order_id", "str", True, "Order identifier"),
             ColumnSpec("sku", "str", True, "FK to dim_product.sku"),
             ColumnSpec("customer_code", "str", True, "FK to dim_customer.customer_code"),
             ColumnSpec("order_date", "date", True, "ISO 8601 order date"),
+            ColumnSpec("promised_date", "date", False, "ISO 8601 promised ship date"),
+            ColumnSpec("actual_ship_date", "date", False, "ISO 8601 actual ship date"),
             ColumnSpec("qty", "float", True, "Quantity ordered", min_val=0),
             ColumnSpec("unit_price", "float", True, "Unit selling price", min_val=0),
             ColumnSpec("discount_pct", "float", False, "Discount percentage 0-1", min_val=0, max_val=1),
-            ColumnSpec("revenue", "float", True, "Net revenue after discount", min_val=0),
-            ColumnSpec("cogs", "float", True, "Cost of goods sold", min_val=0),
+            ColumnSpec("revenue", "float", False, "Net revenue after discount; imported directly or computed from qty * unit_price * (1 - discount_pct)", min_val=0),
+            ColumnSpec("cogs", "float", False, "Cost of goods sold; imported directly or computed from qty * unit_cost", min_val=0),
             ColumnSpec("channel", "str", False, "direct / distributor / oem / export"),
             ColumnSpec("status", "str", False, "draft / confirmed / shipped / cancelled"),
         ],
     ),
     TableContract(
         table_name="fact_invoice",
+        required=False,
         description="Sales invoices",
         columns=[
             ColumnSpec("invoice_id", "str", True, "Unique invoice identifier"),
@@ -160,6 +172,7 @@ MECHANICAL_MANUFACTURING_IMPORT_CONTRACT: tuple[TableContract, ...] = (
     ),
     TableContract(
         table_name="fact_ar_aging",
+        required=False,
         description="Accounts receivable aging snapshot",
         columns=[
             ColumnSpec("customer_code", "str", True, "FK to dim_customer.customer_code"),

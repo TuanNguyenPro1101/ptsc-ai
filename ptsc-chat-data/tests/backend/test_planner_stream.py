@@ -274,6 +274,22 @@ def test_demo_mode_on_locks_demo_script_question() -> None:
         planner_module.settings.DEMO_SCRIPT_MODE = original_demo_mode
 
 
+def test_project_profit_ranking_with_plan_phrase_still_ranks_by_profit() -> None:
+    plan = heuristic_plan(
+        "Top 5 dự án có lợi nhuận cao nhất quý 1 năm nay, kèm biên lợi nhuận và so sánh với kế hoạch",
+        primary_intent="project",
+    )
+    sql = build_deterministic_sql(plan, conversation_context=None)
+
+    assert plan.intent == "project"
+    assert plan.query_mode == "ranking"
+    assert plan.ranking_metric == "profit"
+    assert plan.kpis[0] == "profit"
+    assert sql is not None
+    assert "progress_gap" in sql
+    assert "ORDER BY profit DESC" in sql
+
+
 def test_demo_mode_on_keeps_non_demo_question_in_general_flow() -> None:
     original_demo_mode = planner_module.settings.DEMO_SCRIPT_MODE
     planner_module.settings.DEMO_SCRIPT_MODE = True

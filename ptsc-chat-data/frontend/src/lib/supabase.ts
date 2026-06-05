@@ -2,8 +2,9 @@ import { createClient } from '@supabase/supabase-js';
 
 const supabaseUrl = String(import.meta.env.VITE_SUPABASE_URL || '').trim();
 const supabaseAnonKey = String(import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
+const authEnabled = String(import.meta.env.VITE_AUTH_ENABLED || 'false').trim().toLowerCase() === 'true';
 
-export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+export const isSupabaseConfigured = authEnabled && Boolean(supabaseUrl && supabaseAnonKey);
 
 // Supabase client — only functional when both URL and key are provided.
 // In local dev without Supabase, we pass placeholder values so createClient
@@ -23,12 +24,14 @@ export const supabase = createClient(
 let _accessToken: string | null = null;
 
 // Keep token in sync so api.ts can read it synchronously
-supabase.auth.onAuthStateChange((_event, session) => {
-  _accessToken = session?.access_token ?? null;
-});
-supabase.auth.getSession().then(({ data }) => {
-  _accessToken = data.session?.access_token ?? null;
-});
+if (isSupabaseConfigured) {
+  supabase.auth.onAuthStateChange((_event, session) => {
+    _accessToken = session?.access_token ?? null;
+  });
+  supabase.auth.getSession().then(({ data }) => {
+    _accessToken = data.session?.access_token ?? null;
+  });
+}
 
 export function getAccessToken(): string | null {
   return _accessToken;

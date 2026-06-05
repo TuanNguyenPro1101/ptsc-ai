@@ -1,5 +1,6 @@
 """Tests for org_memory_store — W2 Organization Memory."""
 
+import asyncio
 import json
 from pathlib import Path
 from unittest.mock import patch
@@ -12,13 +13,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
 from org_memory_store import (
     approve_entry,
     create_entry,
+    delete_entry,
     deprecate_entry,
+    ensure_template_seed,
     get_approved,
     get_entry,
     list_entries,
     suggest_from_feedback,
     _invalidate_cache,
+    update_entry,
 )
+from request_context import RequestContext, request_context_scope
 
 
 @pytest.fixture
@@ -172,3 +177,113 @@ def test_get_approved_fail_open_on_db_error():
     # not cached → a later healthy call can still populate
     from org_memory_store import _approved_cache
     assert "tenant_fail" not in _approved_cache
+
+
+def test_mechanical_template_seed_is_editable_deleteable_and_not_reseeded(tmp_db):
+    _, mock_settings = tmp_db
+
+    with patch("org_memory_store.settings", mock_settings):
+        created = ensure_template_seed(
+            tenant_id="tenant_mech",
+            template_slug="mechanical_manufacturing",
+        )
+        assert created, "mechanical template seed should create initial org-memory entries"
+
+        seeded_entries = list_entries(tenant_id="tenant_mech")
+        target = next(
+            entry
+            for entry in seeded_entries
+            if entry["key"] == "đúng hẹn" and entry["category"] == "glossary"
+        )
+        assert target["source"] == "template_seed"
+        assert target["status"] == "approved"
+
+        updated = update_entry(
+            target["id"],
+            tenant_id="tenant_mech",
+            key="giao đúng hẹn",
+            value="OTD đã chốt với khách hàng trong cam kết giao hàng.",
+            aliases=["otd", "dung hen"],
+        )
+        assert updated is not None
+        assert updated["key"] == "giao đúng hẹn"
+        assert updated["aliases"] == ["otd", "dung hen"]
+        target_category = updated["category"]
+
+        assert delete_entry(updated["id"], tenant_id="tenant_mech") is True
+        remaining_entries = list_entries(tenant_id="tenant_mech")
+        assert not any(
+            entry["category"] == target_category and entry["key"] in {"giao đúng hẹn", "đúng hẹn"}
+            for entry in remaining_entries
+        )
+
+        reseeded = ensure_template_seed(
+            tenant_id="tenant_mech",
+            template_slug="mechanical_manufacturing",
+        )
+        assert reseeded == []
+        remaining_entries_after = list_entries(tenant_id="tenant_mech")
+        assert not any(
+            entry["category"] == target_category and entry["key"] in {"giao đúng hẹn", "đúng hẹn"}
+            for entry in remaining_entries_after
+        )
+
+
+def test_seeded_metric_definition_flows_into_detect_kpis(tmp_db):
+    _, mock_settings = tmp_db
+    import org_store
+    from planner_intent import detect_kpis
+
+    with patch("org_memory_store.settings", mock_settings), request_context_scope(
+        RequestContext(org_id="tenant_mech", user_id="admin1", role="admin")
+    ), patch.object(
+        org_store,
+        "get_org",
+        return_value={"org_id": "tenant_mech", "industry": "mechanical_manufacturing"},
+    ):
+        ensure_template_seed(tenant_id="tenant_mech", template_slug="mechanical_manufacturing")
+        assert detect_kpis("Tỷ lệ đúng hạn giao hàng tuần này là bao nhiêu") == ["otd_pct"]
+
+
+def test_org_memory_entries_flow_into_mdm_and_insight_payload(tmp_db):
+    _, mock_settings = tmp_db
+    from insight import _build_insight_user_payload
+    from mdm import mdm_resolver
+
+    with patch("org_memory_store.settings", mock_settings), request_context_scope(
+        RequestContext(org_id="tenant_flow", user_id="admin1", role="admin")
+    ):
+        glossary = create_entry(
+            category="glossary",
+            key="ca / kíp",
+            value="Nhóm ca sản xuất dùng để so sánh day và night trong dashboard.",
+        )
+        approve_entry(glossary["id"], approved_by="admin1")
+
+        alias = create_entry(
+            category="entity_alias",
+            key="line a",
+            value="LINE-A",
+            aliases=["chuyen a"],
+        )
+        approve_entry(alias["id"], approved_by="admin1")
+
+        payload = _build_insight_user_payload(
+            question="ca nào có sản lượng thấp nhất",
+            sql="SELECT shift, actual_qty FROM fact_production_run",
+            rows=[{"shift": "day", "actual_qty": 100}],
+            tables=["fact_production_run"],
+            labels_map={"shift": "ca", "actual_qty": "sản lượng thực tế"},
+            force_mode="analysis",
+            computed_metrics={},
+            evidence_facts=[],
+            typed_facts=[],
+            derived_facts=[],
+        )
+
+        assert any(item["term"] == "ca / kíp" for item in payload.get("org_glossary", []))
+        with patch("request_context.get_current_org_id", return_value="tenant_flow"):
+            resolved = asyncio.run(mdm_resolver.resolve_entity("line a"))
+        assert resolved is not None
+        assert resolved.canonical == "LINE-A"
+        assert resolved.resolution_method == "org_memory_alias"

@@ -1,13 +1,13 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { X, LayoutDashboard, Database, Users, BookOpen, FileBarChart, Trash2, AlertCircle, CheckCircle2, Loader2, KeyRound, BarChart3 } from 'lucide-react';
+import { X, LayoutDashboard, Database, Users, BookOpen, FileBarChart, Trash2, AlertCircle, CheckCircle2, Loader2, KeyRound, BarChart3, Globe } from 'lucide-react';
 import { SetupWizard } from './SetupWizard';
 import { ArtifactsPanel } from './ArtifactsPanel';
 import { OrgGlossaryPanel } from './OrgGlossaryPanel';
 import { BriefingsPanel } from './BriefingsPanel';
 import { DataHealthCard } from './DataHealthCard';
 import { FileDropzone } from './FileDropzone';
-import { uploadOrgDocument, getOrgDocuments, deleteOrgDocument, listCurrentOrgMembers, inviteCurrentOrgMember, getOpsCohort, getOpsKeys, issueOpsKey, type OrgCohortRow, type OpsKeyRow } from '../api';
-import type { OrgSummaryResponse, OrgUsageResponse, OrgDocumentRecord, OrgMemberRecord } from '../types';
+import { uploadOrgDocument, addOrgDocumentFromUrl, getOrgDocuments, deleteOrgDocument, listCurrentOrgMembers, inviteCurrentOrgMember, getOpsCohort, getOpsKeys, issueOpsKey, getCurrentOrgDataCoverage, type OrgCohortRow, type OpsKeyRow } from '../api';
+import type { OrgFeatureSettingsResponse, OrgSummaryResponse, OrgUsageResponse, OrgDocumentRecord, OrgMemberRecord, DataCoverageResponse } from '../types';
 import { TEMPLATE_LABELS } from '../lib/templateLabels';
 
 type HubTab = 'overview' | 'data' | 'members' | 'glossary' | 'reports' | 'cohort' | 'keys';
@@ -33,6 +33,9 @@ interface WorkspaceHubProps {
   org: OrgSummaryResponse;
   usage: OrgUsageResponse | null;
   userEmail?: string | null;
+  featureSettings?: OrgFeatureSettingsResponse | null;
+  onUpdateAiExcelImportEnabled?: (enabled: boolean) => Promise<void> | void;
+  onUpdateWebSearchEnabled?: (enabled: boolean) => Promise<void> | void;
   onWorkspaceRefresh: () => Promise<void> | void;
 }
 
@@ -55,7 +58,18 @@ const MEMBER_TABS: Array<{ id: HubTab; label: string; icon: typeof LayoutDashboa
   { id: 'reports', label: 'Báo cáo & Briefings', icon: FileBarChart },
 ];
 
-export function WorkspaceHub({ open, onClose, isAdmin, org, usage, userEmail, onWorkspaceRefresh }: WorkspaceHubProps) {
+export function WorkspaceHub({
+  open,
+  onClose,
+  isAdmin,
+  org,
+  usage,
+  userEmail,
+  featureSettings,
+  onUpdateAiExcelImportEnabled,
+  onUpdateWebSearchEnabled,
+  onWorkspaceRefresh,
+}: WorkspaceHubProps) {
   const isSuperAdmin = SUPERADMIN_EMAILS.has(String(userEmail || '').trim().toLowerCase());
   const tabs = [
     ...(isAdmin ? ADMIN_TABS : MEMBER_TABS),
@@ -194,7 +208,16 @@ export function WorkspaceHub({ open, onClose, isAdmin, org, usage, userEmail, on
           {/* Tab content */}
           <main className="flex-1 overflow-y-auto" role="tabpanel">
             {activeTab === 'overview' && <OverviewTab org={org} usage={usage} isAdmin={isAdmin} onNavigate={setActiveTab} />}
-            {activeTab === 'data' && isAdmin && <DataRagTab org={org} usage={usage} onWorkspaceRefresh={onWorkspaceRefresh} />}
+            {activeTab === 'data' && isAdmin && (
+              <DataRagTab
+                org={org}
+                usage={usage}
+                featureSettings={featureSettings}
+                onUpdateAiExcelImportEnabled={onUpdateAiExcelImportEnabled}
+                onUpdateWebSearchEnabled={onUpdateWebSearchEnabled}
+                onWorkspaceRefresh={onWorkspaceRefresh}
+              />
+            )}
             {activeTab === 'members' && <MembersTab isAdmin={isAdmin} usage={usage} org={org} />}
             {activeTab === 'glossary' && isAdmin && <GlossaryTab />}
             {activeTab === 'reports' && <ReportsBriefingsTab org={org} userEmail={userEmail} />}
@@ -211,6 +234,16 @@ export function WorkspaceHub({ open, onClose, isAdmin, org, usage, userEmail, on
 function OverviewTab({ org, usage, isAdmin, onNavigate }: { org: OrgSummaryResponse; usage: OrgUsageResponse | null; isAdmin: boolean; onNavigate: (tab: HubTab) => void }) {
   const templateLabel = TEMPLATE_LABELS[org.industry] || org.industry;
   const plan = org.tier || org.plan || 'trial';
+  const hasData = Boolean(org.active_imported_at);
+  const [coverage, setCoverage] = useState<DataCoverageResponse | null>(null);
+
+  useEffect(() => {
+    if (!hasData) return;
+    getCurrentOrgDataCoverage().then(setCoverage).catch(() => {});
+  }, [hasData]);
+
+  const answerable = coverage?.questions.filter((q) => q.status === 'answerable') ?? [];
+  const locked = coverage?.questions.filter((q) => q.status === 'locked') ?? [];
 
   return (
     <div className="p-5 sm:p-6 max-w-3xl space-y-5">
@@ -225,6 +258,50 @@ function OverviewTab({ org, usage, isAdmin, onNavigate }: { org: OrgSummaryRespo
         <StatCard label="RAG docs" value={`${usage?.usage.rag_docs_uploaded ?? 0}`} sub={`/ ${usage?.limits.rag_doc_limit ?? 0}`} />
         <StatCard label="Trạng thái" value={org.onboarding_completed_at ? 'Sẵn sàng' : 'Đang setup'} sub={org.active_imported_at ? `Import: ${org.active_imported_at.slice(0,10)}` : ''} />
       </div>
+
+      {/* Capability Card — shown when workspace has imported data */}
+      {hasData && coverage && coverage.questions.length > 0 && (
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <p className="text-sm font-semibold text-slate-800 mb-3">
+            Thẻ năng lực — {answerable.length}/{coverage.questions.length} câu hỏi sẵn sàng
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wide text-emerald-700">✅ Hỏi được ngay</p>
+              <ul className="space-y-1">
+                {answerable.slice(0, 5).map((q) => (
+                  <li key={q.id} className="rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-medium text-emerald-800">{q.text}</li>
+                ))}
+                {answerable.length === 0 && <li className="text-xs text-slate-400">Chưa có dữ liệu để trả lời.</li>}
+              </ul>
+            </div>
+            <div>
+              <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wide text-slate-500">🔒 Mở khóa thêm</p>
+              <ul className="space-y-1">
+                {locked.slice(0, 5).map((q) => (
+                  <li key={q.id} className="rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs text-slate-500">
+                    {q.text}
+                    {(q.needs_tables_labels || q.needs_tables).length > 0 && (
+                      <span className="block text-[10px] text-slate-400">
+                        Cần: {(q.needs_tables_labels || q.needs_tables).join(', ')}
+                      </span>
+                    )}
+                  </li>
+                ))}
+                {locked.length === 0 && <li className="text-xs text-emerald-600">Tất cả câu hỏi đã mở khóa!</li>}
+              </ul>
+            </div>
+          </div>
+          {isAdmin && locked.length > 0 && (
+            <button
+              onClick={() => onNavigate('data')}
+              className="mt-3 text-xs font-medium text-cyan-700 hover:underline"
+            >
+              Import thêm dữ liệu để mở khóa →
+            </button>
+          )}
+        </div>
+      )}
 
       {isAdmin && (
         <div className="flex flex-wrap gap-2 pt-2">
@@ -254,10 +331,48 @@ function StatCard({ label, value, sub }: { label: string; value: string; sub?: s
 }
 
 /* ─── Data & RAG Tab ─── */
-function DataRagTab({ org, usage, onWorkspaceRefresh }: { org: OrgSummaryResponse; usage: OrgUsageResponse | null; onWorkspaceRefresh: () => Promise<void> | void }) {
+function DataRagTab({
+  org,
+  usage,
+  featureSettings,
+  onUpdateAiExcelImportEnabled,
+  onUpdateWebSearchEnabled,
+  onWorkspaceRefresh,
+}: {
+  org: OrgSummaryResponse;
+  usage: OrgUsageResponse | null;
+  featureSettings?: OrgFeatureSettingsResponse | null;
+  onUpdateAiExcelImportEnabled?: (enabled: boolean) => Promise<void> | void;
+  onUpdateWebSearchEnabled?: (enabled: boolean) => Promise<void> | void;
+  onWorkspaceRefresh: () => Promise<void> | void;
+}) {
   const isReady = Boolean(org.onboarding_completed_at);
   const [showImport, setShowImport] = useState(false);
   const [importSuccess, setImportSuccess] = useState(false);
+  const [aiExcelImportSaving, setAiExcelImportSaving] = useState(false);
+  const [webSearchSaving, setWebSearchSaving] = useState(false);
+  const aiExcelImport = featureSettings?.ai_excel_import || null;
+  const webSearch = featureSettings?.web_search || null;
+
+  const toggleAiExcelImport = async () => {
+    if (!aiExcelImport || !aiExcelImport.allowed || !onUpdateAiExcelImportEnabled || aiExcelImportSaving) return;
+    setAiExcelImportSaving(true);
+    try {
+      await onUpdateAiExcelImportEnabled(!aiExcelImport.enabled);
+    } finally {
+      setAiExcelImportSaving(false);
+    }
+  };
+
+  const toggleWebSearch = async () => {
+    if (!webSearch || !webSearch.allowed || !onUpdateWebSearchEnabled || webSearchSaving) return;
+    setWebSearchSaving(true);
+    try {
+      await onUpdateWebSearchEnabled(!webSearch.enabled);
+    } finally {
+      setWebSearchSaving(false);
+    }
+  };
 
   return (
     <div className="p-5 sm:p-6 max-w-3xl space-y-6">
@@ -265,6 +380,70 @@ function DataRagTab({ org, usage, onWorkspaceRefresh }: { org: OrgSummaryRespons
         <h3 className="text-base font-bold text-slate-900">Dữ liệu & Tài liệu RAG</h3>
         <p className="text-sm text-slate-500 mt-0.5">Quản lý dữ liệu Excel và tài liệu tham chiếu cho ORCA.</p>
       </div>
+
+      {webSearch && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="space-y-1">
+              <p className="text-sm font-semibold text-slate-900">Premium Web Search</p>
+              <p className="text-xs leading-relaxed text-slate-500">
+                {webSearch.allowed
+                  ? 'Cho phép ORCA kết hợp dữ liệu nội bộ với bối cảnh web bên ngoài ngay trong khung chat.'
+                  : webSearch.locked_reason || 'Feature này hiện chỉ mở cho workspace phù hợp.'}
+              </p>
+              <p className="text-[11px] font-medium text-slate-400">
+                Tier yêu cầu: {webSearch.required_tiers.map((item) => item.charAt(0).toUpperCase() + item.slice(1)).join(' / ')}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => toggleWebSearch().catch(() => undefined)}
+              disabled={!webSearch.allowed || webSearchSaving}
+              className={`inline-flex min-h-[40px] items-center justify-center rounded-xl px-4 py-2 text-xs font-semibold transition-all ${
+                webSearch.allowed
+                  ? webSearch.enabled
+                    ? 'bg-sky-100 text-sky-800 hover:bg-sky-200'
+                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  : 'cursor-not-allowed border border-slate-200 bg-slate-100 text-slate-400'
+              }`}
+            >
+              {webSearchSaving ? 'Đang lưu...' : webSearch.enabled ? 'Đang bật' : webSearch.allowed ? 'Đang tắt' : 'Bị khóa'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {aiExcelImport && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="space-y-1">
+              <p className="text-sm font-semibold text-slate-900">Premium AI Excel Import</p>
+              <p className="text-xs leading-relaxed text-slate-500">
+                {aiExcelImport.allowed
+                  ? 'Cho phép ORCA đọc file Excel không theo mẫu chuẩn và đề xuất mapping schema trước khi import.'
+                  : aiExcelImport.locked_reason || 'Feature này hiện chỉ mở cho workspace phù hợp.'}
+              </p>
+              <p className="text-[11px] font-medium text-slate-400">
+                Tier yêu cầu: {aiExcelImport.required_tiers.map((item) => item.charAt(0).toUpperCase() + item.slice(1)).join(' / ')}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => toggleAiExcelImport().catch(() => undefined)}
+              disabled={!aiExcelImport.allowed || aiExcelImportSaving}
+              className={`inline-flex min-h-[40px] items-center justify-center rounded-xl px-4 py-2 text-xs font-semibold transition-all ${
+                aiExcelImport.allowed
+                  ? aiExcelImport.enabled
+                    ? 'bg-cyan-100 text-cyan-800 hover:bg-cyan-200'
+                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  : 'cursor-not-allowed border border-slate-200 bg-slate-100 text-slate-400'
+              }`}
+            >
+              {aiExcelImportSaving ? 'Đang lưu...' : aiExcelImport.enabled ? 'Đang bật' : aiExcelImport.allowed ? 'Đang tắt' : 'Bị khóa'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {(!isReady || showImport) && !importSuccess ? (
         <div className="space-y-3">
@@ -274,6 +453,7 @@ function DataRagTab({ org, usage, onWorkspaceRefresh }: { org: OrgSummaryRespons
           <SetupWizard
             org={org}
             usage={usage}
+            aiExcelImportState={aiExcelImport}
             onWorkspaceRefresh={async () => {
               await onWorkspaceRefresh();
               setImportSuccess(true);
@@ -462,6 +642,8 @@ function RagDocManager({ ragDocLimit }: { ragDocLimit: number }) {
   const [uploading, setUploading] = useState<UploadingFile[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [urlInput, setUrlInput] = useState('');
+  const [addingUrl, setAddingUrl] = useState(false);
 
   const ragUnavailable = ragDocLimit <= 0;
   const currentCount = docs.length;
@@ -487,14 +669,39 @@ function RagDocManager({ ragDocLimit }: { ragDocLimit: number }) {
 
     for (let i = 0; i < toUpload.length; i++) {
       try {
-        await uploadOrgDocument(toUpload[i]);
-        setUploading(prev => prev.map(u => u.id === batch[i].id ? { ...u, status: 'done' as const } : u));
+        const res = await uploadOrgDocument(toUpload[i]);
+        setUploading(prev => prev.map(u => u.id === batch[i].id ? {
+          ...u,
+          status: 'done' as const,
+          conversionStatus: res.conversion_status,
+          conversionWarning: res.conversion_warning,
+        } : u));
       } catch (e) {
         setUploading(prev => prev.map(u => u.id === batch[i].id ? { ...u, status: 'error' as const, error: e instanceof Error ? e.message : 'Lỗi' } : u));
       }
     }
     await loadDocs();
     setTimeout(() => setUploading(prev => prev.filter(u => u.status === 'error')), 3000);
+  };
+
+  const handleAddUrl = async () => {
+    const url = urlInput.trim();
+    if (!url || addingUrl) return;
+    if (atLimit) { setError(`Đã đạt giới hạn ${ragDocLimit} tài liệu.`); return; }
+    setAddingUrl(true); setError('');
+    const id = `url-${Date.now()}`;
+    setUploading(prev => [...prev, { id, name: url, status: 'uploading' as const }]);
+    try {
+      await addOrgDocumentFromUrl(url);
+      setUploading(prev => prev.map(u => u.id === id ? { ...u, status: 'done' as const } : u));
+      setUrlInput('');
+      await loadDocs();
+    } catch (e) {
+      setUploading(prev => prev.map(u => u.id === id ? { ...u, status: 'error' as const, error: e instanceof Error ? e.message : 'Không thêm được URL.' } : u));
+    } finally {
+      setAddingUrl(false);
+      setTimeout(() => setUploading(prev => prev.filter(u => u.status === 'error')), 4000);
+    }
   };
 
   const handleDelete = async (docId: string) => {
@@ -517,7 +724,7 @@ function RagDocManager({ ragDocLimit }: { ragDocLimit: number }) {
       {atLimit && <div className="px-4 py-2 text-xs text-amber-700 bg-amber-50 border-b border-amber-100">Đã đạt giới hạn. Xóa bớt để upload thêm.</div>}
 
       {!atLimit && (
-        <div className="border-b border-slate-100 px-4 py-3">
+        <div className="border-b border-slate-100 px-4 py-3 space-y-3">
           <FileDropzone
             multiple
             accept={DOC_ACCEPT}
@@ -525,6 +732,27 @@ function RagDocManager({ ragDocLimit }: { ragDocLimit: number }) {
             label="Kéo thả hoặc bấm để tải tài liệu"
             hint="PDF, DOCX, TXT, MD, CSV"
           />
+          <div className="flex items-center gap-2">
+            <Globe className="h-4 w-4 shrink-0 text-slate-400" />
+            <input
+              type="url"
+              value={urlInput}
+              onChange={(e) => setUrlInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') handleAddUrl(); }}
+              placeholder="Dán URL (website, quy định, báo giá…) để thêm như một tài liệu RAG"
+              disabled={addingUrl}
+              className="min-w-0 flex-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs focus:border-sky-400 focus:outline-none disabled:opacity-60"
+            />
+            <button
+              type="button"
+              onClick={handleAddUrl}
+              disabled={!urlInput.trim() || addingUrl}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-sky-700 disabled:opacity-50"
+            >
+              {addingUrl && <Loader2 className="h-3 w-3 animate-spin" />}
+              {addingUrl ? 'Đang thêm…' : 'Thêm từ URL'}
+            </button>
+          </div>
         </div>
       )}
 
@@ -537,6 +765,12 @@ function RagDocManager({ ragDocLimit }: { ragDocLimit: number }) {
               {u.status === 'done' && <CheckCircle2 className="h-3 w-3 text-emerald-500" />}
               {u.status === 'error' && <AlertCircle className="h-3 w-3 text-red-500" />}
               <span className="truncate flex-1 text-slate-600">{u.name}</span>
+              {u.status === 'done' && u.conversionStatus === 'converted' && (
+                <span className="text-emerald-600 text-[10px] shrink-0">Đã chuẩn hóa tài liệu để ORCA đọc tốt hơn</span>
+              )}
+              {u.status === 'done' && u.conversionStatus === 'failed' && u.conversionWarning && (
+                <span className="text-amber-500 text-[10px] shrink-0" title={u.conversionWarning}>Chuẩn hóa bị bỏ qua</span>
+              )}
               {u.error && <span className="text-red-400 text-[10px]">{u.error}</span>}
             </div>
           ))}
@@ -782,7 +1016,7 @@ function KeysTab() {
 }
 
 /* ─── Shared UI Components ─── */
-interface UploadingFile { id: string; name: string; status: 'uploading' | 'done' | 'error'; error?: string; }
+interface UploadingFile { id: string; name: string; status: 'uploading' | 'done' | 'error'; error?: string; conversionStatus?: string; conversionWarning?: string; }
 
 function ErrorBanner({ message, onRetry, onDismiss }: { message: string; onRetry?: () => void; onDismiss?: () => void }) {
   return (

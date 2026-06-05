@@ -16,6 +16,7 @@ import sqlite3
 from dataclasses import dataclass
 import re
 import tempfile
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -175,6 +176,82 @@ _NUMERIC_PLACEHOLDERS = {
     "__vd__001", "__vd__002",
 }
 
+_MECHANICAL_REASON_CODE_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("planned_pm", ("bao tri", "bao duong", "planned pm", "preventive", "pm", "dinh ky")),
+    ("changeover", ("doi khuon", "setup", "set up", "changeover", "canh chinh", "offset")),
+    ("electrical", ("mat dien", "dien", "cb", "cam bien", "sensor", "bien tan")),
+    ("tooling", ("mon dao", "gay dao", "dao", "tool", "insert", "jig", "fixture")),
+    ("material", ("ket phoi", "phoi", "thieu vat tu", "vat tu", "nguyen lieu", "loi lieu")),
+    ("mechanical", ("hong co", "ket co", "gay truc", "gay", "co khi", "bearing", "bac dan", "vong bi")),
+)
+
+_MECHANICAL_DEFECT_REASON_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("tooling", ("mon dao", "gay dao", "dao", "tool", "insert", "jig", "fixture")),
+    ("material", ("phoi", "vat lieu", "nguyen lieu", "thieu lieu", "rong xop", "lech mau")),
+    ("machine_setup", ("doi khuon", "setup", "set up", "offset", "chuong trinh", "canh chinh")),
+    ("operator", ("thao tac", "lap sai", "gan sai", "van hanh", "operator")),
+    ("dimension", ("kich thuoc", "dung sai", "tolerance", "meo", "ovality", "oval")),
+    ("surface_finish", ("be mat", "xuoc", "ba via", "surface", "rough", "tray xuoc")),
+    ("measurement", ("do luong", "calip", "caliper", "gauge", "inspection", "qc")),
+    ("machine", ("rung", "vibration", "ket", "sai hanh trinh", "sensor")),
+)
+
+
+def _normalize_classifier_text(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    if not text:
+        return ""
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    text = text.replace("đ", "d")
+    text = re.sub(r"[^a-z0-9]+", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _classify_keyword_reason(raw_text: Any, keyword_map: tuple[tuple[str, tuple[str, ...]], ...]) -> str:
+    normalized = _normalize_classifier_text(raw_text)
+    if not normalized:
+        return ""
+    for canonical, keywords in keyword_map:
+        if any(keyword in normalized for keyword in keywords):
+            return canonical
+    return ""
+
+
+def _resolve_mechanical_reason_code(raw_code: Any, raw_desc: Any) -> tuple[str, str]:
+    code = _text({"value": raw_code}, "value")
+    desc = _text({"value": raw_desc}, "value")
+    canonical_code = code.strip().lower()
+    allowed = {"mechanical", "electrical", "tooling", "material", "changeover", "planned_pm", "unknown"}
+    if canonical_code in allowed:
+        return canonical_code, desc
+    combined = " ".join(part for part in (code, desc) if part).strip()
+    classified = _classify_keyword_reason(combined, _MECHANICAL_REASON_CODE_KEYWORDS)
+    preserved_desc = desc or code
+    return (classified or "unknown"), preserved_desc
+
+
+def _resolve_mechanical_defect_reason(raw_reason: Any) -> str | None:
+    text = _text({"value": raw_reason}, "value")
+    if not text:
+        return None
+    normalized = text.strip().lower()
+    allowed = {
+        "tooling",
+        "material",
+        "machine_setup",
+        "operator",
+        "dimension",
+        "surface_finish",
+        "measurement",
+        "machine",
+        "unknown",
+    }
+    if normalized in allowed:
+        return normalized
+    classified = _classify_keyword_reason(text, _MECHANICAL_DEFECT_REASON_KEYWORDS)
+    return classified or "unknown"
+
 
 def _number(row: dict[str, Any], column: str, default: float = 0.0) -> float:
     value = row.get(column)
@@ -190,7 +267,20 @@ def _number(row: dict[str, Any], column: str, default: float = 0.0) -> float:
         return default
     if text.upper().startswith(EXAMPLE_ROW_SENTINEL):
         return default
-    return float(text.replace(",", ""))
+    try:
+        return float(text.replace(",", ""))
+    except (ValueError, TypeError):
+        # M1: non-numeric value in a measurement column. This should have been caught at
+        # preview time (excel_schema_import M1 guard) and the table skipped. If we reach
+        # here it means the guard was bypassed (e.g. direct commit without preview) — log
+        # a warning and return default so the row doesn't crash the entire import batch.
+        import logging as _logging
+        _logging.getLogger(__name__).warning(
+            "_number: non-numeric value '%.30s' in measurement column — using default %.1f. "
+            "This may indicate a mapping error that the preview guard should have caught.",
+            text, default,
+        )
+        return default
 
 
 def _date(row: dict[str, Any], column: str, default: str = "2024-01-01") -> str:
@@ -407,11 +497,17 @@ def import_excel_to_postgres(
     org_id: str,
     template: str = "heavy_industry",
     replace: bool = True,
+    tables_to_replace: set[str] | None = None,
 ) -> ImportResult:
+    """Import to Postgres via SQLite staging.
+
+    tables_to_replace: when provided (partial import), only TRUNCATEs and copies those
+    tables — existing data in other tables is preserved.
+    """
     from postgres_pool import acquire
     from tenant_provisioner import provision_tenant
 
-    runtime_tables = _runtime_import_tables(template)
+    all_runtime_tables = _runtime_import_tables(template)
     provision_tenant(org_id, industry=template, database_url=database_url)
 
     with tempfile.TemporaryDirectory(prefix="orca-import-stage-") as temp_dir:
@@ -422,17 +518,23 @@ def import_excel_to_postgres(
             template=template,
             replace=True,
             backup=False,
+            tables_to_replace=tables_to_replace,
         )
         sqlite_conn = sqlite3.connect(staging_db)
         sqlite_conn.row_factory = sqlite3.Row
         loaded: dict[str, int] = {}
+        tables_to_copy = (
+            [t for t in all_runtime_tables if t in tables_to_replace]
+            if tables_to_replace is not None
+            else list(all_runtime_tables)
+        )
         try:
             with acquire(database_url, org_id=org_id, include_public=False) as pg_conn:
-                if replace and runtime_tables:
-                    truncate_targets = ", ".join(_quote_ident(table_name) for table_name in runtime_tables)
+                if replace and tables_to_copy:
+                    truncate_targets = ", ".join(_quote_ident(t) for t in tables_to_copy)
                     pg_conn.execute(f"TRUNCATE TABLE {truncate_targets} RESTART IDENTITY CASCADE")
 
-                for table_name in runtime_tables:
+                for table_name in tables_to_copy:
                     count = _copy_table_sqlite_to_postgres(sqlite_conn, pg_conn, table_name)
                     if count:
                         loaded[table_name] = count
@@ -483,7 +585,14 @@ def _ensure_import_tables(conn: sqlite3.Connection, template: str) -> None:
     )
 
 
-def _clear_runtime_tables(conn: sqlite3.Connection, template: str) -> None:
+def _clear_runtime_tables(
+    conn: sqlite3.Connection,
+    template: str,
+    *,
+    only_tables: set[str] | None = None,
+) -> None:
+    """Delete runtime import tables. When only_tables is provided, delete only those tables
+    (in the correct FK-safe order for the template) — used for partial import."""
     if template == "commerce_logistics":
         order = _COMMERCE_RUNTIME_DELETE_TABLES
     elif template == "real_estate_services":
@@ -493,6 +602,8 @@ def _clear_runtime_tables(conn: sqlite3.Connection, template: str) -> None:
     else:
         order = _DELETE_ORDER
     for table_name in order:
+        if only_tables is not None and table_name not in only_tables:
+            continue
         conn.execute(f"DELETE FROM {table_name}")
 
 
@@ -807,21 +918,21 @@ def _import_commerce_tables(
         loaded["fact_inventory"] = len(tables["fact_inventory"])
 
     for row in tables.get("fact_sales", []):
-        sku = str(_require(row, "sku", "fact_sales"))
-        customer_code = str(_require(row, "customer_code", "fact_sales"))
-        product_id = product_ids.get(sku)
-        customer_id = customer_ids.get(customer_code)
-        if product_id is None:
-            dropped_items.append({"sheet": "fact_sales", "fk_column": "sku", "target_table": "dim_product", "count": 1})
-            continue
-        if customer_id is None:
-            dropped_items.append({"sheet": "fact_sales", "fk_column": "customer_code", "target_table": "dim_customer", "count": 1})
-            continue
+        # Partial import: sku/customer_code are optional — FK may be null when master tables
+        # not yet imported. Revenue/cogs are used directly if provided; otherwise computed.
+        sku = _text(row, "sku")
+        customer_code = _text(row, "customer_code")
+        product_id = product_ids.get(sku) if sku else None
+        customer_id = customer_ids.get(customer_code) if customer_code else None
         qty = _number(row, "qty", 0.0)
         unit_price = _number(row, "unit_price", 0.0)
         discount_pct = _number(row, "discount_pct", 0.0)
-        revenue = qty * unit_price * (1 - discount_pct)
-        cogs = qty * float(product_costs.get(sku, 0.0))
+        # Prefer directly-imported revenue/cogs (from messy files like "Thành tiền", "Giá vốn");
+        # fall back to computing from unit_price × qty and unit_cost × qty.
+        revenue_raw = _number(row, "revenue", None)
+        cogs_raw = _number(row, "cogs", None)
+        revenue = revenue_raw if revenue_raw is not None else qty * unit_price * (1 - discount_pct)
+        cogs = cogs_raw if cogs_raw is not None else qty * float(product_costs.get(sku or "", 0.0))
         conn.execute(
             """
             INSERT INTO fact_sales (
@@ -1173,6 +1284,10 @@ def _import_mechanical_mfg_tables(
     machine_ids = _lookup_map(conn, "dim_machine", "machine_code", "machine_id")
     product_ids = _lookup_map(conn, "dim_product", "sku", "product_id")
     customer_ids = _lookup_map(conn, "dim_customer", "customer_code", "customer_id")
+    product_costs = {
+        str(row[1]): float(row[2] or 0.0)
+        for row in conn.execute("SELECT product_id, sku, unit_cost FROM dim_product").fetchall()
+    }
 
     for row in tables.get("dim_bom", []):
         conn.execute(
@@ -1194,17 +1309,17 @@ def _import_mechanical_mfg_tables(
         machine_id = machine_ids.get(_text(row, "machine_code"))
         product_id = product_ids.get(_text(row, "sku"))
         if machine_id is None:
+            # machine_code is a hard required FK — no dim_machine row = drop
             dropped_items.append({"sheet": "fact_production_run", "fk_column": "machine_code", "target_table": "dim_machine", "count": 1})
             continue
-        if product_id is None:
-            dropped_items.append({"sheet": "fact_production_run", "fk_column": "sku", "target_table": "dim_product", "count": 1})
-            continue
+        # product_id is optional FK: partial import without dim_product inserts NULL
+        # (fact_production_run.product_id is nullable per schema.sql)
         conn.execute(
             """
             INSERT INTO fact_production_run (
                 run_id, machine_id, product_id, run_date, shift,
-                planned_qty, actual_qty, defect_qty, downtime_minutes, setup_minutes, run_time_minutes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                planned_qty, actual_qty, defect_qty, defect_reason, downtime_minutes, setup_minutes, run_time_minutes
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 str(_require(row, "run_id", "fact_production_run")),
@@ -1215,6 +1330,7 @@ def _import_mechanical_mfg_tables(
                 _number(row, "planned_qty", 0.0),
                 _number(row, "actual_qty", 0.0),
                 _number(row, "defect_qty", 0.0),
+                _text(row, "defect_reason") or None,
                 _number(row, "downtime_minutes", 0.0),
                 _number(row, "setup_minutes", 0.0),
                 _number(row, "run_time_minutes", 0.0),
@@ -1228,6 +1344,7 @@ def _import_mechanical_mfg_tables(
         if machine_id is None:
             dropped_items.append({"sheet": "fact_downtime", "fk_column": "machine_code", "target_table": "dim_machine", "count": 1})
             continue
+        reason_code, reason_desc = _resolve_mechanical_reason_code(row.get("reason_code"), row.get("reason_desc"))
         conn.execute(
             """
             INSERT INTO fact_downtime (
@@ -1239,8 +1356,8 @@ def _import_mechanical_mfg_tables(
                 machine_id,
                 _date(row, "incident_date"),
                 _number(row, "duration_minutes", 0.0),
-                str(_require(row, "reason_code", "fact_downtime")),
-                _text(row, "reason_desc"),
+                reason_code,
+                reason_desc,
                 _text(row, "shift"),
             ),
         )
@@ -1271,7 +1388,8 @@ def _import_mechanical_mfg_tables(
         loaded["fact_inventory_on_hand"] = len(tables["fact_inventory_on_hand"])
 
     for row in tables.get("fact_sales_order", []):
-        product_id = product_ids.get(_text(row, "sku"))
+        sku = _text(row, "sku")
+        product_id = product_ids.get(sku)
         customer_id = customer_ids.get(_text(row, "customer_code"))
         if product_id is None:
             dropped_items.append({"sheet": "fact_sales_order", "fk_column": "sku", "target_table": "dim_product", "count": 1})
@@ -1279,12 +1397,19 @@ def _import_mechanical_mfg_tables(
         if customer_id is None:
             dropped_items.append({"sheet": "fact_sales_order", "fk_column": "customer_code", "target_table": "dim_customer", "count": 1})
             continue
+        qty = _number(row, "qty", 0.0)
+        unit_price = _number(row, "unit_price", 0.0)
+        discount_pct = _number(row, "discount_pct", 0.0)
+        revenue_raw = _number(row, "revenue", None)
+        cogs_raw = _number(row, "cogs", None)
+        revenue = revenue_raw if revenue_raw is not None else qty * unit_price * (1 - discount_pct)
+        cogs = cogs_raw if cogs_raw is not None else qty * float(product_costs.get(sku or "", 0.0))
         conn.execute(
             """
             INSERT INTO fact_sales_order (
-                order_id, product_id, customer_id, order_date, promised_date,
+                order_id, product_id, customer_id, order_date, promised_date, actual_ship_date,
                 qty, unit_price, discount_pct, revenue, cogs, channel, status
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 str(_require(row, "order_id", "fact_sales_order")),
@@ -1292,11 +1417,12 @@ def _import_mechanical_mfg_tables(
                 customer_id,
                 _date(row, "order_date"),
                 _date(row, "promised_date", "") or None,
-                _number(row, "qty", 0.0),
-                _number(row, "unit_price", 0.0),
-                _number(row, "discount_pct", 0.0),
-                _number(row, "revenue", 0.0),
-                _number(row, "cogs", 0.0),
+                _date(row, "actual_ship_date", "") or None,
+                qty,
+                unit_price,
+                discount_pct,
+                revenue,
+                cogs,
                 _text(row, "channel"),
                 _text(row, "status", "confirmed"),
             ),
@@ -1365,7 +1491,13 @@ def import_excel(
     template: str = "heavy_industry",
     replace: bool = True,
     backup: bool = True,
+    tables_to_replace: set[str] | None = None,
 ) -> ImportResult:
+    """Import Excel/CSV data into SQLite.
+
+    tables_to_replace: when provided (partial import), only clears and replaces those
+    specific tables — existing data in other tables is preserved.
+    """
     """Import Excel/CSV data into SQLite using the named template's data contract."""
     source = Path(source_path)
     destination = Path(db_path)
@@ -1407,7 +1539,7 @@ def import_excel(
     try:
         _ensure_import_tables(conn, template)
         if replace:
-            _clear_runtime_tables(conn, template)
+            _clear_runtime_tables(conn, template, only_tables=tables_to_replace)
 
         if template == "commerce_logistics":
             loaded, raw_dropped = _import_commerce_tables(conn, tables)

@@ -123,6 +123,35 @@ def test_postgres_connector_adapts_sqlite_date_functions() -> None:
     assert "COALESCE(SUM(revenue), 0)" in adapted
 
 
+def test_postgres_connector_adapts_sqlite_now_date_functions() -> None:
+    from data_connector import PostgreSQLConnector
+
+    sql = """
+    SELECT p.project_name, SUM(f.revenue) AS revenue
+    FROM fact_project_finance f
+    JOIN dim_project p ON p.project_id = f.project_id
+    WHERE strftime('%Y', f.date) = strftime('%Y', 'now')
+      AND ((CAST(strftime('%m', f.date) AS INTEGER) - 1) / 3 + 1) = 1
+    GROUP BY p.project_name
+    """
+    adapted = PostgreSQLConnector._adapt_sql(sql)
+
+    assert "strftime" not in adapted.lower()
+    assert "to_char((f.date)::date, 'YYYY')" in adapted
+    assert "to_char(CURRENT_DATE, 'YYYY')" in adapted
+
+
+def test_postgres_connector_adapts_sqlite_date_now_function() -> None:
+    from data_connector import PostgreSQLConnector
+
+    adapted = PostgreSQLConnector._adapt_sql(
+        "SELECT * FROM fact_project_finance WHERE date('now') >= date"
+    )
+
+    assert "date('now')" not in adapted.lower()
+    assert "CURRENT_DATE" in adapted
+
+
 def test_decision_metadata_auto_with_explain_for_medium_confidence() -> None:
     plan = QueryPlan(
         intent="project",
@@ -185,6 +214,11 @@ def test_query_request_accepts_valid_payload() -> None:
     assert req.session_id == "session_123"
 
 
+def test_query_request_accepts_web_search_mode() -> None:
+    req = QueryRequest(question="So sánh với nguồn web", session_id="session_124", web_search_mode="off")
+    assert req.web_search_mode == "off"
+
+
 def test_execute_sql_query_maps_schema_operational_error_to_value_error(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(settings, "DATA_CONNECTOR", "sqlite")
     db_path = tmp_path / "guardrails_schema_error.db"
@@ -245,6 +279,25 @@ def test_compiler_temporal_filter_applies_for_quarter_hint() -> None:
     lower_sql = filtered.lower()
     assert "where" in lower_sql
     assert "strftime('%Y', po.po_date) = '2024'" in filtered
+    assert "/ 3 + 1) = 1" in filtered
+
+
+def test_relative_temporal_filter_falls_back_to_latest_data_year() -> None:
+    plan = heuristic_plan(
+        "Top 5 dự án có lợi nhuận cao nhất quý 1 năm nay, kèm biên lợi nhuận và so sánh với kế hoạch",
+        primary_intent="project",
+    )
+    sql = build_deterministic_sql(plan, conversation_context=None)
+    assert sql is not None
+
+    filtered = _apply_compiler_temporal_filter(
+        "Top 5 dự án có lợi nhuận cao nhất quý 1 năm nay, kèm biên lợi nhuận và so sánh với kế hoạch",
+        plan,
+        sql,
+    )
+
+    assert "NOT EXISTS (SELECT 1 FROM fact_project_finance" in filtered
+    assert "MAX(strftime('%Y', date))" in filtered
     assert "/ 3 + 1) = 1" in filtered
 
 

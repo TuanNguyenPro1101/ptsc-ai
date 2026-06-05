@@ -160,6 +160,108 @@ def test_upload_document_returns_402_when_rag_limit_reached(tmp_path, monkeypatc
     assert res.status_code == 402
 
 
+# ---------------------------------------------------------------------------
+# Add-from-URL tests (Firecrawl P1 — URL ingested as a standalone RAG doc)
+# ---------------------------------------------------------------------------
+
+
+def _fake_scrape(*_a, **_kw):
+    from firecrawl_client import ScrapeResult
+    return ScrapeResult(markdown="# Tiêu đề\n\nNội dung trang web.", title="Trang ví dụ", source_url="https://example.com")
+
+
+def test_add_url_document_returns_upload_response(tmp_path, monkeypatch) -> None:
+    _setup_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr(main.settings, "FIRECRAWL_ENABLED", True)
+    monkeypatch.setattr("firecrawl_client.scrape_url", _fake_scrape)
+    monkeypatch.setattr(
+        "document_store.ingest_document",
+        lambda *a, **kw: _fake_ingest_result(doc_id="doc_url_1", chunks=2),
+    )
+
+    with TestClient(main.app) as client:
+        _provision_org(client)
+        res = client.post(
+            "/api/orgs/current/documents/from-url",
+            headers=_admin_headers(),
+            json={"url": "https://example.com"},
+        )
+    assert res.status_code == 200, res.text
+    payload = res.json()
+    assert payload["doc_id"] == "doc_url_1"
+    assert payload["chunks"] == 2
+
+
+def test_add_url_document_403_when_feature_disabled(tmp_path, monkeypatch) -> None:
+    _setup_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr(main.settings, "FIRECRAWL_ENABLED", False)
+
+    with TestClient(main.app) as client:
+        _provision_org(client)
+        res = client.post(
+            "/api/orgs/current/documents/from-url",
+            headers=_admin_headers(),
+            json={"url": "https://example.com"},
+        )
+    assert res.status_code == 403
+
+
+def test_add_url_document_503_when_firecrawl_unavailable(tmp_path, monkeypatch) -> None:
+    _setup_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr(main.settings, "FIRECRAWL_ENABLED", True)
+
+    def _unavailable(*_a, **_kw):
+        from firecrawl_client import FirecrawlUnavailable
+        raise FirecrawlUnavailable("Không kết nối được Firecrawl.")
+
+    monkeypatch.setattr("firecrawl_client.scrape_url", _unavailable)
+
+    with TestClient(main.app) as client:
+        _provision_org(client)
+        res = client.post(
+            "/api/orgs/current/documents/from-url",
+            headers=_admin_headers(),
+            json={"url": "https://example.com"},
+        )
+    assert res.status_code == 503
+
+
+def test_add_url_document_402_when_rag_limit_reached(tmp_path, monkeypatch) -> None:
+    """URL ingestion counts against the per-tier RAG doc limit, like a file upload."""
+    _setup_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr(main.settings, "FIRECRAWL_ENABLED", True)
+    monkeypatch.setattr("firecrawl_client.scrape_url", _fake_scrape)
+    from document_store import RagDocLimitError
+
+    def _raise(*a, **kw):
+        raise RagDocLimitError("Đã đạt giới hạn tài liệu RAG của gói.")
+
+    monkeypatch.setattr("document_store.ingest_document", _raise)
+
+    with TestClient(main.app) as client:
+        _provision_org(client)
+        res = client.post(
+            "/api/orgs/current/documents/from-url",
+            headers=_admin_headers(),
+            json={"url": "https://example.com"},
+        )
+    assert res.status_code == 402
+
+
+def test_add_url_document_403_for_non_admin(tmp_path, monkeypatch) -> None:
+    _setup_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr(main.settings, "FIRECRAWL_ENABLED", True)
+
+    with TestClient(main.app) as client:
+        _provision_org(client)
+        res = client.post(
+            "/api/orgs/current/documents/from-url",
+            headers=_viewer_headers(),
+            json={"url": "https://example.com"},
+        )
+    assert res.status_code == 403
+
+
 def test_upload_document_returns_403_for_non_admin(tmp_path, monkeypatch) -> None:
     _setup_settings(tmp_path, monkeypatch)
 

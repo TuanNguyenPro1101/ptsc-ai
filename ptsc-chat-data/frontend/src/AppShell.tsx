@@ -10,11 +10,12 @@ import { ActivateKeyModal } from './components/ActivateKeyModal';
 import { InviteAcceptModal } from './components/InviteAcceptModal';
 import { Sheet, SheetContent } from './components/ui/sheet';
 import {
-  getCurrentOrg, getCurrentOrgReadiness, getCurrentOrgUsage,
-  getPendingInvites, getStoredWorkspaceOrgId, listTemplates,
+  getCurrentOrg, getCurrentOrgFeatures, getCurrentOrgReadiness, getCurrentOrgUsage,
+  getPendingInvites, getStoredWorkspaceOrgId, listTemplates, updateCurrentOrgAiExcelImportFeature,
+  updateCurrentOrgWebSearchFeature,
 } from './api';
 import { supabase } from './lib/supabase';
-import type { OrgReadinessResponse, OrgSummaryResponse, OrgUsageResponse, PendingInviteDetail } from './types';
+import type { OrgFeatureSettingsResponse, OrgReadinessResponse, OrgSummaryResponse, OrgUsageResponse, PendingInviteDetail, WebSearchMode } from './types';
 import {
   Activity, Database, Loader2, MessageSquare, X,
   PanelLeftClose, PanelLeftOpen, Settings, Sparkles,
@@ -23,6 +24,20 @@ import { useBackendStatus } from './hooks/useBackendStatus';
 import { useOfflineCache } from './hooks/useOfflineCache';
 import { buildPersonaStorageKey } from './personaStorage';
 import { templateLabel as getTemplateLabel } from './lib/templateLabels';
+
+// Lowercase substrings that signal the user wants fresh/external web info. When the
+// web-search toggle is off and one of these appears, web search auto-activates.
+// Strip diacritics so the match survives NFC/NFD differences (macOS can feed
+// NFD-composed text, which makes a naive `includes()` against NFC literals miss).
+// The backend repeats this check authoritatively; this is just the immediate hint.
+const stripDiacritics = (s: string): string =>
+  s.normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
+
+const WEB_SEARCH_KEYWORDS = [
+  'tin tuc', 'moi nhat', 'cap nhat', 'hom nay', 'gan day', 'xu huong',
+  'doi thu', 'thi truong', 'ty gia', 'lai suat', 'thong tu', 'nghi dinh',
+  'tren web', 'tren mang', 'google', 'internet', 'news', 'latest', 'trend',
+];
 
 const ResultPanel = lazy(async () => {
   const mod = await import('./components/ResultPanel');
@@ -48,7 +63,7 @@ const TEMPLATE_INPUT_PLACEHOLDERS: Record<string, string> = {
 };
 
 const DEFAULT_STARTER_CARDS: StarterCard[] = [
-  { icon: <Database className="h-4 w-4" />, label: 'Hiệu quả dự án', text: 'Top 5 dự án có lợi nhuận cao nhất trong năm nay?' },
+  { icon: <Database className="h-4 w-4" />, label: 'Hiệu quả dự án', text: 'Top 5 dự án có lợi nhuận cao nhất quý 1 năm nay, kèm biên lợi nhuận và so sánh với kế hoạch' },
   { icon: <Activity className="h-4 w-4" />, label: 'Biến động chi phí', text: 'Dự án nào có chi phí tăng đột biến trong 12 tháng gần nhất?' },
   { icon: <Sparkles className="h-4 w-4" />, label: 'Rủi ro tiến độ', text: 'Dự án nào đang trễ tiến độ và có billing thấp nhất so với kế hoạch?' },
 ];
@@ -91,6 +106,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const [workspaceOrg, setWorkspaceOrg] = useState<OrgSummaryResponse | null>(null);
   const [workspaceUsage, setWorkspaceUsage] = useState<OrgUsageResponse | null>(null);
   const [workspaceReadiness, setWorkspaceReadiness] = useState<OrgReadinessResponse | null>(null);
+  const [workspaceFeatures, setWorkspaceFeatures] = useState<OrgFeatureSettingsResponse | null>(null);
   const [showHub, setShowHub] = useState(false);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
   const [workspaceError, setWorkspaceError] = useState('');
@@ -99,6 +115,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const [pendingInvite, setPendingInvite] = useState<PendingInviteDetail | null>(null);
   const [selectedSampleIdx, setSelectedSampleIdx] = useState<number | null>(null);
   const [starterCards, setStarterCards] = useState<StarterCard[]>(DEFAULT_STARTER_CARDS);
+  const [chatWebSearchMode, setChatWebSearchMode] = useState<WebSearchMode>('off');
 
   const personaStorageKey = buildPersonaStorageKey(workspaceOrg?.org_id, workspaceOrg?.industry);
   const {
@@ -151,6 +168,9 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const effectiveLockReason = isOffline
     ? 'Backend tạm thời không khả dụng — Đang thử kết nối lại...'
     : lockedReason;
+  // Web search is opt-in: the toggle starts OFF and activates on a manual click or a
+  // web-intent keyword (see handleSendMessage). When ON, every query searches the web.
+  const defaultWebSearchMode: WebSearchMode = 'off';
 
   const shellScrollClass = isSetupRoute
     ? 'flex flex-1 min-h-0 flex-col overflow-y-auto print:overflow-visible'
@@ -165,17 +185,48 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
     setWorkspaceLoading(true);
     setWorkspaceError('');
     try {
-      const [org, usage, readiness] = await Promise.all([
-        getCurrentOrg(), getCurrentOrgUsage(), getCurrentOrgReadiness(),
+      const [org, usage, readiness, features] = await Promise.all([
+        getCurrentOrg(), getCurrentOrgUsage(), getCurrentOrgReadiness(), getCurrentOrgFeatures(),
       ]);
       setWorkspaceOrg(org);
       setWorkspaceUsage(usage);
       setWorkspaceReadiness(readiness);
+      setWorkspaceFeatures(features);
     } catch (error) {
       setWorkspaceError(error instanceof Error ? error.message : 'Không thể tải trạng thái workspace.');
     } finally {
       setWorkspaceLoading(false);
     }
+  }
+
+  useEffect(() => {
+    setChatWebSearchMode(defaultWebSearchMode);
+  }, [currentSessionId, defaultWebSearchMode]);
+
+  async function handleUpdateWorkspaceWebSearch(enabled: boolean) {
+    const next = await updateCurrentOrgWebSearchFeature(enabled);
+    setWorkspaceFeatures(next);
+    setChatWebSearchMode(next.web_search.enabled ? 'auto' : 'off');
+  }
+
+  async function handleUpdateWorkspaceAiExcelImport(enabled: boolean) {
+    const next = await updateCurrentOrgAiExcelImportFeature(enabled);
+    setWorkspaceFeatures(next);
+  }
+
+  function handleSendMessage(text: string, opts?: { webSearchMode?: WebSearchMode }) {
+    let mode = opts?.webSearchMode ?? chatWebSearchMode;
+    // Auto-activate web search when the toggle is off but the question clearly wants
+    // fresh external info — and flip the toggle ON so the user sees it's active.
+    if (mode === 'off' && workspaceFeatures?.web_search.allowed && workspaceFeatures?.web_search.enabled) {
+      const t = stripDiacritics(text);
+      const wantsWeb = WEB_SEARCH_KEYWORDS.some((k) => t.includes(k));
+      if (wantsWeb) {
+        mode = 'auto';
+        setChatWebSearchMode('auto');
+      }
+    }
+    sendMessage(text, { webSearchMode: mode }).catch(console.error);
   }
 
   useEffect(() => {
@@ -261,7 +312,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
             <ChatPanel
               messages={messages}
               suggestions={suggestions}
-              onSendMessage={sendMessage}
+              onSendMessage={handleSendMessage}
               onRetryMessage={retryMessage}
               onClarifyMessage={clarifyMessage}
               sessionTitle={sessionTitle}
@@ -276,6 +327,9 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
               placeholder={TEMPLATE_INPUT_PLACEHOLDERS[String(workspaceOrg?.industry || '')]}
               isOffline={isOffline}
               onActivate={() => setShowActivateModal(true)}
+              webSearchState={workspaceFeatures?.web_search}
+              webSearchMode={chatWebSearchMode}
+              onWebSearchModeChange={setChatWebSearchMode}
             />
           </SheetContent>
         </Sheet>
@@ -294,7 +348,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
             <ChatPanel
               messages={messages}
               suggestions={suggestions}
-              onSendMessage={sendMessage}
+              onSendMessage={handleSendMessage}
               onRetryMessage={retryMessage}
               onClarifyMessage={clarifyMessage}
               sessionTitle={sessionTitle}
@@ -309,6 +363,9 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
               placeholder={TEMPLATE_INPUT_PLACEHOLDERS[String(workspaceOrg?.industry || '')]}
               isOffline={isOffline}
               onActivate={() => setShowActivateModal(true)}
+              webSearchState={workspaceFeatures?.web_search}
+              webSearchMode={chatWebSearchMode}
+              onWebSearchModeChange={setChatWebSearchMode}
             />
           )}
         </aside>
@@ -453,7 +510,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
                   readiness={workspaceReadiness}
                   isAdmin={isAdminRole}
                   actionHref={isAdminRole ? '/dashboard/setup' : undefined}
-                  actionLabel={isAdminRole ? 'Hoàn tất setup →' : undefined}
+                  actionLabel={isAdminRole ? 'Hoàn tất setup' : undefined}
                 />
               </div>
             )}
@@ -481,6 +538,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
                   <SetupWizard
                     org={workspaceOrg}
                     usage={workspaceUsage}
+                    aiExcelImportState={workspaceFeatures?.ai_excel_import}
                     onWorkspaceRefresh={loadWorkspaceState}
                     onExit={() => navigateWithinApp('/dashboard')}
                   />
@@ -505,7 +563,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
                 onSelectCard={(idx, text) => {
                   if (isOffline || selectedSampleIdx !== null) return;
                   setSelectedSampleIdx(idx);
-                  sendMessage(text);
+                  handleSendMessage(text);
                 }}
               />
             ) : null}
@@ -515,15 +573,18 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
 
       {/* Workspace Hub Modal */}
       {workspaceOrg && (
-        <WorkspaceHub
-          open={showHub}
-          onClose={() => setShowHub(false)}
-          isAdmin={isAdminRole}
-          org={workspaceOrg}
-          usage={workspaceUsage}
-          userEmail={userEmail}
-          onWorkspaceRefresh={loadWorkspaceState}
-        />
+              <WorkspaceHub
+                open={showHub}
+                onClose={() => setShowHub(false)}
+                isAdmin={isAdminRole}
+                org={workspaceOrg}
+                usage={workspaceUsage}
+                userEmail={userEmail}
+                featureSettings={workspaceFeatures}
+                onUpdateAiExcelImportEnabled={handleUpdateWorkspaceAiExcelImport}
+                onUpdateWebSearchEnabled={handleUpdateWorkspaceWebSearch}
+                onWorkspaceRefresh={loadWorkspaceState}
+              />
       )}
 
       <footer className="flex-none border-t border-slate-200 bg-white py-1 px-4 text-center text-[11px] font-medium text-slate-500 print:hidden flex items-center justify-between">

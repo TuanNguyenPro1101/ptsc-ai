@@ -7,7 +7,9 @@ import {
   ChatSessionDetail,
   Message,
   FeedbackRating,
+  WebSearchMode,
   TemplateCatalogEntry,
+  OrgFeatureSettingsResponse,
   OrgSummaryResponse,
   OrgReadinessResponse,
   OrgMemberInviteResponse,
@@ -334,6 +336,7 @@ export async function askQuestion(
   sessionId: string,
   personaId?: string,
   clarificationEntitySetId?: string,
+  webSearchMode?: WebSearchMode,
 ): Promise<QueryResponse> {
   let res: Response;
   try {
@@ -344,6 +347,9 @@ export async function askQuestion(
     };
     if (clarificationEntitySetId) {
       body.clarification_entity_set_id = clarificationEntitySetId;
+    }
+    if (webSearchMode) {
+      body.web_search_mode = webSearchMode;
     }
     res = await apiFetch('/query', {
       method: 'POST',
@@ -367,6 +373,7 @@ export async function askQuestionStream(
   onEvent: (event: QueryStreamEvent) => void,
   personaId?: string,
   clarificationEntitySetId?: string,
+  webSearchMode?: WebSearchMode,
 ): Promise<QueryResponse> {
   const controller = new AbortController();
   const timeoutMs = getStreamTimeoutMs();
@@ -388,6 +395,9 @@ export async function askQuestionStream(
     };
     if (clarificationEntitySetId) {
       body.clarification_entity_set_id = clarificationEntitySetId;
+    }
+    if (webSearchMode) {
+      body.web_search_mode = webSearchMode;
     }
     res = await apiFetch('/query/stream', {
       method: 'POST',
@@ -587,6 +597,9 @@ export interface PersonaItem {
   narrative_style: string;
   default_period: string | null;
   default_metrics: string[];
+  time_horizon?: string | null;
+  decision_context?: string | null;
+  example_insight?: string | null;
 }
 
 export async function listPersonas(templateSlug: string): Promise<PersonaItem[]> {
@@ -604,6 +617,32 @@ export async function getCurrentOrg(): Promise<OrgSummaryResponse> {
   const payload = normalizeApiPayload(await res.json());
   persistWorkspaceIdentity(payload);
   return payload;
+}
+
+export async function getCurrentOrgFeatures(): Promise<OrgFeatureSettingsResponse> {
+  const res = await apiFetch('/orgs/current/features', { headers: pilotHeaders() });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function updateCurrentOrgWebSearchFeature(enabled: boolean): Promise<OrgFeatureSettingsResponse> {
+  const res = await apiFetch('/orgs/current/features/web-search', {
+    method: 'PATCH',
+    headers: { ...pilotHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function updateCurrentOrgAiExcelImportFeature(enabled: boolean): Promise<OrgFeatureSettingsResponse> {
+  const res = await apiFetch('/orgs/current/features/ai-excel-import', {
+    method: 'PATCH',
+    headers: { ...pilotHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
 }
 
 export async function activateOrg(key: string): Promise<OrgActivationResponse> {
@@ -861,9 +900,36 @@ export async function declinePendingInvite(orgId: string): Promise<void> {
   if (!res.ok) throw new Error(await parseErrorMessage(res));
 }
 
-export async function previewCurrentOrgImport(file: File): Promise<DataImportPreviewResponse> {
+export interface CurrentOrgImportOptions {
+  description?: string;
+  mappingPlanId?: string;
+  mappingPlanJson?: unknown;
+}
+
+function appendImportFiles(formData: FormData, files: File | File[]): void {
+  const normalized = Array.isArray(files) ? files : [files];
+  normalized.forEach((file, index) => {
+    const key = normalized.length === 1 && index === 0 ? 'file' : 'files';
+    formData.append(key, file);
+  });
+}
+
+function appendImportOptions(formData: FormData, options?: CurrentOrgImportOptions): void {
+  if (!options) return;
+  if (options.description) formData.append('description', options.description);
+  if (options.mappingPlanId) formData.append('mapping_plan_id', options.mappingPlanId);
+  if (options.mappingPlanJson) {
+    formData.append('mapping_plan_json', JSON.stringify(options.mappingPlanJson));
+  }
+}
+
+export async function previewCurrentOrgImport(
+  files: File | File[],
+  options?: CurrentOrgImportOptions,
+): Promise<DataImportPreviewResponse> {
   const formData = new FormData();
-  formData.append('file', file);
+  appendImportFiles(formData, files);
+  appendImportOptions(formData, options);
   const res = await apiFetch('/orgs/current/data/import-preview', {
     method: 'POST',
     headers: { ...pilotHeaders() },
@@ -873,9 +939,29 @@ export async function previewCurrentOrgImport(file: File): Promise<DataImportPre
   return normalizeApiPayload(await res.json());
 }
 
-export async function commitCurrentOrgImport(file: File): Promise<DataImportCommitResponse> {
+export async function runCurrentOrgImportAiMap(
+  files: File | File[],
+  options?: CurrentOrgImportOptions,
+): Promise<DataImportPreviewResponse> {
   const formData = new FormData();
-  formData.append('file', file);
+  appendImportFiles(formData, files);
+  appendImportOptions(formData, options);
+  const res = await apiFetch('/orgs/current/data/import-ai-map', {
+    method: 'POST',
+    headers: { ...pilotHeaders() },
+    body: formData,
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function commitCurrentOrgImport(
+  files: File | File[],
+  options?: CurrentOrgImportOptions,
+): Promise<DataImportCommitResponse> {
+  const formData = new FormData();
+  appendImportFiles(formData, files);
+  appendImportOptions(formData, options);
   const res = await apiFetch('/orgs/current/data/import', {
     method: 'POST',
     headers: { ...pilotHeaders() },
@@ -904,6 +990,16 @@ export async function uploadOrgDocument(file: File): Promise<import('./types').O
     method: 'POST',
     headers: pilotHeaders(),
     body: form,
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function addOrgDocumentFromUrl(url: string): Promise<import('./types').OrgDocumentUploadResponse> {
+  const res = await apiFetch('/orgs/current/documents/from-url', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify({ url }),
   });
   if (!res.ok) throw new Error(await parseErrorMessage(res));
   return normalizeApiPayload(await res.json());
@@ -1109,9 +1205,35 @@ export async function createOrgMemoryEntry(body: {
   return normalizeApiPayload(await res.json());
 }
 
+export async function updateOrgMemoryEntry(id: string, body: {
+  category?: string;
+  key?: string;
+  value?: string;
+  aliases?: string[];
+  source?: string;
+  confidence?: number;
+  status?: string;
+}): Promise<import('./types').OrgMemoryEntry> {
+  const res = await apiFetch(`/org-memory/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
 export async function approveOrgMemoryEntry(id: string): Promise<void> {
   const res = await apiFetch(`/org-memory/${encodeURIComponent(id)}/approve`, {
     method: 'POST',
+    headers: pilotHeaders(),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+}
+
+export async function deleteOrgMemoryEntry(id: string): Promise<void> {
+  const res = await apiFetch(`/org-memory/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
     headers: pilotHeaders(),
   });
   if (!res.ok) throw new Error(await parseErrorMessage(res));

@@ -63,8 +63,20 @@ export function ArtifactsPanel() {
     );
   }
 
-  const typeLabel = (type: string) =>
-    type === 'data_health' ? 'Sức khỏe dữ liệu' : type === 'investigation' ? 'Điều tra' : type;
+  const typeLabel = (type: string) => {
+    if (type === 'data_health') return 'Sức khỏe dữ liệu';
+    if (type === 'investigation') return 'Điều tra';
+    if (type === 'import_plan') return 'Kế hoạch import';
+    if (type === 'web_fusion') return 'Nguồn web';
+    return type;
+  };
+
+  const typeTone = (type: string) => {
+    if (type === 'data_health') return 'bg-emerald-100 text-emerald-800';
+    if (type === 'web_fusion') return 'bg-violet-100 text-violet-800';
+    if (type === 'import_plan') return 'bg-amber-100 text-amber-800';
+    return 'bg-blue-100 text-blue-800';
+  };
 
   return (
     <div className="p-4 space-y-4 max-w-4xl mx-auto">
@@ -73,7 +85,7 @@ export function ArtifactsPanel() {
       </div>
 
       <div className="flex gap-2">
-        {(['', 'investigation', 'data_health'] as const).map((f) => (
+        {(['', 'investigation', 'data_health', 'web_fusion', 'import_plan'] as const).map((f) => (
           <button
             key={f}
             onClick={() => setFilter(f)}
@@ -122,17 +134,15 @@ export function ArtifactsPanel() {
             >
               <div className="flex items-center gap-2">
                 <span
-                  className={`inline-block px-2 py-0.5 text-[11px] font-medium rounded ${
-                    a.type === 'data_health'
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : 'bg-blue-100 text-blue-800'
-                  }`}
+                  className={`inline-block px-2 py-0.5 text-[11px] font-medium rounded ${typeTone(a.type)}`}
                 >
                   {typeLabel(a.type)}
                 </span>
                 <span className="text-sm font-medium text-slate-800 truncate">{a.title}</span>
-                {a.status === 'archived' && (
-                  <span className="px-1.5 py-0.5 text-[10px] bg-slate-200 text-slate-500 rounded">Đã lưu trữ</span>
+                {a.status !== 'saved' && (
+                  <span className="px-1.5 py-0.5 text-[10px] bg-slate-200 text-slate-600 rounded">
+                    {a.status === 'pending' ? 'Đang chạy' : a.status === 'failed' ? 'Lỗi' : 'Đã lưu trữ'}
+                  </span>
                 )}
               </div>
               {a.summary && <p className="text-xs text-slate-500 mt-1 line-clamp-2">{a.summary}</p>}

@@ -5,8 +5,10 @@ const { mockUseChat } = vi.hoisted(() => ({
   mockUseChat: vi.fn(),
 }));
 
-const { mockGetCurrentOrg, mockGetCurrentOrgUsage, mockGetCurrentOrgReadiness, mockGetPendingInvites, mockGetStoredWorkspaceOrgId, mockListTemplates } = vi.hoisted(() => ({
+const { mockGetCurrentOrg, mockGetCurrentOrgFeatures, mockUpdateCurrentOrgWebSearchFeature, mockGetCurrentOrgUsage, mockGetCurrentOrgReadiness, mockGetPendingInvites, mockGetStoredWorkspaceOrgId, mockListTemplates } = vi.hoisted(() => ({
   mockGetCurrentOrg: vi.fn(),
+  mockGetCurrentOrgFeatures: vi.fn(),
+  mockUpdateCurrentOrgWebSearchFeature: vi.fn(),
   mockGetCurrentOrgUsage: vi.fn(),
   mockGetCurrentOrgReadiness: vi.fn(),
   mockGetPendingInvites: vi.fn(),
@@ -20,6 +22,8 @@ vi.mock('./hooks/useChat', () => ({
 
 vi.mock('./api', () => ({
   getCurrentOrg: mockGetCurrentOrg,
+  getCurrentOrgFeatures: mockGetCurrentOrgFeatures,
+  updateCurrentOrgWebSearchFeature: mockUpdateCurrentOrgWebSearchFeature,
   getCurrentOrgUsage: mockGetCurrentOrgUsage,
   getCurrentOrgReadiness: mockGetCurrentOrgReadiness,
   getPendingInvites: mockGetPendingInvites,
@@ -108,6 +112,26 @@ const READINESS_FIXTURE = {
   checked_at: '2026-05-19T08:05:00Z',
 };
 
+const FEATURE_FIXTURE = {
+  org_id: 'org_alpha',
+  ai_excel_import: {
+    feature_key: 'ai_excel_import' as const,
+    allowed: true,
+    enabled: true,
+    locked_reason: null,
+    required_tiers: ['growth', 'business'],
+    org_tier: 'growth',
+  },
+  web_search: {
+    feature_key: 'web_search' as const,
+    allowed: true,
+    enabled: true,
+    locked_reason: null,
+    required_tiers: ['growth', 'business'],
+    org_tier: 'growth',
+  },
+};
+
 describe('AppShell setup and readiness gating', () => {
   beforeEach(() => {
     mockUseChat.mockReturnValue({
@@ -127,6 +151,8 @@ describe('AppShell setup and readiness gating', () => {
       isAwaitingFirstResponse: false,
     });
     mockGetStoredWorkspaceOrgId.mockReturnValue('org_alpha');
+    mockGetCurrentOrgFeatures.mockResolvedValue(FEATURE_FIXTURE);
+    mockUpdateCurrentOrgWebSearchFeature.mockResolvedValue(FEATURE_FIXTURE);
     mockGetCurrentOrgUsage.mockResolvedValue(USAGE_FIXTURE);
     mockGetCurrentOrgReadiness.mockResolvedValue(READINESS_FIXTURE);
     mockGetPendingInvites.mockResolvedValue([]);

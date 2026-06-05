@@ -78,8 +78,13 @@ def provision_tenant(org_id: str, industry: str = "heavy_industry", database_url
     if not url:
         raise RuntimeError("provision_tenant requires a Postgres DATABASE_URL")
 
-    schema = _schema_name(org_id)
-    quoted_schema = _quote_ident(schema)
+    # "default" org uses public schema (matches acquire() which skips redirect for "default")
+    if org_id == "default":
+        schema = "public"
+        quoted_schema = "public"
+    else:
+        schema = _schema_name(org_id)
+        quoted_schema = _quote_ident(schema)
     pool = get_pool(url)
 
     # Load schema DDL — strip SQLite-specific constructs
@@ -89,7 +94,8 @@ def provision_tenant(org_id: str, industry: str = "heavy_industry", database_url
     schema_ddl = schema_ddl.replace("REAL", "DOUBLE PRECISION")
 
     with pool.connection() as conn:
-        conn.execute(f"CREATE SCHEMA IF NOT EXISTS {quoted_schema}")
+        if schema != "public":
+            conn.execute(f"CREATE SCHEMA IF NOT EXISTS {quoted_schema}")
         conn.execute(f"SET search_path TO {quoted_schema}, public")
         # Run each statement individually (executescript is SQLite-only)
         for statement in _split_sql(schema_ddl):
@@ -208,6 +214,102 @@ def tenant_exists(org_id: str, database_url: str | None = None) -> bool:
             (schema,),
         ).fetchone()
         return row is not None
+
+
+def apply_postgres_tenant_patches(database_url: str | None = None) -> None:
+    """Apply per-tenant schema patches that cannot be expressed in static init scripts.
+
+    Called once at startup (main.py) when DATA_CONNECTOR=postgres. Each patch is
+    idempotent — safe to run on every deploy.
+
+    Current patches:
+      P001: fact_production_run.product_id DROP NOT NULL (all schemas, mech partial import).
+      P002: add fact_sales_order.actual_ship_date + fact_production_run.defect_reason.
+    """
+    import logging
+    from config import settings
+
+    if str(getattr(settings, "DATA_CONNECTOR", "") or "").strip().lower() == "sqlite":
+        return
+
+    from postgres_pool import get_pool
+
+    url = database_url or settings.DATABASE_URL
+    if not url:
+        return
+
+    log = logging.getLogger(__name__)
+    pool = get_pool(url)
+    try:
+        with pool.connection() as conn:
+            # P001: fact_production_run.product_id nullable for mechanical partial import
+            conn.execute("""
+                DO $$
+                DECLARE
+                    r RECORD;
+                BEGIN
+                    FOR r IN
+                        SELECT schema_name
+                        FROM information_schema.schemata
+                        WHERE schema_name = 'public' OR schema_name LIKE 'org_%'
+                        ORDER BY schema_name
+                    LOOP
+                        IF EXISTS (
+                            SELECT 1 FROM information_schema.columns
+                            WHERE table_schema = r.schema_name
+                              AND table_name   = 'fact_production_run'
+                              AND column_name  = 'product_id'
+                              AND is_nullable  = 'NO'
+                        ) THEN
+                            EXECUTE format(
+                                'ALTER TABLE %I.fact_production_run ALTER COLUMN product_id DROP NOT NULL',
+                                r.schema_name
+                            );
+                        END IF;
+                    END LOOP;
+                END;
+                $$
+            """)
+            conn.execute("""
+                DO $$
+                DECLARE
+                    r RECORD;
+                BEGIN
+                    FOR r IN
+                        SELECT schema_name
+                        FROM information_schema.schemata
+                        WHERE schema_name = 'public' OR schema_name LIKE 'org_%'
+                        ORDER BY schema_name
+                    LOOP
+                        IF EXISTS (
+                            SELECT 1 FROM information_schema.tables
+                            WHERE table_schema = r.schema_name
+                              AND table_name   = 'fact_sales_order'
+                        ) THEN
+                            EXECUTE format(
+                                'ALTER TABLE %I.fact_sales_order ADD COLUMN IF NOT EXISTS actual_ship_date DATE',
+                                r.schema_name
+                            );
+                        END IF;
+
+                        IF EXISTS (
+                            SELECT 1 FROM information_schema.tables
+                            WHERE table_schema = r.schema_name
+                              AND table_name   = 'fact_production_run'
+                        ) THEN
+                            EXECUTE format(
+                                'ALTER TABLE %I.fact_production_run ADD COLUMN IF NOT EXISTS defect_reason TEXT',
+                                r.schema_name
+                            );
+                        END IF;
+                    END LOOP;
+                END;
+                $$
+            """)
+            conn.commit()
+        log.info("apply_postgres_tenant_patches: completed")
+    except Exception as exc:
+        log.warning("apply_postgres_tenant_patches: non-fatal error — %s", exc)
 
 
 def _split_sql(ddl: str) -> list[str]:

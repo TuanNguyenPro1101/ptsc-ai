@@ -128,11 +128,17 @@ TEMPLATE_KPI_KEYWORDS = {
     "mechanical_manufacturing": [
         # Narrow patterns first — prevent over-broad matches hijacking routing
         ("oee", re.compile(r"(\boee\b|hi[eệ]u\s*su[aấ]t\s*thi[eế]t\s*b[iị]|overall\s*equipment|availability|performance|quality)", flags=re.IGNORECASE)),
+        ("defect_by_reason", re.compile(r"(nguy[eê]n\s*nh[aâ]n\s*l[oỗ]i|pareto.*l[oỗ]i|l[oỗ]i.*nguy[eê]n\s*nh[aâ]n|defect\s*(?:reason|pareto))", flags=re.IGNORECASE)),
         ("defect_rate", re.compile(r"(t[yỷ]\s*l[eệ]\s*l[oỗ]i|defect|ph[eế]\s*ph[aẩ]m|\bng\b|scrap)", flags=re.IGNORECASE)),
         # B1 — lead time (narrow: must mention time/lead/cycle explicitly)
         ("production_lead_time_days", re.compile(r"(lead\s*time|th[oờ]i\s*gian\s*s[aả]n\s*xu[aấ]t|cycle\s*time|th[oờ]i\s*gian\s*ho[aà]n\s*th[aà]nh|s[aả]n\s*xu[aấ]t\s*m[aấ]t\s*bao\s*l[aâ]u)", flags=re.IGNORECASE)),
         ("production_yield", re.compile(r"(s[aả]n\s*l[uư][oợ]ng|output|s[oố]\s*l[uư][oợ]ng\s*s[aả]n\s*xu[aấ]t|yield|good\s*qty|t[yỷiỉ]\s*l[eệ]\s*[đd][aạ]t|m[aá]y.*ch[aạ]y\s*nhi[eề]u|ch[aạ]y\s*nhi[eề]u\s*nh[aấ]t|ho[aạ]t\s*[đd][oộ]ng\s*nhi[eề]u)", flags=re.IGNORECASE)),
+        ("mtbf_hours", re.compile(r"(\bmtbf\b|[đd][oộ]\s*tin\s*c[aậ]y\s*m[aá]y|th[oờ]i\s*gian\s*gi[uữ]a\s*h[oỏ]ng\s*h[oó]c|mean\s*time\s*between\s*failures?)", flags=re.IGNORECASE)),
+        ("mttr_hours", re.compile(r"(\bmttr\b|th[oờ]i\s*gian\s*s[uử]a\s*ch[uữ]a|th[oờ]i\s*gian\s*kh[oô]i\s*ph[uụ]c|mean\s*time\s*to\s*repair)", flags=re.IGNORECASE)),
         ("downtime_hours_by_reason", re.compile(r"(downtime|d[uừ]ng\s*m[aá]y|gi[oờ]\s*d[uừ]ng\s*m[aá]y|th[oờ]i\s*gian\s*d[uừ]ng|breakdown)", flags=re.IGNORECASE)),
+        ("otd_pct", re.compile(r"((giao|[đd][oơ]n).*(đ[uú]ng\s*h[aạ]n|đ[uú]ng\s*h[eẹ]n)|on[-\s]*time\s*delivery|\botd\b)", flags=re.IGNORECASE)),
+        ("late_order_rate", re.compile(r"([đd][oơ]n.*tr[eễ]|giao.*tr[eễ]|late\s*order|t[yỷ]\s*l[eệ]\s*[đd][oơ]n\s*tr[eễ])", flags=re.IGNORECASE)),
+        ("order_lead_time_days", re.compile(r"(lead\s*time.*([đd][oơ]n|giao)|th[oờ]i\s*gian\s*giao\s*th[ựu]c\s*t[eế]|th[oờ]i\s*gian\s*t[ừư]\s*[đd][ặa]t\s*h[aà]ng\s*[đd][ếe]n\s*giao|actual\s*ship\s*lead\s*time)", flags=re.IGNORECASE)),
         # B2 — channel MoM (narrow: channel + comparison/growth signal)
         ("sales_by_channel", re.compile(r"(k[eê]nh.*(t[aă]ng\s*tr[uư][oở]ng|so\s*v[oớ]i|mom|t[aă]ng|gi[aả]m)|(t[aă]ng\s*tr[uư][oở]ng|so\s*s[aá]nh|mom).*k[eê]nh)", flags=re.IGNORECASE)),
         ("sales_revenue", re.compile(r"(doanh\s*thu|revenue|doanh\s*s[oố]|sales|b[aá]n\s*h[aà]ng)", flags=re.IGNORECASE)),

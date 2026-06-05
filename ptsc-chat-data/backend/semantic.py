@@ -769,6 +769,7 @@ FIELD_LABEL_OVERRIDES = {
   "actual_qty": "sản lượng thực",
   "planned_qty": "sản lượng kế hoạch",
   "defect_qty": "sản lượng lỗi",
+  "defect_reason": "nhóm nguyên nhân lỗi",
   "defect_rate_pct": "tỷ lệ lỗi (%)",
   "yield_rate": "tỷ lệ đạt",
   "oee": "OEE (hiệu suất thiết bị)",
@@ -789,6 +790,7 @@ FIELD_LABEL_OVERRIDES = {
   "snapshot_date": "ngày chụp",
   "run_date": "ngày sản xuất",
   "order_date": "ngày đặt hàng",
+  "actual_ship_date": "ngày giao thực tế",
   "shift": "ca làm việc",
 }
 

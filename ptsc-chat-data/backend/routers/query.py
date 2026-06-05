@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
+import unicodedata
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -18,6 +20,7 @@ from fastapi.responses import StreamingResponse
 
 from config import settings
 from document_store import search_documents
+from feature_settings_store import resolve_web_search_feature_state
 from mdm import mdm_resolver
 from observability import (
     abort_trace,
@@ -86,6 +89,13 @@ from fusion import FusionResult, fuse_responses
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
+_WEB_FUSION_SQL_SIGNAL = re.compile(
+    r"\b(doanh\s*thu|revenue|loi\s*nhuan|profit|chi\s*phi|cost|oee|san\s*luong|"
+    r"defect|loi|downtime|dung\s*may|ton\s*kho|inventory|cong\s*no|ar|don\s*hang|"
+    r"khach\s*hang|customer|sku|san\s*pham|machine|may|kpi|so\s*lieu|du\s*lieu)\b",
+    flags=re.IGNORECASE,
+)
+
 
 def _record_trial_query_success(access_context: dict[str, Any], snapshot: dict[str, Any]) -> int:
     if not snapshot.get("enforced"):
@@ -108,6 +118,149 @@ def _resolve_workspace_template_slug(access_context: dict[str, Any]) -> str | No
         return None
     slug = str(org.get("setup_template") or org.get("industry") or "").strip()
     return slug or None
+
+
+def _normalize_web_fusion_text(text: str) -> str:
+    lowered = str(text or "").lower()
+    decomposed = unicodedata.normalize("NFKD", lowered)
+    stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    return stripped.replace("đ", "d")
+
+
+def _should_run_company_sql_leg(question: str) -> bool:
+    return bool(_WEB_FUSION_SQL_SIGNAL.search(_normalize_web_fusion_text(question)))
+
+
+# Keywords (diacritic-stripped form) that auto-activate web search even when the
+# chat toggle is off — mirrors the client-side list in frontend AppShell.tsx, but
+# this server check is the AUTHORITATIVE trigger: the client `includes()` match is
+# NFC-sensitive (macOS can feed NFD-composed text), so it silently misses. Keep the
+# two lists roughly in sync; the backend wins on correctness.
+_WEB_SEARCH_AUTO_KEYWORDS: tuple[str, ...] = (
+    "tin tuc", "moi nhat", "cap nhat", "hom nay", "gan day", "xu huong",
+    "doi thu", "thi truong", "ty gia", "lai suat", "thong tu", "nghi dinh",
+    "tren web", "tren mang", "google", "internet", "news", "latest", "trend",
+)
+
+
+def _question_wants_web_search(question: str) -> bool:
+    """True when the question carries a fresh-external-info keyword. Diacritic-safe:
+    normalizes via NFKD + combining-mark strip + đ→d before matching."""
+    normalized = re.sub(r"\s+", " ", _normalize_web_fusion_text(question)).strip()
+    return any(kw in normalized for kw in _WEB_SEARCH_AUTO_KEYWORDS)
+
+
+def _apply_web_search_intent_override(req: QueryRequest, request_intent: Any, access_context: dict[str, Any]) -> Any:
+    """Force the web-fusion route when the web-search toggle is on (mode != 'off')
+    OR the question carries a web-search keyword — provided the workspace has the
+    feature enabled. On a keyword hit while the toggle is off, mutate
+    ``req.web_search_mode`` to 'auto' so the downstream web leg actually runs
+    (``_resolve_web_search_runtime`` gates it on the mode). Returns the (possibly
+    updated) request_intent. Shared by /api/query AND /api/query/stream so the two
+    paths can never drift.
+
+    IMPORTANT: do NOT early-return on already-web_company_fusion before the keyword
+    check. If the planner already classified the intent as web_company_fusion but the
+    globe toggle is OFF, a keyword hit must still mutate req.web_search_mode → 'auto';
+    skipping the mutation leaves mode='off' and _resolve_web_search_runtime silently
+    disables the web leg even though the question warrants it."""
+    mode = str(req.web_search_mode or "auto").strip().lower()
+    already_web_fusion = request_intent.request_intent == "web_company_fusion"
+
+    # mode="off" + no keyword + not already routed to web → nothing to do
+    keyword_hit = mode == "off" and _question_wants_web_search(req.question)
+    if mode == "off" and not keyword_hit and not already_web_fusion:
+        return request_intent
+
+    # keyword auto-activate: mutate mode so _resolve_web_search_runtime enables the web leg
+    if keyword_hit:
+        feature_state = resolve_web_search_feature_state(org_id=str(access_context.get("org_id") or "default"))
+        if feature_state.get("allowed") and feature_state.get("enabled"):
+            req.web_search_mode = "auto"
+
+    if already_web_fusion:
+        return request_intent
+
+    # globe ON (mode != 'off') but not yet web_company_fusion → upgrade if feature enabled
+    feature_state = resolve_web_search_feature_state(org_id=str(access_context.get("org_id") or "default"))
+    if not (feature_state.get("allowed") and feature_state.get("enabled")):
+        return request_intent
+    return request_intent.model_copy(update={"request_intent": "web_company_fusion"})
+
+
+def _resolve_web_search_runtime(
+    *,
+    req: QueryRequest,
+    access_context: dict[str, Any],
+) -> tuple[bool, str, str | None]:
+    feature_state = resolve_web_search_feature_state(org_id=str(access_context.get("org_id") or "default"))
+    if not feature_state.get("allowed"):
+        return False, "locked", str(feature_state.get("locked_reason") or "").strip() or None
+    if not feature_state.get("enabled"):
+        return False, "off", "Workspace admin đang tắt Web Search."
+    if str(req.web_search_mode or "auto").strip().lower() == "off":
+        return False, "off", "Web Search đã được tắt cho câu hỏi này."
+    return True, "enabled", None
+
+
+async def _build_web_company_fusion_payload(
+    *,
+    main_module: Any,
+    req: QueryRequest,
+    access_context: dict[str, Any],
+    followup_context: dict[str, Any] | None,
+    session_context_store: Any,
+    web_search_enabled: bool,
+    web_search_status: str,
+    web_search_notice: str | None,
+) -> dict[str, Any]:
+    from agents.web_company_fusion import run_web_company_fusion
+
+    sql_answer: dict[str, Any] | None = None
+    rag_answer: dict[str, Any] | None = None
+
+    if _should_run_company_sql_leg(req.question):
+        sql_started = time.perf_counter()
+        try:
+            query_db_path = _resolve_query_db_path(access_context)
+            await mdm_resolver.load_from_db(query_db_path)
+            sql_answer = await asyncio.wait_for(
+                main_module._run_pipeline_with_access(req.question, query_db_path, followup_context, access_context),
+                timeout=max(float(settings.SQL_PIPELINE_TIMEOUT_SECONDS), 1.0),
+            )
+        except Exception as exc:
+            sql_answer = {"error": str(exc)}
+        finally:
+            record_stage_latency("web_fusion_sql", int((time.perf_counter() - sql_started) * 1000))
+
+    if settings.ENABLE_RAG:
+        rag_started = time.perf_counter()
+        try:
+            hits = await _search_rag_hits(
+                req=req,
+                access_context=access_context,
+                session_context_store=session_context_store,
+            )
+            rag_answer = {"hits": hits} if hits else None
+        except Exception as exc:
+            rag_answer = {"error": str(exc), "hits": []}
+        finally:
+            record_stage_latency("web_fusion_rag", int((time.perf_counter() - rag_started) * 1000))
+
+    fusion_started = time.perf_counter()
+    try:
+        return await asyncio.to_thread(
+            run_web_company_fusion,
+            req.question,
+            tenant_id=str(access_context.get("org_id") or "default"),
+            sql_answer=sql_answer,
+            rag_answer=rag_answer,
+            web_search_enabled=web_search_enabled,
+            web_search_status=web_search_status,
+            web_search_notice=web_search_notice,
+        )
+    finally:
+        record_stage_latency("web_fusion", int((time.perf_counter() - fusion_started) * 1000))
 
 
 def _classify_request_intent_for_workspace(main_module: Any, question: str, template_slug: str | None):
@@ -185,6 +338,71 @@ def _build_stream_table_payload(
     return payload
 
 
+def _build_web_fusion_response(
+    *,
+    query_id: str,
+    question: str,
+    request_intent: Any,
+    payload: dict[str, Any],
+    access_context: dict[str, Any],
+    latency_ms: int,
+    trace_id: str | None = None,
+) -> QueryResponse:
+    summary = str(payload.get("answer") or "").strip()
+    external_sources = list(payload.get("external_sources") or [])
+    company_data = payload.get("company_data") if isinstance(payload.get("company_data"), dict) else {}
+    internal_documents = payload.get("internal_documents") if isinstance(payload.get("internal_documents"), dict) else {}
+    rows = list((company_data or {}).get("rows") or [])
+    columns = list((company_data or {}).get("columns") or [])
+    sql = str((company_data or {}).get("sql") or "")
+    rag_hit_models: list[RagSearchHit] = []
+    for hit in list((internal_documents or {}).get("hits") or []):
+        try:
+            rag_hit_models.append(RagSearchHit(**hit))
+        except Exception:
+            continue
+    insight = InsightResponse(
+        summary=summary,
+        trends=[],
+        anomalies=[],
+        causes=[],
+        actions=[],
+        confidence=0.7 if external_sources else 0.3,
+        data_sources=[str(item.get("url") or "") for item in external_sources if str(item.get("url") or "").strip()],
+    )
+    observability = get_trace_summary(trace_id, total_latency_ms=latency_ms) if trace_id else None
+    return QueryResponse(
+        query_id=query_id,
+        question=question,
+        sql=sql,
+        columns=columns,
+        column_labels=field_labels(columns) if columns else {},
+        rows=rows,
+        charts=[],
+        chart_config=None,
+        insight=insight,
+        entity_resolutions=[],
+        cached=False,
+        latency_ms=latency_ms,
+        query_mode="web_company_fusion",
+        planner=None,
+        observability=observability,
+        debug_metadata=None,
+        request_intent=request_intent,
+        direct_response=summary,
+        unit_metadata=build_unit_metadata(rows, columns) if rows and columns else {},
+        user_id=str(access_context.get("user_id") or ""),
+        user_role=str(access_context.get("role") or ""),
+        rbac_filters_applied=[],
+        decision=None,
+        rag_hits=rag_hit_models,
+        external_sources=external_sources,
+        response_type="web_fusion",
+        web_search_status=str(payload.get("web_search_status") or "enabled"),
+        web_search_notice=str(payload.get("web_search_notice") or "").strip() or None,
+    )
+
+
 @router.post("/api/rag/search", response_model=RagSearchResponse)
 async def rag_search(req: RagSearchRequest, request: Request):
     if not settings.ENABLE_RAG:
@@ -226,6 +444,7 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
         intent_started = time.perf_counter()
         request_intent = _classify_request_intent_for_workspace(_main, req.question, template_slug)
         record_stage_latency("intent", int((time.perf_counter() - intent_started) * 1000))
+        request_intent = _apply_web_search_intent_override(req, request_intent, access_context)
         followup_context = _resolve_followup_context(
             _main.session_context_store,
             req.session_id,
@@ -252,6 +471,62 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
                 trace_id=trace_id,
                 query_id=query_id,
                 access_context=access_context,
+            )
+            return _serialize_query_response(response)
+        if request_intent.request_intent == "web_company_fusion":
+            web_search_enabled, web_search_status, web_search_notice = _resolve_web_search_runtime(
+                req=req,
+                access_context=access_context,
+            )
+            fusion_payload = await _build_web_company_fusion_payload(
+                main_module=_main,
+                req=req,
+                access_context=access_context,
+                followup_context=followup_context,
+                session_context_store=_main.session_context_store,
+                web_search_enabled=web_search_enabled,
+                web_search_status=web_search_status,
+                web_search_notice=web_search_notice,
+            )
+            latency = int((time.time() - start) * 1000)
+            observability = finalize_trace(trace_id, total_latency_ms=latency)
+            response = _build_web_fusion_response(
+                query_id=query_id,
+                question=req.question,
+                request_intent=request_intent,
+                payload=fusion_payload,
+                access_context=access_context,
+                latency_ms=latency,
+                trace_id=trace_id,
+            )
+            company_data = fusion_payload.get("company_data") if isinstance(fusion_payload.get("company_data"), dict) else {}
+            _append_query_log(
+                req,
+                list((company_data or {}).get("tables_used") or []),
+                latency,
+                False,
+                query_id=query_id,
+                sql=str((company_data or {}).get("sql") or ""),
+                query_mode="web_company_fusion",
+                observability=observability,
+                request_intent=request_intent,
+                postprocess_quality=_compute_postprocess_quality(
+                    insight=response.insight,
+                    charts=response.charts,
+                    request_intent=request_intent,
+                ),
+            )
+            _append_audit_log(
+                query_id=query_id,
+                access_context=access_context,
+                session_id=req.session_id,
+                question=req.question,
+                sql=str((company_data or {}).get("sql") or ""),
+                tables_used=list((company_data or {}).get("tables_used") or []),
+                row_count=len(list((company_data or {}).get("rows") or [])),
+                duration_ms=latency,
+                status="success",
+                observability=observability,
             )
             return _serialize_query_response(response)
         if request_intent.request_intent != "analytics_query":
@@ -436,6 +711,7 @@ async def query_stream(req: QueryRequest, request: Request):
             intent_started = time.perf_counter()
             request_intent = _classify_request_intent_for_workspace(_main, req.question, template_slug)
             record_stage_latency("intent", int((time.perf_counter() - intent_started) * 1000))
+            request_intent = _apply_web_search_intent_override(req, request_intent, access_context)
             sanitized_request_intent = _sanitize_public_request_intent(request_intent)
             record_stage_latency("time_to_first_sse", int((time.time() - start) * 1000))
             yield _sse_envelope(
@@ -710,6 +986,81 @@ async def query_stream(req: QueryRequest, request: Request):
                     access_context=access_context,
                     session_context_store=_main.session_context_store,
                     hits=hits,
+                )
+                yield _sse_envelope("message", {"message": response.direct_response or ""})
+                yield _sse_envelope("done", {"response": _serialize_query_response(response).model_dump()})
+                return
+            if request_intent.request_intent == "web_company_fusion":
+                web_search_enabled, web_search_status, web_search_notice = _resolve_web_search_runtime(
+                    req=req,
+                    access_context=access_context,
+                )
+                fusion_payload = await _build_web_company_fusion_payload(
+                    main_module=_main,
+                    req=req,
+                    access_context=access_context,
+                    followup_context=followup_context,
+                    session_context_store=_main.session_context_store,
+                    web_search_enabled=web_search_enabled,
+                    web_search_status=web_search_status,
+                    web_search_notice=web_search_notice,
+                )
+                latency = int((time.time() - start) * 1000)
+                record_stage_latency("time_to_final_answer", latency)
+                observability = finalize_trace(trace_id, total_latency_ms=latency)
+                response = _build_web_fusion_response(
+                    query_id=query_id,
+                    question=req.question,
+                    request_intent=request_intent,
+                    payload=fusion_payload,
+                    access_context=access_context,
+                    latency_ms=latency,
+                    trace_id=trace_id,
+                )
+                company_data = fusion_payload.get("company_data") if isinstance(fusion_payload.get("company_data"), dict) else {}
+                _append_query_log(
+                    req,
+                    list((company_data or {}).get("tables_used") or []),
+                    latency,
+                    False,
+                    query_id=query_id,
+                    sql=str((company_data or {}).get("sql") or ""),
+                    query_mode="web_company_fusion",
+                    observability=observability,
+                    request_intent=request_intent,
+                    postprocess_quality=_compute_postprocess_quality(
+                        insight=response.insight,
+                        charts=response.charts,
+                        request_intent=request_intent,
+                    ),
+                )
+                _append_audit_log(
+                    query_id=query_id,
+                    access_context=access_context,
+                    session_id=req.session_id,
+                    question=req.question,
+                    sql=str((company_data or {}).get("sql") or ""),
+                    tables_used=list((company_data or {}).get("tables_used") or []),
+                    row_count=len(list((company_data or {}).get("rows") or [])),
+                    duration_ms=latency,
+                    status="success",
+                    observability=observability,
+                )
+                yield _sse_envelope(
+                    "web_sources",
+                    {
+                        "query_id": query_id,
+                        "question": req.question,
+                        "request_intent": request_intent.model_dump(),
+                        "response_type": "web_fusion",
+                        "external_sources": [
+                            item.model_dump() if hasattr(item, "model_dump") else item
+                            for item in response.external_sources
+                        ],
+                        "web_search_status": response.web_search_status,
+                        "web_search_notice": response.web_search_notice,
+                        "latency_ms": latency,
+                    },
                 )
                 yield _sse_envelope("message", {"message": response.direct_response or ""})
                 yield _sse_envelope("done", {"response": _serialize_query_response(response).model_dump()})

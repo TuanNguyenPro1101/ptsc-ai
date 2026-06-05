@@ -709,6 +709,98 @@ def _m026_org_memory(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_org_memory_tenant_status ON org_memory(tenant_id, status)")
 
 
+def _m027_import_mapping_plans(conn: sqlite3.Connection) -> None:
+    """Schema-import mapping plans (control-plane, tenant-scoped)."""
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS import_mapping_plans (
+            id TEXT PRIMARY KEY,
+            org_id TEXT NOT NULL,
+            template_slug TEXT NOT NULL,
+            file_hashes_json TEXT NOT NULL DEFAULT '[]',
+            plan_json TEXT NOT NULL DEFAULT '{}',
+            status TEXT NOT NULL DEFAULT 'draft',
+            created_by TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            expires_at TEXT NOT NULL,
+            applied_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_import_mapping_plans_org ON import_mapping_plans(org_id);
+        CREATE INDEX IF NOT EXISTS idx_import_mapping_plans_org_status ON import_mapping_plans(org_id, status);
+        CREATE INDEX IF NOT EXISTS idx_import_mapping_plans_org_template ON import_mapping_plans(org_id, template_slug);
+        """
+    )
+
+
+def _m028_org_feature_settings(conn: sqlite3.Connection) -> None:
+    """Workspace feature settings (control-plane, tenant-scoped)."""
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS org_feature_settings (
+            org_id TEXT NOT NULL,
+            feature_key TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            updated_by TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+            PRIMARY KEY (org_id, feature_key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_org_feature_settings_org ON org_feature_settings(org_id);
+        """
+    )
+
+
+def _m029_mech_product_id_nullable(conn: sqlite3.Connection) -> None:
+    """fact_production_run.product_id — nullable FK for partial mechanical import.
+
+    SQLite does not support ALTER COLUMN to drop NOT NULL directly (requires
+    12-step table-rebuild). This migration is a MARKER ONLY.
+
+    Schema.sql already declares product_id nullable (sprint/partial-import-capability).
+    - Fresh SQLite DBs (created from schema.sql after this change): already nullable, no action needed.
+    - Existing dev/test DBs: delete the DB file and restart to pick up schema.sql changes.
+      The demo DB (ptsc_demo.db) is frozen per CLAUDE.md — not affected by this migration.
+    - Postgres tenant schemas: handled by infra/postgres/init/018_product_id_nullable.sql
+      and apply_postgres_tenant_patches() called at startup.
+    """
+    # No structural change — SQLite tenant data lives in single DB file using schema.sql
+    # which already has the nullable declaration. Marker ensures version tracking.
+    pass
+
+
+def _m030_mech_optional_pilot_columns(conn: sqlite3.Connection) -> None:
+    """Mechanical pilot optional columns for OTD + defect Pareto."""
+    _add_column_if_missing(conn, "fact_sales_order", "actual_ship_date", "TEXT")
+    _add_column_if_missing(conn, "fact_production_run", "defect_reason", "TEXT")
+
+
+def _m031_import_mapping_plan_source_signature(conn: sqlite3.Connection) -> None:
+    """Add reusable-header signature support to import_mapping_plans."""
+    _add_column_if_missing(conn, "import_mapping_plans", "source_signature", "TEXT NOT NULL DEFAULT ''")
+    conn.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_import_mapping_plans_org_template_signature
+            ON import_mapping_plans(org_id, template_slug, source_signature)
+        """
+    )
+
+
+def _m032_org_memory_seed_state(conn: sqlite3.Connection) -> None:
+    """Track one-time template seed application so deleted seed entries stay deleted."""
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS org_memory_seed_state (
+            tenant_id TEXT NOT NULL,
+            template_slug TEXT NOT NULL,
+            seed_version TEXT NOT NULL,
+            seeded_at TEXT NOT NULL DEFAULT (datetime('now')),
+            PRIMARY KEY (tenant_id, template_slug, seed_version)
+        );
+        CREATE INDEX IF NOT EXISTS idx_org_memory_seed_state_tenant
+            ON org_memory_seed_state(tenant_id, template_slug);
+        """
+    )
+
+
 _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_tenant_id", _m001_tenant_id),
     ("002_org_identity", _m002_org_identity),
@@ -736,6 +828,12 @@ _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("024_chat_sessions_owner_scope", _m024_chat_sessions_owner_scope),
     ("025_artifacts", _m025_artifacts),
     ("026_org_memory", _m026_org_memory),
+    ("027_import_mapping_plans", _m027_import_mapping_plans),
+    ("028_org_feature_settings", _m028_org_feature_settings),
+    ("029_mech_product_id_nullable", _m029_mech_product_id_nullable),
+    ("030_mech_optional_pilot_columns", _m030_mech_optional_pilot_columns),
+    ("031_import_mapping_plan_source_signature", _m031_import_mapping_plan_source_signature),
+    ("032_org_memory_seed_state", _m032_org_memory_seed_state),
 ]
 
 

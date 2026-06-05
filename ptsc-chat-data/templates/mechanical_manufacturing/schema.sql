@@ -60,12 +60,15 @@ CREATE TABLE IF NOT EXISTS fact_production_run (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     run_id              TEXT NOT NULL UNIQUE,
     machine_id          INTEGER NOT NULL REFERENCES dim_machine(machine_id),
-    product_id          INTEGER NOT NULL REFERENCES dim_product(product_id),
+    -- Nullable FK: partial import inserts runs without product master.
+    -- Queries join dim_product only when populated.
+    product_id          INTEGER REFERENCES dim_product(product_id),
     run_date            TEXT NOT NULL,   -- ISO 8601 YYYY-MM-DD
     shift               TEXT NOT NULL DEFAULT 'day',  -- day / night / overtime
     planned_qty         REAL NOT NULL DEFAULT 0,
     actual_qty          REAL NOT NULL DEFAULT 0,
     defect_qty          REAL NOT NULL DEFAULT 0,
+    defect_reason       TEXT,            -- free-text defect reason from shop floor (e.g. mon dao, loi be mat)
     downtime_minutes    REAL NOT NULL DEFAULT 0,
     setup_minutes       REAL NOT NULL DEFAULT 0,       -- changeover time
     run_time_minutes    REAL NOT NULL DEFAULT 0        -- net production time
@@ -106,6 +109,7 @@ CREATE TABLE IF NOT EXISTS fact_sales_order (
     customer_id         INTEGER NOT NULL REFERENCES dim_customer(customer_id),
     order_date          TEXT NOT NULL,
     promised_date       TEXT,
+    actual_ship_date    TEXT,
     qty                 REAL NOT NULL DEFAULT 1,
     unit_price          REAL NOT NULL DEFAULT 0,
     discount_pct        REAL NOT NULL DEFAULT 0,
@@ -148,6 +152,7 @@ CREATE INDEX IF NOT EXISTS idx_fact_production_run_date      ON fact_production_
 CREATE INDEX IF NOT EXISTS idx_fact_production_run_machine   ON fact_production_run (machine_id);
 CREATE INDEX IF NOT EXISTS idx_fact_production_run_product   ON fact_production_run (product_id);
 CREATE INDEX IF NOT EXISTS idx_fact_production_run_shift     ON fact_production_run (shift);
+CREATE INDEX IF NOT EXISTS idx_fact_production_run_defect_reason ON fact_production_run (defect_reason);
 
 CREATE INDEX IF NOT EXISTS idx_fact_downtime_date            ON fact_downtime (incident_date);
 CREATE INDEX IF NOT EXISTS idx_fact_downtime_machine         ON fact_downtime (machine_id);
@@ -157,6 +162,7 @@ CREATE INDEX IF NOT EXISTS idx_fact_inventory_date           ON fact_inventory_o
 CREATE INDEX IF NOT EXISTS idx_fact_inventory_product        ON fact_inventory_on_hand (product_id);
 
 CREATE INDEX IF NOT EXISTS idx_fact_sales_order_date         ON fact_sales_order (order_date);
+CREATE INDEX IF NOT EXISTS idx_fact_sales_order_ship_date    ON fact_sales_order (actual_ship_date);
 CREATE INDEX IF NOT EXISTS idx_fact_sales_order_product      ON fact_sales_order (product_id);
 CREATE INDEX IF NOT EXISTS idx_fact_sales_order_customer     ON fact_sales_order (customer_id);
 CREATE INDEX IF NOT EXISTS idx_fact_sales_order_channel      ON fact_sales_order (channel);

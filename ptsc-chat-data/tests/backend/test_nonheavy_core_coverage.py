@@ -59,14 +59,19 @@ CORE_QUESTIONS: dict[str, list[str]] = {
         "OEE nhà máy tháng này",
         "Máy nào có OEE thấp nhất",
         "Tỷ lệ lỗi sản phẩm tháng này",
+        "Pareto nguyên nhân lỗi hiện tại",
         "Máy nào downtime nhiều nhất",
         "Tổng giờ dừng máy tháng này",
+        "MTBF theo máy hiện tại",
+        "MTTR theo dây chuyền hiện tại",
         "Doanh thu bán hàng tháng này",
+        "Tỷ lệ giao hàng đúng hạn hiện tại",
+        "Lead time đơn hàng thực tế hiện tại",
         "Sản phẩm nào bán chạy nhất",
         "Khách hàng nào mua nhiều nhất",
         "Công nợ phải thu hiện tại",
-        # Excluded (data-absent → guarded LLM): "Tỷ lệ giao hàng đúng hạn"
-        # (no delivery table), "Có bao nhiêu đơn đang sản xuất" (no order status).
+        # Still excluded (data-absent → guarded LLM): "Có bao nhiêu đơn đang sản xuất"
+        # because the template has no production-order status table.
     ],
     "real_estate_services": [
         # Original 10 — all deterministic
