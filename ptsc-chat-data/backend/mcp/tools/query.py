@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from config import settings
 from sql_engine import run_pipeline
 
 

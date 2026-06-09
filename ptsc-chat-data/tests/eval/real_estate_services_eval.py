@@ -44,7 +44,6 @@ _DOC_QIDS = {"Q7", "Q8"}
 
 
 def _quality_gate(q: dict, rows: list[dict], cols: list[str], planner: dict, sql: str) -> tuple[bool, str]:
-    qid = q["id"]
     intent = q.get("expected_intent", "analytics_query")
 
     if intent == "document_lookup":

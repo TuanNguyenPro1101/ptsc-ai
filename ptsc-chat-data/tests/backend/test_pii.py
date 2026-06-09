@@ -2,13 +2,12 @@
 import sys
 from pathlib import Path
 
-import pytest
 
 BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from pii import detect, mask, has_pii, Span
+from pii import detect, mask, has_pii
 
 
 # ---------------------------------------------------------------------------

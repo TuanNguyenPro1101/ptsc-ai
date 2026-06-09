@@ -21,7 +21,6 @@ import time
 from typing import Any
 
 from config import settings
-from planner_text import normalize_text
 from schemas import DecompositionPlan, SubQueryStep
 
 logger = logging.getLogger(__name__)
@@ -362,7 +361,7 @@ async def _llm_decompose(
 ) -> DecompositionPlan | None:
     """LLM-based decomposition for ambiguous multi-hop questions."""
     from llm import generate_sql  # Reuse the LLM call infrastructure
-    from prompts.decompose import DECOMPOSE_PROMPT_VERSION, build_decompose_prompt
+    from prompts.decompose import build_decompose_prompt
 
     prompt = build_decompose_prompt(question, template, entity_types)
 

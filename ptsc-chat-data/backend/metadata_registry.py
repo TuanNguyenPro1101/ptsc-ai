@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import heapq
 import re
 from typing import Any
 
-from semantic import JOIN_PATHS, METRIC_SOURCES, TABLE_METADATA
+from semantic import METRIC_SOURCES, TABLE_METADATA
 
 
 @dataclass(frozen=True)
@@ -644,7 +644,6 @@ class QueryCompiler:
         return sorted(needed)
 
     def _build_join_network(self, base_table: str, needed_tables: list[str], preferred_tables: set[str]) -> PathResolution | None:
-        all_tables = [base_table]
         all_edges: list[RelationshipEdge] = []
         total_cost = 0.0
 

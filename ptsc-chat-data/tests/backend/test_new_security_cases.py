@@ -195,7 +195,7 @@ def test_billing_webhook_deduplicates_repeated_event_ids() -> None:
         "type": "checkout.session.completed",
         "data": {"object": {}},
     }
-    result1 = process_billing_event(event)
+    process_billing_event(event)
     result2 = process_billing_event(event)
 
     # First call is processed (may fail org lookup but is NOT duplicate)

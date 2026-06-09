@@ -192,7 +192,7 @@ def test_m019_org_activation_backfill(tmp_path) -> None:
     """Migration 019: adds tier/seat_limit/activated_at; backfills orgs with admin."""
     db_path = tmp_path / "m019.db"
     # Apply up through 017 first so orgs + org_members exist
-    from sqlite_migrations import _MIGRATIONS, _table_exists
+    from sqlite_migrations import _MIGRATIONS
     conn = sqlite3.connect(db_path)
     try:
         conn.execute(

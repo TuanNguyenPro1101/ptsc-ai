@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import re
-import sqlite3
 import time
 from dataclasses import dataclass
 from datetime import date, datetime

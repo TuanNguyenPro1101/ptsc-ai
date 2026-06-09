@@ -55,7 +55,7 @@ def reset_demo_runtime_settings():
         rate_limit._fallback_buckets.clear()
 
 
-def test_api_query_returns_non_empty_rows_with_db_seed(tmp_path: Path) -> None:
+def test_api_query_returns_non_empty_rows_with_db_seed(tmp_path: Path, monkeypatch) -> None:
     db_path = str(tmp_path / "ptsc_demo.db")
     session_id = "session_api_seed_rows"
 
@@ -76,23 +76,14 @@ def test_api_query_returns_non_empty_rows_with_db_seed(tmp_path: Path) -> None:
     async def fake_charts(_question: str, _sql: str, _rows: list[dict], _columns: list[str], _tables: list[str]):
         return []
 
-    original_sql_generator = sql_engine.generate_sql
-    original_insight = main.generate_insight_payload
-    original_charts = main.generate_chart_configs
-    original_db_path = main.DB_PATH
-    original_openai_key = main.settings.OPENAI_API_KEY
-    original_auth_enabled = main.settings.AUTH_ENABLED
-    original_ops_store = main.settings.OPERATIONS_STORE
-    original_data_connector = main.settings.DATA_CONNECTOR
-
-    sql_engine.generate_sql = fake_generate_sql
-    main.generate_insight_payload = fake_insight
-    main.generate_chart_configs = fake_charts
-    main.DB_PATH = db_path
-    main.settings.OPENAI_API_KEY = "sk-test-key"
-    main.settings.AUTH_ENABLED = False
-    main.settings.OPERATIONS_STORE = "sqlite"
-    main.settings.DATA_CONNECTOR = "sqlite"
+    monkeypatch.setattr(sql_engine, "generate_sql", fake_generate_sql)
+    monkeypatch.setattr(main, "generate_insight_payload", fake_insight)
+    monkeypatch.setattr(main, "generate_chart_configs", fake_charts)
+    monkeypatch.setattr(main, "DB_PATH", db_path)
+    monkeypatch.setattr(main.settings, "OPENAI_API_KEY", "sk-test-key")
+    monkeypatch.setattr(main.settings, "AUTH_ENABLED", False)
+    monkeypatch.setattr(main.settings, "OPERATIONS_STORE", "sqlite")
+    monkeypatch.setattr(main.settings, "DATA_CONNECTOR", "sqlite")
     main.session_context_store.clear_session(session_id)
 
     try:
@@ -151,14 +142,6 @@ def test_api_query_returns_non_empty_rows_with_db_seed(tmp_path: Path) -> None:
                 audit_conn.close()
     finally:
         main.session_context_store.clear_session(session_id)
-        sql_engine.generate_sql = original_sql_generator
-        main.generate_insight_payload = original_insight
-        main.generate_chart_configs = original_charts
-        main.DB_PATH = original_db_path
-        main.settings.OPENAI_API_KEY = original_openai_key
-        main.settings.AUTH_ENABLED = original_auth_enabled
-        main.settings.OPERATIONS_STORE = original_ops_store
-        main.settings.DATA_CONNECTOR = original_data_connector
 
 
 def test_api_query_requires_user_header_when_auth_enabled(tmp_path: Path) -> None:
@@ -874,7 +857,8 @@ def test_public_demo_query_response_uses_sanitized_schema(tmp_path: Path) -> Non
     main.settings.RATE_LIMIT_ENABLED = False
     main.settings.PUBLIC_DEMO_MAX_REQUESTS_PER_IP = 999999
     main._RATE_LIMIT_EVENTS.clear()
-    import rate_limit as _rl; _rl._fallback_buckets.clear()
+    import rate_limit as _rl
+    _rl._fallback_buckets.clear()
 
     try:
         with TestClient(main.app) as client:
@@ -974,7 +958,8 @@ def test_public_demo_stream_sanitizes_table_and_done_events(tmp_path: Path) -> N
     main.settings.RATE_LIMIT_ENABLED = False
     main.settings.PUBLIC_DEMO_MAX_REQUESTS_PER_IP = 999999
     main._RATE_LIMIT_EVENTS.clear()
-    import rate_limit as _rl; _rl._fallback_buckets.clear()
+    import rate_limit as _rl
+    _rl._fallback_buckets.clear()
 
     try:
         with TestClient(main.app) as client:
@@ -1052,7 +1037,8 @@ def test_public_demo_errors_are_standardized() -> None:
     except Exception:
         pass
     main._RATE_LIMIT_EVENTS.clear()
-    import rate_limit as _rl; _rl._fallback_buckets.clear()
+    import rate_limit as _rl
+    _rl._fallback_buckets.clear()
 
     try:
         with TestClient(main.app) as client:

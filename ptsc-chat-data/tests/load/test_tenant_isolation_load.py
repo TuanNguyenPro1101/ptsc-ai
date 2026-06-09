@@ -246,7 +246,7 @@ def test_semantic_cache_isolation_concurrent_load(tmp_path):
         expected = WORKERS_PER_TENANT * OPS_PER_WORKER
         assert count == expected, f"{tenant}: expected {expected} rows, got {count}"
     conn.close()
-    print(f"\n[semantic_cache] 0 cross-tenant leaks; 200 rows per tenant")
+    print("\n[semantic_cache] 0 cross-tenant leaks; 200 rows per tenant")
 
 
 # ---------------------------------------------------------------------------
@@ -332,7 +332,6 @@ def test_usage_counters_isolation_concurrent_load(tmp_path):
     """
     import sqlite3
     import threading
-    from org_store import increment_trial_query_count, get_trial_query_count
 
     db_path = str(tmp_path / "ops_load.db")
     conn = sqlite3.connect(db_path)
@@ -344,7 +343,6 @@ def test_usage_counters_isolation_concurrent_load(tmp_path):
     conn.commit()
     conn.close()
 
-    import os
     orig_db_path = os.environ.get("DB_PATH")
     os.environ["DB_PATH"] = db_path
 

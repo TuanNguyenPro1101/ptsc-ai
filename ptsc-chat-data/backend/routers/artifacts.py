@@ -6,7 +6,7 @@ agents (W3/W4); archive requires member role.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
 from artifact_store import (

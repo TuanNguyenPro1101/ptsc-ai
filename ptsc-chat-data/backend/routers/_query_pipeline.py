@@ -18,7 +18,7 @@ from typing import Any
 
 from config import settings
 from document_store import search_documents
-from fusion import FusionResult, fuse_responses, run_hybrid_pipelines
+from fusion import fuse_responses, run_hybrid_pipelines
 from insight import (
     _fallback_chart_configs,
     build_deterministic_insight_payload,

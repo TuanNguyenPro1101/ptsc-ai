@@ -1,7 +1,6 @@
 """Tests for org_memory_store — W2 Organization Memory."""
 
 import asyncio
-import json
 from pathlib import Path
 from unittest.mock import patch
 

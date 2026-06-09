@@ -17,20 +17,14 @@ from typing import Any
 from metadata_registry import QUERY_COMPILER, REGISTRY
 from planner_intent import (
     COMPILER_FIRST_INTENTS,
-    DEFAULT_KPI_BY_INTENT,
     DETAIL_COVERAGE_BY_INTENT,
     ENTITY_TYPE_TO_DIMENSION,
-    KPI_PRIORITY,
-    SUPPORTED_INTENTS,
-    default_kpi_for_intent,
     dimension_for_intent,
     is_ascending_rank_question,
-    is_contract_type_count_question,
     metric_expr,
 )
 from metric_registry import get_current_org_template
 from planner_text import (
-    match_text,
     normalize_fields,
     sql_safe,
     time_bucket,

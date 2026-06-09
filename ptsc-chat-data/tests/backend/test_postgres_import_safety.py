@@ -12,6 +12,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 from openpyxl import Workbook
 
 BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
@@ -64,6 +65,163 @@ def _count_rows(database_url: str, org_id: str, table_name: str) -> int:
             cur.execute(f"SELECT COUNT(*) FROM {table_name}")
             row = cur.fetchone()
             return int(row[0] if row else 0)
+
+
+def _column_exists(database_url: str, org_id: str, table_name: str, column_name: str) -> bool:
+    import psycopg
+
+    schema = f"org_{org_id}"
+    with psycopg.connect(database_url, connect_timeout=10) as conn:
+        row = conn.execute(
+            """
+            SELECT 1
+            FROM information_schema.columns
+            WHERE table_schema = %s
+              AND table_name = %s
+              AND column_name = %s
+            LIMIT 1
+            """,
+            (schema, table_name, column_name),
+        ).fetchone()
+    return row is not None
+
+
+def test_postgres_import_converges_missing_template_column_before_copy(pg_url: str, tmp_path: Path, monkeypatch) -> None:
+    """Old tenant schemas missing a current template column are patched before import copy."""
+    import psycopg
+    from config import settings
+    from data_uploader import import_excel_to_postgres
+    from postgres_pool import close_all_pools
+    from tenant_provisioner import drop_tenant, provision_tenant
+
+    org_id = f"pg_schema_{uuid.uuid4().hex[:8]}"
+    source_path = tmp_path / "mechanical_schema_convergence.xlsx"
+    _write_workbook(
+        source_path,
+        {
+            "dim_product": [
+                ["sku", "product_name", "category", "unit_cost", "unit_price"],
+                ["SKU-GEAR-02", "Gear housing", "finished_good", 128000, 198000],
+            ],
+            "dim_customer": [
+                ["customer_code", "customer_name", "industry", "channel"],
+                ["CUS-001", "Samsung Supplier Center", "electronics", "oem"],
+            ],
+            "fact_sales_order": [
+                [
+                    "order_id",
+                    "sku",
+                    "customer_code",
+                    "order_date",
+                    "promised_date",
+                    "actual_ship_date",
+                    "qty",
+                    "unit_price",
+                    "revenue",
+                    "cogs",
+                    "status",
+                ],
+                [
+                    "SO-001",
+                    "SKU-GEAR-02",
+                    "CUS-001",
+                    "2026-05-01",
+                    "2026-05-04",
+                    "2026-05-05",
+                    10,
+                    198000,
+                    1980000,
+                    1280000,
+                    "shipped",
+                ],
+            ],
+        },
+    )
+
+    monkeypatch.setattr(settings, "DATA_CONNECTOR", "postgres")
+    monkeypatch.setattr(settings, "DATABASE_URL", pg_url)
+    close_all_pools()
+
+    try:
+        provision_tenant(org_id, industry="mechanical_manufacturing", database_url=pg_url)
+        with psycopg.connect(pg_url, connect_timeout=10) as conn:
+            conn.execute(f'ALTER TABLE "org_{org_id}".fact_sales_order DROP COLUMN actual_ship_date')
+            conn.commit()
+        close_all_pools()
+
+        assert _column_exists(pg_url, org_id, "fact_sales_order", "actual_ship_date") is False
+
+        result = import_excel_to_postgres(
+            source_path,
+            database_url=pg_url,
+            org_id=org_id,
+            template="mechanical_manufacturing",
+            replace=True,
+        )
+
+        assert result.tables["fact_sales_order"] == 1
+        assert _column_exists(pg_url, org_id, "fact_sales_order", "actual_ship_date") is True
+
+        with psycopg.connect(pg_url, connect_timeout=10) as conn:
+            row = conn.execute(
+                f'SELECT actual_ship_date FROM "org_{org_id}".fact_sales_order WHERE order_id = %s',
+                ("SO-001",),
+            ).fetchone()
+        assert str(row[0]) == "2026-05-05"
+    finally:
+        close_all_pools()
+        try:
+            drop_tenant(org_id, database_url=pg_url)
+        except Exception:
+            pass
+
+
+def test_import_route_returns_structured_409_for_unresolved_schema_drift(monkeypatch, tmp_path: Path) -> None:
+    """A real schema-level import exception must stay a structured 409, not leak as 500."""
+    import main
+    import routers.orgs as orgs_router
+
+    monkeypatch.setattr(main.settings, "DB_PATH", str(tmp_path / "schema_drift_route.db"))
+    monkeypatch.setattr(main.settings, "OPENAI_API_KEY", "sk-test-key")
+    monkeypatch.setattr(main.settings, "APP_API_KEY", "local-secret")
+    monkeypatch.setattr(main.settings, "AUTH_ENABLED", False)
+    monkeypatch.setattr(main.settings, "DATA_CONNECTOR", "postgres")
+    monkeypatch.setattr(main.settings, "DATABASE_URL", "postgresql://unit-test/not-used")
+    monkeypatch.setattr(
+        orgs_router,
+        "get_org",
+        lambda _org_id: {
+            "org_id": "schema-drift-org",
+            "org_name": "Schema Drift Org",
+            "industry": "mechanical_manufacturing",
+            "plan": "growth",
+        },
+    )
+    monkeypatch.setattr(
+        orgs_router,
+        "build_preview_payload",
+        lambda **_: {
+            "summary": {"committable_tables_count": 1},
+            "notes": [],
+        },
+    )
+
+    def _raise_schema_drift(**_kwargs):
+        raise RuntimeError('UndefinedColumn: column "legacy_only" of relation "fact_sales_order" does not exist')
+
+    monkeypatch.setattr(orgs_router, "commit_with_mapping", _raise_schema_drift)
+
+    with TestClient(main.app) as client:
+        response = client.post(
+            "/api/orgs/current/data/import",
+            headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "schema-drift-org", "X-PTSC-Role": "Admin"},
+            files={"file": ("sales.csv", b"order_id,sku\nSO-001,SKU-001\n", "text/csv")},
+        )
+
+    assert response.status_code == 409
+    payload = response.json()
+    assert payload["detail"]["code"] == "tenant_schema_mismatch"
+    assert payload["detail"]["template_slug"] == "mechanical_manufacturing"
 
 
 def test_postgres_partial_dim_reimport_does_not_cascade_delete_mechanical_facts(pg_url: str, tmp_path: Path) -> None:

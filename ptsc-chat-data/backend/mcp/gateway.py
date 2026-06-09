@@ -13,7 +13,6 @@ JWT payload: {"org_id": str, "agent_id": str, "scopes": list[str], "exp": int}
 """
 from __future__ import annotations
 
-import re
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request

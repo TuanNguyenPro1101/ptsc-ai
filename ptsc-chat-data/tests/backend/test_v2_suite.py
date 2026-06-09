@@ -19,8 +19,6 @@ from __future__ import annotations
 import re
 import sys
 from pathlib import Path
-from typing import Any
-from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -34,14 +32,6 @@ if str(BACKEND_DIR) not in sys.path:
 from metadata_registry import (
     QUERY_COMPILER,
     REGISTRY,
-    CompiledScope,
-    EntitySpec,
-    MetadataRegistry,
-    MetricSpec,
-    PathResolution,
-    QueryCompiler,
-    RelationshipEdge,
-    RelationshipGraph,
     ScopeCompiler,
 )
 from conversation_context import SessionContextStore
