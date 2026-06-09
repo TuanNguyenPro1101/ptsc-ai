@@ -3,12 +3,10 @@ DB and sets orgs.active_sqlite_db_path.
 """
 from __future__ import annotations
 
-import shutil
 import sqlite3
 import sys
 from pathlib import Path
 
-import pytest
 
 BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
 if str(BACKEND_DIR) not in sys.path:

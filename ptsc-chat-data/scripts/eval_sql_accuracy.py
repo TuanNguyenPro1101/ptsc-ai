@@ -87,7 +87,6 @@ def eval_example(example: dict[str, Any], template: str) -> dict[str, Any]:
     question = str(example.get("q") or "").strip()
     expected_sql = str(example.get("sql") or "").strip()
     expected_tables = example.get("tables_used") or []
-    expected_columns = example.get("expected_columns") or []
 
     if not expected_sql:
         return {"id": example_id, "status": "skipped", "reason": "no_sql (document_lookup)"}

@@ -10,7 +10,6 @@ import sys
 import time
 from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
 
 BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
@@ -18,7 +17,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import main
-from activation import TIER_SEAT_LIMITS, generate_key
+from activation import generate_key
 from sqlite_migrations import run_migrations
 
 

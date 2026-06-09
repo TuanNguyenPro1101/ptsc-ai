@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import http.client
 import mimetypes
-import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit

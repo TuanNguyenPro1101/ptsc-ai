@@ -24,7 +24,7 @@ class MDMResolver:
         self.known_contracts = []
         self.known_assets = []
         self.loaded_db_path = ""
-    
+
     async def load_from_db(self, db_path: str = "./ptsc_demo.db"):
         if self.loaded_db_path == db_path and (
             self.known_projects or self.known_customers or self.known_contracts or self.known_assets
@@ -76,7 +76,7 @@ class MDMResolver:
                 confidence=1.0,
                 resolution_method="alias"
             )
-        
+
         best_match = None
         best_score = 0
         best_type = None

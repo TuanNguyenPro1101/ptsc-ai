@@ -19,8 +19,6 @@ Env vars (loaded from .env or passed directly):
 
 import os
 import sys
-import json
-import time
 from pathlib import Path
 
 # Load .env
@@ -74,13 +72,13 @@ def section(title: str):
 def get(path: str, headers: dict | None = None) -> httpx.Response | None:
     try:
         return httpx.get(f"{BASE_URL}{path}", headers=headers or {}, timeout=TIMEOUT, follow_redirects=True)
-    except Exception as e:
+    except Exception:
         return None
 
 def post(path: str, body: dict, headers: dict | None = None) -> httpx.Response | None:
     try:
         return httpx.post(f"{BASE_URL}{path}", json=body, headers=headers or {}, timeout=TIMEOUT)
-    except Exception as e:
+    except Exception:
         return None
 
 # ─── Phase 1: Health ─────────────────────────────────────────────────────────
@@ -144,11 +142,11 @@ section("Phase 4 — Stripe Checkout Session (sandbox, requires JWT)")
 
 if not SMOKE_JWT:
     print(f"  {WARN}  SMOKE_JWT_TOKEN not set — skipping authenticated checkout test.")
-    print(f"       To run this phase:")
-    print(f"       1. Log in at https://orca.thegeng.com/signup")
-    print(f"       2. DevTools → Application → Local Storage → https://orca.thegeng.com")
-    print(f"       3. Find key 'sb-ucxtibcyfzxmehjkqive-auth-token' → copy access_token value")
-    print(f"       4. Re-run: SMOKE_JWT_TOKEN='<token>' python3 scripts/smoke_test_production.py")
+    print("       To run this phase:")
+    print("       1. Log in at https://orca.thegeng.com/signup")
+    print("       2. DevTools → Application → Local Storage → https://orca.thegeng.com")
+    print("       3. Find key 'sb-ucxtibcyfzxmehjkqive-auth-token' → copy access_token value")
+    print("       4. Re-run: SMOKE_JWT_TOKEN='<token>' python3 scripts/smoke_test_production.py")
 else:
     print(f"  {INFO} JWT provided — testing checkout endpoint")
     auth_headers = {"Authorization": f"Bearer {SMOKE_JWT}"}
@@ -178,8 +176,8 @@ else:
                       checkout_url[:80])
                 print(f"\n  {INFO}  *** OPEN IN BROWSER ***")
                 print(f"       {checkout_url}")
-                print(f"       Test card: 4242 4242 4242 4242 | Exp: 12/29 | CVC: 123 | ZIP: 10001")
-                print(f"       After success → check Railway logs for: 'process_billing_event'")
+                print("       Test card: 4242 4242 4242 4242 | Exp: 12/29 | CVC: 123 | ZIP: 10001")
+                print("       After success → check Railway logs for: 'process_billing_event'")
             else:
                 check("checkout_url present", False, str(data)[:300])
         except Exception as e:
@@ -237,12 +235,12 @@ if not SUPABASE_URL or not SUPABASE_ANON:
     print(f"  {WARN}  SUPABASE_URL / SUPABASE_ANON_KEY not configured — skipping")
 elif not TEST_EMAIL:
     print(f"  {WARN}  Set SMOKE_TEST_EMAIL=your@email.com to test magic link flow")
-    print(f"       Or test manually:")
-    print(f"       1. Open https://orca.thegeng.com/signup")
-    print(f"       2. Enter your email → click 'Gửi magic link'")
-    print(f"       3. Open email → click magic link → should land on workspace")
-    print(f"       4. Open DevTools → Application → Local Storage → look for sb-*-auth-token")
-    print(f"       5. Copy the access_token → paste below in Phase 7b to test authenticated API")
+    print("       Or test manually:")
+    print("       1. Open https://orca.thegeng.com/signup")
+    print("       2. Enter your email → click 'Gửi magic link'")
+    print("       3. Open email → click magic link → should land on workspace")
+    print("       4. Open DevTools → Application → Local Storage → look for sb-*-auth-token")
+    print("       5. Copy the access_token → paste below in Phase 7b to test authenticated API")
 else:
     try:
         import httpx as _hx

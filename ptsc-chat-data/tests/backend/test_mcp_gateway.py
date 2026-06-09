@@ -4,7 +4,7 @@ from __future__ import annotations
 import sys
 import time
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
 if str(BACKEND_DIR) not in sys.path:
@@ -175,7 +175,6 @@ def test_call_wildcard_scope_allowed(mcp_client, monkeypatch):
 
 
 def test_call_dispatches_semantic_lookup(mcp_client, monkeypatch):
-    from mcp import gateway as gw_mod
     import mcp.tools.semantic_lookup as sl
 
     async def _fake_handle(input_data, *, org_id, db_path):

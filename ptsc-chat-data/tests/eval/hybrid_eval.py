@@ -258,7 +258,6 @@ async def run(args: argparse.Namespace) -> dict:
     out_path = RESULTS_DIR / f"hybrid_eval{suffix}_{date_str}.json"
     out_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    meets = summary["meets_target"] and summary["meets_p95"]
     print(
         f"\n{passed_count}/{total} PASS ({pct}%) — "
         f"{'✓' if summary['meets_target'] else '✗'} 80% target | "

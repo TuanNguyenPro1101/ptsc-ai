@@ -874,7 +874,8 @@ def test_public_demo_query_response_uses_sanitized_schema(tmp_path: Path) -> Non
     main.settings.RATE_LIMIT_ENABLED = False
     main.settings.PUBLIC_DEMO_MAX_REQUESTS_PER_IP = 999999
     main._RATE_LIMIT_EVENTS.clear()
-    import rate_limit as _rl; _rl._fallback_buckets.clear()
+    import rate_limit as _rl
+    _rl._fallback_buckets.clear()
 
     try:
         with TestClient(main.app) as client:
@@ -974,7 +975,8 @@ def test_public_demo_stream_sanitizes_table_and_done_events(tmp_path: Path) -> N
     main.settings.RATE_LIMIT_ENABLED = False
     main.settings.PUBLIC_DEMO_MAX_REQUESTS_PER_IP = 999999
     main._RATE_LIMIT_EVENTS.clear()
-    import rate_limit as _rl; _rl._fallback_buckets.clear()
+    import rate_limit as _rl
+    _rl._fallback_buckets.clear()
 
     try:
         with TestClient(main.app) as client:
@@ -1052,7 +1054,8 @@ def test_public_demo_errors_are_standardized() -> None:
     except Exception:
         pass
     main._RATE_LIMIT_EVENTS.clear()
-    import rate_limit as _rl; _rl._fallback_buckets.clear()
+    import rate_limit as _rl
+    _rl._fallback_buckets.clear()
 
     try:
         with TestClient(main.app) as client:

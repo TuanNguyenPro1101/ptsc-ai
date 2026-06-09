@@ -4,7 +4,6 @@ SEC ref: SEC-11.1 / P3 — NĐ13 Art.16 compliance.
 All LLM entry points (generate_sql, generate_insight, generate_structured_output,
 fuse_responses) must strip PII from user_prompt / question before calling OpenAI.
 """
-import pytest
 import sys
 import os
 
@@ -12,7 +11,7 @@ import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "backend"))
 
 
-from pii import mask, detect
+from pii import mask
 
 
 # ---------------------------------------------------------------------------
@@ -71,7 +70,6 @@ class TestLlmPiiMasking:
         monkeypatch.setattr(llm, "_pii_mask", lambda t: t.replace("001234567890", "[ID]"))
 
         async def run():
-            import asyncio
             try:
                 await llm.generate_sql(
                     system_prompt="You are SQL bot",
@@ -80,7 +78,6 @@ class TestLlmPiiMasking:
             except RuntimeError:
                 pass
 
-        import asyncio
         # We only need to verify _pii_mask was called; since we monkeypatched it,
         # if the masked string appears anywhere we know the function ran.
         # Direct attribute check: after monkeypatching, call the real function with

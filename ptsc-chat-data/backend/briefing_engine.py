@@ -318,7 +318,6 @@ def detect_anomalies(
         name = str(item.get("name") or "")
         label = str(item.get("label") or name)
         value = item.get("value")
-        prior_value = item.get("prior_value")
         delta_pct = item.get("delta_pct")
         data_as_of_raw = str(item.get("data_as_of") or "").strip()
         target = item.get("target")

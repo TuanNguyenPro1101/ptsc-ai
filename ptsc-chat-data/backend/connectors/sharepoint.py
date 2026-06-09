@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from connectors.base import ConnectorBase, ConnectorDocument, ConnectorError, ConnectorScope
+from connectors.base import ConnectorBase, ConnectorDocument, ConnectorScope
 
 
 class SharePointConnector(ConnectorBase):

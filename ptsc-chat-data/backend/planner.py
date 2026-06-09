@@ -1,26 +1,18 @@
-import functools
 import json
 import re
 from typing import Any
 
 from config import settings
 from llm import generate_structured_output
-from metadata_registry import QUERY_COMPILER, REGISTRY
-from metric_registry import allowed_metric_names, get_current_org_template
+from metadata_registry import REGISTRY
+from metric_registry import get_current_org_template
 from planner_intent import (
     COMPILER_FIRST_INTENTS,
-    DEFAULT_KPI_BY_INTENT,
-    DETAIL_COVERAGE_BY_INTENT,
     ENTITY_TYPE_TO_DIMENSION,
     HARD_PATTERN,
     INTENT_PATTERN,
     KPI_KEYWORDS,
-    KPI_PRIORITY,
-    MODE_PATTERN,
-    REFINEMENT_ONLY_PATTERN,
     SUPPORTED_INTENTS,
-    TEMPORAL_REFINEMENT_PATTERN,
-    allowed_metrics_for_org,
     default_kpi_for_intent,
     detect_detail_level,
     detect_intent,
@@ -30,7 +22,6 @@ from planner_intent import (
     detect_time_grain,
     dimension_for_intent,
     get_allowed_metrics,
-    is_ascending_rank_question,
     is_contract_type_count_question,
     is_demo_q1_top_profit,
     is_demo_q2_customer_share,
@@ -42,13 +33,8 @@ from planner_intent import (
     is_demo_q8_board_report,
     is_demo_q9_meta_oracle,
     is_refinement_candidate,
-    is_refinement_compatible_with_previous,
     is_refinement_only_followup,
-    is_strict_demo_q2_customer_share,
-    is_strict_demo_q3_customer_unpaid,
-    is_strict_demo_script_question,
     is_temporal_refinement_candidate,
-    metric_expr,
     should_use_demo_script_plan,
 )
 from planner_sql import (  # noqa: F401 (re-exports for backward compat: sql_engine + tests import from planner)
@@ -84,8 +70,6 @@ from planner_text import (
     normalize_compact,
     normalize_fields,
     normalize_text,
-    sql_safe,
-    time_bucket,
 )
 from schemas import QueryPlan
 

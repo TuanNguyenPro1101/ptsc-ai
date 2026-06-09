@@ -4,7 +4,7 @@ from __future__ import annotations
 import sys
 import time
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
 if str(BACKEND_DIR) not in sys.path:
@@ -139,7 +139,9 @@ def test_unsub_token_wrong_secret(monkeypatch):
 
 
 def test_unsub_token_expired():
-    import base64, hashlib, hmac as _hmac
+    import base64
+    import hashlib
+    import hmac as _hmac
     # Build a token with expiry in the past
     expiry = int(time.time()) - 1  # already expired
     payload = f"user42:org99:{expiry}"
@@ -162,8 +164,6 @@ def test_unsub_token_tampered():
 
 def test_audit_log_written_on_real_send(tmp_path):
     """send_lifecycle_email writes audit entry when not dry_run."""
-    db = str(tmp_path / "test.db")
-
     audit_calls: list[dict] = []
 
     def _fake_audit(**kwargs):
@@ -208,11 +208,10 @@ def test_no_audit_on_dry_run():
 # ---------------------------------------------------------------------------
 
 def test_pilot_org_skips_day11():
-    results = []
     mock_orgs = [dict(_ORG_PILOT)]
 
     with patch("jobs.email_lifecycle._orgs_due_today", return_value=mock_orgs):
-        with patch("jobs.email_lifecycle.send_lifecycle_email") as mock_send:
+        with patch("jobs.email_lifecycle.send_lifecycle_email"):
             from jobs.email_lifecycle import _send_for_day
             res = _send_for_day(11, "day11", dry_run=True)
 
@@ -242,7 +241,7 @@ def test_pilot_org_does_not_skip_day3():
 
     with patch("jobs.email_lifecycle._orgs_due_today", return_value=mock_orgs):
         with patch("jobs.email_lifecycle.send_lifecycle_email", side_effect=_fake_send):
-            res = _send_for_day(3, "day3", dry_run=True)
+            _send_for_day(3, "day3", dry_run=True)
 
     assert len(sends) == 1, "Pilot org should receive day3"
 
@@ -278,8 +277,6 @@ def test_missing_email_skipped():
 
 def test_run_daily_skips_day0():
     """run_daily must not send welcome (day 0); welcome is triggered at signup."""
-    sends: list = []
-
     with patch("jobs.email_lifecycle._orgs_due_today", return_value=[]):
         with patch("jobs.email_lifecycle.send_lifecycle_email") as mock_send:
             run_daily(dry_run=True)

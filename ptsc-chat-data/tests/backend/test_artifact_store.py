@@ -1,8 +1,5 @@
 """Tests for artifact_store — W1 Artifact System."""
 
-import json
-import sqlite3
-import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,13 +9,11 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
 
 from artifact_store import (
-    Artifact,
     archive_artifact,
     create_artifact,
     export_artifact_html,
     get_artifact,
     list_artifacts,
-    _ensure_artifact_tables_sqlite,
 )
 
 

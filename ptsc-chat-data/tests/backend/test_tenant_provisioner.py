@@ -6,7 +6,7 @@ unless a DATABASE_URL is available (CI with real Postgres or testcontainers).
 import sys
 import types
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -94,7 +94,6 @@ class TestSQLiteNoOp:
                 pass  # can't patch globals easily; use importlib approach instead
 
         # Direct: monkeypatch the settings import inside the function
-        import importlib
         import config as cfg_module
         original = cfg_module.settings
         try:
@@ -167,7 +166,6 @@ class TestPostgresProvisioning:
     """Requires a real Postgres instance. Run with DATABASE_URL env var."""
 
     def setup_method(self):
-        import tenant_provisioner
         import config as cfg_module
         self._original_settings = cfg_module.settings
         cfg_module.settings = _make_settings(

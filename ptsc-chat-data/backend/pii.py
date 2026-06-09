@@ -16,7 +16,7 @@ Standards: NĐ13/2023/NĐ-CP Art.16 (processing sensitive data), GDPR principle 
 from __future__ import annotations
 
 import re
-from typing import Literal, NamedTuple
+from typing import NamedTuple
 
 
 class Span(NamedTuple):

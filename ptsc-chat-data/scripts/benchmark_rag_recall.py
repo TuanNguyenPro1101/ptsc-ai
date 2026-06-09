@@ -1037,7 +1037,7 @@ def _search_linear(
     """Linear-70/30 fusion baseline: 0.7 × cosine_sim + 0.3 × ts_rank_cd."""
     if not tsquery_or:
         rows = conn.execute(
-            f"""
+            """
             SELECT d.doc_id,
                    (1 - (c.embedding <=> %s::vector)) AS hybrid_score
             FROM document_chunks c
@@ -1051,7 +1051,7 @@ def _search_linear(
         ).fetchall()
     else:
         rows = conn.execute(
-            f"""
+            """
             SELECT d.doc_id,
                    0.7 * (1 - (c.embedding <=> %s::vector))
                    + 0.3 * ts_rank_cd(c.content_tsv, to_tsquery('simple', %s), 1)

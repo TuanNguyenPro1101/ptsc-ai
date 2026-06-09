@@ -143,7 +143,6 @@ def test_excel_connector_custom_template():
 
 def test_excel_introspect_returns_sheets_and_counts(tmp_path):
     """introspect() must return non-empty sheets + row counts when pointed at a real xlsx."""
-    import os
     template_xlsx = Path(__file__).resolve().parents[2] / "templates" / "heavy_industry" / "excel_template.xlsx"
     if not template_xlsx.exists():
         pytest.skip("heavy_industry template xlsx not present in this checkout")

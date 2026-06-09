@@ -97,15 +97,6 @@ def test_invite_endpoint_precreates_member_and_post_signup_claims_it(tmp_path, m
     original_api_key = main.settings.OPENAI_API_KEY
     original_ptsc_key = main.settings.APP_API_KEY
     original_connector = main.settings.DATA_CONNECTOR
-    original_operations_store = main.settings.OPERATIONS_STORE
-    original_learning_store = main.settings.LEARNING_STORE
-    original_auth_mode = main.settings.AUTH_MODE
-    original_auth_enabled = main.settings.AUTH_ENABLED
-    original_secret = main.settings.AUTH_JWT_SECRET
-    original_issuer = main.settings.AUTH_JWT_ISSUER
-    original_audience = main.settings.AUTH_JWT_AUDIENCE
-    original_supabase_url = main.settings.SUPABASE_URL
-    original_service_role_key = main.settings.SUPABASE_SERVICE_ROLE_KEY
 
     delivered: list[dict[str, str]] = []
     monkeypatch.setattr(

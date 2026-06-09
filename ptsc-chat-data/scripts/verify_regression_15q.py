@@ -99,7 +99,7 @@ def _quality_gate(item: dict[str, Any]) -> tuple[bool, list[str]]:
     # - Allow Vietnamese number format like "68,81%" (digit,digit%)
     # - Allow sentence-ending "%. " (percent followed by period)
     # - Only flag obviously malformed patterns like "% digit" (space-separated)
-    
+
     # Flag if: "% " followed by digits (indicates concatenation artifact like "50% 0")
     # But NOT "NUM,NUM%" (Vietnamese format) or "NUM%. " (sentence boundary)
     if re.search(r"%\s+\d+(?![a-zA-Z])", insight_text):

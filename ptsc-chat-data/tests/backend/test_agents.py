@@ -1,7 +1,6 @@
 """Tests for W3 Data Quality agent and W4 Investigation agent."""
 
 import sqlite3
-import tempfile
 from pathlib import Path
 from unittest.mock import patch
 

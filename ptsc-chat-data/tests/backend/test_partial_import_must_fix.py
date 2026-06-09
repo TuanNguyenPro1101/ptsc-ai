@@ -11,10 +11,8 @@ import sqlite3
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any
 from unittest.mock import MagicMock, patch
 
-import pytest
 
 BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
 if str(BACKEND_DIR) not in sys.path:
@@ -73,9 +71,8 @@ def test_m1_text_in_measurement_column_skips_table():
         file_name = "test.xlsx"
         file_size_bytes = 1000
 
-    from agents.excel_schema_import import SourceFile
     from pathlib import Path as _Path
-    import tempfile, os
+    import tempfile
 
     with tempfile.TemporaryDirectory() as tmp:
         xlsx_path = _Path(tmp) / "test.xlsx"
@@ -159,7 +156,6 @@ def test_m1_clean_numeric_data_commits_normally():
 
 def test_m2_gross_margin_returns_null_when_no_cogs():
     """M2 AC: SQL CASE WHEN SUM(cogs)>0 THEN ... ELSE NULL END — returns NULL when cogs=0."""
-    import sqlite3
 
     with tempfile.TemporaryDirectory() as tmp:
         db = sqlite3.connect(f"{tmp}/test.db")
@@ -201,7 +197,6 @@ def test_m2_gross_margin_returns_null_when_no_cogs():
 
 def test_m2_gross_margin_calculates_when_cogs_present():
     """M2: gross_margin_pct calculates correctly when cogs data is available."""
-    import sqlite3
 
     with tempfile.TemporaryDirectory() as tmp:
         db = sqlite3.connect(f"{tmp}/test.db")
@@ -499,7 +494,6 @@ def test_m3_integration_real_db_commerce_gap(tmp_path):
     """M3 integration (no mock of _coverage_table_has_rows): fact_sales has rows,
     dim_product empty → capability_gap built from the REAL sqlite coverage queries,
     and it carries the full run_pipeline result shape (no KeyError downstream)."""
-    import sqlite3
     from sql_engine import _check_coverage_gap
 
     db = str(tmp_path / "cov.db")
@@ -527,7 +521,6 @@ def test_m3_integration_mechanical_anchor_spans_sales_order(tmp_path):
     fact_production_run. With production empty but sales present (cogs all-zero) +
     a margin KPI → the guard still fires (giá vốn gap). Pre-fix the anchor only
     checked fact_production_run, returned None, and the question fell through."""
-    import sqlite3
     from sql_engine import _check_coverage_gap
 
     db = str(tmp_path / "mech.db")

@@ -5,7 +5,6 @@ RBAC: admin-only for create/update/approve/deprecate; member can read.
 
 from __future__ import annotations
 
-from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel

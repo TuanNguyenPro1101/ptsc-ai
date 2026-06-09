@@ -10,7 +10,6 @@ import hmac
 import json
 from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
 
 BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
@@ -18,7 +17,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import main
-from activation import generate_key, validate_key, lookup_key, redeem_key, TIER_SEAT_LIMITS, TIER_FEATURES
+from activation import generate_key, TIER_SEAT_LIMITS, TIER_FEATURES
 from sqlite_migrations import run_migrations
 
 
