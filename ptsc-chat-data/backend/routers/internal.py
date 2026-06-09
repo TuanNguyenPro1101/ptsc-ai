@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request  # noqa: F401
 
 from config import settings
 from jobs.email_briefing import run_daily_briefings
