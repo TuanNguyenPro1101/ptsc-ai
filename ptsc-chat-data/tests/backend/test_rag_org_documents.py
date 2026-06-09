@@ -127,6 +127,37 @@ def test_upload_document_returns_upload_response(tmp_path, monkeypatch) -> None:
     assert payload["doc_type"] == "policy"
 
 
+def test_upload_document_accepts_markitdown_office_formats(tmp_path, monkeypatch) -> None:
+    """R2-13: Growth RAG upload should accept Office formats that MarkItDown can
+    normalize, including PPTX and XLSX.
+    """
+    _setup_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr(main.settings, "MARKITDOWN_ENABLED", False)
+
+    uploaded: list[str] = []
+
+    def _fake_ingest(*args, **_kw):
+        uploaded.append(Path(args[0]).suffix.lower())
+        return _fake_ingest_result(doc_id=f"doc_{len(uploaded)}", chunks=1)
+
+    monkeypatch.setattr("document_store.ingest_document", _fake_ingest)
+
+    with TestClient(main.app) as client:
+        _provision_org(client)
+        for filename, content_type in (
+            ("bao_cao_san_xuat.pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+            ("bao_gia_gia_cong.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        ):
+            res = client.post(
+                "/api/orgs/current/documents",
+                headers=_admin_headers(),
+                files=[("file", (filename, b"dummy office content", content_type))],
+            )
+            assert res.status_code == 200, res.text
+
+    assert uploaded == [".pptx", ".xlsx"]
+
+
 def test_upload_document_rejects_unsupported_extension(tmp_path, monkeypatch) -> None:
     _setup_settings(tmp_path, monkeypatch)
 

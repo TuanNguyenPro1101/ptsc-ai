@@ -150,13 +150,15 @@ def get_column_coverage_map(
     template_slug: str,
     active_sqlite_db_path: str,
 ) -> dict[str, dict[str, bool]]:
-    """Return {table_name: {column_name: has_non_null_data}} for all required columns.
+    """Return {table_name: {column_name: has_non_null_data}} for import/runtime columns.
 
     A table is 'effectively empty' for a column if that column has only NULL values
     even when the table has rows. This is the foundation for column-level answerable
     classification in data-coverage and the answer-time guardrail (Task B requirement #2).
 
-    Only required=True columns are checked (optional columns don't gate answerability).
+    Data-coverage consumers decide which columns gate a specific metric; this helper
+    reports broad runtime availability so optional-but-semantic columns (e.g.
+    actual_ship_date, defect_reason) can be checked when a metric needs them.
     """
     from import_specs import build_import_table_specs
 
@@ -175,8 +177,6 @@ def get_column_coverage_map(
             for spec in specs:
                 col_coverage: dict[str, bool] = {}
                 for col in spec.columns:
-                    if not col.required:
-                        continue
                     try:
                         # Savepoint per probe: a missing table/column (schema drift,
                         # un-provisioned table) raises and would otherwise abort the whole
@@ -201,12 +201,10 @@ def get_column_coverage_map(
         try:
             for spec in specs:
                 if not _sqlite_table_exists(conn_sqlite, spec.table_name):
-                    result[spec.table_name] = {c.column_name: False for c in spec.columns if c.required}
+                    result[spec.table_name] = {c.column_name: False for c in spec.columns}
                     continue
                 col_coverage = {}
                 for col in spec.columns:
-                    if not col.required:
-                        continue
                     try:
                         row = conn_sqlite.execute(
                             f"SELECT 1 FROM {spec.table_name} WHERE {col.column_name} IS NOT NULL LIMIT 1"

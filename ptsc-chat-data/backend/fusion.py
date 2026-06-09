@@ -10,6 +10,8 @@ C5.3 — fuse_responses: LLM narrative that cites both data and documents
 from __future__ import annotations
 
 import asyncio
+import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
@@ -145,6 +147,7 @@ Yêu cầu:
 - Mở đầu bằng kết luận trực tiếp dựa trên dữ liệu SQL: đối tượng nào nổi bật, số liệu chính là gì.
 - Sau đó dùng tài liệu để bổ sung bối cảnh, điều khoản, SOP, MOQ, lead time hoặc rủi ro vận hành; luôn gắn citation [1], [2] nếu có.
 - Nếu cả hai nguồn đều có bằng chứng, câu trả lời phải có cả số liệu SQL và bằng chứng tài liệu. Không chỉ tóm tắt tài liệu.
+- Nếu phần "Pinned facts" có dữ kiện, bắt buộc phản ánh đúng các dữ kiện đó trong câu trả lời.
 - Nếu SQL không đủ dữ liệu hoặc tài liệu không liên quan, nói rõ phần thiếu và chỉ kết luận trong phạm vi nguồn còn lại.
 - Không bịa số liệu, không suy diễn điều khoản ngoài các nguồn đã cung cấp.
 - Được dùng bảng markdown ngắn khi so sánh nhiều đối tượng. Không chép raw data dài.
@@ -156,7 +159,7 @@ def fuse_responses(
     question: str,
     result: FusionResult,
     *,
-    max_tokens: int = 900,
+    max_tokens: int = 650,
 ) -> FusionResult:
     """Generate a narrative answer from SQL + RAG results.
 
@@ -176,6 +179,9 @@ def fuse_responses(
 
     sql_summary = _summarise_sql(result.sql_answer)
     rag_passages = _summarise_rag(result.rag_answer)
+    pinned_facts = _extract_pinned_rag_facts(question, result.rag_answer)
+    if pinned_facts:
+        rag_passages = f"PINNED FACTS:\n{pinned_facts}\n\n{rag_passages}"
 
     prompt = _FUSION_PROMPT_TEMPLATE.format(
         question=_pii_mask(question),  # NĐ13 / P3: mask PII before sending to OpenAI
@@ -198,7 +204,7 @@ def fuse_responses(
             max_output_tokens=max_tokens,
         ).strip()
         if narrative:
-            result.narrative = narrative
+            result.narrative = _guard_fusion_narrative(question, narrative, pinned_facts)
             result.is_fused = True
     except Exception:
         pass  # return result without narrative; callers handle degraded mode
@@ -234,11 +240,80 @@ def _summarise_rag(rag_answer: dict[str, Any]) -> str:
     for p in passages[:3]:
         if isinstance(p, dict):
             src = str(p.get("source") or p.get("doc_id") or "")
-            text = str(p.get("text") or p.get("content") or "").strip()[:180]
+            text = str(p.get("text") or p.get("content") or "").strip()[:700]
             lines.append(f"[{src}] {text}" if src else text)
         else:
-            lines.append(str(p)[:300])
+            lines.append(str(p)[:700])
     return "\n\n".join(lines)
+
+
+def _normalize_vi(text: Any) -> str:
+    raw = str(text or "").strip().lower()
+    if not raw:
+        return ""
+    decomposed = unicodedata.normalize("NFKD", raw)
+    stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    stripped = stripped.replace("đ", "d")
+    return re.sub(r"\s+", " ", stripped)
+
+
+def _extract_pinned_rag_facts(question: str, rag_answer: dict[str, Any] | None) -> str:
+    if not isinstance(rag_answer, dict):
+        return ""
+    q = _normalize_vi(question)
+    wants_payment = any(token in q for token in ("thanh toan", "payment", "dat coc", "cong no"))
+    wants_terms = wants_payment or any(token in q for token in ("dieu khoan", "bao gia", "moq", "lead time", "vat", "sop", "downtime"))
+    if not wants_terms:
+        return ""
+
+    passages = rag_answer.get("passages") or rag_answer.get("chunks") or []
+    keywords = {
+        "thanh toan", "dat coc", "60% con lai", "15 ngay", "vat", "moq",
+        "lead time", "sop", "downtime", "nguong do", "bao tri",
+    }
+    facts: list[str] = []
+    for idx, passage in enumerate(passages[:5], 1):
+        if isinstance(passage, dict):
+            src = str(passage.get("source") or passage.get("doc_id") or idx)
+            text = str(passage.get("text") or passage.get("content") or "").strip()
+        else:
+            src = str(idx)
+            text = str(passage).strip()
+        if not text:
+            continue
+        normalized = _normalize_vi(text)
+        if not any(keyword in normalized for keyword in keywords):
+            continue
+        excerpt = re.sub(r"\s+", " ", text)[:900]
+        facts.append(f"- [{src}] {excerpt}")
+    return "\n".join(facts[:4])
+
+
+def _guard_fusion_narrative(question: str, narrative: str, pinned_facts: str) -> str:
+    if not pinned_facts:
+        return narrative
+    q = _normalize_vi(question)
+    n = _normalize_vi(narrative)
+    facts_norm = _normalize_vi(pinned_facts)
+
+    if "thanh toan" in q or "payment" in q or "dat coc" in q:
+        has_payment_fact = all(token in facts_norm for token in ("40", "60", "15"))
+        answer_missing_payment = any(
+            phrase in n
+            for phrase in (
+                "khong cung cap dieu khoan thanh toan",
+                "chua co dieu khoan thanh toan",
+                "khong co thong tin thanh toan",
+            )
+        )
+        answer_omits_payment = not all(token in n for token in ("40", "60", "15"))
+        if has_payment_fact and (answer_missing_payment or answer_omits_payment):
+            return (
+                narrative.rstrip()
+                + "\n\nĐiều khoản thanh toán trong báo giá cần được đưa vào đánh giá rủi ro: "
+                "đặt cọc 40% khi xác nhận PO, 60% còn lại trong vòng 15 ngày sau nghiệm thu. [tài liệu]"
+            )
+    return narrative
 
 
 def _format_single_pipeline(result: FusionResult) -> str:

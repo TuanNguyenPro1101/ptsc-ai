@@ -1248,6 +1248,39 @@ def _rows_from_sheet(source: SourceFile, sheet_plan: dict[str, Any]) -> list[dic
     return []
 
 
+_NOTE_ONLY_SHEET_TOKENS = {
+    "readme",
+    "read me",
+    "huong dan",
+    "guide",
+    "notes",
+    "note",
+    "instruction",
+    "instructions",
+}
+
+
+def _is_note_only_sheet_plan(sheet_plan: dict[str, Any]) -> bool:
+    """Return True for README/instruction sheets that should never become data tables."""
+    sheet_name = _normalize(sheet_plan.get("source_sheet") or "")
+    if sheet_name in _NOTE_ONLY_SHEET_TOKENS:
+        return True
+    if any(token in sheet_name.split() for token in {"readme", "guide", "notes", "note"}):
+        return True
+
+    headers = [_normalize(h) for h in (sheet_plan.get("source_headers") or [])]
+    if not headers:
+        return False
+    note_headers = {"note", "notes", "ghi chu", "huong dan", "noi dung", "description", "mo ta"}
+    data_like_headers = {
+        "machine code", "sku", "customer code", "run date", "incident date", "quantity",
+        "actual qty", "planned qty", "duration minutes", "revenue", "order id",
+    }
+    noteish = sum(1 for header in headers if header in note_headers or "huong dan" in header)
+    dataish = sum(1 for header in headers if header in data_like_headers)
+    return noteish >= 1 and dataish == 0
+
+
 _MECHANICAL_SYNTHETIC_KEYS: dict[str, dict[str, Any]] = {
     "fact_production_run": {
         "column": "run_id",
@@ -1357,6 +1390,10 @@ def _canonical_tables_from_plan(
         for sheet_plan in file_plan.get("sheets") or []:
             target_table = str(sheet_plan.get("target_table") or "").strip()
             source_sheet = str(sheet_plan.get("source_sheet") or "").strip()
+
+            if _is_note_only_sheet_plan(sheet_plan):
+                skipped_tables.append({"table": source_sheet or "?", "reason": "note_only_sheet", "missing_columns": []})
+                continue
 
             if not target_table:
                 skipped_tables.append({"table": source_sheet or "?", "reason": "target_table_unresolved", "missing_columns": []})

@@ -529,10 +529,11 @@ def import_excel_to_postgres(
     tables — existing data in other tables is preserved.
     """
     from postgres_pool import acquire
-    from tenant_provisioner import provision_tenant
+    from tenant_provisioner import apply_postgres_tenant_patches, provision_tenant
 
     all_runtime_tables = _runtime_import_tables(template)
     provision_tenant(org_id, industry=template, database_url=database_url)
+    apply_postgres_tenant_patches(database_url)
 
     with tempfile.TemporaryDirectory(prefix="orca-import-stage-") as temp_dir:
         staging_db = Path(temp_dir) / "staging-import.db"

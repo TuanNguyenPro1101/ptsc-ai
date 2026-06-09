@@ -260,6 +260,11 @@ export function ResultPanel({ data, isAdmin = false }: { data: QueryResponse; is
 
     const sumColumn = (col: string) =>
       rows.reduce((acc, row) => acc + (typeof row[col] === 'number' ? Number(row[col]) : 0), 0);
+    const avgColumn = (col: string) => {
+      const values = rows.map((row) => row[col]).filter((value) => typeof value === 'number') as number[];
+      if (!values.length) return 0;
+      return values.reduce((acc, value) => acc + Number(value), 0) / values.length;
+    };
 
     const firstCurrencyMatch = (patterns: RegExp[]): string | null => {
       for (const col of columns) {
@@ -269,23 +274,48 @@ export function ResultPanel({ data, isAdmin = false }: { data: QueryResponse; is
       return null;
     };
 
+    const items: Array<{ key: string; label: string; value: string; tone: string }> = [];
     const revenueCol = firstCurrencyMatch([/revenue/i, /doanh.?thu/i]);
     const costCol = firstCurrencyMatch([/cost/i, /chi.?phi/i, /chi.?phí/i]);
     const profitCol = firstCurrencyMatch([/profit/i, /loi.?nhuan/i, /lợi.?nhuận/i]);
 
-    if (!revenueCol && !costCol && !profitCol) return null;
+    if (FINANCIAL_MODES.has(queryMode)) {
+      if (revenueCol)
+        items.push({ key: 'revenue', label: 'Tổng doanh thu', value: formatWithUnit(sumColumn(revenueCol), unitMeta[revenueCol]), tone: 'text-emerald-700 bg-emerald-50 border-emerald-100' });
+      if (costCol)
+        items.push({ key: 'cost', label: 'Tổng chi phí', value: formatWithUnit(sumColumn(costCol), unitMeta[costCol]), tone: 'text-amber-700 bg-amber-50 border-amber-100' });
+      // Profit: a real profit column wins; otherwise derive from revenue − cost
+      // (sound arithmetic on two additive currency columns, not a guess).
+      if (profitCol)
+        items.push({ key: 'profit', label: 'Lợi nhuận', value: formatWithUnit(sumColumn(profitCol), unitMeta[profitCol]), tone: 'text-cyan-700 bg-cyan-50 border-cyan-100' });
+      else if (revenueCol && costCol)
+        items.push({ key: 'profit', label: 'Lợi nhuận', value: formatWithUnit(sumColumn(revenueCol) - sumColumn(costCol), unitMeta[revenueCol]), tone: 'text-cyan-700 bg-cyan-50 border-cyan-100' });
+    }
 
-    const items: Array<{ key: string; label: string; value: string; tone: string }> = [];
-    if (revenueCol)
-      items.push({ key: 'revenue', label: 'Tổng doanh thu', value: formatWithUnit(sumColumn(revenueCol), unitMeta[revenueCol]), tone: 'text-emerald-700 bg-emerald-50 border-emerald-100' });
-    if (costCol)
-      items.push({ key: 'cost', label: 'Tổng chi phí', value: formatWithUnit(sumColumn(costCol), unitMeta[costCol]), tone: 'text-amber-700 bg-amber-50 border-amber-100' });
-    // Profit: a real profit column wins; otherwise derive from revenue − cost
-    // (sound arithmetic on two additive currency columns, not a guess).
-    if (profitCol)
-      items.push({ key: 'profit', label: 'Lợi nhuận', value: formatWithUnit(sumColumn(profitCol), unitMeta[profitCol]), tone: 'text-cyan-700 bg-cyan-50 border-cyan-100' });
-    else if (revenueCol && costCol)
-      items.push({ key: 'profit', label: 'Lợi nhuận', value: formatWithUnit(sumColumn(revenueCol) - sumColumn(costCol), unitMeta[revenueCol]), tone: 'text-cyan-700 bg-cyan-50 border-cyan-100' });
+    const firstNumericMatch = (patterns: RegExp[]): string | null => {
+      for (const col of columns) {
+        if (!rows.some((row) => typeof row[col] === 'number')) continue;
+        if (patterns.some((pattern) => pattern.test(col))) return col;
+      }
+      return null;
+    };
+
+    const oeeCol = firstNumericMatch([/^oee$/i]);
+    const actualQtyCol = firstNumericMatch([/actual.?qty/i, /production.?yield/i, /sản.?lượng/i]);
+    const inventoryCol = firstNumericMatch([/qty.?on.?hand/i, /inventory.?value/i, /tồn.?kho/i]);
+    const wipCol = firstNumericMatch([/qty.?wip/i, /wip.?value/i]);
+    const downtimeCol = firstNumericMatch([/duration.?minutes/i, /downtime.?minutes/i, /downtime.?hours/i]);
+
+    if (oeeCol)
+      items.push({ key: 'oee', label: 'OEE bình quân', value: formatWithUnit(avgColumn(oeeCol), unitMeta[oeeCol] || { family: 'ratio', precision: 1 }), tone: 'text-cyan-700 bg-cyan-50 border-cyan-100' });
+    if (actualQtyCol)
+      items.push({ key: 'volume', label: 'Tổng sản lượng', value: formatWithUnit(sumColumn(actualQtyCol), unitMeta[actualQtyCol]), tone: 'text-emerald-700 bg-emerald-50 border-emerald-100' });
+    if (inventoryCol)
+      items.push({ key: 'inventory', label: 'Tồn kho', value: formatWithUnit(sumColumn(inventoryCol), unitMeta[inventoryCol]), tone: 'text-blue-700 bg-blue-50 border-blue-100' });
+    if (wipCol)
+      items.push({ key: 'wip', label: 'WIP', value: formatWithUnit(sumColumn(wipCol), unitMeta[wipCol]), tone: 'text-violet-700 bg-violet-50 border-violet-100' });
+    if (downtimeCol)
+      items.push({ key: 'downtime', label: 'Dừng máy', value: formatWithUnit(sumColumn(downtimeCol), unitMeta[downtimeCol]), tone: 'text-amber-700 bg-amber-50 border-amber-100' });
 
     return items.length > 0 ? items : null;
   }, [data.columns, data.rows, data.query_mode, data.planner?.query_mode, data.unit_metadata]);

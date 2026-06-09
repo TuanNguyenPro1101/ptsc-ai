@@ -13,7 +13,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 import fusion as F
 from routers import query as query_router
-from schemas import RequestIntentDecision
+from schemas import QueryRequest, RequestIntentDecision
 
 
 # ---------------------------------------------------------------------------
@@ -179,3 +179,84 @@ def test_sql_rag_fusion_gate_preserves_primary_route_for_locked_tier(monkeypatch
 def test_sql_rag_fusion_gate_is_applied_in_both_query_endpoints() -> None:
     assert "_apply_sql_rag_fusion_tier_gate" in inspect.getsource(query_router.query)
     assert "_apply_sql_rag_fusion_tier_gate" in inspect.getsource(query_router.query_stream)
+
+
+def test_fusion_guard_preserves_payment_terms_from_rag(monkeypatch) -> None:
+    """Regression for R2-2: fusion must not claim payment terms are missing
+    when RAG evidence contains the quotation's 40/60/15-day terms.
+    """
+    from config import settings
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "sk-test-key")
+    monkeypatch.setattr(
+        F,
+        "generate_text_sync",
+        lambda **_: "SQL cho thấy Samsung Supplier Center dẫn đầu doanh thu. Tài liệu không có điều khoản thanh toán.",
+    )
+
+    result = F.FusionResult(
+        sql_answer={"rows": [{"customer": "Samsung Supplier Center", "revenue": 1000}]},
+        rag_answer={
+            "passages": [
+                {
+                    "text": "Thanh toán: đặt cọc 40% khi xác nhận PO; 60% còn lại trong vòng 15 ngày sau nghiệm thu.",
+                    "source": "Báo giá gia công cơ khí",
+                }
+            ]
+        },
+        has_result=True,
+    )
+
+    fused = F.fuse_responses(
+        "Kết hợp top khách hàng theo doanh thu với điều khoản thanh toán trong báo giá, rủi ro vận hành/thanh toán cần lưu ý là gì?",
+        result,
+    )
+
+    assert "40%" in fused.narrative
+    assert "60%" in fused.narrative
+    assert "15 ngày" in fused.narrative
+
+
+def test_web_search_mode_off_hard_blocks_keyword_override(monkeypatch) -> None:
+    """Founder decision for R2-6: web_search_mode=off is a hard stop, even
+    when the question contains obvious web-search keywords.
+    """
+    monkeypatch.setattr(
+        query_router,
+        "resolve_web_search_feature_state",
+        lambda *, org_id=None: {"allowed": True, "enabled": True},
+    )
+
+    req = QueryRequest(question="tỷ giá hôm nay", session_id="s-web-off", web_search_mode="off")
+    decision = RequestIntentDecision(
+        request_intent="out_of_scope",
+        confidence=0.62,
+        reason="keyword_candidate",
+        blocked=False,
+        suggested_questions=[],
+    )
+
+    out = query_router._apply_web_search_intent_override(req, decision, {"org_id": "growth-org"})
+
+    assert out.request_intent == "out_of_scope"
+    assert req.web_search_mode == "off"
+
+
+def test_web_search_mode_off_downgrades_existing_web_fusion_intent(monkeypatch) -> None:
+    monkeypatch.setattr(
+        query_router,
+        "resolve_web_search_feature_state",
+        lambda *, org_id=None: {"allowed": True, "enabled": True},
+    )
+    req = QueryRequest(question="Website công ty có tin gì?", session_id="s-web-off-2", web_search_mode="off")
+    decision = RequestIntentDecision(
+        request_intent="web_company_fusion",
+        confidence=0.9,
+        reason="classifier_web",
+        blocked=False,
+        suggested_questions=[],
+    )
+
+    out = query_router._apply_web_search_intent_override(req, decision, {"org_id": "growth-org"})
+
+    assert out.request_intent == "analytics_query"
+    assert req.web_search_mode == "off"

@@ -1792,6 +1792,26 @@ def _check_coverage_gap(
         return None  # fail-open: coverage check error must never block the pipeline
 
 
+def _dataset_cache_meta(access_context: dict[str, Any] | None) -> dict[str, str]:
+    org_id = str((access_context or {}).get("org_id") or "default").strip() or "default"
+    try:
+        from org_store import get_org
+
+        org = get_org(org_id) or {}
+        dataset_version = "|".join(
+            part
+            for part in (
+                str(org.get("active_import_batch_id") or "").strip(),
+                str(org.get("active_imported_at") or "").strip(),
+                str(org.get("active_sqlite_db_path") or "").strip(),
+            )
+            if part
+        )
+    except Exception:
+        dataset_version = ""
+    return {"org_id": org_id, "dataset_version": dataset_version}
+
+
 async def run_pipeline(
     question: str,
     db_path: str = "./ptsc_demo.db",
@@ -1808,6 +1828,7 @@ async def run_pipeline(
         "heuristic_profile": heuristic_profile,
         "planner_rationale": heuristic.rationale or "",
         "followup": bool(conversation_context),
+        **_dataset_cache_meta(access_context),
     }
 
     # Step 1: Cache

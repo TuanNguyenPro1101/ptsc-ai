@@ -151,32 +151,16 @@ def _question_wants_web_search(question: str) -> bool:
 
 
 def _apply_web_search_intent_override(req: QueryRequest, request_intent: Any, access_context: dict[str, Any]) -> Any:
-    """Force the web-fusion route when the web-search toggle is on (mode != 'off')
-    OR the question carries a web-search keyword — provided the workspace has the
-    feature enabled. On a keyword hit while the toggle is off, mutate
-    ``req.web_search_mode`` to 'auto' so the downstream web leg actually runs
-    (``_resolve_web_search_runtime`` gates it on the mode). Returns the (possibly
-    updated) request_intent. Shared by /api/query AND /api/query/stream so the two
-    paths can never drift.
-
-    IMPORTANT: do NOT early-return on already-web_company_fusion before the keyword
-    check. If the planner already classified the intent as web_company_fusion but the
-    globe toggle is OFF, a keyword hit must still mutate req.web_search_mode → 'auto';
-    skipping the mutation leaves mode='off' and _resolve_web_search_runtime silently
-    disables the web leg even though the question warrants it."""
+    """Force web-fusion only when the workspace feature is enabled AND the chat
+    toggle is not hard-off. Founder decision for R2-6: mode='off' is a privacy/cost
+    hard stop, even if the question contains web-search keywords."""
     mode = str(req.web_search_mode or "auto").strip().lower()
     already_web_fusion = request_intent.request_intent == "web_company_fusion"
 
-    # mode="off" + no keyword + not already routed to web → nothing to do
-    keyword_hit = mode == "off" and _question_wants_web_search(req.question)
-    if mode == "off" and not keyword_hit and not already_web_fusion:
+    if mode == "off":
+        if already_web_fusion:
+            return request_intent.model_copy(update={"request_intent": "analytics_query"})
         return request_intent
-
-    # keyword auto-activate: mutate mode so _resolve_web_search_runtime enables the web leg
-    if keyword_hit:
-        feature_state = resolve_web_search_feature_state(org_id=str(access_context.get("org_id") or "default"))
-        if feature_state.get("allowed") and feature_state.get("enabled"):
-            req.web_search_mode = "auto"
 
     if already_web_fusion:
         return request_intent

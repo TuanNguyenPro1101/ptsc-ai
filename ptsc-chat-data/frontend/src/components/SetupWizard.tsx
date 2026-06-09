@@ -65,6 +65,7 @@ const STEP_INDEX_BY_ID: Record<string, number> = {
   done: 3,
 };
 const ISSUE_PREVIEW_LIMIT = 2;
+const ISSUE_GROUP_PREVIEW_LIMIT = 5;
 
 const TEMPLATE_ORDER = [
   'heavy_industry',
@@ -205,6 +206,7 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
   // Track active sheet tab per file (keyed by file_sha256)
   const [activeSheetTab, setActiveSheetTab] = useState<Record<string, string>>({});
   const [expandedIssueGroups, setExpandedIssueGroups] = useState<Record<string, boolean>>({});
+  const [showAllIssueGroups, setShowAllIssueGroups] = useState(false);
 
   const onboardingDone = Boolean(org.onboarding_completed_at);
   // First import = empty workspace with nothing to replace yet. Used to soften
@@ -1077,7 +1079,26 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
                 {/* Issues — grouped and collapsed by default for large messy imports */}
                 {groupedIssues.length > 0 && (
                   <div className="space-y-3">
-                    {groupedIssues.map((group) => {
+                    <div className="flex flex-col gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div>
+                        <p className="text-sm font-semibold text-slate-900">
+                          {blockCount} block · {warnCount} warn
+                        </p>
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          Hiển thị {showAllIssueGroups ? groupedIssues.length : Math.min(groupedIssues.length, ISSUE_GROUP_PREVIEW_LIMIT)} / {groupedIssues.length} nhóm sheet.
+                        </p>
+                      </div>
+                      {groupedIssues.length > ISSUE_GROUP_PREVIEW_LIMIT && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAllIssueGroups((current) => !current)}
+                          className="self-start rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 sm:self-auto"
+                        >
+                          {showAllIssueGroups ? 'Thu gọn nhóm' : `Xem tất cả ${groupedIssues.length} nhóm`}
+                        </button>
+                      )}
+                    </div>
+                    {(showAllIssueGroups ? groupedIssues : groupedIssues.slice(0, ISSUE_GROUP_PREVIEW_LIMIT)).map((group) => {
                       const expanded = Boolean(expandedIssueGroups[group.sheet]);
                       const visibleIssues = expanded ? group.issues : group.issues.slice(0, ISSUE_PREVIEW_LIMIT);
                       const groupBlockCount = group.issues.filter((issue) => issue.severity === 'block').length;

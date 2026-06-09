@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from artifact_store import create_artifact
-from cache import cache
+from cache import bump_org_cache_version, cache
 from config import settings
 from definitions_store import get_org_definitions, update_org_definitions
 from feature_settings_store import (
@@ -90,6 +90,20 @@ from agents.excel_schema_import import build_preview_payload, commit_with_mappin
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+def _is_import_schema_mismatch_error(exc: Exception) -> bool:
+    text = f"{type(exc).__name__}: {exc}".lower()
+    return any(
+        marker in text
+        for marker in (
+            "undefinedcolumn",
+            "undefinedtable",
+            "does not exist",
+            "no column named",
+            "has no column",
+        )
+    ) and any(marker in text for marker in ("column", "table", "relation", "schema"))
 
 
 def _build_org_feature_settings_payload(*, org_id: str, org: dict[str, Any] | None = None) -> OrgFeatureSettingsResponse:
@@ -859,6 +873,32 @@ async def current_org_data_import(
             raise HTTPException(status_code=400, detail=detail) from exc
         except json.JSONDecodeError as exc:
             raise HTTPException(status_code=400, detail=f"Invalid mapping_plan_json: {exc}") from exc
+        except Exception as exc:
+            if _is_import_schema_mismatch_error(exc):
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "tenant_schema_mismatch",
+                        "message": (
+                            "Workspace schema is behind the current template. "
+                            "Please re-run tenant schema convergence before importing."
+                        ),
+                        "template_slug": template_slug,
+                    },
+                ) from exc
+            raise
+
+    if sum(int(count or 0) for count in (result.tables or {}).values()) == 0:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "import_committed_zero_rows",
+                "message": "Không có dòng dữ liệu hợp lệ nào được nhập. Workspace chưa được đánh dấu đã import.",
+                "skipped_tables": applied_plan.get("skipped_tables") or [],
+                "dropped_rows": result.dropped_rows or [],
+                "dropped_total": int(result.dropped_total or 0),
+            },
+        )
 
     if connector == "postgres":
         await asyncio.to_thread(reset_org_dataset_state, org_id=org_id)
@@ -870,6 +910,7 @@ async def current_org_data_import(
         active_import_source_path=result.source_path,
         active_imported_at=utcnow_iso(),
     )
+    bump_org_cache_version(org_id)
     await asyncio.to_thread(
         update_org_setup_state,
         org_id=org_id,
@@ -969,13 +1010,37 @@ async def current_org_data_coverage(access_context: dict[str, Any] = Depends(_re
     )
 
     def _table_effectively_populated(table_name: str) -> bool:
-        """Column-level check: table has rows AND all required columns have non-null data."""
+        return bool(tables_populated.get(table_name))
+
+    metric_required_columns: dict[str, dict[str, list[str]]] = {
+        "oee": {"fact_production_run": ["planned_qty", "actual_qty", "run_time_minutes"], "dim_machine": ["machine_code"]},
+        "production_yield": {"fact_production_run": ["planned_qty", "actual_qty"]},
+        "downtime_hours_by_reason": {"fact_downtime": ["machine_code", "incident_date", "duration_minutes"]},
+        "mtbf_hours": {"fact_downtime": ["duration_minutes", "reason_code"], "fact_production_run": ["run_time_minutes"]},
+        "mttr_hours": {"fact_downtime": ["duration_minutes", "reason_code"]},
+        "defect_rate": {"fact_production_run": ["actual_qty", "defect_qty"]},
+        "defect_by_reason": {"fact_production_run": ["actual_qty", "defect_qty", "defect_reason"]},
+        "inventory_on_hand_days": {"fact_inventory_on_hand": ["sku", "qty_on_hand"], "fact_production_run": ["sku", "actual_qty"]},
+        "wip_value": {"fact_inventory_on_hand": ["qty_wip", "unit_cost"]},
+        "sales_revenue": {"fact_sales_order": ["revenue"]},
+        "gross_margin_by_sku": {"fact_sales_order": ["revenue", "cogs"], "dim_product": ["sku"]},
+        "sales_by_customer": {"fact_sales_order": ["customer_code", "revenue"], "dim_customer": ["customer_code"]},
+        "sales_by_channel": {"fact_sales_order": ["channel", "revenue"]},
+        "otd_pct": {"fact_sales_order": ["promised_date", "actual_ship_date"]},
+        "late_order_rate": {"fact_sales_order": ["promised_date", "actual_ship_date"]},
+        "order_lead_time_days": {"fact_sales_order": ["order_date", "actual_ship_date"]},
+        "production_lead_time_days": {"fact_production_run": ["planned_qty", "run_time_minutes", "setup_minutes"]},
+        "ar_days_outstanding": {"fact_ar_aging": ["days_outstanding"], "fact_invoice": ["invoice_id"], "dim_customer": ["customer_code"]},
+    }
+
+    def _table_ready_for_metric(metric_id: str, table_name: str) -> bool:
         if not tables_populated.get(table_name):
             return False
-        col_cov = column_coverage.get(table_name, {})
-        if not col_cov:
-            return True  # no required columns → row presence is sufficient
-        return all(col_cov.values())
+        required = metric_required_columns.get(metric_id, {}).get(table_name, [])
+        if not required:
+            return True
+        coverage = column_coverage.get(table_name) or {}
+        return all(bool(coverage.get(column)) for column in required)
 
     # Load starter questions and metrics to compute answerable/locked
     templates_dir = _Path(__file__).resolve().parents[2] / "templates"
@@ -1014,8 +1079,8 @@ async def current_org_data_coverage(access_context: dict[str, Any] = Depends(_re
             questions_out.append({"id": q_id, "text": q_text, "status": "answerable", "needs_tables": [], "needs_tables_labels": []})
             continue
         source_tables = metrics_by_id.get(expected_metric, [])
-        # Column-level gate: needs a table that isn't effectively populated
-        needs_tables = [t for t in source_tables if not _table_effectively_populated(t)]
+        # Metric-aware gate: require only the runtime columns used by this metric.
+        needs_tables = [t for t in source_tables if not _table_ready_for_metric(expected_metric, t)]
         needs_tables_labels = [_table_label_vi(template_slug, t) for t in needs_tables]
         status = "locked" if needs_tables else "answerable"
         questions_out.append({
@@ -1228,7 +1293,7 @@ async def current_org_delete(access_context: dict[str, Any] = Depends(_require_a
     return OrgDeleteResponse(**deleted)
 
 
-_ALLOWED_RAG_EXTENSIONS = {".txt", ".md", ".pdf", ".docx"}
+_ALLOWED_RAG_EXTENSIONS = {".txt", ".md", ".pdf", ".docx", ".pptx", ".xlsx"}
 
 
 @router.post("/api/orgs/current/documents", response_model=OrgDocumentUploadResponse)
@@ -1260,7 +1325,7 @@ async def upload_current_org_document(
     # read_document both run MarkItDown on the same local file — acceptable for upload.
     md_status = ""
     md_warning = ""
-    if settings.MARKITDOWN_ENABLED and suffix in {".pdf", ".docx"}:
+    if settings.MARKITDOWN_ENABLED and suffix in {".pdf", ".docx", ".pptx", ".xlsx"}:
         from document_markdown import convert_upload_to_markdown as _md_convert
         _probe = await asyncio.to_thread(
             _md_convert,
