@@ -774,7 +774,6 @@ FIELD_LABEL_OVERRIDES = {
   "yield_rate": "tỷ lệ đạt",
   "oee": "OEE (hiệu suất thiết bị)",
   "runtime_hours": "giờ chạy máy",
-  "downtime_hours": "giờ dừng máy",
   "incident_count": "số sự cố",
   "reason_code": "nguyên nhân dừng máy",
   "order_count": "số đơn hàng",

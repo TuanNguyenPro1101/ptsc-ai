@@ -19,11 +19,11 @@ from planner import build_query_plan, build_deterministic_sql, heuristic_plan
 from config import settings
 import asyncio
 import aiosqlite
+import logging
 import sqlite3
 import re
 import json
 import os
-import time
 from datetime import date, datetime
 from decimal import Decimal
 from functools import lru_cache
@@ -31,6 +31,8 @@ from pathlib import Path
 from typing import Any
 
 from prompts.sql import SQL_PROMPT_VERSION, SQL_SYSTEM_PROMPT  # noqa: F401
+
+logger = logging.getLogger(__name__)
 
 INTENT_KEYWORD_PATTERNS = {
     "customer": re.compile(r"(khách\s*hàng|khach\s*hang|customer)", flags=re.IGNORECASE),
@@ -1210,7 +1212,6 @@ def _validate_sql_result_against_plan(
 ) -> list[str]:
     violations: list[str] = []
     normalized_columns = {col.strip().lower() for col in columns if isinstance(col, str)}
-    sql_lower = sql.lower()
     order_clause = _extract_order_by_clause(sql)
     detail_mode = plan.detail_level == "detail" or plan.query_mode == "breakdown"
     has_metric_kpi = any(str(k).strip().lower() in effective_metric_names() for k in (plan.kpis or []))
