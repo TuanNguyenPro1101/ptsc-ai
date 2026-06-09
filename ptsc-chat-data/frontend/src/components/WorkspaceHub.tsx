@@ -7,7 +7,7 @@ import { BriefingsPanel } from './BriefingsPanel';
 import { DataHealthCard } from './DataHealthCard';
 import { FileDropzone } from './FileDropzone';
 import { uploadOrgDocument, addOrgDocumentFromUrl, getOrgDocuments, deleteOrgDocument, listCurrentOrgMembers, inviteCurrentOrgMember, getOpsCohort, getOpsKeys, issueOpsKey, getCurrentOrgDataCoverage, type OrgCohortRow, type OpsKeyRow } from '../api';
-import type { OrgFeatureSettingsResponse, OrgSummaryResponse, OrgUsageResponse, OrgDocumentRecord, OrgMemberRecord, DataCoverageResponse } from '../types';
+import type { OrgFeatureSettingsResponse, OrgSummaryResponse, OrgUsageResponse, OrgDocumentRecord, OrgDocumentUploadHint, OrgMemberRecord, DataCoverageResponse } from '../types';
 import { TEMPLATE_LABELS } from '../lib/templateLabels';
 
 type HubTab = 'overview' | 'data' | 'members' | 'glossary' | 'reports' | 'cohort' | 'keys';
@@ -20,6 +20,7 @@ const DOC_ACCEPT = {
   'text/plain': ['.txt'],
   'text/markdown': ['.md'],
   'text/csv': ['.csv'],
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
 };
 
 const SUPERADMIN_EMAILS = new Set(
@@ -675,6 +676,7 @@ function RagDocManager({ ragDocLimit }: { ragDocLimit: number }) {
           status: 'done' as const,
           conversionStatus: res.conversion_status,
           conversionWarning: res.conversion_warning,
+          uploadHints: res.upload_hints || [],
         } : u));
       } catch (e) {
         setUploading(prev => prev.map(u => u.id === batch[i].id ? { ...u, status: 'error' as const, error: e instanceof Error ? e.message : 'Lỗi' } : u));
@@ -730,7 +732,7 @@ function RagDocManager({ ragDocLimit }: { ragDocLimit: number }) {
             accept={DOC_ACCEPT}
             onFiles={handleFiles}
             label="Kéo thả hoặc bấm để tải tài liệu"
-            hint="PDF, DOCX, TXT, MD, CSV"
+            hint="PDF, DOCX, TXT, MD, CSV, XLSX"
           />
           <div className="flex items-center gap-2">
             <Globe className="h-4 w-4 shrink-0 text-slate-400" />
@@ -760,18 +762,25 @@ function RagDocManager({ ragDocLimit }: { ragDocLimit: number }) {
       {uploading.length > 0 && (
         <div className="px-4 py-2 border-b border-slate-100 space-y-1">
           {uploading.map(u => (
-            <div key={u.id} className="flex items-center gap-2 text-xs">
-              {u.status === 'uploading' && <Loader2 className="h-3 w-3 animate-spin text-slate-500" />}
-              {u.status === 'done' && <CheckCircle2 className="h-3 w-3 text-emerald-500" />}
-              {u.status === 'error' && <AlertCircle className="h-3 w-3 text-red-500" />}
-              <span className="truncate flex-1 text-slate-600">{u.name}</span>
-              {u.status === 'done' && u.conversionStatus === 'converted' && (
-                <span className="text-emerald-600 text-[10px] shrink-0">Đã chuẩn hóa tài liệu để ORCA đọc tốt hơn</span>
-              )}
-              {u.status === 'done' && u.conversionStatus === 'failed' && u.conversionWarning && (
-                <span className="text-amber-500 text-[10px] shrink-0" title={u.conversionWarning}>Chuẩn hóa bị bỏ qua</span>
-              )}
-              {u.error && <span className="text-red-400 text-[10px]">{u.error}</span>}
+            <div key={u.id} className="space-y-1">
+              <div className="flex items-center gap-2 text-xs">
+                {u.status === 'uploading' && <Loader2 className="h-3 w-3 animate-spin text-slate-500" />}
+                {u.status === 'done' && <CheckCircle2 className="h-3 w-3 text-emerald-500" />}
+                {u.status === 'error' && <AlertCircle className="h-3 w-3 text-red-500" />}
+                <span className="truncate flex-1 text-slate-600">{u.name}</span>
+                {u.status === 'done' && u.conversionStatus === 'converted' && (
+                  <span className="text-emerald-600 text-[10px] shrink-0">Đã chuẩn hóa tài liệu để ORCA đọc tốt hơn</span>
+                )}
+                {u.status === 'done' && u.conversionStatus === 'failed' && u.conversionWarning && (
+                  <span className="text-amber-500 text-[10px] shrink-0" title={u.conversionWarning}>Chuẩn hóa bị bỏ qua</span>
+                )}
+                {u.error && <span className="text-red-400 text-[10px]">{u.error}</span>}
+              </div>
+              {u.status === 'done' && u.uploadHints?.map((hint, idx) => (
+                <div key={`${u.id}-hint-${idx}`} className="ml-5 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-800">
+                  {hint.message}
+                </div>
+              ))}
             </div>
           ))}
         </div>
@@ -1016,7 +1025,7 @@ function KeysTab() {
 }
 
 /* ─── Shared UI Components ─── */
-interface UploadingFile { id: string; name: string; status: 'uploading' | 'done' | 'error'; error?: string; conversionStatus?: string; conversionWarning?: string; }
+interface UploadingFile { id: string; name: string; status: 'uploading' | 'done' | 'error'; error?: string; conversionStatus?: string; conversionWarning?: string; uploadHints?: OrgDocumentUploadHint[]; }
 
 function ErrorBanner({ message, onRetry, onDismiss }: { message: string; onRetry?: () => void; onDismiss?: () => void }) {
   return (

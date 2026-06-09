@@ -139,6 +139,7 @@ class RagSearchHit(BaseModel):
     chunk_id: str
     title: str
     doc_type: str
+    source_kind: Literal["sql", "document"] = "document"
     source_path: str
     doc_date: Optional[str] = None
     page: Optional[int] = None
@@ -442,6 +443,7 @@ class QueryResponse(BaseModel):
 class PublicRagSearchHit(BaseModel):
     title: str
     doc_type: str
+    source_kind: Literal["sql", "document"] = "document"
     doc_date: Optional[str] = None
     page: Optional[int] = None
     section: str = ""
@@ -710,6 +712,17 @@ class OrgDocumentRecord(BaseModel):
     size: Optional[int] = None
 
 
+class OrgDocumentUploadHint(BaseModel):
+    type: Literal["structured_data_nudge"]
+    message: str
+    route: str
+    source_kind: Literal["document"] = "document"
+    rows: int = 0
+    columns: int = 0
+    numeric_ratio: float = 0.0
+    sheet: str = ""
+
+
 class OrgDocumentUploadResponse(BaseModel):
     doc_id: str
     title: str
@@ -717,6 +730,7 @@ class OrgDocumentUploadResponse(BaseModel):
     chunks: int
     conversion_status: str = ""   # "converted" | "skipped" | "failed" | ""
     conversion_warning: str = ""  # non-empty only when conversion_status != "converted"
+    upload_hints: list[OrgDocumentUploadHint] = Field(default_factory=list)
 
 
 class OrgDocumentFromUrlRequest(BaseModel):

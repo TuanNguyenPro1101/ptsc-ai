@@ -850,6 +850,7 @@ async def query_stream(req: QueryRequest, request: Request):
                         "passages": [
                             {
                                 "source": h.get("citation", h.get("title", "")),
+                                "source_kind": h.get("source_kind", "document"),
                                 "content": h.get("content", ""),
                                 "doc_id": h.get("doc_id", ""),
                             }

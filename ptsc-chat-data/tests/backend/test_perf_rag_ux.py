@@ -157,6 +157,73 @@ def test_fusion_degradation_rag_only():
     assert "bảng tính" in narrative.lower() or "định lượng" in narrative.lower()
 
 
+def test_rag_search_hit_defaults_to_document_source_kind():
+    from schemas import RagSearchHit
+
+    hit = RagSearchHit(
+        doc_id="doc_1",
+        chunk_id="chunk_1",
+        title="Bảng giá tham khảo",
+        doc_type="document",
+        source_path="/tmp/source.xlsx",
+        content="Doanh thu tháng 3 là 999.",
+        score=0.8,
+        citation="Bảng giá tham khảo",
+    )
+
+    assert hit.source_kind == "document"
+
+
+def test_fusion_rag_summary_labels_document_figures_as_reference():
+    from fusion import _summarise_rag
+
+    text = _summarise_rag(
+        {
+            "passages": [
+                {
+                    "source": "Báo cáo Excel",
+                    "source_kind": "document",
+                    "content": "Doanh thu tháng 3 là 999 triệu.",
+                }
+            ]
+        }
+    )
+
+    assert "Tham khảo từ tài liệu" in text
+    assert "source_kind=document" in text
+
+
+def test_fusion_metric_headline_prefers_sql_number(monkeypatch):
+    from fusion import FusionResult, fuse_responses
+    from config import settings
+
+    def _fake_generate_text_sync(**_kwargs):
+        return "Tài liệu tham khảo nói doanh thu tháng 3 là 999 triệu. [1]"
+
+    monkeypatch.setattr("fusion.generate_text_sync", _fake_generate_text_sync)
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "sk-test-key")
+
+    result = FusionResult(
+        sql_answer={"rows": [{"month": "2026-03", "revenue": 12345}]},
+        rag_answer={
+            "passages": [
+                {
+                    "source": "Báo cáo Excel",
+                    "source_kind": "document",
+                    "content": "Doanh thu tháng 3 là 999 triệu.",
+                }
+            ]
+        },
+        has_result=True,
+    )
+
+    fused = fuse_responses("doanh thu tháng 3 là bao nhiêu?", result)
+
+    assert fused.narrative.startswith("Theo dữ liệu SQL")
+    assert "12345" in fused.narrative.split("\n\n", 1)[0]
+    assert "999" in fused.narrative
+
+
 def test_synthesis_cache_key_includes_org_and_prompt_version():
     from rag_synthesis import _synthesis_cache_key
 

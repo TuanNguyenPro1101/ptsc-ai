@@ -143,9 +143,13 @@ Kết quả SQL:
 Đoạn tài liệu liên quan:
 {rag_passages}
 
+Nguồn số liệu chính xác từ SQL:
+{sql_authority}
+
 Yêu cầu:
 - Mở đầu bằng kết luận trực tiếp dựa trên dữ liệu SQL: đối tượng nào nổi bật, số liệu chính là gì.
-- Sau đó dùng tài liệu để bổ sung bối cảnh, điều khoản, SOP, MOQ, lead time hoặc rủi ro vận hành; luôn gắn citation [1], [2] nếu có.
+- Nếu câu hỏi là metric/KPI và phần SQL có kết quả, headline number bắt buộc lấy từ SQL, không lấy từ tài liệu.
+- Các số đọc từ tài liệu chỉ là "tham khảo từ tài liệu"; dùng để bổ sung bối cảnh, điều khoản, SOP, MOQ, lead time hoặc rủi ro vận hành; luôn gắn citation [1], [2] nếu có.
 - Nếu cả hai nguồn đều có bằng chứng, câu trả lời phải có cả số liệu SQL và bằng chứng tài liệu. Không chỉ tóm tắt tài liệu.
 - Nếu phần "Pinned facts" có dữ kiện, bắt buộc phản ánh đúng các dữ kiện đó trong câu trả lời.
 - Nếu SQL không đủ dữ liệu hoặc tài liệu không liên quan, nói rõ phần thiếu và chỉ kết luận trong phạm vi nguồn còn lại.
@@ -179,6 +183,7 @@ def fuse_responses(
 
     sql_summary = _summarise_sql(result.sql_answer)
     rag_passages = _summarise_rag(result.rag_answer)
+    sql_authority = _summarise_sql_authority(question, result.sql_answer)
     pinned_facts = _extract_pinned_rag_facts(question, result.rag_answer)
     if pinned_facts:
         rag_passages = f"PINNED FACTS:\n{pinned_facts}\n\n{rag_passages}"
@@ -187,6 +192,7 @@ def fuse_responses(
         question=_pii_mask(question),  # NĐ13 / P3: mask PII before sending to OpenAI
         sql_summary=sql_summary,
         rag_passages=rag_passages,
+        sql_authority=sql_authority or "(không có số liệu SQL đủ để làm headline)",
     )
 
     try:
@@ -204,7 +210,8 @@ def fuse_responses(
             max_output_tokens=max_tokens,
         ).strip()
         if narrative:
-            result.narrative = _guard_fusion_narrative(question, narrative, pinned_facts)
+            guarded = _guard_fusion_narrative(question, narrative, pinned_facts)
+            result.narrative = _guard_metric_sql_authority(question, guarded, result.sql_answer)
             result.is_fused = True
     except Exception:
         pass  # return result without narrative; callers handle degraded mode
@@ -240,11 +247,108 @@ def _summarise_rag(rag_answer: dict[str, Any]) -> str:
     for p in passages[:3]:
         if isinstance(p, dict):
             src = str(p.get("source") or p.get("doc_id") or "")
+            source_kind = str(p.get("source_kind") or "document")
             text = str(p.get("text") or p.get("content") or "").strip()[:700]
-            lines.append(f"[{src}] {text}" if src else text)
+            prefix = "Tham khảo từ tài liệu"
+            source_label = f"{prefix}; source_kind={source_kind}"
+            lines.append(f"[{src}] ({source_label}) {text}" if src else f"({source_label}) {text}")
         else:
             lines.append(str(p)[:700])
     return "\n\n".join(lines)
+
+
+_METRIC_QUESTION_PATTERN = re.compile(
+    r"\b("
+    r"doanh thu|loi nhuan|lợi nhuận|bien loi|biên lợi|gross margin|margin|"
+    r"oee|san luong|sản lượng|downtime|dung may|dừng máy|ton kho|tồn kho|"
+    r"vong quay|vòng quay|kpi|metric|top|tong|tổng|ty le|tỷ lệ|phan tram|phần trăm"
+    r")\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _is_metric_question(question: str) -> bool:
+    normalized = _normalize_vi(question)
+    return bool(_METRIC_QUESTION_PATTERN.search(question or "") or _METRIC_QUESTION_PATTERN.search(normalized))
+
+
+def _is_numeric_value(value: Any) -> bool:
+    if value is None or isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return True
+    raw = str(value).strip()
+    if not raw:
+        return False
+    compact = raw.replace(" ", "")
+    compact = re.sub(r"(vnd|vnđ|đ|usd|%|pcs|sets|kg|m2|m3)$", "", compact, flags=re.IGNORECASE)
+    compact = compact.replace(",", "").replace(".", "", compact.count(".") - 1)
+    return bool(re.fullmatch(r"[-+]?\d+(?:\.\d+)?", compact))
+
+
+def _first_sql_row(sql_answer: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(sql_answer, dict):
+        return None
+    rows = sql_answer.get("rows") or sql_answer.get("data") or []
+    if not rows or not isinstance(rows[0], dict):
+        return None
+    return rows[0]
+
+
+def _select_sql_headline_fields(row: dict[str, Any]) -> tuple[tuple[str, Any] | None, tuple[str, Any] | None]:
+    dimension: tuple[str, Any] | None = None
+    metric: tuple[str, Any] | None = None
+    for key, value in row.items():
+        if _is_numeric_value(value):
+            if metric is None:
+                metric = (str(key), value)
+        elif value not in (None, "") and dimension is None:
+            dimension = (str(key), value)
+    return dimension, metric
+
+
+def _sql_authority_headline(question: str, sql_answer: dict[str, Any] | None) -> str:
+    if not _is_metric_question(question):
+        return ""
+    row = _first_sql_row(sql_answer)
+    if not row:
+        return ""
+    dimension, metric = _select_sql_headline_fields(row)
+    if not metric:
+        return ""
+    metric_key, metric_value = metric
+    if dimension:
+        dimension_key, dimension_value = dimension
+        return (
+            f"Theo dữ liệu SQL, {dimension_key} {dimension_value} có "
+            f"{metric_key} = {metric_value}."
+        )
+    return f"Theo dữ liệu SQL, {metric_key} = {metric_value}."
+
+
+def _summarise_sql_authority(question: str, sql_answer: dict[str, Any] | None) -> str:
+    headline = _sql_authority_headline(question, sql_answer)
+    if not headline:
+        return ""
+    return (
+        f"- {headline}\n"
+        "- Đây là nguồn số liệu chính xác cho KPI/metric; số trong tài liệu chỉ dùng làm tham khảo/bối cảnh."
+    )
+
+
+def _guard_metric_sql_authority(
+    question: str,
+    narrative: str,
+    sql_answer: dict[str, Any] | None,
+) -> str:
+    headline = _sql_authority_headline(question, sql_answer)
+    if not headline:
+        return narrative
+    normalized_narrative = _normalize_vi(narrative)
+    normalized_headline = _normalize_vi(headline)
+    if normalized_narrative.startswith(normalized_headline[:60]):
+        return narrative
+    return f"{headline}\n\n{narrative}".strip()
 
 
 def _normalize_vi(text: Any) -> str:

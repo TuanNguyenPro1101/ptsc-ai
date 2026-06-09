@@ -130,6 +130,7 @@ def _sanitize_public_rag_hits(hits: list[Any] | None) -> list[PublicRagSearchHit
             PublicRagSearchHit(
                 title=str(payload.get("title") or ""),
                 doc_type=str(payload.get("doc_type") or ""),
+                source_kind=str(payload.get("source_kind") or "document"),
                 doc_date=payload.get("doc_date"),
                 page=payload.get("page"),
                 section=str(payload.get("section") or ""),

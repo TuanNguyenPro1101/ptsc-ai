@@ -1044,7 +1044,12 @@ async def _handle_hybrid_query(
             return {
                 "hits": hits,
                 "passages": [
-                    {"source": h.get("citation", h.get("title", "")), "content": h.get("content", ""), "doc_id": h.get("doc_id", "")}
+                    {
+                        "source": h.get("citation", h.get("title", "")),
+                        "source_kind": h.get("source_kind", "document"),
+                        "content": h.get("content", ""),
+                        "doc_id": h.get("doc_id", ""),
+                    }
                     for h in hits
                 ],
             }
