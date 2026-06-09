@@ -32,7 +32,11 @@ import {
 import { PUBLIC_DEMO_MODE } from './publicDemo';
 
 const CONFIGURED_API_BASE = String(import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '');
+const DEFAULT_API_TIMEOUT_MS = 20_000;
 const DEFAULT_STREAM_TIMEOUT_MS = 90_000;
+const IMPORT_PREVIEW_TIMEOUT_MS = 60_000;
+const IMPORT_AI_MAP_TIMEOUT_MS = 90_000;
+const IMPORT_COMMIT_TIMEOUT_MS = 60_000;
 const ORG_ID_STORAGE_KEY = 'orca_org_id';
 const ORG_ROLE_STORAGE_KEY = 'orca_org_role';
 const WINDOWS_1252_REVERSE_MAP = new Map<string, number>([
@@ -47,60 +51,70 @@ function unique(values: string[]): string[] {
   return Array.from(new Set(values.filter(Boolean)));
 }
 
-function apiBaseCandidates(): string[] {
+function isLocalHostname(hostname: string): boolean {
+  const normalized = String(hostname || '').trim().toLowerCase();
+  return normalized === 'localhost' || normalized === '127.0.0.1' || normalized === '::1';
+}
+
+function isLocalApiBase(base: string): boolean {
+  try {
+    const parsed = new URL(base);
+    return isLocalHostname(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function shouldUseConfiguredApiBase(locationLike: ApiLocationLike | null): boolean {
+  if (!CONFIGURED_API_BASE) return false;
+  if (!locationLike) return true;
+  if (!isLocalApiBase(CONFIGURED_API_BASE)) return true;
+  return isLocalHostname(locationLike.hostname);
+}
+
+function appendLocalApiCandidates(candidates: string[], protocol: string, hostname: string): void {
+  if (!isLocalHostname(hostname)) return;
+  candidates.push(`${protocol}//${hostname}:8000/api`);
+  candidates.push(`${protocol}//${hostname}:8010/api`);
+
+  if (hostname === 'localhost' || hostname === '::1') {
+    candidates.push(`${protocol}//127.0.0.1:8000/api`);
+    candidates.push(`${protocol}//127.0.0.1:8010/api`);
+  }
+  if (hostname === '127.0.0.1') {
+    candidates.push(`${protocol}//localhost:8000/api`);
+    candidates.push(`${protocol}//localhost:8010/api`);
+  }
+}
+
+type ApiLocationLike = Pick<Location, 'protocol' | 'hostname'>;
+
+function apiBaseCandidates(locationOverride?: ApiLocationLike): string[] {
   const candidates: string[] = [];
-  if (CONFIGURED_API_BASE) candidates.push(CONFIGURED_API_BASE);
+  const locationLike = locationOverride || (typeof window !== 'undefined' ? window.location : null);
+  if (shouldUseConfiguredApiBase(locationLike)) candidates.push(CONFIGURED_API_BASE);
   candidates.push('/api');
 
-  if (typeof window !== 'undefined' && window.location) {
-    const protocol = window.location.protocol || 'http:';
-    const hostname = window.location.hostname || '127.0.0.1';
-    candidates.push(`${protocol}//${hostname}:8000/api`);
-    candidates.push(`${protocol}//${hostname}:8010/api`);
-
-    if (hostname === 'localhost') {
-      candidates.push(`${protocol}//127.0.0.1:8000/api`);
-      candidates.push(`${protocol}//127.0.0.1:8010/api`);
-    }
-    if (hostname === '127.0.0.1') {
-      candidates.push(`${protocol}//localhost:8000/api`);
-      candidates.push(`${protocol}//localhost:8010/api`);
-    }
+  if (locationLike) {
+    const protocol = locationLike.protocol || 'http:';
+    const hostname = locationLike.hostname || '127.0.0.1';
+    appendLocalApiCandidates(candidates, protocol, hostname);
   }
-
-  candidates.push('http://127.0.0.1:8000/api');
-  candidates.push('http://localhost:8000/api');
-  candidates.push('http://127.0.0.1:8010/api');
-  candidates.push('http://localhost:8010/api');
   return unique(candidates.map((item) => item.replace(/\/$/, '')));
 }
 
-function absoluteApiBaseCandidates(): string[] {
+function absoluteApiBaseCandidates(locationOverride?: ApiLocationLike): string[] {
   const candidates: string[] = [];
-  if (/^https?:\/\//i.test(CONFIGURED_API_BASE)) {
+  const locationLike = locationOverride || (typeof window !== 'undefined' ? window.location : null);
+  if (/^https?:\/\//i.test(CONFIGURED_API_BASE) && shouldUseConfiguredApiBase(locationLike)) {
     candidates.push(CONFIGURED_API_BASE);
   }
 
-  if (typeof window !== 'undefined' && window.location) {
-    const protocol = window.location.protocol || 'http:';
-    const hostname = window.location.hostname || '127.0.0.1';
-    candidates.push(`${protocol}//${hostname}:8000/api`);
-    candidates.push(`${protocol}//${hostname}:8010/api`);
-
-    if (hostname === 'localhost') {
-      candidates.push(`${protocol}//127.0.0.1:8000/api`);
-      candidates.push(`${protocol}//127.0.0.1:8010/api`);
-    }
-    if (hostname === '127.0.0.1') {
-      candidates.push(`${protocol}//localhost:8000/api`);
-      candidates.push(`${protocol}//localhost:8010/api`);
-    }
+  if (locationLike) {
+    const protocol = locationLike.protocol || 'http:';
+    const hostname = locationLike.hostname || '127.0.0.1';
+    appendLocalApiCandidates(candidates, protocol, hostname);
   }
-
-  candidates.push('http://127.0.0.1:8000/api');
-  candidates.push('http://localhost:8000/api');
-  candidates.push('http://127.0.0.1:8010/api');
-  candidates.push('http://localhost:8010/api');
   return unique(candidates.map((item) => item.replace(/\/$/, '')));
 }
 
@@ -164,14 +178,18 @@ function withBearer(init: RequestInit, token: string): RequestInit {
   return { ...init, headers };
 }
 
-async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
+type ApiFetchInit = RequestInit & { timeoutMs?: number };
+
+async function apiFetch(path: string, init?: ApiFetchInit): Promise<Response> {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  // 20 s budget across all candidates — prevents indefinite hang on Railway cold
+  const { timeoutMs, ...requestInit } = init ?? {};
+  const resolvedTimeoutMs = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : DEFAULT_API_TIMEOUT_MS;
+  // Default 20 s budget across all candidates — prevents indefinite hang on Railway cold
   // starts (which can hold an open TCP connection for 30-60 s with no HTTP response).
-  const timeoutSignal = !init?.signal && AbortSignal.timeout
-    ? AbortSignal.timeout(20_000)
+  const timeoutSignal = !requestInit.signal && AbortSignal.timeout
+    ? AbortSignal.timeout(resolvedTimeoutMs)
     : undefined;
-  const fetchInit: RequestInit = timeoutSignal ? { ...init, signal: timeoutSignal } : (init ?? {});
+  const fetchInit: RequestInit = timeoutSignal ? { ...requestInit, signal: timeoutSignal } : requestInit;
 
   const attempt = async (reqInit: RequestInit): Promise<Response> => {
     let lastError: unknown = null;
@@ -934,6 +952,7 @@ export async function previewCurrentOrgImport(
     method: 'POST',
     headers: { ...pilotHeaders() },
     body: formData,
+    timeoutMs: IMPORT_PREVIEW_TIMEOUT_MS,
   });
   if (!res.ok) throw new Error(await parseErrorMessage(res));
   return normalizeApiPayload(await res.json());
@@ -950,6 +969,7 @@ export async function runCurrentOrgImportAiMap(
     method: 'POST',
     headers: { ...pilotHeaders() },
     body: formData,
+    timeoutMs: IMPORT_AI_MAP_TIMEOUT_MS,
   });
   if (!res.ok) throw new Error(await parseErrorMessage(res));
   return normalizeApiPayload(await res.json());
@@ -966,6 +986,7 @@ export async function commitCurrentOrgImport(
     method: 'POST',
     headers: { ...pilotHeaders() },
     body: formData,
+    timeoutMs: IMPORT_COMMIT_TIMEOUT_MS,
   });
   if (!res.ok) throw new Error(await parseErrorMessage(res));
   return normalizeApiPayload(await res.json());
@@ -1330,4 +1351,4 @@ export async function issueOpsKey(payload: {
   return normalizeApiPayload(await res.json());
 }
 
-export { apiFetch, parseErrorMessage, pilotHeaders };
+export { apiFetch, parseErrorMessage, pilotHeaders, apiBaseCandidates, absoluteApiBaseCandidates };

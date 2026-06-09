@@ -200,6 +200,27 @@ def _messy_downtime_workbook_bytes() -> bytes:
     return buffer.getvalue()
 
 
+def _mechanical_readme_plus_downtime_workbook_bytes() -> bytes:
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+
+    readme = workbook.create_sheet(title="README")
+    readme.append(["machine_code", "incident_date", "duration_minutes", "reason_code"])
+    readme.append(["README", "File hướng dẫn import downtime, không phải dữ liệu vận hành.", "", ""])
+
+    machines = workbook.create_sheet(title="dim_machine")
+    machines.append(["machine_code", "machine_name", "machine_type", "production_line", "capacity_per_hour"])
+    machines.append(["MC-001", "Mazak QT-200", "cnc_lathe", "LINE-A", 120])
+
+    downtime = workbook.create_sheet(title="fact_downtime")
+    downtime.append(["downtime_id", "machine_code", "incident_date", "duration_minutes", "reason_code", "reason_desc", "shift"])
+    downtime.append(["DT-001", "MC-001", "2026-05-01", 42, "mechanical", "Gãy dao cắt", "day"])
+
+    buffer = BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
 def _mechanical_gold_fixture_path() -> Path:
     return Path(__file__).resolve().parents[2] / "scripts" / "test_data" / "co_khi_dai_phat_t3.xlsx"
 
@@ -502,6 +523,56 @@ def test_build_preview_payload_ai_mapping_enriches_messy_sheet(monkeypatch, tmp_
     assert mapped_targets["ngay su co"] == "incident_date"
     assert mapped_targets["stop min"] == "duration_minutes"
     assert mapped_targets["ma nguyen nhan"] == "reason_code"
+
+
+def test_mechanical_import_skips_readme_sheet_and_commits_downtime_rows(tmp_path) -> None:
+    """R2-1 regression: note/README sheets must not be treated as data, and
+    the real downtime sheet must still survive mapper + commit.
+    """
+    source = tmp_path / "mechanical_readme_downtime.xlsx"
+    source.write_bytes(_mechanical_readme_plus_downtime_workbook_bytes())
+    mart_db = tmp_path / "mechanical_readme_downtime.sqlite"
+    file_entries = [{"file_name": source.name, "file_size_bytes": source.stat().st_size, "path": str(source)}]
+
+    preview_payload = build_preview_payload(
+        file_entries=file_entries,
+        template="mechanical_manufacturing",
+        org_id="mechanical-readme-downtime",
+        plan="growth",
+        enable_ai_mapping=False,
+        explicit_ai_request=False,
+    )
+
+    assert "fact_downtime" in preview_payload["committable_tables"]
+    assert any(
+        item.get("table") == "README" and item.get("reason") == "note_only_sheet"
+        for item in preview_payload["skipped_tables"]
+    )
+
+    result, applied_plan = commit_with_mapping(
+        file_entries=file_entries,
+        template="mechanical_manufacturing",
+        org_id="mechanical-readme-downtime",
+        plan="growth",
+        connector="sqlite",
+        sqlite_db_path=str(mart_db),
+        mapping_plan_id=preview_payload["mapping_plan_id"],
+        mapping_plan_json=preview_payload["mapping_plan"],
+        allow_partial=True,
+    )
+
+    assert result.tables["fact_downtime"] == 1
+    assert "fact_downtime" in applied_plan["imported_tables"]
+
+    conn = sqlite3.connect(mart_db)
+    try:
+        row = conn.execute(
+            "SELECT m.machine_code, d.duration_minutes "
+            "FROM fact_downtime d JOIN dim_machine m ON m.machine_id = d.machine_id"
+        ).fetchone()
+        assert row == ("MC-001", 42.0)
+    finally:
+        conn.close()
 
 
 def test_ai_mapping_confidence_tracks_llm_when_llm_changes_target_table(monkeypatch, tmp_path) -> None:

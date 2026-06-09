@@ -46,6 +46,84 @@ def _quote_ident(identifier: str) -> str:
     return '"' + str(identifier).replace('"', '""') + '"'
 
 
+_COLUMN_CONSTRAINT_KEYWORDS = {
+    "PRIMARY", "NOT", "NULL", "REFERENCES", "UNIQUE", "CHECK", "DEFAULT",
+    "CONSTRAINT", "COLLATE", "GENERATED",
+}
+
+
+def _split_top_level_csv(text: str) -> list[str]:
+    parts: list[str] = []
+    current: list[str] = []
+    depth = 0
+    quote = ""
+    for ch in text:
+        if quote:
+            current.append(ch)
+            if ch == quote:
+                quote = ""
+            continue
+        if ch in {"'", '"'}:
+            quote = ch
+            current.append(ch)
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")" and depth > 0:
+            depth -= 1
+        if ch == "," and depth == 0:
+            part = "".join(current).strip()
+            if part:
+                parts.append(part)
+            current = []
+            continue
+        current.append(ch)
+    tail = "".join(current).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _postgres_column_type(definition_tail: str) -> str:
+    tokens = definition_tail.strip().split()
+    collected: list[str] = []
+    for token in tokens:
+        if token.upper() in _COLUMN_CONSTRAINT_KEYWORDS:
+            break
+        collected.append(token)
+    raw = " ".join(collected).strip() or "TEXT"
+    raw = re.sub(r"\bREAL\b", "DOUBLE PRECISION", raw, flags=re.IGNORECASE)
+    raw = re.sub(r"\bDATETIME\b", "TIMESTAMPTZ", raw, flags=re.IGNORECASE)
+    return raw
+
+
+def _template_columns(industry: str) -> dict[str, dict[str, str]]:
+    ddl_path = _schema_sql_path(industry)
+    ddl = ddl_path.read_text(encoding="utf-8")
+    result: dict[str, dict[str, str]] = {}
+    for statement in _split_sql(ddl):
+        match = re.match(
+            r"CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+([A-Za-z_][A-Za-z0-9_]*)\s*\((.*)\)\s*$",
+            statement,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        if not match:
+            continue
+        table = match.group(1)
+        body = match.group(2)
+        columns: dict[str, str] = {}
+        for item in _split_top_level_csv(body):
+            first = item.strip().split(None, 1)
+            if len(first) < 2:
+                continue
+            name, tail = first
+            if name.upper() in {"PRIMARY", "FOREIGN", "UNIQUE", "CHECK", "CONSTRAINT"}:
+                continue
+            columns[name.strip('"')] = _postgres_column_type(tail)
+        result[table] = columns
+    return result
+
+
 def provision_tenant(org_id: str, industry: str = "heavy_industry", database_url: str | None = None) -> None:
     """Create the Postgres schema and all tables for a new tenant.
 
@@ -306,6 +384,50 @@ def apply_postgres_tenant_patches(database_url: str | None = None) -> None:
                 END;
                 $$
             """)
+            org_rows = conn.execute(
+                "SELECT org_id, COALESCE(NULLIF(industry, ''), 'heavy_industry') AS industry FROM public.orgs"
+            ).fetchall()
+            schema_industries: dict[str, str] = {}
+            for row in org_rows:
+                org_id = str(row["org_id"] or "").strip()
+                industry = str(row["industry"] or "heavy_industry").strip() or "heavy_industry"
+                schema_industries["public" if org_id == "default" else f"org_{org_id}"] = industry
+
+            for schema_name, industry in sorted(schema_industries.items()):
+                try:
+                    table_columns = _template_columns(industry)
+                except Exception:
+                    continue
+                for table_name, columns in table_columns.items():
+                    exists = conn.execute(
+                        """
+                        SELECT 1
+                        FROM information_schema.tables
+                        WHERE table_schema = %s AND table_name = %s
+                        LIMIT 1
+                        """,
+                        (schema_name, table_name),
+                    ).fetchone()
+                    if not exists:
+                        continue
+                    existing_cols = {
+                        str(r["column_name"])
+                        for r in conn.execute(
+                            """
+                            SELECT column_name
+                            FROM information_schema.columns
+                            WHERE table_schema = %s AND table_name = %s
+                            """,
+                            (schema_name, table_name),
+                        ).fetchall()
+                    }
+                    for column_name, column_type in columns.items():
+                        if column_name in existing_cols:
+                            continue
+                        conn.execute(
+                            f"ALTER TABLE {_quote_ident(schema_name)}.{_quote_ident(table_name)} "
+                            f"ADD COLUMN {_quote_ident(column_name)} {column_type}"
+                        )
             conn.commit()
         log.info("apply_postgres_tenant_patches: completed")
     except Exception as exc:

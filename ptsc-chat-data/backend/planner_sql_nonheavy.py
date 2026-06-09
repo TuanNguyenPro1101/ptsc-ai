@@ -22,9 +22,9 @@ from planner_sql import (
     apply_where_clause,
     build_followup_where_clause,
 )
-from planner_text import sql_safe, time_bucket
+from planner_text import sql_safe
 from schemas import QueryPlan
-from sql_dialect import date_cast, date_diff_days, month_bucket, month_offset, string_agg
+from sql_dialect import date_cast, date_diff_days, month_bucket, month_offset
 
 
 # ---------------------------------------------------------------------------
@@ -315,8 +315,11 @@ def _mechanical_production_ranking(
         sql = (
             "SELECT m.machine_name AS machine_name, "
             "m.production_line AS production_line, "
+            "SUM(pr.planned_qty) AS planned_qty, "
             "SUM(pr.actual_qty) AS actual_qty, "
             "SUM(pr.defect_qty) AS defect_qty, "
+            "ROUND(SUM(pr.actual_qty) - SUM(pr.planned_qty), 0) AS variance_qty, "
+            "ROUND(SUM(pr.actual_qty) * 100.0 / NULLIF(SUM(pr.planned_qty), 0), 1) AS attainment_pct, "
             "ROUND((SUM(pr.actual_qty) - SUM(pr.defect_qty)) * 1.0 / NULLIF(SUM(pr.actual_qty), 0), 4) AS yield_rate, "
             "ROUND(SUM(pr.run_time_minutes) / 60.0, 1) AS runtime_hours "
             "FROM fact_production_run pr "
@@ -330,6 +333,64 @@ def _mechanical_production_ranking(
             ),
         )
         return f"{sql} GROUP BY m.machine_name, m.production_line ORDER BY actual_qty DESC LIMIT {limit}"
+
+    # Sales revenue / gross margin allocated by machine + product.
+    #
+    # Never join order lines directly to production runs and SUM revenue at that
+    # grain: one SKU can have many production runs and many orders, which multiplies
+    # revenue. Pre-aggregate sales by product, aggregate production by
+    # machine/product, then allocate product revenue by actual production share.
+    if dimension == "machine_name" and metric in ("sales_revenue", "revenue", "gross_margin_by_sku"):
+        sql = (
+            "WITH sales_by_product AS ("
+            "SELECT so.product_id, "
+            "ROUND(SUM(so.revenue), 0) AS product_sales_revenue, "
+            "ROUND(SUM(so.revenue - so.cogs), 0) AS product_gross_profit, "
+            "SUM(so.qty) AS product_sales_qty "
+            "FROM fact_sales_order so "
+            "WHERE so.status NOT IN ('cancelled', 'draft') "
+            "GROUP BY so.product_id"
+            "), production_by_machine_product AS ("
+            "SELECT pr.machine_id, pr.product_id, "
+            "SUM(pr.actual_qty) AS actual_qty, "
+            "SUM(pr.planned_qty) AS planned_qty, "
+            "ROUND(SUM(pr.downtime_minutes) / 60.0, 2) AS downtime_hours, "
+            "COUNT(pr.id) AS run_count "
+            "FROM fact_production_run pr "
+            "WHERE pr.product_id IS NOT NULL "
+            "GROUP BY pr.machine_id, pr.product_id"
+            "), production_product_totals AS ("
+            "SELECT product_id, SUM(actual_qty) AS product_actual_qty "
+            "FROM production_by_machine_product "
+            "GROUP BY product_id"
+            ") "
+            "SELECT m.machine_name AS machine_name, "
+            "m.production_line AS production_line, "
+            "p.product_name AS product_name, "
+            "p.category AS category, "
+            "ROUND(sbp.product_sales_revenue * pbmp.actual_qty / NULLIF(ppt.product_actual_qty, 0), 0) AS sales_revenue, "
+            "ROUND(sbp.product_gross_profit * pbmp.actual_qty / NULLIF(ppt.product_actual_qty, 0), 0) AS gross_profit, "
+            "CASE WHEN sbp.product_sales_revenue > 0 "
+            "THEN ROUND(sbp.product_gross_profit * 100.0 / NULLIF(sbp.product_sales_revenue, 0), 1) "
+            "ELSE NULL END AS gross_margin_pct, "
+            "pbmp.actual_qty AS actual_qty, "
+            "pbmp.planned_qty AS planned_qty, "
+            "pbmp.downtime_hours AS downtime_hours, "
+            "pbmp.run_count AS run_count "
+            "FROM production_by_machine_product pbmp "
+            "JOIN production_product_totals ppt ON ppt.product_id = pbmp.product_id "
+            "JOIN sales_by_product sbp ON sbp.product_id = pbmp.product_id "
+            "JOIN dim_machine m ON m.machine_id = pbmp.machine_id "
+            "JOIN dim_product p ON p.product_id = pbmp.product_id"
+        )
+        sql = apply_where_clause(
+            sql,
+            build_followup_where_clause(
+                conversation_context,
+                {"machine_name": "m.machine_name", "production_line": "m.production_line", "product_name": "p.product_name", "category": "p.category"},
+            ),
+        )
+        return f"{sql} ORDER BY sales_revenue DESC LIMIT {limit}"
 
     # Sales revenue / margin by product
     if dimension in ("product_name", "") and metric in ("sales_revenue", "revenue", "gross_margin_by_sku"):
@@ -809,16 +870,25 @@ def _mechanical_lead_time(
         return f"{sql} GROUP BY p.product_name, p.category ORDER BY lead_time_days DESC LIMIT {limit}"
 
     if dimension == "customer_name":
-        # Lead time per customer: join via fact_sales_order → dim_customer
         sql = (
-            "SELECT c.customer_name AS customer_name, "
+            "WITH product_lead_time AS ("
+            "SELECT pr.product_id, "
             f"{lead_time_expr} AS lead_time_days, "
             "COUNT(pr.id) AS run_count "
             "FROM fact_production_run pr "
-            "JOIN dim_product p ON p.product_id = pr.product_id "
-            "JOIN fact_sales_order so ON so.product_id = pr.product_id "
-            "JOIN dim_customer c ON c.customer_id = so.customer_id "
-            "WHERE pr.actual_qty > 0 AND so.status NOT IN ('cancelled', 'draft')"
+            "WHERE pr.actual_qty > 0 AND pr.product_id IS NOT NULL "
+            "GROUP BY pr.product_id"
+            "), customer_products AS ("
+            "SELECT DISTINCT so.customer_id, so.product_id "
+            "FROM fact_sales_order so "
+            "WHERE so.status NOT IN ('cancelled', 'draft')"
+            ") "
+            "SELECT c.customer_name AS customer_name, "
+            "ROUND(AVG(plt.lead_time_days), 2) AS lead_time_days, "
+            "SUM(plt.run_count) AS run_count "
+            "FROM customer_products cp "
+            "JOIN product_lead_time plt ON plt.product_id = cp.product_id "
+            "JOIN dim_customer c ON c.customer_id = cp.customer_id"
         )
         sql = apply_where_clause(
             sql,
@@ -1139,7 +1209,7 @@ def _mechanical_trend_6m(
     """
     metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
 
-    if plan.query_mode not in ("trend",) and plan.time_grain not in ("month",):
+    if plan.query_mode != "trend":
         return None
 
     six_months_ago = month_offset("CURRENT_DATE", 6)

@@ -235,10 +235,10 @@ def read_document(path: str | Path) -> list[DocumentChunk]:
     source = Path(path)
     suffix = source.suffix.lower()
 
-    # Attempt MarkItDown normalization first for binary formats (pdf, docx).
+    # Attempt MarkItDown normalization first for binary formats (PDF/Office).
     # Produces cleaner heading/list/table Markdown for semantic chunking.
     # Falls back silently to existing extractors on any failure.
-    if suffix in {".pdf", ".docx"}:
+    if suffix in {".pdf", ".docx", ".pptx", ".xlsx"}:
         try:
             from document_markdown import convert_upload_to_markdown
             md_result = convert_upload_to_markdown(
@@ -272,7 +272,7 @@ def read_document(path: str | Path) -> list[DocumentChunk]:
         return _read_pdf(source)
     if suffix == ".docx":
         return _read_docx(source)
-    raise ValueError("Supported RAG document formats: .txt, .md, .pdf, .docx")
+    raise ValueError("Supported RAG document formats: .txt, .md, .pdf, .docx, .pptx, .xlsx")
 
 
 def split_chunks(raw_chunks: list[DocumentChunk], *, max_chars: int = 1200, overlap: int = 150) -> list[DocumentChunk]:

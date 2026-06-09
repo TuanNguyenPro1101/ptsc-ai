@@ -30,6 +30,8 @@ import {
   updateCurrentOrgWebSearchFeature,
   updateCurrentOrgProfile,
   updateCurrentOrgSetupState,
+  apiBaseCandidates,
+  absoluteApiBaseCandidates,
 } from './api';
 import type { QueryResponse } from './types';
 
@@ -89,6 +91,31 @@ describe('api.askQuestion', () => {
       expect.objectContaining({ method: 'POST' })
     );
     expect(result.sql).toBe('SELECT 1');
+  });
+
+  it('does not expose localhost fallback candidates on production hostnames', () => {
+    const prodLocation = { protocol: 'https:', hostname: 'orca.thegeng.com' } as Location;
+    const prodCandidates = apiBaseCandidates(prodLocation);
+    const absoluteProdCandidates = absoluteApiBaseCandidates(prodLocation);
+
+    expect(prodCandidates.join(' ')).not.toContain('localhost');
+    expect(prodCandidates.join(' ')).not.toContain('127.0.0.1');
+    expect(prodCandidates.join(' ')).not.toContain(':8000');
+    expect(prodCandidates.join(' ')).not.toContain(':8010');
+    expect(absoluteProdCandidates.join(' ')).not.toContain('localhost');
+    expect(absoluteProdCandidates.join(' ')).not.toContain('127.0.0.1');
+    expect(absoluteProdCandidates.join(' ')).not.toContain(':8000');
+    expect(absoluteProdCandidates.join(' ')).not.toContain(':8010');
+  });
+
+  it('keeps localhost fallback candidates for local development', () => {
+    const localLocation = { protocol: 'http:', hostname: 'localhost' } as Location;
+    const localCandidates = apiBaseCandidates(localLocation);
+
+    expect(localCandidates).toContain('http://localhost:8000/api');
+    expect(localCandidates).toContain('http://localhost:8010/api');
+    expect(localCandidates).toContain('http://127.0.0.1:8000/api');
+    expect(localCandidates).toContain('http://127.0.0.1:8010/api');
   });
 
   it('sends persona_id when a persona is selected', async () => {
@@ -895,6 +922,7 @@ describe('api.askQuestion', () => {
   });
 
   it('creates an ai import mapping request with multipart form data', async () => {
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout');
     fetchMock.mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -920,6 +948,7 @@ describe('api.askQuestion', () => {
     const preview = await runCurrentOrgImportAiMap(file);
 
     expect(preview.ai_mapping_available).toBe(true);
+    expect(timeoutSpy).toHaveBeenCalledWith(90_000);
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringMatching(/\/api\/orgs\/current\/data\/import-ai-map$/),
       expect.objectContaining({ method: 'POST', body: expect.any(FormData) }),

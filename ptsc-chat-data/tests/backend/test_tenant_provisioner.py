@@ -59,6 +59,19 @@ class TestOrgIdValidation:
             "CREATE TABLE demo_two (id INTEGER PRIMARY KEY)",
         ]
 
+    def test_template_columns_parser_tracks_mechanical_runtime_columns(self):
+        """R2-4 guardrail: tenant schema convergence must derive new columns from
+        the actual template DDL, not from a stale hand-written list.
+        """
+        tp = self._provisioner()
+
+        columns = tp._template_columns("mechanical_manufacturing")
+
+        assert columns["dim_product"]["standard_cycle_min"] == "DOUBLE PRECISION"
+        assert columns["dim_customer"]["credit_limit"] == "DOUBLE PRECISION"
+        assert columns["fact_downtime"]["duration_minutes"] == "DOUBLE PRECISION"
+        assert columns["fact_production_run"]["run_time_minutes"] == "DOUBLE PRECISION"
+
 
 # ---------------------------------------------------------------------------
 # SQLite no-op path

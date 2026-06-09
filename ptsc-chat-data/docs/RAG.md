@@ -98,10 +98,11 @@ pattern in `request_intent.py`).
 
 ## Mixed questions
 
-Phase 2 does **not** synthesize SQL+RAG answers. A "mixed" question (e.g.
-"Hợp đồng PVN có điều khoản bảo lãnh không, và lợi nhuận dự án bao nhiêu?")
-will be routed to SQL with a hint that hybrid fusion is Phase 3 work. See
-roadmap §4.2 / T3.21.
+Mixed SQL+RAG questions route to the hybrid pipeline when `ENABLE_RAG=true`.
+For Growth/Business workspaces, `ENABLE_SQL_RAG_FUSION=true` (default) fuses
+the SQL evidence and document evidence into one answer. Starter/Trial workspaces
+fall back to the primary one-sided route so existing SQL or RAG behavior remains
+available without exposing the premium fused answer.
 
 ## API
 

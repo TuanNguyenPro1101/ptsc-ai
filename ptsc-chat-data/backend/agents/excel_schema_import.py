@@ -11,6 +11,7 @@ import csv
 import hashlib
 import json
 import re
+import sqlite3
 import unicodedata
 from dataclasses import dataclass
 from difflib import SequenceMatcher
@@ -18,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from config import settings
-from data_uploader import import_excel, import_excel_to_postgres
+from data_uploader import _resolve_mechanical_reason_code, import_excel, import_excel_to_postgres
 from import_mapping_store import (
     create_mapping_plan,
     find_reusable_mapping_plan,
@@ -288,6 +289,97 @@ def _load_sources(file_entries: list[dict[str, Any]]) -> list[SourceFile]:
             )
         )
     return sources
+
+
+def _quote_ident(name: str) -> str:
+    return '"' + str(name or "").replace('"', '""') + '"'
+
+
+def _composite_reference_key(row: dict[str, Any], columns: tuple[str, ...]) -> str:
+    return "|".join(str(row.get(column) or "").strip() for column in columns)
+
+
+def _workspace_reference_values(*, org_id: str, template: str) -> dict[str, set[str]]:
+    """Read existing workspace business keys for merge-aware FK preview.
+
+    Partial imports commonly upload facts after dimensions were already loaded.
+    Preview should validate FK references against current workspace dimensions
+    plus the newly uploaded sheets, while commit still decides which tables to
+    replace.
+    """
+    specs = [spec for spec in build_import_table_specs(template) if spec.key_columns]
+    if not specs:
+        return {}
+
+    connector = str(settings.DATA_CONNECTOR or "").strip().lower()
+    out: dict[str, set[str]] = {}
+
+    if connector == "postgres":
+        database_url = str(settings.DATABASE_URL or "").strip()
+        if not database_url:
+            return out
+        try:
+            from postgres_pool import acquire
+
+            with acquire(database_url, org_id=org_id, include_public=False) as conn:
+                for spec in specs:
+                    table_exists = conn.execute("SELECT to_regclass(%s)", (spec.table_name,)).fetchone()
+                    if not table_exists or not next(iter(table_exists.values()), None):
+                        continue
+                    columns_sql = ", ".join(_quote_ident(column) for column in spec.key_columns)
+                    rows = conn.execute(f"SELECT {columns_sql} FROM {_quote_ident(spec.table_name)}").fetchall()
+                    values = {
+                        _composite_reference_key(dict(row), spec.key_columns)
+                        for row in rows
+                    }
+                    out[spec.table_name] = {value for value in values if value.strip()}
+        except Exception:
+            return out
+        return out
+
+    try:
+        from org_store import get_org
+
+        org = get_org(org_id, include_trial_count=False) or {}
+    except TypeError:
+        try:
+            from org_store import get_org
+
+            org = get_org(org_id) or {}
+        except Exception:
+            org = {}
+    except Exception:
+        org = {}
+    db_path_raw = str((org or {}).get("active_sqlite_db_path") or "").strip()
+    if not db_path_raw:
+        return out
+    db_path = Path(db_path_raw)
+    if not db_path.exists():
+        return out
+
+    try:
+        conn = sqlite3.connect(db_path)
+        conn.row_factory = sqlite3.Row
+        try:
+            for spec in specs:
+                exists = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                    (spec.table_name,),
+                ).fetchone()
+                if not exists:
+                    continue
+                columns_sql = ", ".join(_quote_ident(column) for column in spec.key_columns)
+                rows = conn.execute(f"SELECT {columns_sql} FROM {_quote_ident(spec.table_name)}").fetchall()
+                values = {
+                    _composite_reference_key(dict(row), spec.key_columns)
+                    for row in rows
+                }
+                out[spec.table_name] = {value for value in values if value.strip()}
+        finally:
+            conn.close()
+    except Exception:
+        return out
+    return out
 
 
 def _read_csv_profile(source: SourceFile) -> list[dict[str, Any]]:
@@ -1156,6 +1248,108 @@ def _rows_from_sheet(source: SourceFile, sheet_plan: dict[str, Any]) -> list[dic
     return []
 
 
+_NOTE_ONLY_SHEET_TOKENS = {
+    "readme",
+    "read me",
+    "huong dan",
+    "guide",
+    "notes",
+    "note",
+    "instruction",
+    "instructions",
+}
+
+
+def _is_note_only_sheet_plan(sheet_plan: dict[str, Any]) -> bool:
+    """Return True for README/instruction sheets that should never become data tables."""
+    sheet_name = _normalize(sheet_plan.get("source_sheet") or "")
+    if sheet_name in _NOTE_ONLY_SHEET_TOKENS:
+        return True
+    if any(token in sheet_name.split() for token in {"readme", "guide", "notes", "note"}):
+        return True
+
+    headers = [_normalize(h) for h in (sheet_plan.get("source_headers") or [])]
+    if not headers:
+        return False
+    note_headers = {"note", "notes", "ghi chu", "huong dan", "noi dung", "description", "mo ta"}
+    data_like_headers = {
+        "machine code", "sku", "customer code", "run date", "incident date", "quantity",
+        "actual qty", "planned qty", "duration minutes", "revenue", "order id",
+    }
+    noteish = sum(1 for header in headers if header in note_headers or "huong dan" in header)
+    dataish = sum(1 for header in headers if header in data_like_headers)
+    return noteish >= 1 and dataish == 0
+
+
+_MECHANICAL_SYNTHETIC_KEYS: dict[str, dict[str, Any]] = {
+    "fact_production_run": {
+        "column": "run_id",
+        "prefix": "RUN",
+        "required_inputs": ("machine_code", "run_date"),
+        "parts": ("machine_code", "run_date", "shift", "sku", "planned_qty", "actual_qty"),
+    },
+    "fact_downtime": {
+        "column": "downtime_id",
+        "prefix": "DT",
+        "required_inputs": ("machine_code", "incident_date", "duration_minutes"),
+        "parts": ("machine_code", "incident_date", "duration_minutes", "reason_code", "reason_desc", "shift"),
+    },
+}
+
+
+def _synthesizable_key_columns(template: str, target_table: str, mapped_targets: set[str]) -> set[str]:
+    if template != "mechanical_manufacturing":
+        return set()
+    config = _MECHANICAL_SYNTHETIC_KEYS.get(target_table)
+    if not config:
+        return set()
+    key_column = str(config["column"])
+    if key_column in mapped_targets:
+        return set()
+    required_inputs = {str(item) for item in config["required_inputs"]}
+    if not required_inputs.issubset(mapped_targets):
+        return set()
+    return {key_column}
+
+
+def _derived_required_columns(template: str, target_table: str, mapped_targets: set[str]) -> set[str]:
+    if template != "mechanical_manufacturing":
+        return set()
+    if target_table == "fact_downtime" and "reason_code" not in mapped_targets and "reason_desc" in mapped_targets:
+        return {"reason_code"}
+    return set()
+
+
+def _fill_derived_import_defaults(template: str, target_table: str, row: dict[str, Any]) -> None:
+    if template != "mechanical_manufacturing":
+        return
+    if target_table == "fact_downtime" and not str(row.get("reason_code") or "").strip():
+        reason_desc = str(row.get("reason_desc") or "").strip()
+        if reason_desc:
+            reason_code, normalized_desc = _resolve_mechanical_reason_code("", reason_desc)
+            row["reason_code"] = reason_code
+            if normalized_desc and not str(row.get("reason_desc") or "").strip():
+                row["reason_desc"] = normalized_desc
+
+
+def _fill_synthetic_import_keys(template: str, target_table: str, row: dict[str, Any], row_number: int) -> None:
+    if template != "mechanical_manufacturing":
+        return
+    config = _MECHANICAL_SYNTHETIC_KEYS.get(target_table)
+    if not config:
+        return
+    key_column = str(config["column"])
+    if str(row.get(key_column) or "").strip():
+        return
+    required_inputs = tuple(str(item) for item in config["required_inputs"])
+    if any(not str(row.get(column) or "").strip() for column in required_inputs):
+        return
+    parts = [str(row.get(column) or "").strip() for column in config["parts"]]
+    parts.append(str(row_number))
+    digest = hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:12]
+    row[key_column] = f"{config['prefix']}-{digest}"
+
+
 def _canonical_tables_from_plan(
     plan: dict[str, Any], sources: list[SourceFile], template: str
 ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]], set[str], list[dict[str, Any]]]:
@@ -1197,6 +1391,10 @@ def _canonical_tables_from_plan(
             target_table = str(sheet_plan.get("target_table") or "").strip()
             source_sheet = str(sheet_plan.get("source_sheet") or "").strip()
 
+            if _is_note_only_sheet_plan(sheet_plan):
+                skipped_tables.append({"table": source_sheet or "?", "reason": "note_only_sheet", "missing_columns": []})
+                continue
+
             if not target_table:
                 skipped_tables.append({"table": source_sheet or "?", "reason": "target_table_unresolved", "missing_columns": []})
                 continue
@@ -1212,8 +1410,17 @@ def _canonical_tables_from_plan(
                 for m in (sheet_plan.get("column_mappings") or [])
                 if str(m.get("target_column") or "").strip()
             }
-            missing_required = [c.column_name for c in spec.columns if c.required and c.column_name not in mapped_targets]
-            missing_key = [k for k in spec.key_columns if k not in mapped_targets]
+            synthetic_keys = _synthesizable_key_columns(template, target_table, mapped_targets)
+            derived_required = _derived_required_columns(template, target_table, mapped_targets)
+            missing_required = [
+                c.column_name
+                for c in spec.columns
+                if c.required
+                and c.column_name not in mapped_targets
+                and c.column_name not in synthetic_keys
+                and c.column_name not in derived_required
+            ]
+            missing_key = [k for k in spec.key_columns if k not in mapped_targets and k not in synthetic_keys]
             all_missing = list(dict.fromkeys(missing_required + missing_key))
 
             if all_missing:
@@ -1234,6 +1441,8 @@ def _canonical_tables_from_plan(
                         continue
                     if source_column in row:
                         mapped_row[target_column] = row[source_column]
+                _fill_derived_import_defaults(template, target_table, mapped_row)
+                _fill_synthetic_import_keys(template, target_table, mapped_row, len(target_rows) + 1)
                 if any(value not in {None, ""} for value in mapped_row.values()):
                     target_rows.append(mapped_row)
 
@@ -1600,6 +1809,7 @@ def build_preview_payload(
         file_name=display_name,
         file_size_bytes=sum(source.file_size_bytes for source in sources),
         plan=plan,
+        existing_reference_values=_workspace_reference_values(org_id=org_id, template=template),
     )
 
     file_hashes = [

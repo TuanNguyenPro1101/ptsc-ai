@@ -280,7 +280,7 @@ def test_resolve_web_search_feature_state_normalizes_datetime_updated_at(monkeyp
     assert payload["updated_at"] == "2026-06-01T13:07:20Z"
 
 
-def test_api_query_web_search_mode_off_returns_internal_only_web_fusion(monkeypatch, tmp_path) -> None:
+def test_api_query_web_search_mode_off_routes_to_internal_pipeline(monkeypatch, tmp_path) -> None:
     original_db_path = main.DB_PATH
     original_settings_db_path = main.settings.DB_PATH
     original_api_key = main.settings.OPENAI_API_KEY
@@ -306,40 +306,41 @@ def test_api_query_web_search_mode_off_returns_internal_only_web_fusion(monkeypa
             suggested_questions=[],
         )
 
-    def fake_run_web_company_fusion(
-        question: str,
-        *,
-        tenant_id: str | None = None,
-        sql_answer: dict | None = None,
-        rag_answer: dict | None = None,
-        web_search_enabled: bool = True,
-        web_search_status: str = "enabled",
-        web_search_notice: str | None = None,
-        create_artifact_record: bool = False,
-    ):
-        assert tenant_id == "growth-org"
-        assert web_search_enabled is False
-        assert web_search_status == "off"
-        assert "tắt" in str(web_search_notice or "")
+    called = {"web": False}
+
+    def fake_run_web_company_fusion(*_args, **_kwargs):
+        called["web"] = True
+        raise AssertionError("web_company_fusion must not run when web_search_mode=off")
+
+    async def fake_pipeline(question, db_path, followup_context, access_context):
         return {
             "question": question,
-            "answer": "Kết quả đang dùng dữ liệu nội bộ vì Web Search đã được tắt cho câu hỏi này.",
-            "external_sources": [],
-            "company_data": {
-                "available": False,
-                "rows": [],
-                "columns": [],
-                "sql": "",
-                "tables_used": [],
-            },
-            "internal_documents": {"available": False, "hits": []},
-            "response_type": "web_fusion",
-            "web_search_status": "off",
-            "web_search_notice": web_search_notice,
+            "sql": "SELECT 1 AS internal_only",
+            "columns": ["internal_only"],
+            "rows": [{"internal_only": 1}],
+            "charts": [],
+            "entity_resolutions": [],
+            "cached": False,
+            "tables_used": [],
+            "query_mode": "generic",
+            "planner": {},
         }
+
+    async def fake_postprocess(**_kwargs):
+        return {
+            "summary": "Kết quả nội bộ.",
+            "trends": [],
+            "anomalies": [],
+            "causes": [],
+            "actions": [],
+            "confidence": 0.9,
+            "data_sources": [],
+        }, []
 
     monkeypatch.setattr(main, "classify_request_intent", fake_classify_request_intent)
     monkeypatch.setattr(web_company_fusion, "run_web_company_fusion", fake_run_web_company_fusion)
+    monkeypatch.setattr(main, "_run_pipeline_with_access", fake_pipeline)
+    monkeypatch.setattr(main, "_resolve_postprocess_results", fake_postprocess)
 
     try:
         with TestClient(main.app) as client:
@@ -369,9 +370,10 @@ def test_api_query_web_search_mode_off_returns_internal_only_web_fusion(monkeypa
             )
             assert response.status_code == 200, response.text
             payload = response.json()
-            assert payload["response_type"] == "web_fusion"
-            assert payload["web_search_status"] == "off"
-            assert payload["external_sources"] == []
+            assert payload.get("response_type") != "web_fusion"
+            assert payload["request_intent"]["request_intent"] == "analytics_query"
+            assert payload["rows"] == [{"internal_only": 1}]
+            assert called["web"] is False
     finally:
         main.DB_PATH = original_db_path
         main.settings.DB_PATH = original_settings_db_path
@@ -502,9 +504,10 @@ def _intent(name: str) -> RequestIntentDecision:
     )
 
 
-def test_apply_web_search_intent_override_forces_web_for_toggle_and_keywords(monkeypatch) -> None:
+def test_apply_web_search_intent_override_forces_web_only_when_toggle_allows(monkeypatch) -> None:
     """The shared override (used by BOTH /api/query and /api/query/stream) forces the
-    web-fusion route when the toggle is on OR a keyword is present, and is diacritic-safe."""
+    web-fusion route when auto mode is allowed. Founder decision R2-6: explicit
+    mode=off is a hard privacy/cost stop, even for web-search keywords."""
     from routers import query as query_router
 
     monkeypatch.setattr(
@@ -518,19 +521,19 @@ def test_apply_web_search_intent_override_forces_web_for_toggle_and_keywords(mon
     out = query_router._apply_web_search_intent_override(req, _intent("greeting_or_help"), access)
     assert out.request_intent == "web_company_fusion"
 
-    # toggle OFF + keyword forces web AND flips mode to 'auto' so the web leg actually runs
+    # toggle OFF + keyword stays internal; no hidden keyword override.
     req = QueryRequest(question="tỷ giá hôm nay", session_id="s2", web_search_mode="off")
     out = query_router._apply_web_search_intent_override(req, _intent("out_of_scope"), access)
-    assert out.request_intent == "web_company_fusion"
-    assert req.web_search_mode == "auto"
+    assert out.request_intent == "out_of_scope"
+    assert req.web_search_mode == "off"
 
-    # diacritic-safe: NFD-composed input (macOS) still matches the NFC keyword
+    # diacritic-safe input still stays off when the user explicitly disables web.
     nfd = unicodedata.normalize("NFD", "tỷ giá hôm nay")
     assert nfd != "tỷ giá hôm nay"  # genuinely decomposed
     req = QueryRequest(question=nfd, session_id="s3", web_search_mode="off")
     out = query_router._apply_web_search_intent_override(req, _intent("out_of_scope"), access)
-    assert out.request_intent == "web_company_fusion"
-    assert req.web_search_mode == "auto"
+    assert out.request_intent == "out_of_scope"
+    assert req.web_search_mode == "off"
 
     # toggle OFF + no keyword stays on the original (analytics) route, mode untouched
     req = QueryRequest(question="doanh thu quý này theo dự án", session_id="s4", web_search_mode="off")
@@ -554,10 +557,9 @@ def test_apply_web_search_intent_override_respects_disabled_feature(monkeypatch)
     assert req.web_search_mode == "auto"  # unchanged
 
 
-def test_api_query_stream_keyword_auto_activates_web_when_toggle_off(monkeypatch, tmp_path) -> None:
-    """End-to-end regression for the bug where /api/query/stream skipped the toggle/keyword
-    override: a non-web intent ('out_of_scope') + toggle OFF + a web keyword ('tỷ giá')
-    must still stream a web_sources event. This is the path the chat FE actually uses."""
+def test_api_query_stream_web_mode_off_does_not_auto_activate_keyword(monkeypatch, tmp_path) -> None:
+    """End-to-end R2-6 regression: toggle OFF must not stream web_sources even
+    when the question contains a web keyword."""
     original_db_path = main.DB_PATH
     original_settings_db_path = main.settings.DB_PATH
     original_api_key = main.settings.OPENAI_API_KEY
@@ -632,11 +634,8 @@ def test_api_query_stream_keyword_auto_activates_web_when_toggle_off(monkeypatch
                 if line.startswith("data: ")
             ]
             events = [item["event"] for item in chunks]
-            assert "web_sources" in events, f"keyword did not auto-activate web on stream: {events}"
-            web_event = next(item for item in chunks if item["event"] == "web_sources")
-            assert web_event["data"]["external_sources"][0]["domain"] == "vietcombank.com.vn"
-            # keyword auto-activation must have flipped the effective mode → web leg ran
-            assert captured.get("web_search_enabled") is True
+            assert "web_sources" not in events
+            assert captured == {}
     finally:
         main.DB_PATH = original_db_path
         main.settings.DB_PATH = original_settings_db_path

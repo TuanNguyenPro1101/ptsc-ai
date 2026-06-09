@@ -67,7 +67,9 @@ DOCUMENT_LOOKUP_PATTERN = re.compile(
     r"kiem toan|bao cao kiem toan|audit report|" # audit
     r"tai lieu|van ban|huong dan|so tay|"        # document / handbook
     r"bao gia|bang bao gia|"                     # quotation / price quote
-    r"quy trinh|"                                # process / procedure
+    r"quy trinh|sop|bao tri|bao duong|kiem dinh|hieu chuan|"  # SMB SOP / maintenance
+    r"datasheet|catalog|catalogue|thong so ky thuat|spec|"
+    r"huong dan van hanh|bien ban|"
     r"theo quy dinh|theo dieu|theo khoan|theo phu luc"
     r")\b",
     flags=re.IGNORECASE,
@@ -79,7 +81,7 @@ DOCUMENT_LOOKUP_PATTERN = re.compile(
 # questions ("hạn mức bao nhiêu") so they can't disambiguate intent.
 DOCUMENT_LOOKUP_OVERRIDE_PATTERN = re.compile(
     r"\b(top|tong\s+gia\s*tri|tong\s+doanh\s*thu|sum|trung\s*binh|avg|"
-    r"so\s*sanh|so\s*voi|xu\s*huong|trend|"
+    r"so\s*sanh|so\s*voi|xu\s*huong|trend|ket\s*hop|"
     r"doanh\s*thu|loi\s*nhuan|chi\s*phi|margin|tien\s*do|progress|"
     r"billing\s*gap|billing\s*cham|cham\s*billing|gia\s*tri\s*chua\s*thanh\s*toan|"
     r"cao\s*nhat|thap\s*nhat|lon\s*nhat|xep\s*hang|"
@@ -89,7 +91,11 @@ DOCUMENT_LOOKUP_OVERRIDE_PATTERN = re.compile(
 
 MIXED_SQL_RAG_DOCUMENT_PATTERN = re.compile(
     r"\b(dieu\s*khoan|phu\s*luc|tieu\s*khoan|quy\s*che|quy\s*dinh|cong\s*van|"
-    r"thong\s*tu|nghi\s*dinh|bao\s*cao\s*kiem\s*toan|theo\s+quy\s+dinh|theo\s+dieu|theo\s+khoan)\b",
+    r"thong\s*tu|nghi\s*dinh|bao\s*cao\s*kiem\s*toan|bao\s*gia|bang\s*bao\s*gia|"
+    r"quy\s*trinh|sop|bao\s*tri|bao\s*duong|kiem\s*dinh|hieu\s*chuan|"
+    r"datasheet|catalog|catalogue|thong\s*so\s*ky\s*thuat|spec|"
+    r"huong\s*dan\s*van\s*hanh|bien\s*ban|"
+    r"theo\s+quy\s+dinh|theo\s+dieu|theo\s+khoan)\b",
     flags=re.IGNORECASE,
 )
 
@@ -329,6 +335,21 @@ def classify_request_intent(question: str, template_slug: str | None = None) -> 
             suggested_questions=suggested,
         )
 
+    if (
+        settings.ENABLE_RAG
+        and MIXED_SQL_RAG_DOCUMENT_PATTERN.search(normalized)
+        and DOCUMENT_LOOKUP_OVERRIDE_PATTERN.search(normalized)
+    ):
+        return RequestIntentDecision(
+            request_intent="analytics_query",
+            confidence=0.86,
+            reason="mixed_document_and_analytics_hybrid",
+            blocked=False,
+            suggested_questions=suggested,
+            secondary_intent="document_lookup",
+            hybrid_mode=True,
+        )
+
     if _should_use_llm_intent_classifier(normalized):
         llm_decision = _decision_from_llm_intent(question, template_slug=template_slug, suggested=suggested)
         if llm_decision:
@@ -354,22 +375,6 @@ def classify_request_intent(question: str, template_slug: str | None = None) -> 
             suggested_questions=suggested,
             secondary_intent="analytics_query" if has_analytics_signal else None,
             hybrid_mode=hybrid,
-        )
-
-    if (
-        settings.ENABLE_RAG
-        and MIXED_SQL_RAG_DOCUMENT_PATTERN.search(normalized)
-        and DOCUMENT_LOOKUP_OVERRIDE_PATTERN.search(normalized)
-    ):
-        return RequestIntentDecision(
-            request_intent="mixed_sql_rag_unsupported",
-            confidence=0.82,
-            reason="mixed_document_and_analytics_phase2_unsupported",
-            blocked=True,
-            suggested_questions=[
-                "Điều khoản bảo lãnh trong hợp đồng PVN nói gì?",
-                "Lợi nhuận dự án PVN năm 2024 là bao nhiêu?",
-            ],
         )
 
     if _is_low_signal_question(normalized):
@@ -414,14 +419,6 @@ def build_direct_response(decision: RequestIntentDecision, template_slug: str | 
             "Tôi không thể trả lời yêu cầu này bằng dữ liệu hiện có hoặc đưa khuyến nghị mua/bán đầu tư. "
             f"Phạm vi hiện tại là phân tích dữ liệu cho {_template_label(template_slug)} như: {_domain_text(template_slug)}.\n\n"
             "Bạn có thể chuyển sang một câu hỏi hợp lệ, ví dụ:\n"
-            f"{examples}"
-        )
-
-    if decision.request_intent == "mixed_sql_rag_unsupported":
-        examples = "\n".join(f"- {item}" for item in decision.suggested_questions)
-        return (
-            "Câu hỏi này đang trộn tra cứu tài liệu và phân tích số liệu. "
-            "Ở Phase 2, hệ thống chưa ghép SQL + RAG trong một câu trả lời; vui lòng tách thành hai câu hỏi:\n"
             f"{examples}"
         )
 
