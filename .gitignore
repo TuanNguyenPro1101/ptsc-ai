@@ -18,3 +18,8 @@ __pycache__/
 *.tsbuildinfo
 .env*
 !.env.example
+# Local dev server pidfiles (kill-by-port restart, see runbook/local-dev-mac.md)
+*.pid
+# Import-preview/commit scratch dirs written under test_data by local smoke runs
+ptsc-chat-data/scripts/test_data/canonical_commit/
+ptsc-chat-data/scripts/test_data/canonical_preview/
