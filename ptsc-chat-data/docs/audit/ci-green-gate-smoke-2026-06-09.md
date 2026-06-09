@@ -32,7 +32,7 @@ Base: `origin/v7-fast-track` at `872e638`
 - `pytest tests/backend/test_email_briefing_scheduler.py -q` -> 7 passed.
 - `DATABASE_URL=postgresql://ptsc:ptsc@localhost:5432/ptsc_ai pytest tests/backend/test_postgres_import_safety.py -m postgres -q` -> 3 passed.
 - `DATABASE_URL=postgresql://ptsc:ptsc@localhost:5432/ptsc_ai pytest tests/backend -m postgres -q` -> 62 passed.
-- `pytest tests/backend -q` -> 1455 passed, 33 skipped, 62 deselected.
+- `pytest tests/backend -q` -> 1455 passed, 33 skipped, 62 deselected (2 consecutive runs after fixes).
 
 ## Notes
 
