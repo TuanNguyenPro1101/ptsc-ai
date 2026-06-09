@@ -8,6 +8,7 @@ const sampleHit: RagSearchHit = {
   chunk_id: 'doc_pvn_bm_chunk_0001',
   title: 'Hợp đồng PVN Bình Minh',
   doc_type: 'contract',
+  source_kind: 'document',
   source_path: 'docs/sample-rag/hop_dong_pvn_binh_minh.md',
   page: null,
   section: 'Điều 4. Bảo lãnh thực hiện hợp đồng',
@@ -38,6 +39,7 @@ describe('RagAnswerCard', () => {
     expect(screen.getByText('Hợp đồng PVN Bình Minh')).toBeInTheDocument();
     expect(screen.getByText('Hợp đồng')).toBeInTheDocument(); // Vietnamese doc_type label
     expect(screen.getByText('Điều 4. Bảo lãnh thực hiện hợp đồng')).toBeInTheDocument();
+    expect(screen.getByText('Tham khảo từ tài liệu')).toBeInTheDocument();
     expect(screen.getByText('Nguồn chính')).toBeInTheDocument();
     expect(screen.queryByText('91% khớp')).not.toBeInTheDocument();
     expect(screen.queryByText(/Bảo lãnh thực hiện hợp đồng giá trị bằng 8%/)).not.toBeInTheDocument();

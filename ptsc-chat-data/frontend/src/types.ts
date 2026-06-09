@@ -228,6 +228,7 @@ export interface RagSearchHit {
   chunk_id: string;
   title: string;
   doc_type: string;
+  source_kind?: "sql" | "document";
   source_path: string;
   doc_date?: string | null;
   page?: number | null;
@@ -695,6 +696,17 @@ export interface OrgDocumentRecord {
   size: number | null;
 }
 
+export interface OrgDocumentUploadHint {
+  type: 'structured_data_nudge';
+  message: string;
+  route: string;
+  source_kind: 'document';
+  rows?: number;
+  columns?: number;
+  numeric_ratio?: number;
+  sheet?: string;
+}
+
 export interface OrgDocumentUploadResponse {
   doc_id: string;
   title: string;
@@ -702,6 +714,7 @@ export interface OrgDocumentUploadResponse {
   chunks: number;
   conversion_status?: string;   // "converted" | "skipped" | "failed" | ""
   conversion_warning?: string;
+  upload_hints?: OrgDocumentUploadHint[];
 }
 
 export interface OrgMetricDefinition {

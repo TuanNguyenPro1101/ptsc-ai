@@ -37,6 +37,15 @@ function SourceLabel({ isPrimary }: { isPrimary: boolean }) {
   );
 }
 
+function ProvenanceBadge({ sourceKind }: { sourceKind?: RagSearchHit['source_kind'] }) {
+  if (sourceKind !== 'document') return null;
+  return (
+    <span className="text-[10px] font-semibold px-1.5 py-0.5 border rounded text-amber-700 bg-amber-50 border-amber-200">
+      Tham khảo từ tài liệu
+    </span>
+  );
+}
+
 function SourceItem({ hit, index }: { hit: RagSearchHit; index: number }) {
   const [expanded, setExpanded] = useState(false);
   const docTypeLabel = DOC_TYPE_LABEL[hit.doc_type] || 'Tài liệu';
@@ -67,7 +76,10 @@ function SourceItem({ hit, index }: { hit: RagSearchHit; index: number }) {
             )}
           </div>
         </div>
-        <SourceLabel isPrimary={isPrimary} />
+        <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+          <ProvenanceBadge sourceKind={hit.source_kind || 'document'} />
+          <SourceLabel isPrimary={isPrimary} />
+        </div>
       </div>
       {hit.content && (
         <>
