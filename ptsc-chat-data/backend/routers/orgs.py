@@ -1293,7 +1293,7 @@ async def current_org_delete(access_context: dict[str, Any] = Depends(_require_a
     return OrgDeleteResponse(**deleted)
 
 
-_ALLOWED_RAG_EXTENSIONS = {".txt", ".md", ".pdf", ".docx", ".pptx", ".xlsx"}
+_ALLOWED_RAG_EXTENSIONS = {".txt", ".md", ".csv", ".pdf", ".docx", ".pptx", ".xlsx"}
 
 
 @router.post("/api/orgs/current/documents", response_model=OrgDocumentUploadResponse)
@@ -1302,7 +1302,7 @@ async def upload_current_org_document(
     access_context: dict[str, Any] = Depends(_require_admin_role),
 ):
     """#2b — Upload a RAG document into the org's tenant corpus."""
-    from document_store import RagDocLimitError, ingest_document
+    from document_store import RagDocLimitError, detect_structured_data_nudge, ingest_document
 
     org_id = str(access_context.get("org_id") or "default")
     suffix = Path(str(file.filename or "")).suffix.lower()
@@ -1319,6 +1319,8 @@ async def upload_current_org_document(
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
         tmp.write(raw)
         tmp_path = tmp.name
+
+    structured_nudge = await asyncio.to_thread(detect_structured_data_nudge, tmp_path, filename)
 
     # Probe MarkItDown status before ingestion (tmp file is present at this point).
     # When MARKITDOWN_ENABLED=False this is instant (skipped). When enabled, this and
@@ -1360,6 +1362,7 @@ async def upload_current_org_document(
         chunks=result.chunks,
         conversion_status=md_status,
         conversion_warning=md_warning,
+        upload_hints=[structured_nudge] if structured_nudge else [],
     )
 
 

@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import re
+import csv
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -36,6 +37,17 @@ class IngestedDocument:
     chunks: int
     source_path: str
     doc_type: str
+
+
+STRUCTURED_DATA_NUDGE_MESSAGE = (
+    "Tệp này trông giống dữ liệu bảng — nhập như bộ dữ liệu "
+    "(số liệu chính xác) thay vì tài liệu (tham khảo)?"
+)
+STRUCTURED_DATA_IMPORT_ROUTE = "/workspace?hub=data&import=1"
+TABULAR_NUMERIC_MIN_ROWS = 5
+TABULAR_NUMERIC_MIN_COLS = 3
+TABULAR_NUMERIC_RATIO = 0.60
+TABULAR_NUMERIC_MAX_SCAN_ROWS = 200
 
 
 def rag_database_url() -> str:
@@ -170,6 +182,11 @@ def _read_text(path: Path) -> list[DocumentChunk]:
     return [DocumentChunk(content=text, page=None, section=path.stem)]
 
 
+def _read_csv(path: Path) -> list[DocumentChunk]:
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
+    return [DocumentChunk(content=text, page=None, section=path.stem)]
+
+
 def _read_pdf(path: Path) -> list[DocumentChunk]:
     try:
         from pypdf import PdfReader
@@ -268,11 +285,125 @@ def read_document(path: str | Path) -> list[DocumentChunk]:
 
     if suffix in {".txt", ".md"}:
         return _read_text(source)
+    if suffix == ".csv":
+        return _read_csv(source)
     if suffix == ".pdf":
         return _read_pdf(source)
     if suffix == ".docx":
         return _read_docx(source)
-    raise ValueError("Supported RAG document formats: .txt, .md, .pdf, .docx, .pptx, .xlsx")
+    raise ValueError("Supported RAG document formats: .txt, .md, .csv, .pdf, .docx, .pptx, .xlsx")
+
+
+def _is_numeric_cell(value: Any) -> bool:
+    if value is None or isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return True
+    raw = str(value).strip()
+    if not raw:
+        return False
+    normalized = raw.replace(" ", "")
+    normalized = re.sub(r"(vnd|vnđ|đ|usd|%|pcs|sets|kg|m2|m3)$", "", normalized, flags=re.IGNORECASE)
+    normalized = normalized.replace(",", "").replace(".", "", normalized.count(".") - 1)
+    return bool(re.fullmatch(r"[-+]?\d+(?:\.\d+)?", normalized))
+
+
+def _tabular_numeric_profile(rows: list[list[Any]]) -> dict[str, Any] | None:
+    header_index = -1
+    column_count = 0
+    for index, row in enumerate(rows):
+        non_empty = [cell for cell in row if str(cell or "").strip()]
+        if len(non_empty) >= TABULAR_NUMERIC_MIN_COLS:
+            header_index = index
+            column_count = len(non_empty)
+            break
+    if header_index < 0:
+        return None
+
+    data_rows = [
+        row[:column_count]
+        for row in rows[header_index + 1:]
+        if any(str(cell or "").strip() for cell in row[:column_count])
+    ]
+    if len(data_rows) < TABULAR_NUMERIC_MIN_ROWS or column_count < TABULAR_NUMERIC_MIN_COLS:
+        return None
+
+    total_cells = 0
+    numeric_cells = 0
+    for row in data_rows:
+        for cell in row:
+            if str(cell or "").strip() == "":
+                continue
+            total_cells += 1
+            if _is_numeric_cell(cell):
+                numeric_cells += 1
+    if total_cells <= 0:
+        return None
+    ratio = numeric_cells / total_cells
+    if ratio < TABULAR_NUMERIC_RATIO:
+        return None
+    return {
+        "rows": len(data_rows),
+        "columns": column_count,
+        "numeric_ratio": round(ratio, 4),
+    }
+
+
+def detect_structured_data_nudge(path: str | Path, filename: str | None = None) -> dict[str, Any] | None:
+    """Return a non-blocking RAG upload nudge when a file looks like numeric data.
+
+    RAG can read spreadsheets as reference documents, but predominantly numeric
+    grids should be directed to the structured importer for exact SQL/KPI math.
+    """
+    source = Path(path)
+    suffix = Path(filename or source.name).suffix.lower() or source.suffix.lower()
+    profile: dict[str, Any] | None = None
+    try:
+        if suffix == ".csv":
+            with source.open("r", encoding="utf-8-sig", errors="replace", newline="") as handle:
+                sample = handle.read(4096)
+                handle.seek(0)
+                try:
+                    dialect = csv.Sniffer().sniff(sample)
+                except csv.Error:
+                    dialect = csv.excel
+                rows = [row for _, row in zip(range(TABULAR_NUMERIC_MAX_SCAN_ROWS), csv.reader(handle, dialect))]
+            profile = _tabular_numeric_profile(rows)
+        elif suffix == ".xlsx":
+            from openpyxl import load_workbook
+
+            workbook = load_workbook(source, read_only=True, data_only=True)
+            try:
+                best: dict[str, Any] | None = None
+                for sheet in workbook.worksheets:
+                    rows = [
+                        list(row)
+                        for _, row in zip(
+                            range(TABULAR_NUMERIC_MAX_SCAN_ROWS),
+                            sheet.iter_rows(values_only=True),
+                        )
+                    ]
+                    candidate = _tabular_numeric_profile(rows)
+                    if not candidate:
+                        continue
+                    candidate = {**candidate, "sheet": sheet.title}
+                    if best is None or candidate["numeric_ratio"] > best["numeric_ratio"]:
+                        best = candidate
+                profile = best
+            finally:
+                workbook.close()
+    except Exception:
+        return None
+
+    if not profile:
+        return None
+    return {
+        "type": "structured_data_nudge",
+        "message": STRUCTURED_DATA_NUDGE_MESSAGE,
+        "route": STRUCTURED_DATA_IMPORT_ROUTE,
+        "source_kind": "document",
+        **profile,
+    }
 
 
 def split_chunks(raw_chunks: list[DocumentChunk], *, max_chars: int = 1200, overlap: int = 150) -> list[DocumentChunk]:
@@ -740,6 +871,7 @@ def search_documents(
                 "chunk_id": row["chunk_id"],
                 "title": row["title"],
                 "doc_type": row["doc_type"],
+                "source_kind": "document",
                 "source_path": row["source_path"],
                 "doc_date": str(row["doc_date"]) if row.get("doc_date") else None,
                 "page": page,

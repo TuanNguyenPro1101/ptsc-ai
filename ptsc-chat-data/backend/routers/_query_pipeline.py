@@ -18,7 +18,7 @@ from typing import Any
 
 from config import settings
 from document_store import search_documents
-from fusion import FusionResult, fuse_responses, run_hybrid_pipelines
+from fusion import fuse_responses, run_hybrid_pipelines
 from insight import (
     _fallback_chart_configs,
     build_deterministic_insight_payload,
@@ -1044,7 +1044,12 @@ async def _handle_hybrid_query(
             return {
                 "hits": hits,
                 "passages": [
-                    {"source": h.get("citation", h.get("title", "")), "content": h.get("content", ""), "doc_id": h.get("doc_id", "")}
+                    {
+                        "source": h.get("citation", h.get("title", "")),
+                        "source_kind": h.get("source_kind", "document"),
+                        "content": h.get("content", ""),
+                        "doc_id": h.get("doc_id", ""),
+                    }
                     for h in hits
                 ],
             }

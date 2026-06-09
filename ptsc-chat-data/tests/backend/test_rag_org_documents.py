@@ -13,10 +13,12 @@ Tests cover:
 """
 
 import sys
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
+from openpyxl import Workbook
 
 BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
 if str(BACKEND_DIR) not in sys.path:
@@ -104,6 +106,16 @@ def _txt_upload(filename: str = "policy.txt") -> tuple[str, tuple]:
     return ("file", (filename, b"dummy content", "text/plain"))
 
 
+def _xlsx_bytes(rows: list[list[object]]) -> bytes:
+    workbook = Workbook()
+    sheet = workbook.active
+    for row in rows:
+        sheet.append(row)
+    buffer = BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
 # ---------------------------------------------------------------------------
 # Upload tests
 # ---------------------------------------------------------------------------
@@ -125,6 +137,53 @@ def test_upload_document_returns_upload_response(tmp_path, monkeypatch) -> None:
     assert payload["doc_id"] == "doc_abc123"
     assert payload["chunks"] == 3
     assert payload["doc_type"] == "policy"
+
+
+def test_tabular_numeric_detector_honors_boundary(tmp_path) -> None:
+    from document_store import (
+        TABULAR_NUMERIC_MIN_ROWS,
+        TABULAR_NUMERIC_RATIO,
+        detect_structured_data_nudge,
+    )
+
+    rows_above = [["sku", "qty", "revenue"]] + [[f"SKU-{i}", i, i * 1000] for i in range(TABULAR_NUMERIC_MIN_ROWS)]
+    above = tmp_path / "sales_numeric.xlsx"
+    above.write_bytes(_xlsx_bytes(rows_above))
+    hint = detect_structured_data_nudge(above)
+    assert hint is not None
+    assert hint["type"] == "structured_data_nudge"
+    assert hint["source_kind"] == "document"
+    assert hint["numeric_ratio"] >= TABULAR_NUMERIC_RATIO
+
+    rows_below = [["sku", "customer", "qty"]] + [[f"SKU-{i}", f"Customer {i}", i] for i in range(TABULAR_NUMERIC_MIN_ROWS)]
+    below = tmp_path / "sales_mixed.xlsx"
+    below.write_bytes(_xlsx_bytes(rows_below))
+    assert detect_structured_data_nudge(below) is None
+
+
+def test_upload_tabular_xlsx_returns_structured_data_nudge(tmp_path, monkeypatch) -> None:
+    _setup_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr("document_store.ingest_document", lambda *a, **kw: _fake_ingest_result())
+
+    content = _xlsx_bytes([["sku", "qty", "revenue"]] + [[f"SKU-{i}", i, i * 1000] for i in range(5)])
+    with TestClient(main.app) as client:
+        _provision_org(client)
+        res = client.post(
+            "/api/orgs/current/documents",
+            headers=_admin_headers(),
+            files=[(
+                "file",
+                (
+                    "monthly_sales.xlsx",
+                    content,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                ),
+            )],
+        )
+    assert res.status_code == 200, res.text
+    payload = res.json()
+    assert payload["upload_hints"][0]["type"] == "structured_data_nudge"
+    assert "nhập như bộ dữ liệu" in payload["upload_hints"][0]["message"]
 
 
 def test_upload_document_accepts_markitdown_office_formats(tmp_path, monkeypatch) -> None:
@@ -166,7 +225,7 @@ def test_upload_document_rejects_unsupported_extension(tmp_path, monkeypatch) ->
         res = client.post(
             "/api/orgs/current/documents",
             headers=_admin_headers(),
-            files=[("file", ("data.csv", b"a,b,c", "text/csv"))],
+            files=[("file", ("archive.zip", b"PK", "application/zip"))],
         )
     assert res.status_code == 400
     assert "Định dạng" in res.json()["detail"]
