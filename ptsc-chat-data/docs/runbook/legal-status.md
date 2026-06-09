@@ -9,8 +9,8 @@
 
 | Document | Status | Location |
 |---|---|---|
-| Terms of Service | Draft — in use for pilots | `/src/pages/TermsPage.tsx` (Vite public v1) |
-| Privacy Policy | Draft — in use for pilots | `/src/pages/PrivacyPage.tsx` |
+| Terms of Service | Draft — in use for pilots | Not currently published in the live frontend; add under `ptsc-chat-data/frontend/src/` before public self-serve |
+| Privacy Policy | Draft — in use for pilots | Not currently published in the live frontend; add under `ptsc-chat-data/frontend/src/` before public self-serve |
 | NDA template | Draft — share only with PM approval | Not yet published |
 
 ## Pending counsel sign-off checklist

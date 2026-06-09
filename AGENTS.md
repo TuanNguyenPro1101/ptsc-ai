@@ -118,7 +118,7 @@ Nếu task liên quan đến bất kỳ mục nào trên mà chưa có explicit 
 
 ### BE (Backend Engineer)
 **Scope:** `ptsc-chat-data/backend/`, `ptsc-chat-data/tests/backend/`, `ptsc-chat-data/scripts/`, `ptsc-chat-data/templates/`.
-**Tránh:** `ptsc-chat-data/frontend/`, root `/src/`, root `/package.json`.
+**Tránh:** `ptsc-chat-data/frontend/`; không tạo lại root `/src` hoặc root `/package.json` (legacy scaffold đã bị xoá).
 
 **Các điểm nguy hiểm BE phải nhớ:**
 - Sau khi thay đổi planner/SQL logic/prompt → **bump `CACHE_KEY_VERSION`** trong `backend/cache.py`
@@ -134,7 +134,7 @@ Nếu task liên quan đến bất kỳ mục nào trên mà chưa có explicit 
 
 ### FE (Frontend Engineer)
 **Scope:** `ptsc-chat-data/frontend/` (src, components, pages, styles, tests).
-**Tránh tuyệt đối:** Root `/src/`, root `/package.json`, root `/vite.config.ts` — đây là scaffold AI Studio không liên quan.
+**Tránh tuyệt đối:** root `/src/`, root `/package.json`, root `/vite.config.ts` — legacy AI Studio scaffold đã bị xoá; frontend thật nằm trong `ptsc-chat-data/frontend/`.
 
 **Quy tắc FE:**
 - API contract nằm trong `docs/API.md` — không tự ý thay đổi endpoint shape

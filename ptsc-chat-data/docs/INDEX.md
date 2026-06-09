@@ -43,6 +43,7 @@ Navigation hub for everything in `ptsc-chat-data/docs/`. ORCA is a multi-tenant 
 - [RAG.md](RAG.md) — document ingestion/search for contracts, policies, letters, audit reports
 - [rollout-roadmap.md](rollout-roadmap.md) — phased rollout plan + gating decisions (legacy PTSC pilot reference)
 - [runbook/](runbook/) — operational runbooks (secret rotation, etc.)
+- [sprints/](sprints/) — one-time CTO/dev sprint briefs and review packets
 
 ## I need to troubleshoot
 
@@ -65,6 +66,7 @@ docs/
 ├── fna-data-contract.md          ← F&A Excel/CSV import contract
 ├── rollout-roadmap.md            ← multi-phase rollout plan (legacy PTSC pilot)
 ├── adr/                          ← Architecture Decision Records (10 retroactive)
+├── sprints/                      ← one-time sprint briefs and review packets
 ├── template-enrichment/          ← v2 template enrichment design hub
 │   ├── README.md                 ← entry point
 │   ├── phase-a-kpi-lock.md       ← 59-KPI Phase A lock
