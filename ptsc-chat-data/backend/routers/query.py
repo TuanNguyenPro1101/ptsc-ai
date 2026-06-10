@@ -66,6 +66,7 @@ from routers._query_pipeline import (
     _clarification_prompt_from_ambiguity,
     _compute_postprocess_quality,
     _finalize_document_lookup_from_hits,
+    _resolve_postprocess_results,
     _resolve_query_db_path,
     _search_rag_hits,
     _sse_envelope,
@@ -1386,10 +1387,11 @@ async def chart_drill(req: ChartDrillRequest, request: Request):
     if not settings.CHART_DRILL_ENABLED:
         raise HTTPException(status_code=404, detail="Chart drill is not enabled on this server.")
 
-    access_context = _build_access_context(request)
-    _check_rate_limit(access_context)
+    client_ip = _extract_forwarded_ip(request)
     _enforce_public_demo_query_quota(request)
-    await _enforce_trial_query_access(access_context)
+    access_context = await _build_access_context(request)
+    _check_rate_limit(req, client_ip, user_id=str(access_context.get("user_id") or ""))
+    await asyncio.to_thread(_enforce_trial_query_access, access_context)
     _enforce_subscription_active(access_context)
 
     t_start = time.monotonic()
@@ -1421,15 +1423,14 @@ async def chart_drill(req: ChartDrillRequest, request: Request):
     pipeline_result = drill_result.pop("_pipeline_result", {})
     if pipeline_result and pipeline_result.get("rows"):
         try:
-            import main as _main
-            postprocess = await _main.run_postprocess(
-                pipeline_result=pipeline_result,
+            insight, charts = await _resolve_postprocess_results(
                 question=drill_result["drill_question"],
-                access_context=access_context,
-                persona_id=req.persona_id,
+                sql=pipeline_result.get("sql") or "",
+                rows=pipeline_result.get("rows") or [],
+                columns=pipeline_result.get("columns") or [],
+                tables_used=pipeline_result.get("tables_used", []),
+                planner=pipeline_result.get("planner"),
             )
-            insight = postprocess.get("insight")
-            charts = postprocess.get("charts") or []
         except Exception as pp_err:
             logger.debug("chart_drill: postprocess failed (non-critical): %s", pp_err)
 

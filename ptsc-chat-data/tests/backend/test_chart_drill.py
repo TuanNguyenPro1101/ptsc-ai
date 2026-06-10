@@ -148,3 +148,51 @@ def test_drill_endpoint_parses_body_and_gates_on_flag(monkeypatch):
             },
         )
     assert res.status_code == 404  # body parsed + flag gate fired (not 422)
+
+
+def test_drill_endpoint_flag_on_runs_guard_preamble_without_crashing(monkeypatch):
+    """Flag-ON path: the endpoint's guard preamble (_build_access_context [async],
+    _check_rate_limit(req, client_ip, user_id=…), _enforce_trial_query_access [sync
+    via to_thread], _resolve_postprocess_results) must run against the REAL helper
+    signatures — a regression guard for the stale-API calls that 500'd it live
+    (the flag-OFF test above never reached the preamble). execute_drill is mocked
+    so no DB/LLM is needed; an empty _pipeline_result skips postprocess."""
+    import chart_drill
+    import main
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(main.settings, "CHART_DRILL_ENABLED", True)
+    monkeypatch.setattr(main.settings, "OPENAI_API_KEY", "sk-test-key")
+    monkeypatch.setattr(main.settings, "AUTH_ENABLED", False)
+    monkeypatch.setattr(main.settings, "RATE_LIMIT_ENABLED", False)
+
+    async def fake_execute_drill(**kwargs):
+        return {
+            "query_id": "drill_x", "drill_question": "Phân tích chi tiết cho X",
+            "sql": "SELECT 1 AS v", "columns": ["v"], "column_labels": {}, "rows": [{"v": 1}],
+            "charts": [], "insight": None, "latency_ms": 1,
+            "lineage": {"parent_query_id": "p1", "drill_dimension": "customer_name",
+                        "drill_value": "X", "date_from": None, "date_to": None,
+                        "target_grain": None, "artifact_id": None},
+            "abstained": False, "abstain_message": None, "self_verify_passed": None,
+            "ast_enforced": False, "cached": False,
+            "_pipeline_result": {},  # empty → endpoint skips postprocess (no DB/LLM)
+        }
+
+    monkeypatch.setattr(chart_drill, "execute_drill", fake_execute_drill)
+
+    with TestClient(main.app) as client:
+        res = client.post(
+            "/api/query/drill",
+            json={
+                "parent_query_id": "p1",
+                "parent_question": "Top khách hàng theo doanh thu",
+                "session_id": "s1",
+                "dimension": "customer_name",
+                "value": "X",
+            },
+        )
+    assert res.status_code == 200, res.text  # preamble ran clean (not 500)
+    body = res.json()
+    assert body["sql"] == "SELECT 1 AS v"
+    assert body["lineage"]["parent_query_id"] == "p1"
