@@ -53,6 +53,10 @@ class Settings(BaseSettings):
     ENABLE_ATOMIC_SEED_ENRICHMENT: bool = False
     # M1: per-user private memory layer (capture-only; no answer injection).
     USER_MEMORY_ENABLED: bool = True
+    # M2: activate the M1 capture into personalization — reorder suggested
+    # questions + seed a default narrative lens. HARD RULE: never touches a
+    # number, SQL, or KPI selection. Ships flag-off; flip on after verify.
+    USER_MEMORY_INJECT: bool = False
     DEMO_SCRIPT_MODE: bool = False
     RATE_LIMIT_ENABLED: bool = False
     RATE_LIMIT_WINDOW_SECONDS: int = 60

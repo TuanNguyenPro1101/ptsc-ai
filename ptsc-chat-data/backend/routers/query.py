@@ -209,6 +209,39 @@ def _apply_sql_rag_fusion_tier_gate(request_intent: Any, access_context: dict[st
     })
 
 
+def _apply_user_memory_suggestion_ranking(request_intent: Any, access_context: dict[str, Any]) -> Any:
+    """M2: reorder suggested questions by the user's learned KPI/dimension affinity.
+
+    Suggestions only — never alters intent, SQL, or numbers. Flag-gated + fail-open
+    inside ``rank_suggestions``; a no-op when there is nothing to reorder.
+    """
+    suggestions = list(getattr(request_intent, "suggested_questions", []) or [])
+    if not suggestions:
+        return request_intent
+    try:
+        from user_memory_inject import rank_suggestions
+
+        ranked = rank_suggestions(suggestions, access_context=access_context)
+    except Exception:
+        return request_intent
+    if ranked == suggestions:
+        return request_intent
+    return request_intent.model_copy(update={"suggested_questions": ranked})
+
+
+def _resolve_request_persona_id(req: QueryRequest, access_context: dict[str, Any] | None) -> str:
+    """M2: an explicit persona selection always wins; otherwise fall back to the
+    user's learned default lens (narrative tone only — never SQL/numbers).
+    Fail-open to the explicit value (or neutral '') on any error."""
+    explicit = str(getattr(req, "persona_id", "") or "")
+    try:
+        from user_memory_inject import resolve_persona_id
+
+        return resolve_persona_id(explicit, access_context=access_context)
+    except Exception:
+        return explicit
+
+
 def _resolve_web_search_runtime(
     *,
     req: QueryRequest,
@@ -459,7 +492,7 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
     trace_id = begin_trace(req.question, req.session_id)
     trace_token = activate_trace(trace_id)
     from personas import set_current_persona_id, reset_current_persona_id
-    persona_token = set_current_persona_id(req.persona_id or "")
+    persona_token = set_current_persona_id(_resolve_request_persona_id(req, access_context))
     try:
         template_slug = _resolve_workspace_template_slug(access_context)
         intent_started = time.perf_counter()
@@ -467,6 +500,7 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
         record_stage_latency("intent", int((time.perf_counter() - intent_started) * 1000))
         request_intent = _apply_web_search_intent_override(req, request_intent, access_context)
         request_intent = _apply_sql_rag_fusion_tier_gate(request_intent, access_context)
+        request_intent = _apply_user_memory_suggestion_ranking(request_intent, access_context)
         followup_context = _resolve_followup_context(
             _main.session_context_store,
             req.session_id,
@@ -733,7 +767,7 @@ async def query_stream(req: QueryRequest, request: Request):
         trace_id = begin_trace(req.question, req.session_id)
         trace_token = activate_trace(trace_id)
         from personas import set_current_persona_id, reset_current_persona_id
-        persona_token = set_current_persona_id(req.persona_id or "")
+        persona_token = set_current_persona_id(_resolve_request_persona_id(req, access_context))
         try:
             template_slug = _resolve_workspace_template_slug(access_context)
             intent_started = time.perf_counter()
@@ -741,6 +775,7 @@ async def query_stream(req: QueryRequest, request: Request):
             record_stage_latency("intent", int((time.perf_counter() - intent_started) * 1000))
             request_intent = _apply_web_search_intent_override(req, request_intent, access_context)
             request_intent = _apply_sql_rag_fusion_tier_gate(request_intent, access_context)
+            request_intent = _apply_user_memory_suggestion_ranking(request_intent, access_context)
             sanitized_request_intent = _sanitize_public_request_intent(request_intent)
             record_stage_latency("time_to_first_sse", int((time.time() - start) * 1000))
             yield _sse_envelope(
