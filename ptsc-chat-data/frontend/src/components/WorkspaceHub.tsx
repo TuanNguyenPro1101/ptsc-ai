@@ -1,16 +1,17 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { X, LayoutDashboard, Database, Users, BookOpen, FileBarChart, Trash2, AlertCircle, CheckCircle2, Loader2, KeyRound, BarChart3, Globe } from 'lucide-react';
+import { X, LayoutDashboard, Database, Users, BookOpen, FileBarChart, Trash2, AlertCircle, CheckCircle2, Loader2, KeyRound, BarChart3, Globe, Brain } from 'lucide-react';
 import { SetupWizard } from './SetupWizard';
 import { ArtifactsPanel } from './ArtifactsPanel';
 import { OrgGlossaryPanel } from './OrgGlossaryPanel';
 import { BriefingsPanel } from './BriefingsPanel';
+import { MemoryPanel } from './MemoryPanel';
 import { DataHealthCard } from './DataHealthCard';
 import { FileDropzone } from './FileDropzone';
 import { uploadOrgDocument, addOrgDocumentFromUrl, getOrgDocuments, deleteOrgDocument, listCurrentOrgMembers, inviteCurrentOrgMember, getOpsCohort, getOpsKeys, issueOpsKey, getCurrentOrgDataCoverage, type OrgCohortRow, type OpsKeyRow } from '../api';
 import type { OrgFeatureSettingsResponse, OrgSummaryResponse, OrgUsageResponse, OrgDocumentRecord, OrgDocumentUploadHint, OrgMemberRecord, DataCoverageResponse } from '../types';
 import { TEMPLATE_LABELS } from '../lib/templateLabels';
 
-type HubTab = 'overview' | 'data' | 'members' | 'glossary' | 'reports' | 'cohort' | 'keys';
+type HubTab = 'overview' | 'data' | 'members' | 'glossary' | 'memory' | 'reports' | 'cohort' | 'keys';
 
 // RAG document formats (matched by extension regardless of MIME).
 const DOC_ACCEPT = {
@@ -50,12 +51,14 @@ const ADMIN_TABS: Array<{ id: HubTab; label: string; icon: typeof LayoutDashboar
   { id: 'data', label: 'Dữ liệu & RAG', icon: Database },
   { id: 'members', label: 'Thành viên', icon: Users },
   { id: 'glossary', label: 'Từ điển', icon: BookOpen },
+  { id: 'memory', label: 'Bộ nhớ của tôi', icon: Brain },
   { id: 'reports', label: 'Báo cáo & Briefings', icon: FileBarChart },
 ];
 
 const MEMBER_TABS: Array<{ id: HubTab; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'overview', label: 'Tổng quan', icon: LayoutDashboard },
   { id: 'members', label: 'Thành viên', icon: Users },
+  { id: 'memory', label: 'Bộ nhớ của tôi', icon: Brain },
   { id: 'reports', label: 'Báo cáo & Briefings', icon: FileBarChart },
 ];
 
@@ -221,6 +224,7 @@ export function WorkspaceHub({
             )}
             {activeTab === 'members' && <MembersTab isAdmin={isAdmin} usage={usage} org={org} />}
             {activeTab === 'glossary' && isAdmin && <GlossaryTab />}
+            {activeTab === 'memory' && <MemoryPanel />}
             {activeTab === 'reports' && <ReportsBriefingsTab org={org} userEmail={userEmail} />}
             {activeTab === 'cohort' && isSuperAdmin && <CohortTab />}
             {activeTab === 'keys' && isSuperAdmin && <KeysTab />}
