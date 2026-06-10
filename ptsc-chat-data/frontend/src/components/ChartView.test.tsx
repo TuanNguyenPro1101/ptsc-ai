@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, within } from '@testing-library/react';
-import { ChartView } from './ChartView';
+import { ChartView, brushWindowToRange } from './ChartView';
 import { ChartConfig } from '../types';
 
 // Recharts uses ResizeObserver and SVG rendering — jsdom can't fully render SVG.
@@ -27,6 +27,7 @@ vi.mock('recharts', async (importOriginal) => {
     Tooltip: () => null,
     Legend: () => null,
     LabelList: () => null,
+    Brush: () => null,
   };
 });
 
@@ -129,5 +130,39 @@ describe('ChartView', () => {
     const { container } = render(<ChartView config={minimalConfig('line')} data={sampleData} />);
     expect(within(container).queryByText('Không thể hiển thị biểu đồ')).not.toBeInTheDocument();
     expect(within(container).getByTestId('mock-chart')).toBeInTheDocument();
+  });
+
+  // ── C2 brush: range → date mapping (pure) ───────────────────────────────────
+
+  const brushData = [
+    { month: '2024-01', revenue: 1 },
+    { month: '2024-02', revenue: 2 },
+    { month: '2024-03', revenue: 3 },
+    { month: '2024-04', revenue: 4 },
+  ];
+
+  it('brushWindowToRange maps a sub-range to its first/last x-values', () => {
+    expect(brushWindowToRange(brushData, 'month', 1, 2)).toEqual({ from: '2024-02', to: '2024-03' });
+  });
+
+  it('brushWindowToRange returns null for the full extent (no-op)', () => {
+    expect(brushWindowToRange(brushData, 'month', 0, 3)).toBeNull();
+  });
+
+  it('brushWindowToRange normalizes reversed indices and is null on empty/invalid', () => {
+    expect(brushWindowToRange(brushData, 'month', 2, 1)).toEqual({ from: '2024-02', to: '2024-03' });
+    expect(brushWindowToRange([], 'month', 0, 1)).toBeNull();
+    expect(brushWindowToRange(brushData, 'month', undefined, undefined)).toBeNull();
+  });
+
+  it('shows the brush hint only when brushable + onBrushDrill provided', () => {
+    const cfg: ChartConfig = { ...minimalConfig('line'), brushable: true };
+    const { container } = render(<ChartView config={cfg} data={brushData} onBrushDrill={() => {}} />);
+    expect(within(container).getByText('kéo để chọn khoảng')).toBeInTheDocument();
+  });
+
+  it('no brush hint when not brushable', () => {
+    const { container } = render(<ChartView config={minimalConfig('line')} data={brushData} onBrushDrill={() => {}} />);
+    expect(within(container).queryByText('kéo để chọn khoảng')).not.toBeInTheDocument();
   });
 });

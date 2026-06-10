@@ -184,6 +184,29 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
     }
   };
 
+  // C2 brush: a confirmed time-range selection re-queries that window via the pipeline.
+  const handleBrushDrill = async (dimension: string, dateFrom: string, dateTo: string) => {
+    if (!effectiveLatestData) return;
+    setDrillLoading(true);
+    setDrillResponse(null);
+    try {
+      const resp = await drillChart({
+        parent_query_id: effectiveLatestData.query_id || 'parent',
+        parent_question: effectiveLatestData.question,
+        session_id: currentSessionId,
+        dimension,
+        date_from: dateFrom,
+        date_to: dateTo,
+        target_grain: dimension,
+      });
+      setDrillResponse(resp);
+    } catch {
+      setDrillResponse(null);
+    } finally {
+      setDrillLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (!effectiveLatestData && !isAwaitingFirstResponse) setSelectedSampleIdx(null);
   }, [effectiveLatestData, isAwaitingFirstResponse]);
@@ -574,7 +597,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
             {!isSetupRoute && effectiveLatestData ? (
               <div className="flex flex-col print:h-auto print:overflow-visible lg:flex-1 lg:min-h-0">
                 <Suspense fallback={<div className="p-6 text-sm text-slate-500">Đang tải bảng kết quả...</div>}>
-                  <ResultPanel data={effectiveLatestData} isAdmin={isAdminRole} onDrillClick={handleDrill} />
+                  <ResultPanel data={effectiveLatestData} isAdmin={isAdminRole} onDrillClick={handleDrill} onBrushDrill={handleBrushDrill} />
                 </Suspense>
               </div>
             ) : !isSetupRoute && !effectiveLatestData ? (

@@ -110,6 +110,9 @@ class ChartConfig(BaseModel):
     # Absent / drillable=False → legacy behaviour unchanged (backward-compat).
     drillable: bool = False
     drill_dim: Optional[str] = None
+    # brushable=True (time-series line/area) means selecting a range re-queries
+    # that window through the pipeline. Additive / default-off → backward-compat.
+    brushable: bool = False
 
 
 class ChartSelection(BaseModel):

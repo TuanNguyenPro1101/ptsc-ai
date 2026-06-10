@@ -1227,16 +1227,26 @@ def _fallback_chart_configs(
 
 
 def _apply_drillable(charts: list[ChartConfig]) -> list[ChartConfig]:
-  """C2: mark categorical charts drillable so a click triggers a guarded
-  finer-grain pipeline query. Gated by CHART_DRILL_ENABLED — flag-off is a
-  pure no-op, so charts behave exactly as before until the feature is on."""
+  """C2: mark charts interactive so a click (categorical) or range-brush
+  (time-series) triggers a guarded finer-grain pipeline query. Gated by
+  CHART_DRILL_ENABLED — flag-off is a pure no-op, so charts behave exactly as
+  before until the feature is on."""
   if not settings.CHART_DRILL_ENABLED:
     return charts
   for chart in charts:
-    if getattr(chart, "type", None) in ("bar", "pie") and getattr(chart, "x_key", None):
+    ctype = getattr(chart, "type", None)
+    if not getattr(chart, "x_key", None):
+      continue
+    if ctype in ("bar", "pie"):
       chart.drillable = True
-      if not getattr(chart, "drill_dim", None):
-        chart.drill_dim = chart.x_key
+    elif ctype in ("line", "area"):
+      # Time-series: a brush range re-queries that window (a point-click drill
+      # doesn't apply to a continuous axis). drill_dim names the time dimension.
+      chart.brushable = True
+    else:
+      continue
+    if not getattr(chart, "drill_dim", None):
+      chart.drill_dim = chart.x_key
   return charts
 
 

@@ -115,12 +115,14 @@ def test_apply_drillable_marks_bar_pie_only_when_enabled(monkeypatch):
     monkeypatch.setattr(insight.settings, "CHART_DRILL_ENABLED", False)
     out = insight._apply_drillable([_bar(), _line()])
     assert out[0].drillable is False and out[1].drillable is False
+    assert out[0].brushable is False and out[1].brushable is False
 
-    # Flag on → bar/pie become drillable with drill_dim = x_key; line (brush, not point) stays off
+    # Flag on → bar/pie become point-drillable; line/area become brushable (range
+    # re-query) — never point-drillable on a continuous axis. drill_dim = x_key.
     monkeypatch.setattr(insight.settings, "CHART_DRILL_ENABLED", True)
     out2 = insight._apply_drillable([_bar(), _line()])
-    assert out2[0].drillable is True and out2[0].drill_dim == "business_unit"
-    assert out2[1].drillable is False
+    assert out2[0].drillable is True and out2[0].brushable is False and out2[0].drill_dim == "business_unit"
+    assert out2[1].drillable is False and out2[1].brushable is True and out2[1].drill_dim == "month"
 
 
 def test_drill_endpoint_parses_body_and_gates_on_flag(monkeypatch):

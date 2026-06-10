@@ -2,8 +2,25 @@ import { useEffect, useState } from 'react';
 import { ChartConfig, MetricUnit } from '../types';
 import {
   ResponsiveContainer, BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
-  XAxis, YAxis, CartesianGrid, Tooltip, Legend, ComposedChart, AreaChart, Area, LabelList
+  XAxis, YAxis, CartesianGrid, Tooltip, Legend, ComposedChart, AreaChart, Area, LabelList, Brush
 } from 'recharts';
+
+/** C2 brush: map a Recharts brush window (start/end indices) to the x-axis
+ *  values at those positions. Pure + exported for unit testing. Returns null
+ *  when the selection is the full extent (no-op) or indices are invalid. */
+export function brushWindowToRange(
+  data: any[], xKey: string, startIndex?: number, endIndex?: number,
+): { from: string; to: string } | null {
+  if (!Array.isArray(data) || data.length === 0) return null;
+  if (startIndex == null || endIndex == null) return null;
+  const lo = Math.max(0, Math.min(startIndex, endIndex));
+  const hi = Math.min(data.length - 1, Math.max(startIndex, endIndex));
+  if (lo === 0 && hi === data.length - 1) return null; // full range → nothing to drill
+  const from = data[lo]?.[xKey];
+  const to = data[hi]?.[xKey];
+  if (from == null || to == null) return null;
+  return { from: String(from), to: String(to) };
+}
 
 const DEFAULT_COLORS = ['var(--color-viz-1)', 'var(--color-viz-2)', 'var(--color-viz-3)', 'var(--color-viz-4)', 'var(--color-viz-5)', 'var(--color-viz-6)'];
 const CHART_GRID = 'var(--color-line-soft)';
@@ -107,6 +124,7 @@ export function ChartView({
   isLoading = false,
   error = null,
   onDrillClick,
+  onBrushDrill,
 }: {
   config: ChartConfig;
   data: any[];
@@ -120,6 +138,9 @@ export function ChartView({
    *  @param value     - the clicked x-axis value (e.g. "Offshore", "2024-03")
    */
   onDrillClick?: (dimension: string, value: string) => void;
+  /** C2 brush: called when the user confirms a time-range selection on a
+   *  brushable line/area chart. Only fires when config.brushable === true. */
+  onBrushDrill?: (dimension: string, dateFrom: string, dateTo: string) => void;
 }) {
   const [isCompact, setIsCompact] = useState(false);
   const [visible, setVisible] = useState(false);
@@ -288,6 +309,19 @@ export function ChartView({
 
   const drillCursor = config.drillable && onDrillClick ? 'pointer' : undefined;
 
+  // C2 brush: track the pending range; only re-query on explicit confirm (a raw
+  // onChange would spam the pipeline on every drag tick).
+  const brushEnabled = !!config.brushable && !!onBrushDrill && data.length > 2;
+  const [brushWindow, setBrushWindow] = useState<{ from: string; to: string } | null>(null);
+  const handleBrushChange = (range: any) => {
+    setBrushWindow(brushWindowToRange(data, config.x_key, range?.startIndex, range?.endIndex));
+  };
+  const confirmBrushDrill = () => {
+    if (!brushWindow || !onBrushDrill) return;
+    onBrushDrill(String(config.drill_dim || config.x_key), brushWindow.from, brushWindow.to);
+    setBrushWindow(null);
+  };
+
   const renderChart = () => {
     switch (type) {
       case 'bar':
@@ -322,6 +356,9 @@ export function ChartView({
                 )}
               </Line>
             ))}
+            {brushEnabled && (
+              <Brush dataKey={config.x_key} height={22} stroke="var(--color-viz-1)" travellerWidth={8} onChange={handleBrushChange} />
+            )}
           </LineChart>
         );
       case 'area':
@@ -347,6 +384,9 @@ export function ChartView({
                 )}
               </Area>
             ))}
+            {brushEnabled && (
+              <Brush dataKey={config.x_key} height={22} stroke="var(--color-viz-1)" travellerWidth={8} onChange={handleBrushChange} />
+            )}
           </AreaChart>
         );
       case 'combo': {
@@ -453,6 +493,25 @@ export function ChartView({
           </svg>
           drill
         </div>
+      )}
+      {/* C2 brush: hint badge + confirm-to-drill on a selected range */}
+      {brushEnabled && !brushWindow && (
+        <div className="absolute top-1 right-2 z-10 flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium select-none pointer-events-none"
+          style={{ background: 'var(--color-paper-soft)', color: 'var(--color-ink-soft)', border: '1px solid var(--color-line-soft)' }}
+          title="Kéo chọn khoảng thời gian bên dưới để phân tích chi tiết"
+        >
+          kéo để chọn khoảng
+        </div>
+      )}
+      {brushEnabled && brushWindow && (
+        <button
+          type="button"
+          onClick={confirmBrushDrill}
+          className="absolute top-1 right-2 z-10 px-2 py-0.5 rounded text-[10px] font-semibold select-none transition-colors"
+          style={{ background: 'var(--color-viz-1)', color: 'var(--color-paper)', border: '1px solid var(--color-viz-1)' }}
+        >
+          Phân tích {brushWindow.from} → {brushWindow.to}
+        </button>
       )}
       <div className="flex-1 w-full h-full min-w-0 min-h-[280px]">
         <ResponsiveContainer width="100%" height="100%">

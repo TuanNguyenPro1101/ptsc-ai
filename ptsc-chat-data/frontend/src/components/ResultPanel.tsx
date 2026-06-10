@@ -190,7 +190,7 @@ function ReadonlyActionCard({ action }: { action: ActionItem }) {
   );
 }
 
-export function ResultPanel({ data, isAdmin = false, onDrillClick }: { data: QueryResponse; isAdmin?: boolean; onDrillClick?: (dimension: string, value: string) => void }) {
+export function ResultPanel({ data, isAdmin = false, onDrillClick, onBrushDrill }: { data: QueryResponse; isAdmin?: boolean; onDrillClick?: (dimension: string, value: string) => void; onBrushDrill?: (dimension: string, dateFrom: string, dateTo: string) => void }) {
   const [activeTab, setActiveTab] = useState<'overview' | 'data'>('overview');
   const publicDemoMode = PUBLIC_DEMO_MODE;
 
@@ -583,7 +583,7 @@ export function ResultPanel({ data, isAdmin = false, onDrillClick }: { data: Que
                       <div className="min-h-[260px] h-[260px] sm:min-h-[320px] sm:h-[320px]">
                         <ErrorBoundary area="chart">
                           <Suspense fallback={<ChartSkeleton />}>
-                            <ChartView config={chart} data={data.rows} columnLabels={data.column_labels} unitMetadata={data.unit_metadata} onDrillClick={onDrillClick} />
+                            <ChartView config={chart} data={data.rows} columnLabels={data.column_labels} unitMetadata={data.unit_metadata} onDrillClick={onDrillClick} onBrushDrill={onBrushDrill} />
                           </Suspense>
                         </ErrorBoundary>
                       </div>

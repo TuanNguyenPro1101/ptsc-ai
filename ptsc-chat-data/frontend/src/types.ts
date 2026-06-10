@@ -35,6 +35,9 @@ export interface ChartConfig {
   drillable?: boolean;
   /** The dimension field to drill on (e.g. "business_unit", "month"). Defaults to x_key. */
   drill_dim?: string | null;
+  /** C2 (Phase 2): time-series brush. brushable=true → selecting a range on a
+   *  line/area chart re-queries that window through the pipeline. */
+  brushable?: boolean;
 }
 
 /** C2 (Phase 2): drill request payload */
