@@ -13,4 +13,5 @@ eval/reports/*.json
 # Re-include the specific paths we want under version control.
 !templates/*/few_shot_examples.jsonl
 !templates/*/eval_golden_set.jsonl
+!templates/*/eval_holdout_set.jsonl
 !docs/template-enrichment/*.jsonl

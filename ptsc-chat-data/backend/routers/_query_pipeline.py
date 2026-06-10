@@ -17,6 +17,7 @@ import time
 from typing import Any
 
 from config import settings
+from confidence import compute_confidence
 from document_store import search_documents
 from fusion import fuse_responses, run_hybrid_pipelines
 from insight import (
@@ -330,7 +331,7 @@ def _build_missing_data_insight(data_gap: dict[str, Any] | None) -> InsightRespo
         anomalies=[],
         causes=["Hệ thống đã dừng suy diễn proxy để tránh trả lời lệch intent metric."],
         actions=actions,
-        confidence=0.8,
+        confidence=compute_confidence({"data_coverage": "gap", "has_data": False}).score,
         data_sources=[],
     )
 
@@ -462,6 +463,20 @@ async def _resolve_postprocess_results(
     insight, charts = await asyncio.gather(_resolve_insight(), _resolve_charts())
     if not _has_renderable_insight(insight):
         insight = fallback_insight
+
+    # Patch confidence with strategy/pipeline features (insight.py only had
+    # data-shape features; the planner strategy is the highest signal).
+    strategy = str(planner_payload.get("strategy") or "").strip().lower() or None
+    if strategy:
+        patched_score = compute_confidence({
+            "strategy": strategy,
+            "has_data": bool(rows),
+            "has_numeric_cols": bool(rows),
+            "row_count": len(rows),
+        }).score
+        insight = InsightResponse(
+            **{**insight.model_dump(), "confidence": patched_score}
+        )
     return insight, charts
 
 

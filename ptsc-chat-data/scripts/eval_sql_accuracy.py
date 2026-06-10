@@ -180,6 +180,145 @@ def run_eval(template: str, verbose: bool = False) -> dict[str, Any]:
     }
 
 
+HOLDOUT_PASS_THRESHOLD = 0.60
+
+
+def load_holdout(template: str) -> list[dict[str, Any]]:
+    """Load held-out eval questions from template JSONL."""
+    path = TEMPLATES_DIR / template / "eval_holdout_set.jsonl"
+    if not path.exists():
+        return []
+    items: list[dict[str, Any]] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            items.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return items
+
+
+def eval_holdout_question(item: dict[str, Any], template: str) -> dict[str, Any]:
+    """Structurally evaluate one held-out question.
+
+    For answerable questions: pass if the planner yields a deterministic
+    builder whose SQL validates. For abstain questions: flag as
+    "potentially over-confident" if the planner still produces a specific
+    (non-generic) deterministic answer; the confidence band is computed from
+    the same features used at runtime so the calibration readout reflects
+    what the user would actually see.
+    """
+    from request_context import RequestContext, request_context_scope
+    from confidence import compute_confidence
+
+    qid = item.get("id", "unknown")
+    question = str(item.get("q") or "").strip()
+    is_abstain = bool(item.get("is_abstain"))
+    result: dict[str, Any] = {"id": qid, "abstain": is_abstain}
+
+    try:
+        with request_context_scope(RequestContext(org_id=template)):
+            from planner import heuristic_plan
+            from planner_sql import build_deterministic_sql
+            from sql_engine import validate_sql_or_raise
+
+            plan = heuristic_plan(question)
+            intent = getattr(plan, "intent", "") or ""
+            strategy = getattr(plan, "strategy", "") or ""
+            det_sql = build_deterministic_sql(plan, None)
+            sql_ok = False
+            if det_sql:
+                try:
+                    validate_sql_or_raise(det_sql)
+                    sql_ok = True
+                except ValueError:
+                    sql_ok = False
+
+            # Confidence band as the user would see it (metadata-only).
+            band = compute_confidence({
+                "strategy": str(strategy).lower() or None,
+                "has_data": bool(det_sql),
+                "has_numeric_cols": bool(det_sql),
+                "row_count": 1 if det_sql else 0,
+            }).band
+            result["band"] = band
+            result["intent"] = intent
+
+            if is_abstain:
+                # A specific (non-generic) deterministic answer for an
+                # out-of-schema question is a calibration risk.
+                over_confident = bool(det_sql) and intent not in ("generic", "")
+                result["status"] = "over_confident" if over_confident else "abstained"
+            else:
+                result["status"] = "pass" if sql_ok else "fail"
+    except Exception as e:
+        result["status"] = "crash"
+        result["error"] = f"{type(e).__name__}: {str(e)[:150]}"
+        result["band"] = "low"
+
+    return result
+
+
+def run_holdout_eval(template: str) -> dict[str, Any]:
+    """Run the held-out structural eval for one template."""
+    items = load_holdout(template)
+    if not items:
+        return {"template": template, "total": 0, "accuracy": 0.0, "results": []}
+
+    results = [eval_holdout_question(item, template) for item in items]
+    answerable = [r for r in results if not r["abstain"]]
+    passed = sum(1 for r in answerable if r["status"] == "pass")
+    accuracy = passed / len(answerable) if answerable else 0.0
+
+    abstain = [r for r in results if r["abstain"]]
+    over_confident = sum(1 for r in abstain if r["status"] == "over_confident")
+
+    bands: dict[str, int] = {"high": 0, "medium": 0, "low": 0}
+    for r in results:
+        bands[r.get("band", "low")] = bands.get(r.get("band", "low"), 0) + 1
+
+    return {
+        "template": template,
+        "total": len(results),
+        "answerable": len(answerable),
+        "answerable_pass": passed,
+        "accuracy": round(accuracy, 3),
+        "abstain_total": len(abstain),
+        "over_confident": over_confident,
+        "bands": bands,
+        "results": results,
+    }
+
+
+def calibration_summary(summaries: list[dict[str, Any]]) -> bool:
+    """Print per-template hold-out accuracy + confidence band distribution.
+
+    Returns True if every template meets HOLDOUT_PASS_THRESHOLD.
+    """
+    print(f"\n{'=' * 60}")
+    print("Hold-out calibration readout")
+    print("=" * 60)
+    all_pass = True
+    for s in summaries:
+        if s["total"] == 0:
+            print(f"\n--- {s['template']} --- (no holdout set)")
+            continue
+        ok = s["accuracy"] >= HOLDOUT_PASS_THRESHOLD
+        icon = "✓" if ok else "✗"
+        bands = s["bands"]
+        print(f"\n--- {s['template']} ---")
+        print(f"  {icon} accuracy: {s['answerable_pass']}/{s['answerable']} "
+              f"({s['accuracy']:.0%}, threshold: {HOLDOUT_PASS_THRESHOLD:.0%})")
+        print(f"  bands: high={bands['high']} medium={bands['medium']} low={bands['low']}")
+        print(f"  abstain: {s['abstain_total']} total, "
+              f"{s['over_confident']} potentially over-confident")
+        if not ok:
+            all_pass = False
+    return all_pass
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--template", default=None, help="Single template to eval")
@@ -219,14 +358,29 @@ def main():
         if not passed:
             all_pass = False
 
+    # Hold-out + calibration readout.
+    holdout_summaries = [run_holdout_eval(template) for template in templates]
+    holdout_pass = calibration_summary(holdout_summaries)
+    holdout_line = ", ".join(
+        f"{s['template'].split('_')[0]}={s['accuracy']:.0%}"
+        for s in holdout_summaries
+        if s["total"] > 0
+    )
+
     elapsed = time.time() - start
     print(f"\n{'=' * 60}")
+    print(f"Holdout accuracy: {holdout_line}")
     print(f"Completed in {elapsed:.1f}s")
 
-    if not all_pass and args.strict:
-        print("\nFAILED — one or more templates below threshold.")
+    overall_pass = all_pass and holdout_pass
+    if not overall_pass and args.strict:
+        if not all_pass:
+            print("\nFAILED — one or more templates below SQL-accuracy threshold.")
+        if not holdout_pass:
+            print(f"FAILED — holdout accuracy < {HOLDOUT_PASS_THRESHOLD:.0%} "
+                  "for one or more templates.")
         return 1
-    elif all_pass:
+    elif overall_pass:
         print("\nALL PASS")
     else:
         print("\nWARNING — some templates below threshold (non-strict mode).")
