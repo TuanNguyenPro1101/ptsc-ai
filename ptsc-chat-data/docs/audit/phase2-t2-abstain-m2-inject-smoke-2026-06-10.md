@@ -31,9 +31,11 @@ Point-drill (bar/pie click → traced finer-grain query) shipped earlier. This a
 | Gate | Result |
 |---|---|
 | `ruff E,F,W` (backend/tests/scripts) | **0** |
-| `pytest tests/backend` | **1574 passed / 0 failed / 33 skipped** (1517 baseline + 57 new) |
+| `pytest tests/backend` | **1575 passed / 0 failed / 33 skipped** (1517 baseline + 58 new) |
 | PG lane (`-m postgres`) | **62 passed** |
 | FE `npm run test:run` + `build` | **176 passed** + build OK |
+
+> **Update 2026-06-11 — local nghiệm thu (flags on) caught 3 real bugs the green gates missed** (the gates only ran the flag-OFF path). All fixed + regression-tested + full gate re-run green. See [phase2-local-nghiem-thu-scenario-2026-06-11.md](phase2-local-nghiem-thu-scenario-2026-06-11.md): (1) capability-gap `sql=None` → `QueryResponse` 400 on heavy/mechanical abstain (fixed `sql=""`, also patches latent M3 non-heavy prod bug); (2) `/api/query/drill` 4 stale-API calls → 500 (endpoint never ran; only flag-OFF was tested — fixed preamble + wired real postprocess); (3) `_apply_drillable` only in the LLM chart path → deterministic queries' charts inert (fixed: mark `fallback_charts`). Live-verified: abstain 200/low-conf, drill 200 with rows+SQL+charts+insight+lineage, deterministic charts drillable=True, M2 capture→read (5 signals).
 | `verify_demo_9q_local` | **9/9** |
 | `check_schema_sync --all` | clean (39 tables / 4 templates) |
 | `eval_sql_accuracy --strict` | **ALL PASS** |
