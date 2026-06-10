@@ -13,6 +13,7 @@ from units import (
   metric_family_for_column,
 )
 from metric_registry import allowed_metric_names, get_current_org_template
+from confidence import compute_confidence
 from prompts.charts import CHART_PROMPT_VERSION, CHART_SYSTEM_PROMPT  # noqa: F401
 from prompts.insight import (  # noqa: F401
     INSIGHT_EVIDENCE_APPEND,
@@ -1331,6 +1332,16 @@ async def generate_chart_configs(
   return fallback
 
 
+def _strategy_from_context() -> str | None:
+  """Best-effort planning strategy for confidence scoring.
+
+  Insight generation only sees data-shape features; the pipeline patches the
+  strategy-aware confidence afterward (see _query_pipeline). Returning None
+  here keeps insight.py decoupled from the planner ContextVar.
+  """
+  return None
+
+
 def build_deterministic_insight_payload(
   question: str,
   rows: list[dict[str, Any]],
@@ -1351,7 +1362,7 @@ def build_deterministic_insight_payload(
           priority="low",
         )
       ],
-      confidence=0.55,
+      confidence=compute_confidence({"has_data": False, "row_count": 0}).score,
       data_sources=tables,
     )
 
@@ -1369,7 +1380,9 @@ def build_deterministic_insight_payload(
           priority="low",
         )
       ],
-      confidence=0.6,
+      confidence=compute_confidence(
+        {"has_data": True, "has_numeric_cols": False, "row_count": len(rows)}
+      ).score,
       data_sources=tables,
     )
 
@@ -1511,7 +1524,14 @@ def build_deterministic_insight_payload(
     anomalies=[_replace_technical_field_names(item, labels_map) for item in anomalies[:3] if str(item).strip()],
     causes=[_replace_technical_field_names(item, labels_map) for item in causes[:3] if str(item).strip()],
     actions=actions[:3],
-    confidence=0.78,
+    confidence=compute_confidence(
+      {
+        "has_data": True,
+        "has_numeric_cols": True,
+        "row_count": len(rows),
+        "strategy": _strategy_from_context(),
+      }
+    ).score,
     data_sources=tables,
   )
 
