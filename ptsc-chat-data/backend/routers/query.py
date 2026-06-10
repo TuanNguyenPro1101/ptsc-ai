@@ -1326,3 +1326,100 @@ async def create_task(req: TaskRequest):
     _reject_public_demo_admin_access()
     import uuid
     return {"task_id": str(uuid.uuid4())[:8], "status": "created", "message": f"Tạo task thành công: {req.action.title}"}
+
+
+# ---------------------------------------------------------------------------
+# C2 (Phase 2) — Chart drill-down endpoint
+# ---------------------------------------------------------------------------
+
+@router.post("/api/query/drill")
+async def chart_drill(req: "ChartDrillRequest", request: Request):
+    """Pipeline-backed chart drill-down.
+
+    Every drill goes through the full query pipeline (allowlist, AST guard,
+    column validator, LIMIT clamp). Client-side row slicing is explicitly
+    forbidden. Lineage is recorded in artifact_store.
+
+    Gated by CHART_DRILL_ENABLED (default off).  Returns ChartDrillResponse.
+    """
+    from schemas import ChartDrillRequest, ChartDrillResponse, ChartDrillLineage  # local import for lazy load
+
+    _reject_public_demo_admin_access()
+
+    if not settings.CHART_DRILL_ENABLED:
+        raise HTTPException(status_code=404, detail="Chart drill is not enabled on this server.")
+
+    access_context = _build_access_context(request)
+    _check_rate_limit(access_context)
+    _enforce_public_demo_query_quota(request)
+    await _enforce_trial_query_access(access_context)
+    _enforce_subscription_active(access_context)
+
+    t_start = time.monotonic()
+    db_path = _resolve_query_db_path(access_context)
+
+    from chart_drill import execute_drill
+    drill_result = await execute_drill(
+        parent_query_id=req.parent_query_id,
+        parent_question=req.parent_question,
+        dimension=req.dimension,
+        value=req.value,
+        date_from=req.date_from,
+        date_to=req.date_to,
+        target_grain=req.target_grain,
+        db_path=db_path,
+        access_context=access_context,
+        session_id=req.session_id,
+    )
+
+    if "error" in drill_result and not drill_result.get("sql"):
+        raise HTTPException(
+            status_code=400,
+            detail=drill_result.get("error", "Drill query failed"),
+        )
+
+    # Build insight for the drill result (reuse existing pipeline helpers)
+    insight = None
+    charts: list = []
+    pipeline_result = drill_result.pop("_pipeline_result", {})
+    if pipeline_result and pipeline_result.get("rows"):
+        try:
+            import main as _main
+            postprocess = await _main.run_postprocess(
+                pipeline_result=pipeline_result,
+                question=drill_result["drill_question"],
+                access_context=access_context,
+                persona_id=req.persona_id,
+            )
+            insight = postprocess.get("insight")
+            charts = postprocess.get("charts") or []
+        except Exception as pp_err:
+            logger.debug("chart_drill: postprocess failed (non-critical): %s", pp_err)
+
+    lineage = ChartDrillLineage(
+        parent_query_id=drill_result["lineage"]["parent_query_id"],
+        drill_dimension=drill_result["lineage"]["drill_dimension"],
+        drill_value=drill_result["lineage"].get("drill_value"),
+        date_from=drill_result["lineage"].get("date_from"),
+        date_to=drill_result["lineage"].get("date_to"),
+        target_grain=drill_result["lineage"].get("target_grain"),
+        artifact_id=drill_result["lineage"].get("artifact_id"),
+    )
+
+    return ChartDrillResponse(
+        query_id=drill_result.get("query_id", ""),
+        drill_question=drill_result["drill_question"],
+        sql=drill_result.get("sql", ""),
+        columns=drill_result.get("columns", []),
+        column_labels=drill_result.get("column_labels", {}),
+        rows=drill_result.get("rows", []),
+        charts=charts,
+        insight=insight,
+        latency_ms=int((time.monotonic() - t_start) * 1000),
+        lineage=lineage,
+        abstained=drill_result.get("abstained", False),
+        abstain_message=drill_result.get("abstain_message"),
+        self_verify_passed=drill_result.get("self_verify_passed"),
+        ast_enforced=drill_result.get("ast_enforced", False),
+        cached=drill_result.get("cached", False),
+    )

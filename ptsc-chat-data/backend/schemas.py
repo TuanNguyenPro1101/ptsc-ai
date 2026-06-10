@@ -104,6 +104,12 @@ class ChartConfig(BaseModel):
     title: str
     description: str
     colors: list[str]
+    # C2 (Phase 2): drill-down support.
+    # drillable=True means clicking a bar/segment triggers a finer-grain pipeline query.
+    # drill_dim is the dimension to drill into (e.g. "business_unit", "month").
+    # Absent / drillable=False → legacy behaviour unchanged (backward-compat).
+    drillable: bool = False
+    drill_dim: Optional[str] = None
 
 
 class ChartSelection(BaseModel):
@@ -1257,3 +1263,67 @@ class DecompositionMetrics(BaseModel):
     composition_strategy: str = ""
     fallback_used: bool = False
     fallback_reason: str = ""
+
+
+# ---------------------------------------------------------------------------
+# C2 (Phase 2) — Chart drill-down schemas
+# ---------------------------------------------------------------------------
+
+
+class ChartDrillRequest(BaseModel):
+    """Request to drill down from a chart click or brush selection.
+
+    The drill goes through the full pipeline (same allowlist, column validator,
+    AST guard, LIMIT clamp) — never slices already-returned rows client-side.
+    """
+    # Originating query context
+    parent_query_id: str = Field(..., min_length=1, max_length=100)
+    parent_question: str = Field(..., min_length=1, max_length=500)
+    session_id: str = Field(..., min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")
+
+    # Drill target: the clicked dimension value (bar/segment) or date range (brush)
+    dimension: str = Field(..., min_length=1, max_length=100,
+                           description="Dimension field being drilled (e.g. 'business_unit', 'month')")
+    value: Optional[str] = Field(
+        default=None, max_length=500,
+        description="Clicked dimension value for point-drill (e.g. 'Offshore', '2024-03')",
+    )
+    # Brush/zoom: date range (ISO date strings)
+    date_from: Optional[str] = Field(default=None, max_length=20)
+    date_to: Optional[str] = Field(default=None, max_length=20)
+
+    # Optional finer grain to drill into (e.g. month → week, BU → project)
+    target_grain: Optional[str] = Field(default=None, max_length=50)
+
+    persona_id: Optional[str] = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class ChartDrillLineage(BaseModel):
+    parent_query_id: str
+    drill_dimension: str
+    drill_value: Optional[str] = None
+    date_from: Optional[str] = None
+    date_to: Optional[str] = None
+    target_grain: Optional[str] = None
+    artifact_id: Optional[str] = None
+
+
+class ChartDrillResponse(BaseModel):
+    """Result of a chart drill query.  Mirrors QueryResponse for result fields
+    but adds lineage and drill metadata so ExplainPanel can show the chain."""
+    query_id: str = ""
+    drill_question: str          # The synthesised question sent to the pipeline
+    sql: str
+    columns: list[str]
+    column_labels: dict[str, str] = Field(default_factory=dict)
+    rows: list[dict[str, Any]]
+    charts: list[ChartConfig] = Field(default_factory=list)
+    insight: Optional[Any] = None   # InsightResponse shape, relaxed for now
+    latency_ms: int = 0
+    lineage: ChartDrillLineage
+    # Trust metadata (T2)
+    abstained: bool = False
+    abstain_message: Optional[str] = None
+    self_verify_passed: Optional[bool] = None
+    ast_enforced: bool = False
+    cached: bool = False

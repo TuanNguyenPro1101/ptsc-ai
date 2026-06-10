@@ -1,0 +1,281 @@
+"""Chart drill-down query engine — C2 (Phase 2).
+
+Turns a chart click (bar/segment) or brush/zoom selection into a new
+guarded pipeline query at a finer grain with full lineage.
+
+Design principles (from the brief):
+- Every drill goes through the **normal query pipeline** (same allowlist,
+  column validator, AST guard, LIMIT clamp).  Client-side row slicing is
+  explicitly forbidden.
+- Lineage is recorded: drill result is a child of the parent query result,
+  with the parent_query_id, drill dimension, and drill value stored in an
+  artifact via artifact_store.
+- The drill question is synthesised from the parent question + clicked context
+  so the intent is concrete and traceable.
+- Flag `CHART_DRILL_ENABLED` (default False) gates the feature. Ships flag-off.
+
+The module is kept thin: it just synthesises the drill question and delegates
+to `sql_engine.run_pipeline`.  Insight generation reuses the existing pipeline.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+import uuid
+from typing import Any
+
+from config import settings
+
+logger = logging.getLogger(__name__)
+
+# Dimension → Vietnamese phrasing helpers for drill question synthesis
+_DIM_VN: dict[str, str] = {
+    "business_unit":  "đơn vị kinh doanh",
+    "month":          "tháng",
+    "quarter":        "quý",
+    "year":           "năm",
+    "customer":       "khách hàng",
+    "project":        "dự án",
+    "contract":       "hợp đồng",
+    "product":        "sản phẩm",
+    "sku":            "SKU",
+    "channel":        "kênh bán hàng",
+    "machine":        "máy móc",
+    "line":           "dây chuyền",
+    "region":         "vùng",
+    "category":       "danh mục",
+}
+
+
+def _dim_label(dimension: str) -> str:
+    """Return a Vietnamese label for a dimension name (fallback: raw name)."""
+    return _DIM_VN.get(str(dimension or "").lower().strip(), dimension)
+
+
+def _synthesise_drill_question(
+    parent_question: str,
+    dimension: str,
+    value: str | None,
+    date_from: str | None,
+    date_to: str | None,
+    target_grain: str | None,
+) -> str:
+    """Build a concrete Vietnamese drill question from the drill context.
+
+    Examples:
+      parent: "Top 5 dự án theo doanh thu" + dimension=business_unit + value=Offshore
+      → "Phân tích chi tiết doanh thu cho đơn vị kinh doanh 'Offshore'"
+
+      parent question + date_from/date_to (brush)
+      → "Phân tích chi tiết theo tháng từ 2024-01 đến 2024-06: <parent_question>"
+    """
+    dim_label = _dim_label(dimension)
+
+    if date_from and date_to:
+        # Brush/zoom: re-query the selected date range
+        grain_label = _dim_label(target_grain or "tháng")
+        return (
+            f"Phân tích chi tiết theo {grain_label} từ {date_from} đến {date_to}: "
+            f"{parent_question}"
+        )
+
+    if value:
+        # Point-drill: drill into a specific dimension value
+        if target_grain:
+            grain_label = _dim_label(target_grain)
+            return (
+                f"Phân tích chi tiết theo {grain_label} cho {dim_label} '{value}': "
+                f"{parent_question}"
+            )
+        return (
+            f"Phân tích chi tiết cho {dim_label} '{value}': "
+            f"{parent_question}"
+        )
+
+    # Fallback: just add detail level
+    return f"Phân tích chi tiết theo {dim_label}: {parent_question}"
+
+
+def _generate_query_id() -> str:
+    return f"drill_{uuid.uuid4().hex[:12]}"
+
+
+async def execute_drill(
+    *,
+    parent_query_id: str,
+    parent_question: str,
+    dimension: str,
+    value: str | None,
+    date_from: str | None,
+    date_to: str | None,
+    target_grain: str | None,
+    db_path: str,
+    access_context: dict[str, Any] | None,
+    session_id: str,
+) -> dict[str, Any]:
+    """Run a drill-down query and record its lineage.
+
+    Returns a dict compatible with ChartDrillResponse.  Never raises
+    (caller wraps in try/except); on internal errors returns an error dict.
+    """
+    if not settings.CHART_DRILL_ENABLED:
+        return {
+            "error": "CHART_DRILL_ENABLED is off",
+            "drill_question": "",
+            "sql": "",
+            "columns": [],
+            "column_labels": {},
+            "rows": [],
+            "charts": [],
+            "insight": None,
+            "latency_ms": 0,
+            "lineage": {
+                "parent_query_id": parent_query_id,
+                "drill_dimension": dimension,
+                "drill_value": value,
+                "date_from": date_from,
+                "date_to": date_to,
+                "target_grain": target_grain,
+                "artifact_id": None,
+            },
+            "abstained": False,
+            "abstain_message": None,
+            "self_verify_passed": None,
+            "ast_enforced": False,
+            "cached": False,
+            "query_id": _generate_query_id(),
+        }
+
+    t_start = time.monotonic()
+
+    drill_question = _synthesise_drill_question(
+        parent_question=parent_question,
+        dimension=dimension,
+        value=value,
+        date_from=date_from,
+        date_to=date_to,
+        target_grain=target_grain,
+    )
+
+    # Build a conversation context that scopes the drill to the clicked value
+    conversation_context: dict[str, Any] | None = None
+    if value and dimension:
+        conversation_context = {
+            "previous_question": parent_question,
+            "focus_dimension": dimension,
+            "focus_values": [value],
+            "enforce_scope": True,
+            "drill": True,
+        }
+    elif date_from and date_to:
+        conversation_context = {
+            "previous_question": parent_question,
+            "date_from": date_from,
+            "date_to": date_to,
+            "enforce_scope": False,  # date range is injected via question, not filter
+            "drill": True,
+        }
+
+    # Delegate to the main pipeline — same guards, allowlist, AST validation
+    try:
+        from sql_engine import run_pipeline
+        pipeline_result = await run_pipeline(
+            question=drill_question,
+            db_path=db_path,
+            conversation_context=conversation_context,
+            access_context=access_context,
+        )
+    except Exception as pipeline_err:
+        logger.warning("chart_drill: pipeline error for '%s': %s", drill_question, pipeline_err)
+        return {
+            "error": str(pipeline_err),
+            "drill_question": drill_question,
+            "sql": "",
+            "columns": [],
+            "column_labels": {},
+            "rows": [],
+            "charts": [],
+            "insight": None,
+            "latency_ms": int((time.monotonic() - t_start) * 1000),
+            "lineage": {
+                "parent_query_id": parent_query_id,
+                "drill_dimension": dimension,
+                "drill_value": value,
+                "date_from": date_from,
+                "date_to": date_to,
+                "target_grain": target_grain,
+                "artifact_id": None,
+            },
+            "abstained": False,
+            "abstain_message": None,
+            "self_verify_passed": None,
+            "ast_enforced": False,
+            "cached": False,
+            "query_id": _generate_query_id(),
+        }
+
+    latency_ms = int((time.monotonic() - t_start) * 1000)
+    query_id = _generate_query_id()
+
+    # Record lineage via artifact_store (fail-open)
+    artifact_id: str | None = None
+    try:
+        from artifact_store import create_artifact
+        artifact = create_artifact(
+            type="investigation",
+            title=f"Drill: {dimension}={value or date_from}",
+            summary=drill_question[:200],
+            content_json={
+                "drill_question": drill_question,
+                "parent_question": parent_question,
+                "dimension": dimension,
+                "value": value,
+                "date_from": date_from,
+                "date_to": date_to,
+                "target_grain": target_grain,
+                "sql": pipeline_result.get("sql") or "",
+                "row_count": len(pipeline_result.get("rows") or []),
+            },
+            lineage={
+                "query_id": parent_query_id,
+                "semantic_version": "drill-v1",
+                "dataset_version": "",
+                "cache_key": "",
+                "prompt_version": "drill-synthesis-v1",
+            },
+            tenant_id=str((access_context or {}).get("org_id") or "default"),
+        )
+        artifact_id = artifact.id
+    except Exception as art_err:
+        logger.debug("chart_drill: artifact lineage record failed (fail-open): %s", art_err)
+
+    lineage = {
+        "parent_query_id": parent_query_id,
+        "drill_dimension": dimension,
+        "drill_value": value,
+        "date_from": date_from,
+        "date_to": date_to,
+        "target_grain": target_grain,
+        "artifact_id": artifact_id,
+    }
+
+    return {
+        "query_id": query_id,
+        "drill_question": drill_question,
+        "sql": pipeline_result.get("sql") or "",
+        "columns": pipeline_result.get("columns") or [],
+        "column_labels": pipeline_result.get("column_labels") or {},
+        "rows": pipeline_result.get("rows") or [],
+        "charts": [],   # chart generation happens in the calling router via insight
+        "insight": None,  # insight is generated by the calling router
+        "latency_ms": latency_ms,
+        "lineage": lineage,
+        "abstained": bool(pipeline_result.get("abstained", False)),
+        "abstain_message": pipeline_result.get("abstain_message"),
+        "self_verify_passed": pipeline_result.get("self_verify_passed"),
+        "ast_enforced": bool(pipeline_result.get("ast_enforced", False)),
+        "cached": bool(pipeline_result.get("cached", False)),
+        "_pipeline_result": pipeline_result,  # kept for router to build insight/charts
+    }

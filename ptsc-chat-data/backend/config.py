@@ -218,6 +218,11 @@ class Settings(BaseSettings):
     # hint; if still anomalous → mark low-confidence / abstain.
     # Cap at 1 retry. Fail-open: any error in verify → use original answer.
     SELF_VERIFY_ENABLED: bool = False
+    # C2 (Phase 2): pipeline-backed chart drill-down.
+    # When True, clicking a chart bar/segment triggers a new guarded pipeline query
+    # (same allowlist, AST guard, LIMIT clamp) at a finer grain, with lineage recorded
+    # in artifact_store. Ships flag-off; flip after shadow-diff verify.
+    CHART_DRILL_ENABLED: bool = False
 
     @property
     def cors_origins_list(self) -> list[str]:
