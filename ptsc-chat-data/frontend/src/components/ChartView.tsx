@@ -1,6 +1,6 @@
-﻿import { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ChartConfig, MetricUnit } from '../types';
-import { 
+import {
   ResponsiveContainer, BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
   XAxis, YAxis, CartesianGrid, Tooltip, Legend, ComposedChart, AreaChart, Area, LabelList
 } from 'recharts';
@@ -11,37 +11,134 @@ const CHART_TICK = 'var(--color-ink-soft)';
 const CHART_LABEL = 'var(--color-ink-mid)';
 const CHART_HOVER = 'var(--color-paper-soft)';
 
+// ── Custom Tooltip ────────────────────────────────────────────────────────────
+
+interface TooltipPayloadItem {
+  dataKey: string;
+  value: unknown;
+  color?: string;
+}
+
+interface CustomTooltipProps {
+  active?: boolean;
+  payload?: TooltipPayloadItem[];
+  label?: string;
+  labelForField: (field: string) => string;
+  formatMetricValue: (name: string, value: unknown) => string;
+}
+
+function CustomTooltip({ active, payload, label, labelForField, formatMetricValue }: CustomTooltipProps) {
+  if (!active || !payload || payload.length === 0) return null;
+  return (
+    <div
+      className="rounded-xl shadow-lg px-4 py-3 text-sm max-w-[240px]"
+      style={{
+        backgroundColor: 'var(--color-paper)',
+        border: '1px solid var(--color-line-soft)',
+        boxShadow: 'var(--shadow-card)',
+      }}
+    >
+      {label != null && (
+        <p className="font-semibold text-ink mb-2 truncate">{String(label)}</p>
+      )}
+      <div className="flex flex-col gap-1.5">
+        {payload.map((entry) => (
+          <div key={entry.dataKey} className="flex items-center gap-2">
+            <span
+              className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0"
+              style={{ backgroundColor: entry.color || 'var(--color-viz-1)' }}
+            />
+            <span className="text-ink-soft truncate flex-1">{labelForField(entry.dataKey)}</span>
+            <span className="font-medium text-ink ml-1 whitespace-nowrap">
+              {formatMetricValue(entry.dataKey, entry.value)}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ── Loading / Empty / Error states ────────────────────────────────────────────
+
+function ChartSpinner() {
+  return (
+    <div className="h-full min-h-[280px] flex flex-col items-center justify-center gap-3 text-ink-faint">
+      <div className="w-8 h-8 rounded-full border-2 border-[var(--color-line-soft)] border-t-[var(--color-viz-1)] animate-spin" />
+      <span className="text-sm">Đang tải biểu đồ...</span>
+    </div>
+  );
+}
+
+function ChartEmpty() {
+  return (
+    <div className="h-full min-h-[280px] flex flex-col items-center justify-center gap-3 text-ink-faint">
+      <svg width="40" height="40" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+        <rect x="4" y="20" width="8" height="16" rx="2" fill="currentColor" opacity="0.25" />
+        <rect x="16" y="12" width="8" height="24" rx="2" fill="currentColor" opacity="0.35" />
+        <rect x="28" y="6" width="8" height="30" rx="2" fill="currentColor" opacity="0.2" />
+      </svg>
+      <span className="text-sm">Không đủ dữ liệu để vẽ biểu đồ</span>
+    </div>
+  );
+}
+
+function ChartError({ message }: { message: string }) {
+  return (
+    <div className="h-full min-h-[280px] flex flex-col items-center justify-center gap-2 text-ink-faint">
+      <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <circle cx="16" cy="16" r="14" stroke="currentColor" strokeWidth="1.5" opacity="0.4" />
+        <path d="M16 10v7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" opacity="0.6" />
+        <circle cx="16" cy="22" r="1.5" fill="currentColor" opacity="0.6" />
+      </svg>
+      <span className="text-sm font-medium">Không thể hiển thị biểu đồ</span>
+      {message && <span className="text-xs opacity-60 text-center max-w-[200px]">{message}</span>}
+    </div>
+  );
+}
+
+// ── Main component ────────────────────────────────────────────────────────────
+
 export function ChartView({
   config,
   data,
   columnLabels,
   unitMetadata,
+  isLoading = false,
+  error = null,
 }: {
   config: ChartConfig;
   data: any[];
   columnLabels?: Record<string, string>;
   unitMetadata?: Record<string, MetricUnit>;
+  isLoading?: boolean;
+  error?: string | null;
 }) {
   const [isCompact, setIsCompact] = useState(false);
+  const [visible, setVisible] = useState(false);
   const type = config.type;
   const showValueLabels = !isCompact && data.length <= 14 && config.y_keys.length <= 2;
   const showPieLabels = !isCompact && data.length <= 8;
   const chartColors = config.colors?.length ? config.colors : DEFAULT_COLORS;
 
   useEffect(() => {
-    const updateCompact = () => {
-      setIsCompact(window.innerWidth < 640);
-    };
-
+    const updateCompact = () => setIsCompact(window.innerWidth < 640);
     updateCompact();
     window.addEventListener('resize', updateCompact);
     return () => window.removeEventListener('resize', updateCompact);
   }, []);
 
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => setVisible(true));
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
   type MetricKind = 'ratio' | 'currency' | 'days' | 'count';
 
+  if (isLoading) return <ChartSpinner />;
+  if (error) return <ChartError message={error} />;
   if (!data || data.length === 0 || !config.x_key || !config.y_keys.length) {
-    return <div className="h-full min-h-[280px] flex items-center justify-center text-ink-faint">Không đủ dữ liệu để vẽ biểu đồ</div>;
+    return <ChartEmpty />;
   }
 
   const formatYAxis = (val: number) => {
@@ -125,19 +222,15 @@ export function ChartView({
     return value.toLocaleString('vi-VN', { maximumFractionDigits: 3 });
   };
 
-  const tooltipFormatter = (value: unknown, name: string) => [formatMetricValue(name, value), labelForField(name)];
-
   const legendFormatter = (value: string) => {
     const text = String(labelForField(String(value ?? '')));
     return text.length > 20 ? `${text.slice(0, 20)}...` : text;
   };
 
-  const tooltipStyle = {
-    borderRadius: '10px',
-    border: '1px solid var(--color-line-soft)',
-    boxShadow: 'var(--shadow-card)',
-    backgroundColor: 'var(--color-paper)',
-  };
+  // Shared custom tooltip renderer (closure over labelForField / formatMetricValue)
+  const renderTooltip = (props: any) => (
+    <CustomTooltip {...props} labelForField={labelForField} formatMetricValue={formatMetricValue} />
+  );
 
   const chartMargin = isCompact
     ? { top: 36, right: 8, left: 0, bottom: 52 }
@@ -152,6 +245,14 @@ export function ChartView({
     textAnchor: isCompact ? 'middle' as const : 'end' as const,
     height: isCompact ? 40 : 56,
     interval: data.length > 12 ? 'preserveStartEnd' as const : 0,
+    padding: { left: 10, right: 10 } as const,
+  };
+
+  const yAxisProps = {
+    axisLine: false,
+    tickLine: false,
+    tick: { fill: CHART_TICK, fontSize: 12 },
+    width: 56,
   };
 
   const legendProps = {
@@ -168,13 +269,13 @@ export function ChartView({
       case 'bar':
         return (
           <BarChart data={data} margin={chartMargin}>
-            <CartesianGrid strokeDasharray="2 4" vertical={false} stroke={CHART_GRID} />
+            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={CHART_GRID} />
             <XAxis dataKey={config.x_key} {...xAxisProps} />
-            <YAxis axisLine={false} tickLine={false} tick={{fill: CHART_TICK, fontSize: 12}} tickFormatter={(val: number) => formatYAxisByField(config.y_keys[0] || '', val)} />
-            <Tooltip cursor={{fill: CHART_HOVER}} contentStyle={tooltipStyle} formatter={tooltipFormatter} />
+            <YAxis {...yAxisProps} tickFormatter={(val: number) => formatYAxisByField(config.y_keys[0] || '', val)} />
+            <Tooltip cursor={{ fill: CHART_HOVER }} content={renderTooltip} />
             <Legend {...legendProps} />
             {config.y_keys.map((key, i) => (
-              <Bar key={key} dataKey={key} fill={chartColors[i % chartColors.length]} radius={[6, 6, 0, 0]} maxBarSize={56}>
+              <Bar key={key} dataKey={key} fill={chartColors[i % chartColors.length]} radius={[6, 6, 0, 0]} maxBarSize={56} isAnimationActive animationDuration={600} animationEasing="ease-out">
                 {showValueLabels && (
                   <LabelList dataKey={key} position="top" formatter={formatDataLabel} fill={CHART_LABEL} fontSize={10} />
                 )}
@@ -185,13 +286,13 @@ export function ChartView({
       case 'line':
         return (
           <LineChart data={data} margin={chartMargin}>
-            <CartesianGrid strokeDasharray="2 4" vertical={false} stroke={CHART_GRID} />
+            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={CHART_GRID} />
             <XAxis dataKey={config.x_key} {...xAxisProps} />
-            <YAxis axisLine={false} tickLine={false} tick={{fill: CHART_TICK, fontSize: 12}} tickFormatter={(val: number) => formatYAxisByField(config.y_keys[0] || '', val)} />
-            <Tooltip contentStyle={tooltipStyle} formatter={tooltipFormatter} />
+            <YAxis {...yAxisProps} tickFormatter={(val: number) => formatYAxisByField(config.y_keys[0] || '', val)} />
+            <Tooltip content={renderTooltip} />
             <Legend {...legendProps} />
             {config.y_keys.map((key, i) => (
-              <Line key={key} type="monotone" dataKey={key} stroke={chartColors[i % chartColors.length]} strokeWidth={2.5} dot={{r: 3, strokeWidth: 1.5, fill: 'var(--color-paper)'}} activeDot={{r: 5}}>
+              <Line key={key} type="monotone" dataKey={key} stroke={chartColors[i % chartColors.length]} strokeWidth={2.5} dot={{ r: 3, strokeWidth: 1.5, fill: 'var(--color-paper)' }} activeDot={{ r: 5 }} isAnimationActive animationDuration={700}>
                 {showValueLabels && (
                   <LabelList dataKey={key} position="top" formatter={formatDataLabel} fill={CHART_LABEL} fontSize={10} />
                 )}
@@ -202,13 +303,21 @@ export function ChartView({
       case 'area':
         return (
           <AreaChart data={data} margin={chartMargin}>
-            <CartesianGrid strokeDasharray="2 4" vertical={false} stroke={CHART_GRID} />
+            <defs>
+              {config.y_keys.map((key, i) => (
+                <linearGradient key={key} id={`area-grad-${key}`} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor={chartColors[i % chartColors.length]} stopOpacity={0.25} />
+                  <stop offset="95%" stopColor={chartColors[i % chartColors.length]} stopOpacity={0.03} />
+                </linearGradient>
+              ))}
+            </defs>
+            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={CHART_GRID} />
             <XAxis dataKey={config.x_key} {...xAxisProps} />
-            <YAxis axisLine={false} tickLine={false} tick={{fill: CHART_TICK, fontSize: 12}} tickFormatter={(val: number) => formatYAxisByField(config.y_keys[0] || '', val)} />
-            <Tooltip contentStyle={tooltipStyle} formatter={tooltipFormatter} />
+            <YAxis {...yAxisProps} tickFormatter={(val: number) => formatYAxisByField(config.y_keys[0] || '', val)} />
+            <Tooltip content={renderTooltip} />
             <Legend {...legendProps} />
             {config.y_keys.map((key, i) => (
-              <Area key={key} type="monotone" dataKey={key} stroke={chartColors[i % chartColors.length]} fill={chartColors[i % chartColors.length]} fillOpacity={0.16} strokeWidth={2.2}>
+              <Area key={key} type="monotone" dataKey={key} stroke={chartColors[i % chartColors.length]} fill={`url(#area-grad-${key})`} strokeWidth={2.2} isAnimationActive animationDuration={700}>
                 {showValueLabels && (
                   <LabelList dataKey={key} position="top" formatter={formatDataLabel} fill={CHART_LABEL} fontSize={10} />
                 )}
@@ -223,36 +332,32 @@ export function ChartView({
 
         return (
           <ComposedChart data={data} margin={chartMargin}>
-            <CartesianGrid strokeDasharray="2 4" vertical={false} stroke={CHART_GRID} />
+            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={CHART_GRID} />
             <XAxis dataKey={config.x_key} {...xAxisProps} />
             <YAxis
               yAxisId="left"
-              axisLine={false}
-              tickLine={false}
-              tick={{fill: CHART_TICK, fontSize: 12}}
+              {...yAxisProps}
               tickFormatter={(val: number) => formatYAxisByField(primaryKey, val)}
             />
             {useDualAxis && (
               <YAxis
                 yAxisId="right"
                 orientation="right"
-                axisLine={false}
-                tickLine={false}
-                tick={{fill: CHART_TICK, fontSize: 12}}
+                {...yAxisProps}
                 tickFormatter={(val: number) => {
                   const secondaryKey = config.y_keys.find((key, idx) => idx > 0 && metricKind(key) !== primaryKind) || config.y_keys[1];
                   return formatYAxisByField(secondaryKey || '', val);
                 }}
               />
             )}
-            <Tooltip contentStyle={tooltipStyle} formatter={tooltipFormatter} />
+            <Tooltip content={renderTooltip} />
             <Legend {...legendProps} />
             {config.y_keys.map((key, i) => {
               const keyKind = metricKind(key);
               const yAxisId = useDualAxis && keyKind !== primaryKind ? 'right' : 'left';
               if (i === 0) {
                 return (
-                  <Bar key={key} yAxisId="left" dataKey={key} fill={chartColors[0]} radius={[6, 6, 0, 0]} maxBarSize={56}>
+                  <Bar key={key} yAxisId="left" dataKey={key} fill={chartColors[0]} radius={[6, 6, 0, 0]} maxBarSize={56} isAnimationActive animationDuration={600} animationEasing="ease-out">
                     {showValueLabels && (
                       <LabelList dataKey={key} position="top" formatter={formatDataLabel} fill={CHART_LABEL} fontSize={10} />
                     )}
@@ -261,7 +366,7 @@ export function ChartView({
               }
 
               return (
-                <Line key={key} yAxisId={yAxisId} type="monotone" dataKey={key} stroke={chartColors[1] || 'var(--color-orca-amber)'} strokeWidth={2.5} dot={{ r: 3, fill: 'var(--color-paper)', strokeWidth: 1.5 }}>
+                <Line key={key} yAxisId={yAxisId} type="monotone" dataKey={key} stroke={chartColors[1] || 'var(--color-orca-amber)'} strokeWidth={2.5} dot={{ r: 3, fill: 'var(--color-paper)', strokeWidth: 1.5 }} isAnimationActive animationDuration={700}>
                   {showValueLabels && (
                     <LabelList dataKey={key} position="top" formatter={formatDataLabel} fill={CHART_LABEL} fontSize={10} />
                   )}
@@ -273,11 +378,11 @@ export function ChartView({
       }
       case 'pie':
         if (!config.y_keys[0]) {
-          return <div className="h-full min-h-[280px] flex items-center justify-center text-ink-faint">Không đủ dữ liệu để vẽ biểu đồ</div>;
+          return <ChartEmpty />;
         }
         return (
           <PieChart margin={isCompact ? { top: 28, right: 8, left: 8, bottom: 12 } : { top: 36, right: 24, left: 24, bottom: 24 }}>
-            <Tooltip contentStyle={tooltipStyle} formatter={tooltipFormatter} />
+            <Tooltip content={renderTooltip} />
             <Legend verticalAlign="top" align={isCompact ? 'left' : 'center'} height={isCompact ? 24 : 28} iconSize={8} formatter={legendFormatter} wrapperStyle={{ fontSize: isCompact ? '10px' : '11px', lineHeight: isCompact ? '14px' : '16px' }} />
             <Pie
               data={data}
@@ -290,6 +395,9 @@ export function ChartView({
               paddingAngle={2}
               labelLine={false}
               label={showPieLabels ? ({ name, percent }) => `${formatXAxis(name)} ${(percent * 100).toFixed(0)}%` : false}
+              isAnimationActive
+              animationBegin={0}
+              animationDuration={500}
             >
               {data.map((_, index) => (
                 <Cell key={`cell-${index}`} fill={chartColors[index % chartColors.length]} stroke="rgba(255,255,255,0.5)" />
@@ -298,12 +406,15 @@ export function ChartView({
           </PieChart>
         );
       default:
-        return <div className="h-full min-h-[280px] flex items-center justify-center text-ink-faint">Không đủ dữ liệu để vẽ biểu đồ</div>;
+        return <ChartEmpty />;
     }
   };
 
   return (
-    <div className="flex flex-col h-full w-full relative min-w-0">
+    <div
+      className="flex flex-col h-full w-full relative min-w-0 transition-opacity duration-300"
+      style={{ opacity: visible ? 1 : 0 }}
+    >
       <div className="flex-1 w-full h-full min-w-0 min-h-[280px]">
         <ResponsiveContainer width="100%" height="100%">
           {renderChart()}
