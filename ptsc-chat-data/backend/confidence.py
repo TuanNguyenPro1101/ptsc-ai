@@ -8,6 +8,13 @@ testable scoring function.
 The score is built from a base (driven by the planning strategy) plus a set
 of additive adjustments keyed off pipeline features. Floors/ceilings clamp
 the result into ``[0.0, 1.0]`` before band mapping.
+
+T2 additions (Phase 2):
+  - ``self_verify_passed``: True if the self-verify loop ran and found no anomaly.
+  - ``abstained``: True if the pipeline decided to abstain (unanswerable question).
+  - ``ast_enforced``: True if AST enforce mode was active for this query.
+  When ``abstained=True`` the score is forced to the low band regardless of other
+  features — an explicit abstain is more trustworthy than a confident wrong answer.
 """
 
 from __future__ import annotations
@@ -38,6 +45,14 @@ def compute_confidence(features: dict) -> ConfidenceResult:
 
     All keys are optional with sensible defaults. The input dict is never
     mutated (answer invariance — confidence is pure metadata).
+
+    T2 keys (optional):
+      self_verify_passed (bool | None): result of self-verify sanity check.
+          True → small boost. False → penalty. None / absent → neutral.
+      abstained (bool): pipeline chose to abstain (unanswerable).
+          Forces score to low band — explicit abstain must never be high/medium.
+      ast_enforced (bool): AST enforcement was active for this query.
+          Adds a small boost when clean (query passed a stricter gate).
     """
     feats = features or {}
     reasons: list[str] = []
@@ -52,12 +67,28 @@ def compute_confidence(features: dict) -> ConfidenceResult:
     data_coverage = feats.get("data_coverage")
     decision_confidence = feats.get("decision_confidence")
 
+    # T2 features
+    self_verify_passed = feats.get("self_verify_passed")  # True / False / None
+    abstained = bool(feats.get("abstained", False))
+    ast_enforced = bool(feats.get("ast_enforced", False))
+
+    # --- Abstain hard-override: forced to low band immediately. ---
+    # An explicit abstain response is correct behaviour — it must not look
+    # high-confidence to the user (that was the "over-confident-abstain" P1 finding).
+    if abstained:
+        reasons.append("Hệ thống không đủ dữ liệu để trả lời chắc chắn — đã từ chối trả lời.")
+        return ConfidenceResult(score=0.30, band="low", reasons=reasons)
+
     # Base score from planning strategy (highest signal).
     if strategy == "deterministic":
         score = 0.78
     else:
         # llm or unknown strategy
         score = 0.63
+
+    # AST enforce active + clean → small boost (query passed a stricter structural gate).
+    if ast_enforced and ast_clean:
+        score += 0.04
 
     # Source provenance: document-only answers are weaker than computed SQL.
     if source_kind == "document":
@@ -87,6 +118,13 @@ def compute_confidence(features: dict) -> ConfidenceResult:
     if not ast_clean:
         score -= 0.15
         reasons.append("SQL không vượt qua kiểm tra cú pháp AST.")
+
+    # T2: self-verify result adjustment.
+    if self_verify_passed is True:
+        score += 0.05  # small boost: anomaly check ran and found nothing suspect
+    elif self_verify_passed is False:
+        score -= 0.10
+        reasons.append("Kết quả tự kiểm tra phát hiện dữ liệu bất thường (đã thử lại).")
 
     # Blend in an upstream decision-layer confidence if provided.
     if isinstance(decision_confidence, (int, float)):

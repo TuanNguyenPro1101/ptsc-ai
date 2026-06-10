@@ -212,6 +212,12 @@ class Settings(BaseSettings):
     DECOMPOSITION_LLM_TIMEOUT_SECONDS: float = 5.0
     # v8-SQL-hardening: AST validation mode (shadow = log only, enforce = reject)
     SQL_AST_MODE: str = "shadow"
+    # T2 (Phase 2): self-verify loop — after execute, run cheap sanity checks on
+    # the result (empty result on should-have-data intent, NULL/zero headline, KPI
+    # out of plausible range). On anomaly → re-ask the LLM once with the anomaly
+    # hint; if still anomalous → mark low-confidence / abstain.
+    # Cap at 1 retry. Fail-open: any error in verify → use original answer.
+    SELF_VERIFY_ENABLED: bool = False
 
     @property
     def cors_origins_list(self) -> list[str]:

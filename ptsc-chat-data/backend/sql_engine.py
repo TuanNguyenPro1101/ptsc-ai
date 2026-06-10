@@ -739,7 +739,7 @@ def _validate_sql_column_references(sql: str) -> None:
         raise ValueError(f"Unknown selected column: {candidate}")
 
 
-def validate_sql_or_raise(sql: str) -> str:
+def validate_sql_or_raise(sql: str, strategy: str | None = None) -> str:
     cleaned = sql.strip()
     if not cleaned:
         raise ValueError("Model returned empty SQL")
@@ -787,10 +787,13 @@ def validate_sql_or_raise(sql: str) -> str:
 
     _validate_sql_column_references(sql_no_trailing)
 
-    # AST validation (shadow mode by default — logs but doesn't block)
+    # AST validation (strategy-scoped: enforce on llm path, shadow on deterministic)
     try:
         from sql_ast_validator import ast_validate_or_warn
-        ast_error = ast_validate_or_warn(sql_no_trailing)
+        ast_error = ast_validate_or_warn(
+            sql_no_trailing,
+            strategy=strategy,
+        )
         if ast_error:
             raise ValueError(ast_error)
     except ImportError:
@@ -1929,6 +1932,9 @@ async def run_pipeline(
     rbac_filters_applied: list[dict[str, Any]] = []
     correction_attempts = 0
     sql_generation_attempts = 0
+    # T2: self-verify state (initialised here so they're always defined in result assembly)
+    self_verify_passed: bool | None = None
+    self_verify_abstain: bool = False
     # Keep compatibility with monkeypatched tests that expect sql_engine.generate_sql to be used.
     if uses_external_sql_generator:
         planner = planner.model_copy(deep=True)
@@ -2188,6 +2194,68 @@ async def run_pipeline(
     rows = await _enrich_rows_with_memory_ids(db_path, rows, columns)
     rows = _json_safe(rows)
 
+    # ── T2: Self-verify loop (SELF_VERIFY_ENABLED flag, fail-open) ───────────
+    # Run post-execute sanity checks on the LLM path only. If an anomaly is
+    # detected, re-ask the LLM once with the anomaly hint injected. If the retry
+    # still fails verify, abstain with low confidence rather than returning a
+    # confidently wrong answer. Capped at 1 retry, never blocks on error.
+    self_verify_passed: bool | None = None
+    self_verify_abstain: bool = False
+    if (
+        settings.SELF_VERIFY_ENABLED
+        and not uses_external_sql_generator
+        and str(getattr(planner, "strategy", "") or "").strip().lower() == "llm"
+    ):
+        try:
+            from self_verify import run_self_verify
+            sv_result = run_self_verify(rows, columns, planner, question)
+            if not sv_result.passed:
+                self_verify_passed = False
+                # One retry with anomaly hint
+                try:
+                    retry_payload = {
+                        **user_payload,
+                        "previous_sql": sql,
+                        "force_mode": "saving",
+                        "violation": (
+                            f"Kết quả SQL có dấu hiệu bất thường: {sv_result.anomaly_hint} "
+                            "Hãy xem xét lại SQL và sửa nếu cần; nếu câu hỏi thực sự không có dữ liệu "
+                            "hãy trả về SELECT NULL AS result WHERE 1=0 để hệ thống nhận diện đúng."
+                        ),
+                    }
+                    retry_sql = await _generate_sql_from_payload(retry_payload)
+                    retry_sql, _ = _apply_row_level_filters(retry_sql, access_context)
+                    retry_sql = validate_sql_or_raise(retry_sql, strategy="llm")
+                    retry_rows, retry_columns = await _execute_sql_query(db_path, retry_sql)
+                    retry_rows = await _enrich_rows_with_memory_ids(db_path, retry_rows, retry_columns)
+                    retry_rows = _json_safe(retry_rows)
+                    sv_retry = run_self_verify(retry_rows, retry_columns, planner, question)
+                    if sv_retry.passed:
+                        # Retry fixed the anomaly — use the new result
+                        sql = retry_sql
+                        rows = retry_rows
+                        columns = retry_columns
+                        self_verify_passed = True
+                        correction_reasons.append("self_verify_retry_fixed")
+                    else:
+                        # Retry still anomalous → abstain
+                        self_verify_abstain = True
+                        correction_reasons.append("self_verify_abstain")
+                        logger.warning(
+                            "self_verify: retry did not resolve anomaly — abstaining. "
+                            "intent=%s question=%.120s",
+                            getattr(planner, "intent", ""), question,
+                        )
+                except Exception as retry_err:
+                    # Retry failed with an exception — fail-open, keep original answer
+                    logger.debug("self_verify retry error (fail-open): %s", retry_err)
+                    self_verify_passed = False  # verify failed, but we keep original
+            else:
+                self_verify_passed = True
+        except Exception as sv_err:
+            logger.debug("self_verify outer error (fail-open): %s", sv_err)
+            self_verify_passed = None  # unknown — neutral
+
     data_gap: dict[str, Any] | None = None
     plan_violations = [] if uses_external_sql_generator else _validate_sql_result_against_plan(sql, columns, planner, conversation_context)
     if plan_violations:
@@ -2230,13 +2298,26 @@ async def run_pipeline(
 
     display_entities = _filter_entities_for_output(entities, question, sql, rows)
 
+    # Determine if we should abstain (self-verify decided the answer is untrustworthy).
+    _is_abstain_response = self_verify_abstain
+    _abstain_message = (
+        "Hệ thống không đủ dữ liệu để trả lời câu hỏi này một cách chắc chắn. "
+        "Vui lòng thử lại với câu hỏi cụ thể hơn hoặc kiểm tra dữ liệu đã import."
+    ) if _is_abstain_response else None
+
+    # T2: AST enforce was active when SQL_AST_MODE=enforce and strategy=llm.
+    _ast_enforce_active = (
+        str(settings.SQL_AST_MODE or "").strip().lower() == "enforce"
+        and str(getattr(planner, "strategy", "") or "").strip().lower() == "llm"
+    )
+
     result = _json_safe({
         "question": question,
         "sql": sql,
         "columns": columns,
         "column_labels": field_labels(columns),
         "rows": rows,
-        "query_mode": planner.query_mode,
+        "query_mode": "abstain" if _is_abstain_response else planner.query_mode,
         "planner": planner.model_dump(),
         "planner_profile": planner_profile,
         "plan_violations": list(dict.fromkeys(plan_violation_history)),
@@ -2251,7 +2332,12 @@ async def run_pipeline(
         "few_shot_examples_used": few_shot_examples,
         "semantic_sql_cache_hit": semantic_sql_cache_hit,
         "cached": False,
-        "tables_used": extract_tables(sql)
+        "tables_used": extract_tables(sql),
+        # T2 trust metadata
+        "self_verify_passed": self_verify_passed,
+        "abstained": _is_abstain_response,
+        "abstain_message": _abstain_message,
+        "ast_enforced": _ast_enforce_active,
     })
 
     if (

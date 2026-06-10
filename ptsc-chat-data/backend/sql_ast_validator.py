@@ -18,6 +18,12 @@ Operating modes:
 The mode is controlled by the `SQL_AST_MODE` environment variable.
 Default: "shadow" — logs issues but does not block.
 
+T2 (Phase 2): When SQL_AST_MODE=enforce, enforcement is **strategy-scoped**:
+  - strategy="llm" → enforce (LLM-generated SQL may be structurally unsound)
+  - strategy="deterministic" → shadow only (pre-validated builder output; enforce
+    would produce false positives since builders are pre-audited)
+  - strategy=None/unknown → use the configured mode (conservative default)
+
 Priority: accuracy > UX > speed.
 """
 
@@ -144,8 +150,17 @@ def validate_sql_ast(sql: str, dialect: str = "sqlite") -> ASTValidationResult:
     return result
 
 
-def ast_validate_or_warn(sql: str, dialect: str | None = None) -> str | None:
-    """Run AST validation in the configured mode.
+def ast_validate_or_warn(
+    sql: str,
+    dialect: str | None = None,
+    strategy: str | None = None,
+) -> str | None:
+    """Run AST validation in the configured mode, gated by SQL generation strategy.
+
+    T2 strategy-scoping rule:
+      - strategy="deterministic" → always shadow (builders are pre-audited; enforce
+        would produce false positives on valid deterministic SQL).
+      - strategy="llm" (or unknown) → use the configured _AST_MODE.
 
     Returns:
         None if validation passes or mode is shadow/disabled.
@@ -154,6 +169,16 @@ def ast_validate_or_warn(sql: str, dialect: str | None = None) -> str | None:
     In "shadow" mode, logs warnings but always returns None.
     """
     if _AST_MODE == "disabled":
+        return None
+
+    # T2: deterministic builders are pre-validated — AST enforce must not block them.
+    # This prevents false positives from builder-generated SQL that the validator
+    # might flag (e.g. complex CTEs, dialect-specific functions).
+    effective_mode = _AST_MODE
+    if str(strategy or "").strip().lower() == "deterministic":
+        effective_mode = "shadow"
+
+    if effective_mode == "disabled":
         return None
 
     # Auto-detect dialect
@@ -174,7 +199,7 @@ def ast_validate_or_warn(sql: str, dialect: str | None = None) -> str | None:
 
     issue_msg = "; ".join(result.issues)
 
-    if _AST_MODE == "shadow":
+    if effective_mode == "shadow":
         logger.warning(
             "SQL AST validation issue (shadow mode, not blocking): %s | SQL: %.200s",
             issue_msg,
@@ -182,7 +207,13 @@ def ast_validate_or_warn(sql: str, dialect: str | None = None) -> str | None:
         )
         return None
 
-    if _AST_MODE == "enforce":
+    if effective_mode == "enforce":
+        logger.warning(
+            "SQL AST validation ENFORCED (strategy=%s): %s | SQL: %.200s",
+            strategy or "unknown",
+            issue_msg,
+            sql,
+        )
         return f"AST validation failed: {issue_msg}"
 
     return None
