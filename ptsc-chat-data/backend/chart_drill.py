@@ -20,7 +20,6 @@ to `sql_engine.run_pipeline`.  Insight generation reuses the existing pipeline.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 import uuid

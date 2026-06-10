@@ -1,0 +1,123 @@
+"""C2 (Phase 2) chart drill-down tests.
+
+Covers: drill-question synthesis, the flag gate, guarded-pipeline delegation
+with focus scoping (not a client-side slice), lineage recording, fail-open on
+pipeline error, and the drillable-marking post-process.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+from pathlib import Path
+
+BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from chart_drill import _synthesise_drill_question, execute_drill
+from config import settings
+
+
+def _run_drill(**overrides):
+    kwargs = dict(
+        parent_query_id="p1",
+        parent_question="Doanh thu theo đơn vị",
+        dimension="business_unit",
+        value="Offshore",
+        date_from=None,
+        date_to=None,
+        target_grain=None,
+        db_path=":memory:",
+        access_context={"org_id": "o1"},
+        session_id="s1",
+    )
+    kwargs.update(overrides)
+    return asyncio.run(execute_drill(**kwargs))
+
+
+def test_synthesise_point_drill_question():
+    q = _synthesise_drill_question("Top 5 dự án theo doanh thu", "business_unit", "Offshore", None, None, None)
+    assert "Offshore" in q
+    assert "đơn vị kinh doanh" in q  # VN dimension label
+
+
+def test_synthesise_brush_question_carries_date_range():
+    q = _synthesise_drill_question("Doanh thu theo tháng", "month", None, "2024-01", "2024-06", "month")
+    assert "2024-01" in q and "2024-06" in q
+
+
+def test_execute_drill_flag_off_is_inert(monkeypatch):
+    monkeypatch.setattr(settings, "CHART_DRILL_ENABLED", False)
+    res = _run_drill()
+    assert res["error"].startswith("CHART_DRILL_ENABLED")
+    assert res["rows"] == []
+
+
+def test_execute_drill_delegates_with_focus_scope_and_records_lineage(monkeypatch):
+    monkeypatch.setattr(settings, "CHART_DRILL_ENABLED", True)
+    captured: dict = {}
+
+    async def fake_pipeline(*, question, db_path, conversation_context, access_context):
+        captured["question"] = question
+        captured["ctx"] = conversation_context or {}
+        return {
+            "sql": "SELECT 1 AS v",
+            "columns": ["v"],
+            "rows": [{"v": 1}],
+            "ast_enforced": True,
+            "self_verify_passed": True,
+        }
+
+    class _Art:
+        id = "art_1"
+
+    monkeypatch.setattr("sql_engine.run_pipeline", fake_pipeline)
+    monkeypatch.setattr("artifact_store.create_artifact", lambda **kw: _Art())
+
+    res = _run_drill()
+
+    # Guarded query at finer grain — scoped to the clicked value, NOT a client slice
+    assert captured["ctx"].get("focus_dimension") == "business_unit"
+    assert captured["ctx"].get("focus_values") == ["Offshore"]
+    assert "Offshore" in captured["question"]
+    assert res["sql"] == "SELECT 1 AS v"
+    assert res["rows"] == [{"v": 1}]
+    assert res["ast_enforced"] is True
+    # Lineage recorded
+    assert res["lineage"]["artifact_id"] == "art_1"
+    assert res["lineage"]["parent_query_id"] == "p1"
+
+
+def test_execute_drill_is_fail_open_on_pipeline_error(monkeypatch):
+    monkeypatch.setattr(settings, "CHART_DRILL_ENABLED", True)
+
+    async def boom(**kwargs):
+        raise RuntimeError("pipeline exploded")
+
+    monkeypatch.setattr("sql_engine.run_pipeline", boom)
+    res = _run_drill()
+    assert "pipeline exploded" in res["error"]
+    assert res["rows"] == []  # degrades, never raises
+
+
+def test_apply_drillable_marks_bar_pie_only_when_enabled(monkeypatch):
+    import insight
+    from schemas import ChartConfig
+
+    def _bar():
+        return ChartConfig(type="bar", x_key="business_unit", y_keys=["revenue"], title="t", description="", colors=[])
+
+    def _line():
+        return ChartConfig(type="line", x_key="month", y_keys=["revenue"], title="t", description="", colors=[])
+
+    # Flag off → pure no-op (charts behave exactly as before)
+    monkeypatch.setattr(insight.settings, "CHART_DRILL_ENABLED", False)
+    out = insight._apply_drillable([_bar(), _line()])
+    assert out[0].drillable is False and out[1].drillable is False
+
+    # Flag on → bar/pie become drillable with drill_dim = x_key; line (brush, not point) stays off
+    monkeypatch.setattr(insight.settings, "CHART_DRILL_ENABLED", True)
+    out2 = insight._apply_drillable([_bar(), _line()])
+    assert out2[0].drillable is True and out2[0].drill_dim == "business_unit"
+    assert out2[1].drillable is False
