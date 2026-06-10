@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     ENABLE_INSIGHT_STREAM: bool = True
     ENABLE_FLEXIBLE_MODEL_PRICING: bool = False
     ENABLE_ATOMIC_SEED_ENRICHMENT: bool = False
+    # M1: per-user private memory layer (capture-only; no answer injection).
+    USER_MEMORY_ENABLED: bool = True
     DEMO_SCRIPT_MODE: bool = False
     RATE_LIMIT_ENABLED: bool = False
     RATE_LIMIT_WINDOW_SECONDS: int = 60
