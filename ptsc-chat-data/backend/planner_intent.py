@@ -50,6 +50,66 @@ HARD_PATTERN = re.compile(
     flags=re.IGNORECASE,
 )
 
+# ───── Out-of-schema measure detection (trust / honest-abstain) ───────────────
+# Common business measures NO template schema backs. A question whose primary
+# ask is one of these (carbon/ESG, payroll, CSAT/NPS, safety incidents) used to
+# be answered *confidently* by latching onto an incidental dimension keyword
+# ("CSAT theo dự án" → a project listing). That is the "confidently answers an
+# unanswerable question" failure. We detect it and abstain honestly instead.
+#
+# Matched ACCENT-SENSITIVELY against ``question.lower()`` (NOT accent-folded):
+# folding collapses "lương" (salary) into "lượng" (quantity) and "tai nạn"
+# (accident) shares a prefix with "tài năng" (talent) — both would mis-abstain
+# legitimate questions ("số lượng nhân viên", "tài năng"). Accent-sensitive
+# matching keeps them distinct. Trade-off: an un-accented "luong thuong" misses
+# (degrades to today's behaviour — never a false abstain). Precision-biased on
+# purpose: a wrong abstain hurts a valid question; a miss is no worse than today.
+UNSUPPORTED_MEASURE_PATTERNS: dict[str, str] = {
+    "emissions": r"\bcarbon\b|phát thải|khí thải|\bco2\b|\bco₂\b|\besg\b|emission",
+    "compensation": r"\bpayroll\b|\bsalary\b|lương thưởng|bảng lương|tiền lương|tiền thưởng|phúc lợi|thu nhập nhân viên|\bbonus\b",
+    "attendance": r"chấm công|timekeeping|attendance",
+    "satisfaction": r"\bcsat\b|\bnps\b|hài lòng|satisfaction",
+    "safety": r"\bltifr\b|tai nạn|an toàn lao động|safety incident|\bhse\b|sự cố an toàn",
+    # Anchored to "<spend-noun> + marketing/quảng cáo" so bare "chi phí" / ad
+    # *revenue* questions never trip it (only marketing/ad *spend* is unbacked).
+    "marketing_spend": r"chi phí marketing|chi phí quảng cáo|ngân sách quảng cáo|ngân sách marketing|chi tiêu quảng cáo|\bad spend\b|marketing spend",
+}
+
+_UNSUPPORTED_MEASURE_RX = {
+    cat: re.compile(pat, flags=re.IGNORECASE)
+    for cat, pat in UNSUPPORTED_MEASURE_PATTERNS.items()
+}
+
+UNSUPPORTED_MEASURE_LABELS: dict[str, str] = {
+    "emissions": "dữ liệu phát thải / ESG",
+    "compensation": "dữ liệu lương thưởng / nhân sự",
+    "attendance": "dữ liệu chấm công / nhân sự",
+    "satisfaction": "dữ liệu mức độ hài lòng khách hàng (CSAT/NPS)",
+    "safety": "dữ liệu an toàn lao động (LTIFR/HSE)",
+    "marketing_spend": "dữ liệu chi phí marketing / quảng cáo",
+}
+
+
+def detect_unsupported_measure(question: str) -> str | None:
+    """Return the category of an out-of-schema measure the question asks for.
+
+    Categories (``emissions`` / ``compensation`` / ``satisfaction`` / ``safety``)
+    are measures absent from every template ``schema.sql`` — answering them is
+    always wrong, so the planner abstains. Returns ``None`` when the question is
+    (potentially) answerable. Accent-sensitive on purpose (see module comment).
+    """
+    text = (question or "").lower()
+    for category, rx in _UNSUPPORTED_MEASURE_RX.items():
+        if rx.search(text):
+            return category
+    return None
+
+
+def unsupported_measure_label(category: str) -> str:
+    """Vietnamese label for an unsupported-measure category (fallback: raw)."""
+    return UNSUPPORTED_MEASURE_LABELS.get(category, category)
+
+
 REFINEMENT_ONLY_PATTERN = re.compile(
     r"(top\s*\d+|lấy\s*(top\s*)?\d+|limit\s*\d+|chỉ\s*(lấy\s*)?top\s*\d+|"
     r"chỉ\s*lấy\s*\d+|giảm\s*còn\s*\d+|rút\s*gọn\s*còn\s*\d+|"

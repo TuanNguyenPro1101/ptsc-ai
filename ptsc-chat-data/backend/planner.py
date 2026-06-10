@@ -20,6 +20,7 @@ from planner_intent import (
     detect_limit,
     detect_mode,
     detect_time_grain,
+    detect_unsupported_measure,
     dimension_for_intent,
     get_allowed_metrics,
     is_contract_type_count_question,
@@ -240,6 +241,8 @@ def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
         limit=limit,
         hard_reasoning=bool(plan.hard_reasoning or complexity == "hard"),
         rationale=plan.rationale or "",
+        abstain=bool(getattr(plan, "abstain", False)),
+        abstain_reason=str(getattr(plan, "abstain_reason", "") or ""),
     )
 
 
@@ -449,6 +452,25 @@ def _detect_nonheavy_dimensions(question: str, template: str) -> list[str]:
 
 
 def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPlan:
+    # T2 honest-abstain: out-of-schema measure (emissions/payroll/CSAT/safety) →
+    # abstain instead of confidently answering an incidental dimension. Checked
+    # first so it pre-empts dimension-keyword intent detection. None of the demo
+    # script questions match these categories, so ordering is safe.
+    _unsupported = detect_unsupported_measure(question)
+    if _unsupported:
+        return _sanitize_plan(
+            QueryPlan(
+                intent="generic",
+                query_mode="generic",
+                strategy="deterministic",
+                complexity="low",
+                detail_level="summary",
+                abstain=True,
+                abstain_reason=_unsupported,
+                rationale=f"heuristic-planner|abstain:{_unsupported}",
+            )
+        )
+
     if should_use_demo_script_plan(question):
         if is_demo_q1_top_profit(question):
             return _sanitize_plan(
@@ -800,6 +822,11 @@ async def build_query_plan(
     conversation_context: dict[str, Any] | None,
 ) -> QueryPlan:
     fallback = heuristic_plan(question, primary_intent=primary_intent)
+    # T2 honest-abstain short-circuits the LLM planner entirely: an out-of-schema
+    # measure is unanswerable regardless of how the LLM would plan it, and we must
+    # preserve the abstain flag (the LLM path would build a fresh, non-abstain plan).
+    if getattr(fallback, "abstain", False):
+        return fallback
     normalized_question = normalize_text(question)
     compact_question = normalize_compact(question)
     previous_rationale = ""

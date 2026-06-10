@@ -231,6 +231,12 @@ class QueryPlan(BaseModel):
     hard_reasoning: bool = False
     rationale: str = ""
     decomposition: Optional["DecompositionPlan"] = None
+    # T2 honest-abstain: set when the question asks for an out-of-schema measure
+    # (emissions/payroll/CSAT/safety). Additive + default-off → backward-compatible;
+    # the deterministic builder returns no SQL and the pipeline short-circuits to a
+    # low-confidence capability-gap response instead of confidently answering.
+    abstain: bool = False
+    abstain_reason: str = ""
 
 
 class StageMetric(BaseModel):

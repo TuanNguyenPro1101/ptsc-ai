@@ -182,6 +182,12 @@ def run_eval(template: str, verbose: bool = False) -> dict[str, Any]:
 
 HOLDOUT_PASS_THRESHOLD = 0.60
 
+# T2 abstain-calibration gate: max abstain (out-of-schema) questions a template
+# may still answer over-confidently. The honest-abstain detector drives this to 0
+# on every template; the ≤1 cap leaves a one-question buffer so a single new edge
+# case is a warning, not a hard CI break, while a real regression (2+) fails.
+MAX_OVER_CONFIDENT_ABSTAIN = 1
+
 
 def load_holdout(template: str) -> list[dict[str, Any]]:
     """Load held-out eval questions from template JSONL."""
@@ -305,15 +311,17 @@ def calibration_summary(summaries: list[dict[str, Any]]) -> bool:
         if s["total"] == 0:
             print(f"\n--- {s['template']} --- (no holdout set)")
             continue
-        ok = s["accuracy"] >= HOLDOUT_PASS_THRESHOLD
+        calibration_ok = s["over_confident"] <= MAX_OVER_CONFIDENT_ABSTAIN
+        ok = s["accuracy"] >= HOLDOUT_PASS_THRESHOLD and calibration_ok
         icon = "✓" if ok else "✗"
         bands = s["bands"]
+        calib_icon = "✓" if calibration_ok else "✗"
         print(f"\n--- {s['template']} ---")
         print(f"  {icon} accuracy: {s['answerable_pass']}/{s['answerable']} "
               f"({s['accuracy']:.0%}, threshold: {HOLDOUT_PASS_THRESHOLD:.0%})")
         print(f"  bands: high={bands['high']} medium={bands['medium']} low={bands['low']}")
-        print(f"  abstain: {s['abstain_total']} total, "
-              f"{s['over_confident']} potentially over-confident")
+        print(f"  {calib_icon} abstain: {s['abstain_total']} total, "
+              f"{s['over_confident']} over-confident (cap: {MAX_OVER_CONFIDENT_ABSTAIN})")
         if not ok:
             all_pass = False
     return all_pass

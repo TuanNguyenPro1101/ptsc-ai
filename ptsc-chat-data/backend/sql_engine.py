@@ -1893,6 +1893,24 @@ async def run_pipeline(
     prompt_entities = _prepare_entities_for_prompt(entities, question)
     planner = await build_query_plan(question, primary_intent, conversation_context)
 
+    # T2 honest-abstain: the question asks for an out-of-schema measure
+    # (emissions/payroll/CSAT/safety — no template backs it). Short-circuit to a
+    # low-confidence capability-gap response BEFORE any SQL, for ALL templates
+    # (unlike the M3 guard below which is heavy-exempt). This is the fix for the
+    # "confidently answers an unanswerable question" failure: the planner used to
+    # latch onto an incidental dimension keyword and return a wrong-but-confident
+    # listing. Applies to every strategy (the measure is unanswerable regardless).
+    if getattr(planner, "abstain", False):
+        from planner_intent import unsupported_measure_label
+        _measure_label = unsupported_measure_label(getattr(planner, "abstain_reason", "") or "")
+        return _build_capability_gap_response(
+            question=question,
+            planner=planner,
+            entities=entities,
+            missing_labels=[_measure_label] if _measure_label else [],
+            missing_tables=[],
+        )
+
     # M3: coverage guard — short-circuit before SQL if required dimension/cost data is absent.
     # Wired here (after planner, before SQL gen) so BOTH /api/query and /api/query/stream
     # go through the same chokepoint. Fail-open: error in guard → pipeline continues.

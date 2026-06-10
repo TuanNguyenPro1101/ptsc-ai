@@ -994,6 +994,11 @@ def build_deterministic_sql(
     if plan.strategy != "deterministic":
         return None
 
+    # T2 honest-abstain: an out-of-schema measure plan must never emit SQL —
+    # the pipeline short-circuits to a capability-gap response upstream.
+    if getattr(plan, "abstain", False):
+        return None
+
     dimension = plan.dimensions[0] if plan.dimensions else ""
     metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "revenue")
     valid_kpis = [k for k in plan.kpis if k in REGISTRY.metric_by_name]
