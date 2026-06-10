@@ -121,3 +121,28 @@ def test_apply_drillable_marks_bar_pie_only_when_enabled(monkeypatch):
     out2 = insight._apply_drillable([_bar(), _line()])
     assert out2[0].drillable is True and out2[0].drill_dim == "business_unit"
     assert out2[1].drillable is False
+
+
+def test_drill_endpoint_parses_body_and_gates_on_flag(monkeypatch):
+    """Flag-off → 404, which proves the request body model actually parses.
+    (A broken/unresolved annotation on the route would 422 here instead — this
+    is the regression guard for that class of bug.)"""
+    import main
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(main.settings, "CHART_DRILL_ENABLED", False)
+    monkeypatch.setattr(main.settings, "OPENAI_API_KEY", "sk-test-key")
+    monkeypatch.setattr(main.settings, "AUTH_ENABLED", False)
+
+    with TestClient(main.app) as client:
+        res = client.post(
+            "/api/query/drill",
+            json={
+                "parent_query_id": "p1",
+                "parent_question": "Doanh thu theo đơn vị",
+                "session_id": "s1",
+                "dimension": "business_unit",
+                "value": "Offshore",
+            },
+        )
+    assert res.status_code == 404  # body parsed + flag gate fired (not 422)

@@ -72,6 +72,9 @@ from routers._query_pipeline import (
     _strip_markdown_artifacts,
 )
 from schemas import (
+    ChartDrillLineage,
+    ChartDrillRequest,
+    ChartDrillResponse,
     InsightResponse,
     ObservabilitySummary,
     PublicQueryResponse,
@@ -1333,7 +1336,7 @@ async def create_task(req: TaskRequest):
 # ---------------------------------------------------------------------------
 
 @router.post("/api/query/drill")
-async def chart_drill(req: "ChartDrillRequest", request: Request):
+async def chart_drill(req: ChartDrillRequest, request: Request):
     """Pipeline-backed chart drill-down.
 
     Every drill goes through the full query pipeline (allowlist, AST guard,
@@ -1342,7 +1345,6 @@ async def chart_drill(req: "ChartDrillRequest", request: Request):
 
     Gated by CHART_DRILL_ENABLED (default off).  Returns ChartDrillResponse.
     """
-    from schemas import ChartDrillRequest, ChartDrillResponse, ChartDrillLineage  # local import for lazy load
 
     _reject_public_demo_admin_access()
 
