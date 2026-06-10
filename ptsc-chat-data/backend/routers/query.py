@@ -61,6 +61,7 @@ from routers._query_pipeline import (
     _build_direct_query_response,
     _build_rag_sources_payload,
     _build_missing_data_insight,
+    _capture_user_memory_signal,
     _clarification_detail_from_ambiguity,
     _clarification_prompt_from_ambiguity,
     _compute_postprocess_quality,
@@ -621,6 +622,12 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
             rbac_filters_applied=res.get("rbac_filters_applied", []),
             decision=res.get("decision"),
         )
+
+        # Fail-open user memory capture — must not affect response
+        try:
+            _capture_user_memory_signal(request_intent, res, access_context)
+        except Exception:
+            logger.debug("user_memory capture skipped", exc_info=True)
 
         _main.session_context_store.record_turn(
             session_id=req.session_id,
@@ -1268,6 +1275,11 @@ async def query_stream(req: QueryRequest, request: Request):
                 rbac_filters_applied=res.get("rbac_filters_applied", []),
                 decision=res.get("decision"),
             )
+            # Fail-open user memory capture — must not affect response
+            try:
+                _capture_user_memory_signal(request_intent, res, access_context)
+            except Exception:
+                logger.debug("user_memory capture skipped", exc_info=True)
             yield _sse_envelope("done", {"response": _serialize_query_response(done_response).model_dump()})
         except ValueError as e:
             abort_trace(trace_id)
