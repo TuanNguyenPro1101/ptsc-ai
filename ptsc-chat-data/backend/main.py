@@ -154,6 +154,7 @@ from routers import (
     query as _query_router,
     sessions as _sessions_router,
     templates as _templates_router,
+    user_memory as _user_memory_router,
     users as _users_router,
 )
 
@@ -410,6 +411,7 @@ app.include_router(_briefings_router.router)
 app.include_router(_internal_router.router)
 app.include_router(_invites_router.router)
 app.include_router(_org_memory_router.router)
+app.include_router(_user_memory_router.router)
 app.include_router(_templates_router.router)
 app.include_router(_orgs_router.router)
 app.include_router(_privacy_router.router)

@@ -709,6 +709,41 @@ def _synthesize_rag_answer(question: str, hits: list[dict[str, Any]]) -> str | N
         return None
 
 
+def _capture_user_memory_signal(
+    request_intent: Any,
+    res: dict[str, Any],
+    access_context: dict[str, Any] | None,
+) -> None:
+    """Capture private per-user query signals (Phase 1 M1, capture-only).
+
+    Records KPI/dimension affinity and question pattern after a successful
+    query. The caller wraps this fail-open — a store error must never affect
+    the response. No signal is injected back into answers in this phase.
+    """
+    from user_memory_store import upsert_signal
+
+    if not access_context:
+        return
+    org_id = str(access_context.get("org_id") or "").strip() or "default"
+    user_id = str(access_context.get("user_id") or "").strip()
+    if not user_id or user_id == "anonymous":
+        return
+
+    planner = res.get("planner") or {} if isinstance(res, dict) else {}
+
+    for kpi in (planner.get("kpis") or [])[:5]:
+        if kpi:
+            upsert_signal(org_id=org_id, user_id=user_id, kind="kpi_affinity", key=str(kpi))
+
+    for dim in (planner.get("dimensions") or [])[:5]:
+        if dim:
+            upsert_signal(org_id=org_id, user_id=user_id, kind="dimension_affinity", key=str(dim))
+
+    intent = str(getattr(request_intent, "request_intent", "") or "").strip()
+    if intent:
+        upsert_signal(org_id=org_id, user_id=user_id, kind="question_pattern", key=intent)
+
+
 def _build_debug_metadata(followup_context: dict[str, Any] | None, sql: str) -> dict[str, Any]:
     resolved = (followup_context or {}).get("resolved_reference") or {}
     ambiguity = (followup_context or {}).get("ambiguity") or None
@@ -1203,6 +1238,12 @@ async def _handle_hybrid_query(
         ),
     )
     response.observability = ObservabilitySummary(**observability) if isinstance(observability, dict) else observability
+
+    # Fail-open user memory capture — must not affect response
+    try:
+        _capture_user_memory_signal(request_intent, res, access_context)
+    except Exception:
+        logger.debug("user_memory capture skipped", exc_info=True)
 
     session_context_store.record_turn(
         session_id=req.session_id, question=res["question"], sql=res["sql"],

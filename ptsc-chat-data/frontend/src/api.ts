@@ -601,6 +601,41 @@ export async function deleteSessionApi(id: string): Promise<void> {
   if (!res.ok && res.status !== 204) throw new Error(await parseErrorMessage(res));
 }
 
+export interface UserMemoryEntry {
+  id: string;
+  kind: string;
+  key: string;
+  hits: number;
+  last_seen_at: string;
+}
+
+export async function getUserMemory(): Promise<UserMemoryEntry[]> {
+  if (PUBLIC_DEMO_MODE) {
+    return [];
+  }
+  try {
+    const res = await apiFetch('/users/me/memory', { headers: pilotHeaders() });
+    if (!res.ok) return [];
+    return (await res.json()) as UserMemoryEntry[];
+  } catch {
+    return [];
+  }
+}
+
+export async function deleteUserMemoryEntry(id: string): Promise<void> {
+  await apiFetch(`/users/me/memory/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: pilotHeaders(),
+  });
+}
+
+export async function deleteAllUserMemory(): Promise<void> {
+  await apiFetch('/users/me/memory', {
+    method: 'DELETE',
+    headers: pilotHeaders(),
+  });
+}
+
 export async function listTemplates(): Promise<TemplateCatalogEntry[]> {
   const res = await apiFetch('/templates/catalog', { headers: pilotHeaders() });
   if (!res.ok) throw new Error(await parseErrorMessage(res));

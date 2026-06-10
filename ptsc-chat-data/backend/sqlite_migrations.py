@@ -801,6 +801,29 @@ def _m032_org_memory_seed_state(conn: sqlite3.Connection) -> None:
     )
 
 
+def _m033_user_memory(conn: sqlite3.Connection) -> None:
+    """Per-user private memory store (Phase 1 M1, capture-only)."""
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS user_memory (
+            id TEXT PRIMARY KEY,
+            org_id TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK (kind IN ('question_pattern','kpi_affinity','dimension_affinity','persona_lens','followup_style')),
+            key TEXT NOT NULL,
+            payload_json TEXT NOT NULL DEFAULT '{}',
+            hits INTEGER NOT NULL DEFAULT 1,
+            last_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_user_memory_uq
+            ON user_memory(org_id, user_id, kind, key);
+        CREATE INDEX IF NOT EXISTS idx_user_memory_user
+            ON user_memory(org_id, user_id);
+        """
+    )
+
+
 _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_tenant_id", _m001_tenant_id),
     ("002_org_identity", _m002_org_identity),
@@ -834,6 +857,7 @@ _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("030_mech_optional_pilot_columns", _m030_mech_optional_pilot_columns),
     ("031_import_mapping_plan_source_signature", _m031_import_mapping_plan_source_signature),
     ("032_org_memory_seed_state", _m032_org_memory_seed_state),
+    ("033_user_memory", _m033_user_memory),
 ]
 
 
