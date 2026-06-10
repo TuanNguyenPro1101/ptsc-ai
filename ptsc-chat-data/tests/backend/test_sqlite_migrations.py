@@ -62,6 +62,8 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         "030_mech_optional_pilot_columns",
         "031_import_mapping_plan_source_signature",
         "032_org_memory_seed_state",
+        # Phase 1 M1 — per-user private memory (capture-only)
+        "033_user_memory",
     ]
     assert run_migrations(db_path) == _ALL
     assert run_migrations(db_path) == []
