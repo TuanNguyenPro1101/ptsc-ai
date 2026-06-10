@@ -21,6 +21,7 @@ from confidence import compute_confidence
 from document_store import search_documents
 from fusion import fuse_responses, run_hybrid_pipelines
 from insight import (
+    _apply_drillable,
     _fallback_chart_configs,
     build_deterministic_insight_payload,
     generate_chart_configs,
@@ -406,7 +407,11 @@ async def _resolve_postprocess_results(
     planner: dict[str, Any] | None = None,
 ) -> tuple[InsightResponse, list[ChartConfig]]:
     labels_map = field_labels(columns)
-    fallback_charts = _fallback_chart_configs(question, rows, columns, labels_map)
+    # C2: mark drillable/brushable here (not only inside generate_chart_configs) —
+    # deterministic queries short-circuit to fallback_charts and never call the LLM
+    # chart path, so without this the common case (heavy deterministic) is inert.
+    # _apply_drillable is a flag-gated no-op when CHART_DRILL_ENABLED is off.
+    fallback_charts = _apply_drillable(_fallback_chart_configs(question, rows, columns, labels_map))
     fallback_insight = build_deterministic_insight_payload(question, rows, columns, tables_used)
     timeout = max(float(settings.STREAM_POSTPROCESS_TIMEOUT_SECONDS), 1.0)
     planner_payload = planner if isinstance(planner, dict) else {}
