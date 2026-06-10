@@ -1226,6 +1226,20 @@ def _fallback_chart_configs(
   return charts[:4]
 
 
+def _apply_drillable(charts: list[ChartConfig]) -> list[ChartConfig]:
+  """C2: mark categorical charts drillable so a click triggers a guarded
+  finer-grain pipeline query. Gated by CHART_DRILL_ENABLED — flag-off is a
+  pure no-op, so charts behave exactly as before until the feature is on."""
+  if not settings.CHART_DRILL_ENABLED:
+    return charts
+  for chart in charts:
+    if getattr(chart, "type", None) in ("bar", "pie") and getattr(chart, "x_key", None):
+      chart.drillable = True
+      if not getattr(chart, "drill_dim", None):
+        chart.drill_dim = chart.x_key
+  return charts
+
+
 async def generate_chart_configs(
   question: str,
   sql: str,
@@ -1255,7 +1269,7 @@ async def generate_chart_configs(
   cached = get_named_cache("charts", cache_key)
   if isinstance(cached, list):
     try:
-      return [ChartConfig(**item) if isinstance(item, dict) else item for item in cached][:4]
+      return _apply_drillable([ChartConfig(**item) if isinstance(item, dict) else item for item in cached][:4])
     except Exception:
       pass
 
@@ -1319,7 +1333,7 @@ async def generate_chart_configs(
       [chart.model_dump() for chart in charts],
       ttl=max(300, int(settings.CACHE_TTL_SECONDS // 2)),
     )
-    return charts
+    return _apply_drillable(charts)
 
   fallback = _fallback_chart_configs(question, rows, columns, labels_map)
   if fallback:
@@ -1329,7 +1343,7 @@ async def generate_chart_configs(
       [chart.model_dump() for chart in fallback],
       ttl=max(300, int(settings.CACHE_TTL_SECONDS // 2)),
     )
-  return fallback
+  return _apply_drillable(fallback)
 
 
 def _strategy_from_context() -> str | None:

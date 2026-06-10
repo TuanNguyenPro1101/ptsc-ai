@@ -8,14 +8,15 @@ import { WorkspaceHub } from './components/WorkspaceHub';
 import { StatusBar } from './components/StatusBar';
 import { ActivateKeyModal } from './components/ActivateKeyModal';
 import { InviteAcceptModal } from './components/InviteAcceptModal';
+import { DrillResultModal } from './components/DrillResultModal';
 import { Sheet, SheetContent } from './components/ui/sheet';
 import {
   getCurrentOrg, getCurrentOrgFeatures, getCurrentOrgReadiness, getCurrentOrgUsage,
   getPendingInvites, getStoredWorkspaceOrgId, listTemplates, updateCurrentOrgAiExcelImportFeature,
-  updateCurrentOrgWebSearchFeature,
+  updateCurrentOrgWebSearchFeature, drillChart,
 } from './api';
 import { supabase } from './lib/supabase';
-import type { OrgFeatureSettingsResponse, OrgReadinessResponse, OrgSummaryResponse, OrgUsageResponse, PendingInviteDetail, WebSearchMode } from './types';
+import type { ChartDrillResponse, OrgFeatureSettingsResponse, OrgReadinessResponse, OrgSummaryResponse, OrgUsageResponse, PendingInviteDetail, WebSearchMode } from './types';
 import {
   Activity, Database, Loader2, MessageSquare, X,
   PanelLeftClose, PanelLeftOpen, Settings, Sparkles,
@@ -108,6 +109,8 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const [workspaceReadiness, setWorkspaceReadiness] = useState<OrgReadinessResponse | null>(null);
   const [workspaceFeatures, setWorkspaceFeatures] = useState<OrgFeatureSettingsResponse | null>(null);
   const [showHub, setShowHub] = useState(false);
+  const [drillResponse, setDrillResponse] = useState<ChartDrillResponse | null>(null);
+  const [drillLoading, setDrillLoading] = useState(false);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
   const [workspaceError, setWorkspaceError] = useState('');
   const [showActivateModal, setShowActivateModal] = useState(false);
@@ -159,6 +162,27 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   }, [latestData, sessions, isOffline, saveSnapshot]);
 
   const effectiveLatestData = latestData ?? (isOffline ? snapshot.result : null);
+
+  // C2 (Phase 2): a chart click runs a guarded finer-grain query via the pipeline.
+  const handleDrill = async (dimension: string, value: string) => {
+    if (!effectiveLatestData) return;
+    setDrillLoading(true);
+    setDrillResponse(null);
+    try {
+      const resp = await drillChart({
+        parent_query_id: effectiveLatestData.query_id || 'parent',
+        parent_question: effectiveLatestData.question,
+        session_id: currentSessionId,
+        dimension,
+        value,
+      });
+      setDrillResponse(resp);
+    } catch {
+      setDrillResponse(null);
+    } finally {
+      setDrillLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (!effectiveLatestData && !isAwaitingFirstResponse) setSelectedSampleIdx(null);
@@ -550,7 +574,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
             {!isSetupRoute && effectiveLatestData ? (
               <div className="flex flex-col print:h-auto print:overflow-visible lg:flex-1 lg:min-h-0">
                 <Suspense fallback={<div className="p-6 text-sm text-slate-500">Đang tải bảng kết quả...</div>}>
-                  <ResultPanel data={effectiveLatestData} isAdmin={isAdminRole} />
+                  <ResultPanel data={effectiveLatestData} isAdmin={isAdminRole} onDrillClick={handleDrill} />
                 </Suspense>
               </div>
             ) : !isSetupRoute && !effectiveLatestData ? (
@@ -586,6 +610,12 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
                 onWorkspaceRefresh={loadWorkspaceState}
               />
       )}
+
+      <DrillResultModal
+        response={drillResponse}
+        loading={drillLoading}
+        onClose={() => { setDrillResponse(null); setDrillLoading(false); }}
+      />
 
       <footer className="flex-none border-t border-slate-200 bg-white py-1 px-4 text-center text-[11px] font-medium text-slate-500 print:hidden flex items-center justify-between">
         <span>ORCA Intelligence | Analytics & Insights © 2026</span>

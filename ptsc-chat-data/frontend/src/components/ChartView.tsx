@@ -106,6 +106,7 @@ export function ChartView({
   unitMetadata,
   isLoading = false,
   error = null,
+  onDrillClick,
 }: {
   config: ChartConfig;
   data: any[];
@@ -113,6 +114,12 @@ export function ChartView({
   unitMetadata?: Record<string, MetricUnit>;
   isLoading?: boolean;
   error?: string | null;
+  /** C2 drill-down: called when user clicks a drillable bar/segment.
+   *  Only fires when config.drillable === true.
+   *  @param dimension - the drill dimension (config.drill_dim or config.x_key)
+   *  @param value     - the clicked x-axis value (e.g. "Offshore", "2024-03")
+   */
+  onDrillClick?: (dimension: string, value: string) => void;
 }) {
   const [isCompact, setIsCompact] = useState(false);
   const [visible, setVisible] = useState(false);
@@ -264,11 +271,28 @@ export function ChartView({
     wrapperStyle: { fontSize: isCompact ? '10px' : '11px', lineHeight: isCompact ? '14px' : '16px' },
   };
 
+  // C2: drill-down helper — only fires when config.drillable + onDrillClick provided
+  const handleBarClick = (barData: any) => {
+    if (!config.drillable || !onDrillClick) return;
+    const dim = config.drill_dim || config.x_key;
+    const val = barData?.[config.x_key] ?? barData?.activeLabel ?? barData?.name;
+    if (dim && val != null) onDrillClick(String(dim), String(val));
+  };
+
+  const handlePieClick = (pieData: any) => {
+    if (!config.drillable || !onDrillClick) return;
+    const dim = config.drill_dim || config.x_key;
+    const val = pieData?.name ?? pieData?.[config.x_key];
+    if (dim && val != null) onDrillClick(String(dim), String(val));
+  };
+
+  const drillCursor = config.drillable && onDrillClick ? 'pointer' : undefined;
+
   const renderChart = () => {
     switch (type) {
       case 'bar':
         return (
-          <BarChart data={data} margin={chartMargin}>
+          <BarChart data={data} margin={chartMargin} onClick={handleBarClick} style={{ cursor: drillCursor }}>
             <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={CHART_GRID} />
             <XAxis dataKey={config.x_key} {...xAxisProps} />
             <YAxis {...yAxisProps} tickFormatter={(val: number) => formatYAxisByField(config.y_keys[0] || '', val)} />
@@ -398,6 +422,8 @@ export function ChartView({
               isAnimationActive
               animationBegin={0}
               animationDuration={500}
+              onClick={handlePieClick}
+              style={{ cursor: drillCursor }}
             >
               {data.map((_, index) => (
                 <Cell key={`cell-${index}`} fill={chartColors[index % chartColors.length]} stroke="rgba(255,255,255,0.5)" />
@@ -415,6 +441,19 @@ export function ChartView({
       className="flex flex-col h-full w-full relative min-w-0 transition-opacity duration-300"
       style={{ opacity: visible ? 1 : 0 }}
     >
+      {/* C2: drill indicator — subtle badge when chart is drillable */}
+      {config.drillable && onDrillClick && (
+        <div className="absolute top-1 right-2 z-10 flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium select-none pointer-events-none"
+          style={{ background: 'var(--color-paper-soft)', color: 'var(--color-ink-soft)', border: '1px solid var(--color-line-soft)' }}
+          title="Click vào cột/điểm để phân tích chi tiết"
+        >
+          <svg width="9" height="9" viewBox="0 0 9 9" fill="none" aria-hidden="true">
+            <circle cx="4.5" cy="4.5" r="3.5" stroke="currentColor" strokeWidth="1.2" />
+            <path d="M4.5 3V4.5L5.5 5.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+          </svg>
+          drill
+        </div>
+      )}
       <div className="flex-1 w-full h-full min-w-0 min-h-[280px]">
         <ResponsiveContainer width="100%" height="100%">
           {renderChart()}

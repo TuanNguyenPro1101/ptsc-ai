@@ -30,6 +30,51 @@ export interface ChartConfig {
   title: string;
   description: string;
   colors: string[];
+  /** C2 (Phase 2): drill-down support. drillable=true → clicking a bar/segment
+   *  triggers a new guarded pipeline query at finer grain. */
+  drillable?: boolean;
+  /** The dimension field to drill on (e.g. "business_unit", "month"). Defaults to x_key. */
+  drill_dim?: string | null;
+}
+
+/** C2 (Phase 2): drill request payload */
+export interface ChartDrillRequest {
+  parent_query_id: string;
+  parent_question: string;
+  session_id: string;
+  dimension: string;
+  value?: string | null;
+  date_from?: string | null;
+  date_to?: string | null;
+  target_grain?: string | null;
+  persona_id?: string | null;
+}
+
+/** C2 (Phase 2): drill response from /api/query/drill */
+export interface ChartDrillResponse {
+  query_id: string;
+  drill_question: string;
+  sql: string;
+  columns: string[];
+  column_labels: Record<string, string>;
+  rows: Record<string, unknown>[];
+  charts: ChartConfig[];
+  insight: unknown | null;
+  latency_ms: number;
+  lineage: {
+    parent_query_id: string;
+    drill_dimension: string;
+    drill_value?: string | null;
+    date_from?: string | null;
+    date_to?: string | null;
+    target_grain?: string | null;
+    artifact_id?: string | null;
+  };
+  abstained: boolean;
+  abstain_message?: string | null;
+  self_verify_passed?: boolean | null;
+  ast_enforced: boolean;
+  cached: boolean;
 }
 
 export interface RequestIntentDecision {

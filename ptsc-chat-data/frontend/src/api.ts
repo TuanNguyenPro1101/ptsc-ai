@@ -6,6 +6,8 @@ import {
   ChatSessionSummary,
   ChatSessionDetail,
   Message,
+  ChartDrillRequest,
+  ChartDrillResponse,
   FeedbackRating,
   WebSearchMode,
   TemplateCatalogEntry,
@@ -383,6 +385,25 @@ export async function askQuestion(
   }
 
   return normalizeApiPayload(await res.json());
+}
+
+// C2 (Phase 2): pipeline-backed chart drill-down. Sends the click/brush context
+// to /api/query/drill, which runs a guarded finer-grain query with lineage.
+export async function drillChart(req: ChartDrillRequest): Promise<ChartDrillResponse> {
+  let res: Response;
+  try {
+    res = await apiFetch('/query/drill', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+      body: JSON.stringify(req),
+    });
+  } catch (error) {
+    throw error instanceof Error ? error : connectionError(error);
+  }
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res));
+  }
+  return res.json() as Promise<ChartDrillResponse>;
 }
 
 export async function askQuestionStream(
