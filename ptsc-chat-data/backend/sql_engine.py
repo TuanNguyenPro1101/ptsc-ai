@@ -1654,7 +1654,11 @@ def _build_capability_gap_response(
         entity_dump = []
     return _json_safe({
         "question": question,
-        "sql": None,
+        # "" (not None): QueryResponse.sql is a required str, validated at the API
+        # boundary. A None here 400s the whole response — surfaced when T2 abstain
+        # first routed a HEAVY-template query here (M3's gap is heavy-exempt, so the
+        # None never reached the heavy serializer before). Empty = "no SQL was run".
+        "sql": "",
         "columns": [],
         "column_labels": {},
         "rows": [],

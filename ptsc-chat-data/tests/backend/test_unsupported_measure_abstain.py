@@ -151,6 +151,10 @@ def test_capability_gap_response_carries_measure_label():
     assert result["query_mode"] == "capability_gap"
     assert result["rows"] == []
     assert "an toàn lao động" in result["capability_gap"]["message_vi"]
+    # sql MUST be a string, never None: QueryResponse.sql is a required str and is
+    # validated at the API boundary — a None here 400s the whole response (the heavy
+    # template hit this once T2 abstain routed it through the gap; M3 is heavy-exempt).
+    assert result["sql"] == ""
     # Must carry the full run_pipeline result shape (downstream handlers read these).
     for key in ("question", "sql", "columns", "rows", "entity_resolutions", "data_gap"):
         assert key in result
