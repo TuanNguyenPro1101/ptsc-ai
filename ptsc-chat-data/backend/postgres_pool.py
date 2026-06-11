@@ -92,15 +92,29 @@ def get_pool(database_url: str):
         max_size = max(int(settings.POSTGRES_POOL_MAX or min_size), min_size)
         timeout = float(settings.POSTGRES_POOL_TIMEOUT_SECONDS or 30.0)
 
-        pool = ConnectionPool(
-            conninfo=database_url,
-            min_size=min_size,
-            max_size=max_size,
-            timeout=timeout,
-            kwargs={"row_factory": dict_row},
-            configure=_configure_conn,
-            open=True,
-        )
+        # Resilience against Supabase closing idle server-side connections: validate
+        # liveness on acquire (discard + replace a dead conn instead of handing it
+        # out → no "SSL error: unexpected eof while reading" on the first query) and
+        # recycle connections proactively before the server times them out.
+        pool_kwargs: dict[str, Any] = {
+            "conninfo": database_url,
+            "min_size": min_size,
+            "max_size": max_size,
+            "timeout": timeout,
+            "kwargs": {"row_factory": dict_row},
+            "configure": _configure_conn,
+            "open": True,
+        }
+        if getattr(settings, "POSTGRES_POOL_CHECK_CONNECTION", True):
+            pool_kwargs["check"] = ConnectionPool.check_connection
+        max_lifetime = float(getattr(settings, "POSTGRES_POOL_MAX_LIFETIME_SECONDS", 0) or 0)
+        if max_lifetime > 0:
+            pool_kwargs["max_lifetime"] = max_lifetime
+        max_idle = float(getattr(settings, "POSTGRES_POOL_MAX_IDLE_SECONDS", 0) or 0)
+        if max_idle > 0:
+            pool_kwargs["max_idle"] = max_idle
+
+        pool = ConnectionPool(**pool_kwargs)
         _pools[database_url] = pool
         return pool
 
