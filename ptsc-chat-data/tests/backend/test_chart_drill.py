@@ -125,6 +125,51 @@ def test_apply_drillable_marks_bar_pie_only_when_enabled(monkeypatch):
     assert out2[1].drillable is False and out2[1].brushable is True and out2[1].drill_dim == "month"
 
 
+def test_x_is_time_axis_detection():
+    """A time-trend x-axis must be detected so it renders line (→ brushable),
+    not bar. The deterministic trend builders alias the bucket `period`; LLM
+    paths emit date-shaped values. Categorical/code columns must NOT be flagged."""
+    import insight
+
+    # name token (every deterministic trend builder aliases the bucket `period`)
+    assert insight._x_is_time_axis("period", [{"period": "2026-03"}, {"period": "2026-04"}])
+    # value-shape: month / day / quarter buckets even when the column is aliased oddly
+    assert insight._x_is_time_axis("bucket", [{"bucket": "2026-03"}, {"bucket": "2026-04"}])
+    assert insight._x_is_time_axis("d", [{"d": "2026-05-01"}, {"d": "2026-05-02"}])
+    assert insight._x_is_time_axis("p", [{"p": "2026-Q1"}, {"p": "2026-Q2"}])
+    # negatives — must not flag categorical names or 4-digit codes (no dash form)
+    assert not insight._x_is_time_axis("customer_name", [{"customer_name": "Samsung"}, {"customer_name": "LG"}])
+    assert not insight._x_is_time_axis("product_code", [{"product_code": "1234"}, {"product_code": "5678"}])
+    assert not insight._x_is_time_axis("sku", [{"sku": "2012"}, {"sku": "2013"}])
+
+
+def test_fallback_trend_period_renders_brushable_line(monkeypatch):
+    """End-to-end brush demonstrability (dev's blocker): a multi-row monthly
+    trend whose bucket column is aliased `period` must produce a line chart that
+    _apply_drillable marks brushable=true — previously it rendered as bar and the
+    brush interaction never appeared."""
+    import insight
+    from schemas import ChartConfig  # noqa: F401
+
+    # Unit-declaration is template-scoped; pin it so the chart is built regardless.
+    monkeypatch.setattr(insight, "_has_declared_metric_unit", lambda col: True)
+    monkeypatch.setattr(insight.settings, "CHART_DRILL_ENABLED", True)
+
+    rows = [
+        {"period": "2026-01", "revenue": 100},
+        {"period": "2026-02", "revenue": 120},
+        {"period": "2026-03", "revenue": 150},
+    ]
+    charts = insight._apply_drillable(
+        insight._fallback_chart_configs("Xu hướng doanh thu theo tháng", rows, ["period", "revenue"], {})
+    )
+    assert charts, "a trend must produce at least one chart"
+    primary = charts[0]
+    assert primary.type == "line"  # time axis → line, not bar
+    assert primary.brushable is True and primary.drillable is False
+    assert primary.drill_dim == "period"
+
+
 def test_drill_endpoint_parses_body_and_gates_on_flag(monkeypatch):
     """Flag-off → 404, which proves the request body model actually parses.
     (A broken/unresolved annotation on the route would 422 here instead — this

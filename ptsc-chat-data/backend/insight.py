@@ -1150,6 +1150,25 @@ def _sanitize_chart(
   )
 
 
+# Time-axis x columns must render as line/area (and thus become brushable) — a
+# time trend plotted as bars defeats the C2 brush interaction. The deterministic
+# trend builders all alias the bucket column `period`, so a name check alone (the
+# original date/month/ngay tokens) missed every trend chart. The value-shape
+# fallback (YYYY-MM / YYYY-MM-DD / YYYY-Qn / YYYY-Www) also catches LLM-aliased
+# time columns. The dash form is required so 4-digit product codes aren't flagged.
+_TIME_NAME_TOKENS = ("date", "month", "thang", "ngay", "year", "period")
+_TIME_VALUE_RE = re.compile(r"^(19|20)\d{2}-(\d{2}|Q[1-4]|W\d{1,2})(-\d{2})?$", re.IGNORECASE)
+
+
+def _x_is_time_axis(x_key: str, rows: list[dict]) -> bool:
+  name = str(x_key or "").lower()
+  if any(token in name for token in _TIME_NAME_TOKENS):
+    return True
+  values = [str(r.get(x_key, "")).strip() for r in rows[:8]]
+  values = [v for v in values if v]
+  return len(values) >= 2 and all(_TIME_VALUE_RE.match(v) for v in values)
+
+
 def _fallback_chart_configs(
   question: str,
   rows: list[dict],
@@ -1168,8 +1187,7 @@ def _fallback_chart_configs(
     return []
 
   x_key = columns[0]
-  x_lower = x_key.lower()
-  is_time_axis = any(token in x_lower for token in ["date", "month", "thang", "ngay", "year"])
+  is_time_axis = _x_is_time_axis(x_key, rows)
 
   charts: list[ChartConfig] = []
 
