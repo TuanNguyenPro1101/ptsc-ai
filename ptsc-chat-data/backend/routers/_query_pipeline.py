@@ -292,6 +292,7 @@ def _collect_insight_text(insight: InsightResponse | None) -> str:
 
 def _build_missing_data_insight(data_gap: dict[str, Any] | None) -> InsightResponse:
     gap = data_gap or {}
+    gap_kind = str(gap.get("gap_kind") or "").strip()
     requested_metric = str(gap.get("requested_metric") or "").strip()
     missing_fields = [str(item).strip() for item in (gap.get("missing_fields") or []) if str(item).strip()]
     available_metrics = [str(item).strip() for item in (gap.get("available_metrics") or []) if str(item).strip()]
@@ -301,11 +302,19 @@ def _build_missing_data_insight(data_gap: dict[str, Any] | None) -> InsightRespo
     requested_label = labels.get(requested_metric, requested_metric or "chỉ số yêu cầu")
     available_labels = [labels.get(metric, metric) for metric in available_metrics]
 
-    missing_summary = (
-        f"Không đủ dữ liệu phù hợp để trả lời chính xác theo chỉ số '{requested_label}'."
-        if requested_label
-        else "Không đủ dữ liệu phù hợp để trả lời chính xác câu hỏi này."
-    )
+    if gap_kind == "unsupported_measure" and missing_fields:
+        # T2 honest-abstain: lead with the missing topic (ESG/CSAT/…), not an
+        # incidental metric the planner latched onto.
+        missing_summary = (
+            f"Workspace hiện chưa có {', '.join(missing_fields)} nên không thể trả lời "
+            "chính xác câu hỏi này."
+        )
+    else:
+        missing_summary = (
+            f"Không đủ dữ liệu phù hợp để trả lời chính xác theo chỉ số '{requested_label}'."
+            if requested_label
+            else "Không đủ dữ liệu phù hợp để trả lời chính xác câu hỏi này."
+        )
     detail = (
         f"Thiếu các trường bắt buộc: {', '.join(missing_fields)}."
         if missing_fields

@@ -21,6 +21,7 @@ to `sql_engine.run_pipeline`.  Insight generation reuses the existing pipeline.
 from __future__ import annotations
 
 import logging
+import re
 import time
 import uuid
 from typing import Any
@@ -42,6 +43,7 @@ _DIM_VN: dict[str, str] = {
     "sku":            "SKU",
     "channel":        "kênh bán hàng",
     "machine":        "máy móc",
+    "asset":          "thiết bị",
     "line":           "dây chuyền",
     "region":         "vùng",
     "category":       "danh mục",
@@ -49,8 +51,18 @@ _DIM_VN: dict[str, str] = {
 
 
 def _dim_label(dimension: str) -> str:
-    """Return a Vietnamese label for a dimension name (fallback: raw name)."""
-    return _DIM_VN.get(str(dimension or "").lower().strip(), dimension)
+    """Return a Vietnamese label for a dimension name (fallback: raw name).
+
+    Column dimensions arrive as ``customer_name`` / ``product_name`` /
+    ``asset_id`` etc.; strip the ``_name``/``_id`` suffix and re-look-up so the
+    drill modal shows "khách hàng"/"sản phẩm" instead of the raw field name."""
+    key = str(dimension or "").lower().strip()
+    if key in _DIM_VN:
+        return _DIM_VN[key]
+    base = re.sub(r"_(name|id)$", "", key)
+    if base in _DIM_VN:
+        return _DIM_VN[base]
+    return dimension
 
 
 def _synthesise_drill_question(

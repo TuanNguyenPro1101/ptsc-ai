@@ -151,6 +151,9 @@ def test_capability_gap_response_carries_measure_label():
     assert result["query_mode"] == "capability_gap"
     assert result["rows"] == []
     assert "an toàn lao động" in result["capability_gap"]["message_vi"]
+    # gap_kind defaults to coverage here (no kwarg) — requested_metric is NOT
+    # suppressed; the abstain-specific suppression is exercised below.
+    assert result["data_gap"].get("gap_kind") == "coverage"
     # sql MUST be a string, never None: QueryResponse.sql is a required str and is
     # validated at the API boundary — a None here 400s the whole response (the heavy
     # template hit this once T2 abstain routed it through the gap; M3 is heavy-exempt).
@@ -158,3 +161,31 @@ def test_capability_gap_response_carries_measure_label():
     # Must carry the full run_pipeline result shape (downstream handlers read these).
     for key in ("question", "sql", "columns", "rows", "entity_resolutions", "data_gap"):
         assert key in result
+
+
+def test_abstain_insight_leads_with_topic_not_incidental_metric():
+    """Regression for the nghiệm-thu copy finding: the abstain message named the
+    incidental metric ('doanh thu') instead of the missing topic. With
+    gap_kind=unsupported_measure the summary must lead with the topic and never
+    say 'theo chỉ số'."""
+    with request_context_scope(RequestContext(org_id="mechanical_manufacturing")):
+        from planner import heuristic_plan
+        from sql_engine import _build_capability_gap_response
+        from routers._query_pipeline import _build_missing_data_insight
+
+        plan = heuristic_plan("Lượng phát thải carbon theo từng dự án")
+        label = unsupported_measure_label(plan.abstain_reason)
+        result = _build_capability_gap_response(
+            question="Lượng phát thải carbon theo từng dự án",
+            planner=plan,
+            entities=[],
+            missing_labels=[label],
+            missing_tables=[],
+            gap_kind="unsupported_measure",
+        )
+        insight = _build_missing_data_insight(result["data_gap"])
+
+    assert result["data_gap"]["gap_kind"] == "unsupported_measure"
+    assert result["data_gap"]["requested_metric"] == ""  # incidental metric suppressed
+    assert "phát thải" in insight.summary  # leads with the missing topic
+    assert "theo chỉ số" not in insight.summary  # no incidental-metric phrasing

@@ -125,6 +125,21 @@ def test_apply_drillable_marks_bar_pie_only_when_enabled(monkeypatch):
     assert out2[1].drillable is False and out2[1].brushable is True and out2[1].drill_dim == "month"
 
 
+def test_dim_label_maps_column_dimensions():
+    """The drill modal must show VN labels, not raw field names. Column dims
+    arrive as customer_name/product_name/asset_id — strip _name/_id and map."""
+    from chart_drill import _dim_label
+
+    assert _dim_label("customer_name") == "khách hàng"
+    assert _dim_label("product_name") == "sản phẩm"
+    assert _dim_label("machine_name") == "máy móc"
+    assert _dim_label("asset_name") == "thiết bị"
+    assert _dim_label("asset_id") == "thiết bị"
+    assert _dim_label("business_unit") == "đơn vị kinh doanh"  # existing still works
+    # unknown dimension falls back to the raw name (no crash, no empty label)
+    assert _dim_label("weird_unmapped_dim") == "weird_unmapped_dim"
+
+
 def test_x_is_time_axis_detection():
     """A time-trend x-axis must be detected so it renders line (→ brushable),
     not bar. The deterministic trend builders alias the bucket `period`; LLM

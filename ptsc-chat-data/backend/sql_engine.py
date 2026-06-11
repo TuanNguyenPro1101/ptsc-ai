@@ -1624,6 +1624,7 @@ def _build_capability_gap_response(
     entities: Any,
     missing_labels: list[str],
     missing_tables: list[str],
+    gap_kind: str = "coverage",
 ) -> dict[str, Any]:
     """Full run_pipeline-shaped result for an M3 coverage gap.
 
@@ -1667,10 +1668,14 @@ def _build_capability_gap_response(
         "planner_profile": None,
         "plan_violations": [],
         "data_gap": {
-            "requested_metric": requested_metric,
+            # For T2 honest-abstain (unsupported measure) suppress the incidental
+            # latched metric so the user-facing copy leads with the missing topic
+            # (e.g. "dữ liệu phát thải / ESG"), not "chỉ số 'doanh thu'".
+            "requested_metric": "" if gap_kind == "unsupported_measure" else requested_metric,
             "missing_fields": missing_labels,
             "available_metrics": [],
             "suggested_questions": [unlock_hint],
+            "gap_kind": gap_kind,
         },
         "correction_attempted": False,
         "correction_attempts": 0,
@@ -1913,6 +1918,7 @@ async def run_pipeline(
             entities=entities,
             missing_labels=[_measure_label] if _measure_label else [],
             missing_tables=[],
+            gap_kind="unsupported_measure",
         )
 
     # M3: coverage guard — short-circuit before SQL if required dimension/cost data is absent.
