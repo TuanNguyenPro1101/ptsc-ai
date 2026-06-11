@@ -26,6 +26,17 @@ class Settings(BaseSettings):
     POSTGRES_POOL_MIN: int = 2
     POSTGRES_POOL_MAX: int = 20
     POSTGRES_POOL_TIMEOUT_SECONDS: float = 30.0
+    # Connection liveness/recycling — Supabase closes idle server connections, so a
+    # pooled conn can be dead when acquired ("SSL error: unexpected eof while reading").
+    # check=ConnectionPool.check_connection validates on acquire; max_lifetime recycles
+    # proactively (well under Supabase's idle timeout). 0 disables that knob.
+    POSTGRES_POOL_CHECK_CONNECTION: bool = True
+    POSTGRES_POOL_MAX_LIFETIME_SECONDS: float = 600.0
+    POSTGRES_POOL_MAX_IDLE_SECONDS: float = 120.0
+    # Enforce RLS on every public table at startup (Postgres only). Closes the
+    # Supabase rls_disabled_in_public / sensitive_columns_exposed exposure. Owner
+    # connection bypasses RLS so the backend is unaffected. Fail-open.
+    ENFORCE_PUBLIC_RLS: bool = True
     AUDIT_RETENTION_DAYS: int = 90
     AUDIT_RETENTION_INTERVAL_SECONDS: int = 24 * 60 * 60
     BACKEND_PORT: int = 8010
