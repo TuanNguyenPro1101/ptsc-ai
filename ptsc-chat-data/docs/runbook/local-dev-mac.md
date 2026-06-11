@@ -37,9 +37,11 @@ This machine has the prod tooling installed and logged in — an agent can verif
 | Railway | `railway …` | logged in (`railway whoami`) · project `orca_ai` / env `production` / service `orca-ai` | `railway status [--json]` (deploy state + active **commit** in `meta.commitHash`), `railway logs [--build]` |
 | GitHub | `gh …` | logged in · repo `TuanNguyenPro1101/ptsc-ai` | PRs/branches/CI status; `git push origin <b>:v7-fast-track` auto-deploys prod |
 | Supabase | `supabase …` | logged in · prod project `ucxtibcyfzxmehjkqive` | DB/RLS inspection (prod Postgres is Supabase) |
-| Vercel | **`npx vercel …`** (NOT on PATH — must use `npx`) | — | FE deploy state for `orca.thegeng.com` |
+| Vercel | `vercel …` (on PATH, v54+) | logged in as `tuannguyenpro1101` · FE is linked in `frontend/.vercel/project.json` (project `prj_xSVg89uzJJyPB3q2pArBnEAMyJ7f`, **team** scope `team_tZmBdbmiR9meHt3uUBaGZYt2`) | FE deploy state for `orca.thegeng.com` |
 
-Verifying a prod deploy (after a `v7-fast-track` push): `railway status` → wait `Building`→`Deploying`→`● Online`; `railway status --json` → confirm `meta.commitHash` == your pushed SHA; `curl https://api.orca.thegeng.com/api/health` → 200; FE `curl -o/dev/null -w '%{http_code}' https://orca.thegeng.com` → 200. **Never print** `SUPABASE_ANON_KEY` / `DATABASE_URL` / service-role values (gitleaks-guarded; mask in any output). RLS spot-check uses the anon key from `.env` → all sensitive tables must return **401**.
+⚠️ Vercel project lives under a **team**, not the personal scope — `vercel projects ls` in a random dir shows "No projects found". **Run vercel commands from `ptsc-chat-data/frontend/`** (the linked dir resolves the team/project automatically): `vercel ls` (recent deploys + Ready state), `vercel inspect <url>` (target/status + Aliases — the production deploy carries the `orca.thegeng.com` alias).
+
+Verifying a prod deploy (after a `v7-fast-track` push): `railway status` → wait `Building`→`Deploying`→`● Online`; `railway status --json` → confirm `meta.commitHash` == your pushed SHA; `curl https://api.orca.thegeng.com/api/health` → 200; FE — `(cd frontend && vercel ls)` top row should be `Production · ● Ready`, and `vercel inspect <that-url>` should list `orca.thegeng.com` under Aliases; `curl -o/dev/null -w '%{http_code}' https://orca.thegeng.com` → 200. **Never print** `SUPABASE_ANON_KEY` / `DATABASE_URL` / service-role values (gitleaks-guarded; mask in any output). RLS spot-check uses the anon key from `.env` → all sensitive tables must return **401**.
 
 ## Manual start (when you need control — e.g. restarting just the backend)
 
