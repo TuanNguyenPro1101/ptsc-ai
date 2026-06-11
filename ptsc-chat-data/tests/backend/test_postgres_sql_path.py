@@ -193,6 +193,33 @@ def test_mechanical_oee_combo_builder_runs_on_postgres(pg_mode, tenants):
     assert isinstance(rows, list)
 
 
+def test_day_grain_strftime_runs_on_postgres(pg_mode, tenants):
+    """Regression for the live 'Xu hướng ... theo ngày' 400: a day-grain
+    strftime('%Y-%m-%d', run_date) from the LLM SQL path raised
+    'function strftime(unknown, text) does not exist' on Postgres because
+    _adapt_sql only rewrote %Y-%m/%Y/%m. Raw form must fail; adapted must run."""
+    import psycopg
+    from data_connector import PostgreSQLConnector
+
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    raw = (
+        "SELECT strftime('%Y-%m-%d', run_date) AS d, SUM(actual_qty) AS qty "
+        "FROM fact_production_run GROUP BY d ORDER BY d"
+    )
+
+    # Raw form fails on Postgres (proves the lane catches the regression class).
+    with psycopg.connect(pg_mode, connect_timeout=10) as conn:
+        with conn.cursor() as cur:
+            cur.execute(f'SET search_path TO "{schema}", public')
+            with pytest.raises(psycopg.errors.UndefinedFunction):
+                cur.execute(raw)
+
+    # Through the connector's adapt step it executes (empty tables are enough).
+    assert "strftime" not in PostgreSQLConnector._adapt_sql(raw).lower()
+    rows = _exec(pg_mode, schema, raw)  # must not raise
+    assert isinstance(rows, list)
+
+
 # ---------------------------------------------------------------------------
 # W1 — New mechanical builders Postgres lane
 # ---------------------------------------------------------------------------

@@ -140,11 +140,13 @@ class PostgreSQLConnector:
     @staticmethod
     def _adapt_sql(sql: str) -> str:
         adapted = str(sql or "")
+        # Longest format first in the alternation: '%Y-%m-%d' must be tried
+        # before '%Y-%m' or the shorter token matches the prefix and strands '-%d'.
         adapted = re.sub(
-            r"strftime\(\s*'(%Y-%m|%Y|%m)'\s*,\s*['\"]now['\"]\s*\)",
+            r"strftime\(\s*'(%Y-%m-%d|%Y-%m|%Y|%m|%d)'\s*,\s*['\"]now['\"]\s*\)",
             lambda match: (
                 "to_char(CURRENT_DATE, '"
-                + {"%Y-%m": "YYYY-MM", "%Y": "YYYY", "%m": "MM"}[match.group(1)]
+                + {"%Y-%m-%d": "YYYY-MM-DD", "%Y-%m": "YYYY-MM", "%Y": "YYYY", "%m": "MM", "%d": "DD"}[match.group(1)]
                 + "')"
             ),
             adapted,
@@ -157,12 +159,12 @@ class PostgreSQLConnector:
             flags=re.IGNORECASE,
         )
         adapted = re.sub(
-            r"strftime\(\s*'(%Y-%m|%Y|%m)'\s*,\s*([a-zA-Z_][a-zA-Z0-9_.]*)\s*\)",
+            r"strftime\(\s*'(%Y-%m-%d|%Y-%m|%Y|%m|%d)'\s*,\s*([a-zA-Z_][a-zA-Z0-9_.]*)\s*\)",
             lambda match: (
                 "to_char(("
                 + match.group(2).strip()
                 + ")::date, '"
-                + {"%Y-%m": "YYYY-MM", "%Y": "YYYY", "%m": "MM"}[match.group(1)]
+                + {"%Y-%m-%d": "YYYY-MM-DD", "%Y-%m": "YYYY-MM", "%Y": "YYYY", "%m": "MM", "%d": "DD"}[match.group(1)]
                 + "')"
             ),
             adapted,

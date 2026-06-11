@@ -152,6 +152,35 @@ def test_postgres_connector_adapts_sqlite_date_now_function() -> None:
     assert "CURRENT_DATE" in adapted
 
 
+def test_postgres_connector_adapts_day_grain_strftime() -> None:
+    """Regression: day-grain trend SQL from the LLM path (strftime('%Y-%m-%d',
+    col) / strftime('%d', col)) must convert to to_char on Postgres. The adapter
+    previously only handled %Y-%m/%Y/%m, so 'Xu hướng ... theo ngày' questions
+    leaked raw strftime and 400'd live on prod ('function strftime ... does not
+    exist'). The default suite is SQLite-only and could not see it."""
+    from data_connector import PostgreSQLConnector
+
+    adapted = PostgreSQLConnector._adapt_sql(
+        "SELECT strftime('%Y-%m-%d', run_date) AS d, "
+        "strftime('%d', run_date) AS dom, SUM(actual_qty) AS qty "
+        "FROM fact_production_run GROUP BY d, dom ORDER BY d"
+    )
+
+    assert "strftime" not in adapted.lower()  # no SQLite leak survives
+    assert "to_char((run_date)::date, 'YYYY-MM-DD')" in adapted
+    assert "to_char((run_date)::date, 'DD')" in adapted
+
+
+def test_postgres_connector_adapts_day_grain_strftime_now() -> None:
+    """The 'now' branch must also cover day grain (longest-format-first)."""
+    from data_connector import PostgreSQLConnector
+
+    adapted = PostgreSQLConnector._adapt_sql("SELECT strftime('%Y-%m-%d', 'now') AS today")
+
+    assert "strftime" not in adapted.lower()
+    assert "to_char(CURRENT_DATE, 'YYYY-MM-DD')" in adapted
+
+
 def test_decision_metadata_auto_with_explain_for_medium_confidence() -> None:
     plan = QueryPlan(
         intent="project",
