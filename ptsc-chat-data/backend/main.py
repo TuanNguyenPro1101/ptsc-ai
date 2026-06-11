@@ -377,6 +377,10 @@ async def startup_event():
     # M4: apply per-tenant Postgres schema patches (idempotent, no-op on SQLite)
     from tenant_provisioner import apply_postgres_tenant_patches
     await asyncio.to_thread(apply_postgres_tenant_patches)
+    # Security: enable RLS on all public tables so Supabase PostgREST can't expose
+    # them to the public anon key (idempotent, fail-open, no-op on SQLite).
+    from rls_guard import enforce_public_rls
+    await asyncio.to_thread(enforce_public_rls)
     await asyncio.to_thread(_ensure_pilot_tables)
     if str(settings.LEARNING_STORE or "").strip().lower() == "postgres":
         await asyncio.to_thread(ensure_postgres_learning_tables)
