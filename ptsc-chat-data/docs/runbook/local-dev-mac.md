@@ -28,6 +28,19 @@ bash start.sh                     # venv + npm install + uvicorn:8010 + vite:517
 | Redis | optional, not required | 6379 | local stores are `in_memory` |
 | Firecrawl | optional (URL→RAG only) | 3002 | see `firecrawl-selfhost.md` |
 
+## Prod-ops CLIs installed on this Mac (authenticated)
+
+This machine has the prod tooling installed and logged in — an agent can verify/deploy prod directly instead of asking the owner to read dashboards:
+
+| CLI | Invoke | Auth / scope | Use for |
+|---|---|---|---|
+| Railway | `railway …` | logged in (`railway whoami`) · project `orca_ai` / env `production` / service `orca-ai` | `railway status [--json]` (deploy state + active **commit** in `meta.commitHash`), `railway logs [--build]` |
+| GitHub | `gh …` | logged in · repo `TuanNguyenPro1101/ptsc-ai` | PRs/branches/CI status; `git push origin <b>:v7-fast-track` auto-deploys prod |
+| Supabase | `supabase …` | logged in · prod project `ucxtibcyfzxmehjkqive` | DB/RLS inspection (prod Postgres is Supabase) |
+| Vercel | **`npx vercel …`** (NOT on PATH — must use `npx`) | — | FE deploy state for `orca.thegeng.com` |
+
+Verifying a prod deploy (after a `v7-fast-track` push): `railway status` → wait `Building`→`Deploying`→`● Online`; `railway status --json` → confirm `meta.commitHash` == your pushed SHA; `curl https://api.orca.thegeng.com/api/health` → 200; FE `curl -o/dev/null -w '%{http_code}' https://orca.thegeng.com` → 200. **Never print** `SUPABASE_ANON_KEY` / `DATABASE_URL` / service-role values (gitleaks-guarded; mask in any output). RLS spot-check uses the anon key from `.env` → all sensitive tables must return **401**.
+
 ## Manual start (when you need control — e.g. restarting just the backend)
 
 `python` is **not** on PATH — use the venv python explicitly (or `source .venv/bin/activate` first).
