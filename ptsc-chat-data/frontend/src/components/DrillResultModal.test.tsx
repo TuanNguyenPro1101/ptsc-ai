@@ -33,7 +33,8 @@ describe('DrillResultModal', () => {
   it('renders the drill question, lineage and trust badges', () => {
     const { container } = render(<DrillResultModal response={baseResponse} onClose={() => {}} />);
     expect(within(container).getByText('Phân tích chi tiết doanh thu theo tháng')).toBeInTheDocument();
-    expect(within(container).getByText(/business_unit = Offshore/)).toBeInTheDocument();
+    expect(within(container).getByText(/Chi tiết theo đơn vị kinh doanh: Offshore/)).toBeInTheDocument();
+    expect(container.textContent).not.toContain('business_unit = Offshore');
     expect(within(container).getByText('AST enforced')).toBeInTheDocument();
     expect(within(container).getByText(/SQL truy vấn/)).toBeInTheDocument();
   });

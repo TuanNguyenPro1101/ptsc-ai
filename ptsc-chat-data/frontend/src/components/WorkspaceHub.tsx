@@ -18,6 +18,7 @@ const DOC_ACCEPT = {
   'application/pdf': ['.pdf'],
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'],
   'application/msword': ['.doc'],
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': ['.pptx'],
   'text/plain': ['.txt'],
   'text/markdown': ['.md'],
   'text/csv': ['.csv'],
@@ -736,7 +737,7 @@ function RagDocManager({ ragDocLimit }: { ragDocLimit: number }) {
             accept={DOC_ACCEPT}
             onFiles={handleFiles}
             label="Kéo thả hoặc bấm để tải tài liệu"
-            hint="PDF, DOCX, TXT, MD, CSV, XLSX"
+            hint="PDF, DOCX, PPTX, TXT, MD, CSV, XLSX"
           />
           <div className="flex items-center gap-2">
             <Globe className="h-4 w-4 shrink-0 text-slate-400" />
