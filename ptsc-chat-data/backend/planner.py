@@ -812,6 +812,16 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
     if explicit_month:
         rationale = f"{rationale}|explicit_month={explicit_month}"
 
+    # An explicit month ("trong tháng 5/2026") on an entity-ranking/aggregate
+    # question is a time FILTER, not a grouping grain. Keep time_grain="none" so
+    # _validate_sql_result_against_plan does not demand a period/date column —
+    # that requirement forces an LLM correction that re-buckets the result by
+    # period and loses the machine ranking (prod E2E blocker: "Máy nào downtime
+    # nhiều nhất trong tháng 5" returned by-period instead of by-machine).
+    _time_grain = detect_time_grain(question)
+    if explicit_month and query_mode in {"ranking", "risk", "generic"}:
+        _time_grain = "none"
+
     return _sanitize_plan(
         QueryPlan(
             intent=intent,
@@ -824,7 +834,7 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
             ranking_metric=ranking_metric,
             requested_fields=requested_fields,
             coverage_profile=coverage_profile,
-            time_grain=detect_time_grain(question),
+            time_grain=_time_grain,
             limit=detect_limit(question),
             hard_reasoning=hard_reasoning,
             rationale=rationale,

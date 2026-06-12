@@ -165,7 +165,7 @@ def fuse_responses(
     question: str,
     result: FusionResult,
     *,
-    max_tokens: int = 650,
+    max_tokens: int = 1100,
 ) -> FusionResult:
     """Generate a narrative answer from SQL + RAG results.
 
@@ -214,7 +214,11 @@ def fuse_responses(
         if narrative:
             guarded = _guard_fusion_narrative(question, narrative, pinned_facts)
             guarded = _strip_fusion_markdown_artifacts(guarded)
-            guarded = _guard_sql_lead_consistency(question, guarded, result.sql_answer)
+            # NOTE: do NOT string-replace the lead entity. A blind name swap
+            # attributed AIDA's downtime row to Makino (prod E2E blocker) — it
+            # rewrites entity names without understanding which row/fact they
+            # belong to, fabricating false statements. Lead consistency is now
+            # steered by the fusion prompt (SQL lead = the authority) only.
             result.narrative = _strip_fusion_markdown_artifacts(
                 _guard_metric_sql_authority(question, guarded, result.sql_answer)
             )
@@ -322,48 +326,6 @@ def _strip_fusion_markdown_artifacts(text: str) -> str:
         line = re.sub(r"^\s*>\s?", "", raw_line).rstrip()
         lines.append(line)
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
-
-
-def _sql_dimension_values(sql_answer: dict[str, Any] | None) -> list[str]:
-    if not isinstance(sql_answer, dict):
-        return []
-    rows = sql_answer.get("rows") or sql_answer.get("data") or []
-    if not rows or not isinstance(rows[0], dict):
-        return []
-    dimension, _metric = _select_sql_headline_fields(rows[0])
-    if not dimension:
-        return []
-    dimension_key, _lead_value = dimension
-    values: list[str] = []
-    for row in rows[:8]:
-        if not isinstance(row, dict):
-            continue
-        value = str(row.get(dimension_key) or "").strip()
-        if value and value not in values:
-            values.append(value)
-    return values
-
-
-def _guard_sql_lead_consistency(question: str, narrative: str, sql_answer: dict[str, Any] | None) -> str:
-    if not _is_metric_question(question):
-        return narrative
-    values = _sql_dimension_values(sql_answer)
-    if len(values) < 2:
-        return narrative
-    lead_value = values[0]
-    decision_markers = (
-        "kết luận", "ket luan", "ưu tiên", "uu tien", "nên", "nen", "cần", "can",
-        "khuyến nghị", "khuyen nghi", "chú ý nhất", "chu y nhat",
-    )
-    guarded_lines: list[str] = []
-    for line in str(narrative or "").splitlines():
-        normalized_line = _normalize_vi(line)
-        guarded = line
-        if any(marker in normalized_line for marker in decision_markers):
-            for other_value in values[1:]:
-                guarded = re.sub(re.escape(other_value), lead_value, guarded, flags=re.IGNORECASE)
-        guarded_lines.append(guarded)
-    return "\n".join(guarded_lines).strip()
 
 
 def _sql_authority_headline(question: str, sql_answer: dict[str, Any] | None) -> str:

@@ -216,7 +216,11 @@ def test_fusion_guard_preserves_payment_terms_from_rag(monkeypatch) -> None:
     assert "15 ngày" in fused.narrative
 
 
-def test_fusion_sanitizes_markdown_and_keeps_sql_lead_entity(monkeypatch) -> None:
+def test_fusion_strips_markdown_and_does_not_fabricate_lead(monkeypatch) -> None:
+    """The fusion guard strips markdown artifacts and prepends the SQL-authority
+    headline, but it must NOT string-replace entity names — a blind swap once
+    attributed AIDA's downtime row to Makino (prod E2E blocker). The LLM
+    narrative is preserved faithfully; lead consistency is steered by the prompt."""
     from config import settings
 
     monkeypatch.setattr(settings, "OPENAI_API_KEY", "sk-test-key")
@@ -226,7 +230,8 @@ def test_fusion_sanitizes_markdown_and_keeps_sql_lead_entity(monkeypatch) -> Non
         lambda **_: (
             "> SQL cho thấy Makino V33 CNC Mill có doanh thu cao nhất.\n"
             "---\n"
-            "Kết luận: nên ưu tiên AIDA NC1 Press 110T vì downtime cao."
+            "AIDA NC1 Press 110T có downtime 19.05h theo bảng.\n"
+            "Kết luận: ưu tiên Makino V33 CNC Mill (đối tượng dẫn đầu theo doanh thu)."
         ),
     )
 
@@ -253,11 +258,14 @@ def test_fusion_sanitizes_markdown_and_keeps_sql_lead_entity(monkeypatch) -> Non
         result,
     )
 
+    # markdown artifacts stripped + SQL-authority headline prepended
     assert "---" not in fused.narrative
     assert "\n>" not in fused.narrative and not fused.narrative.startswith(">")
     assert "Theo dữ liệu SQL" in fused.narrative.splitlines()[0]
+    # NO fabrication: AIDA's own row sentence is preserved verbatim (not swapped
+    # to Makino), and Makino stays the lead. Both entities survive faithfully.
+    assert "AIDA NC1 Press 110T có downtime 19.05h" in fused.narrative
     assert "Makino V33 CNC Mill" in fused.narrative
-    assert "ưu tiên AIDA NC1 Press 110T" not in fused.narrative
 
 
 def test_web_search_mode_off_hard_blocks_keyword_override(monkeypatch) -> None:

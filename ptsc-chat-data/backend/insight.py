@@ -1232,6 +1232,11 @@ def _fallback_chart_configs(
   if not numeric_cols:
     return []
 
+  # Single-row aggregate (no dimension) has no meaningful x-axis — charting one
+  # point as bar/pie ("x=sales_revenue y=sales_revenue") is nonsense; skip it.
+  if len(rows) == 1 and columns[0] in set(_numeric_columns(rows, columns)):
+    return []
+
   primary_metric = _pick_primary_metric(numeric_cols, question=question)
   if primary_metric in numeric_cols:
     numeric_cols = [primary_metric, *[col for col in numeric_cols if col != primary_metric]]
@@ -1480,6 +1485,38 @@ def build_deterministic_insight_payload(
 
   dimension_column = _pick_dimension_column(columns, rows, numeric_cols)
   metric_column = _pick_primary_metric(numeric_cols, question=question)
+
+  # Single-row aggregate (e.g. "Tổng doanh thu hiện tại") has NO leading entity —
+  # phrasing it as "X đang dẫn đầu" treats the metric value as an entity, and the
+  # entity ranking/trend/action machinery is meaningless. Summarize as a total.
+  _dim_is_real = bool(dimension_column) and dimension_column not in numeric_cols
+  if len(rows) == 1 and not _dim_is_real:
+    only = rows[0]
+    metric_bits: list[str] = []
+    for col in numeric_cols[:3]:
+      val = _coerce_number(only.get(col))
+      if val is None:
+        continue
+      lbl = labels_map.get(col, field_label(col))
+      metric_bits.append(f"{lbl.lower()} {_format_value_for_column(col, val)}")
+    headline_label = labels_map.get(metric_column, field_label(metric_column))
+    headline_label = (headline_label[:1].upper() + headline_label[1:]) if headline_label else headline_label
+    headline_val = _coerce_number(only.get(metric_column))
+    if headline_val is not None:
+      summary = f"{headline_label} hiện tại là {_format_value_for_column(metric_column, headline_val)}."
+    else:
+      summary = f"Tổng hợp hiện tại: {', '.join(metric_bits)}." if metric_bits else "Đã tính kết quả tổng hợp."
+    trends = [f"Chi tiết: {'; '.join(metric_bits)}."] if len(metric_bits) >= 2 else []
+    return InsightResponse(
+      summary=summary,
+      trends=trends,
+      anomalies=[],
+      causes=[],
+      actions=[],
+      confidence=compute_confidence({"has_data": True, "row_count": 1}).score,
+      data_sources=tables,
+    )
+
   metric_values = [(_coerce_number(row.get(metric_column)), row) for row in rows]
   metric_values = [(value, row) for value, row in metric_values if value is not None]
   metric_label = labels_map.get(metric_column, field_label(metric_column))

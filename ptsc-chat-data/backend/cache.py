@@ -6,7 +6,7 @@ from typing import Any, Callable
 from config import settings
 
 cache = diskcache.Cache(settings.CACHE_DIR)
-CACHE_KEY_VERSION = "sql-v69-prod-e2e-blockers"
+CACHE_KEY_VERSION = "sql-v70-e2e-blockers-r2"
 
 # Per-org in-process cache version. Bumped when semantic overrides change so old
 # query-cache entries for that org become unreachable (different key).

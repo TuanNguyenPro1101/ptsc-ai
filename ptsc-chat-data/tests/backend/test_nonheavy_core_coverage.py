@@ -182,6 +182,11 @@ def test_mechanical_downtime_entity_ranking_keeps_machine_dimension_and_filters_
         sql = build_deterministic_sql(plan, None)
 
     assert plan.dimensions[:1] == ["machine_name"]
+    # The explicit month is a FILTER, not a grouping grain. If time_grain were
+    # "month", _validate_sql_result_against_plan would demand a period column and
+    # the LLM correction loop would re-bucket the result by period (the prod
+    # blocker: answered by 2026-05 instead of by machine).
+    assert plan.time_grain == "none"
     assert sql is not None
     lowered = sql.lower()
     assert "m.machine_name" in lowered

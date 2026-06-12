@@ -185,6 +185,30 @@ def test_fallback_trend_period_renders_brushable_line(monkeypatch):
     assert primary.drill_dim == "period"
 
 
+def test_single_row_aggregate_insight_is_total_not_ranking(monkeypatch):
+    """Prod blocker: "Tổng doanh thu" returns a single aggregate row, but the
+    insight phrased it as "<value> đang dẫn đầu" (treating the SUM value as an
+    entity) and charted x=sales_revenue y=sales_revenue. A single-row no-dimension
+    result must read as a total and produce NO chart."""
+    import insight
+
+    monkeypatch.setattr(insight, "_has_declared_metric_unit", lambda col: True)
+    rows = [{"sales_revenue": 839084600, "gross_profit": 210000000, "order_count": 36}]
+    columns = ["sales_revenue", "gross_profit", "order_count"]
+
+    payload = insight.build_deterministic_insight_payload(
+        "Tổng doanh thu hiện tại là bao nhiêu?", rows, columns, ["fact_sales_order"]
+    )
+    assert "đang dẫn đầu" not in payload.summary  # not a ranking
+    assert "hiện tại là" in payload.summary  # reads as a total
+    assert payload.actions == []  # no per-entity actions
+
+    charts = insight._fallback_chart_configs(
+        "Tổng doanh thu hiện tại là bao nhiêu?", rows, columns, {}
+    )
+    assert charts == []  # a single aggregate point is not chartable
+
+
 def test_fallback_chart_prefers_revenue_metric_for_revenue_ranking(monkeypatch):
     import insight
 
