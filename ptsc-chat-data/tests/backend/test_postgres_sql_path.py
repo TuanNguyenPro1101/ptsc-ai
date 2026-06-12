@@ -220,6 +220,37 @@ def test_day_grain_strftime_runs_on_postgres(pg_mode, tenants):
     assert isinstance(rows, list)
 
 
+def test_sqlite_start_of_month_modifiers_run_on_postgres(pg_mode, tenants):
+    """Regression for live date('now','start of month', '-1 month') crashes.
+
+    Raw SQLite date modifiers must fail on Postgres; the connector's adapted SQL
+    must run and must not leak the SQLite modifier form.
+    """
+    import psycopg
+    from data_connector import PostgreSQLConnector
+
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    raw = (
+        "SELECT date('now', 'start of month') AS this_month, "
+        "date('now', 'start of month', '-1 month') AS prev_month, "
+        "date('now', 'start of month', '+1 months') AS next_month"
+    )
+
+    with psycopg.connect(pg_mode, connect_timeout=10) as conn:
+        with conn.cursor() as cur:
+            cur.execute(f'SET search_path TO "{schema}", public')
+            with pytest.raises(psycopg.errors.UndefinedFunction):
+                cur.execute(raw)
+
+    adapted = PostgreSQLConnector._adapt_sql(raw)
+    assert "start of month" not in adapted.lower()
+    assert "date('now'" not in adapted.lower()
+    rows = _exec(pg_mode, schema, raw)
+    assert rows and len(rows[0]) == 3
+    this_month, prev_month, next_month = rows[0]
+    assert prev_month < this_month < next_month
+
+
 # ---------------------------------------------------------------------------
 # W1 — New mechanical builders Postgres lane
 # ---------------------------------------------------------------------------

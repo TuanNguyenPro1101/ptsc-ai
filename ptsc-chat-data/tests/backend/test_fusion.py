@@ -216,6 +216,50 @@ def test_fusion_guard_preserves_payment_terms_from_rag(monkeypatch) -> None:
     assert "15 ngày" in fused.narrative
 
 
+def test_fusion_sanitizes_markdown_and_keeps_sql_lead_entity(monkeypatch) -> None:
+    from config import settings
+
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "sk-test-key")
+    monkeypatch.setattr(
+        F,
+        "generate_text_sync",
+        lambda **_: (
+            "> SQL cho thấy Makino V33 CNC Mill có doanh thu cao nhất.\n"
+            "---\n"
+            "Kết luận: nên ưu tiên AIDA NC1 Press 110T vì downtime cao."
+        ),
+    )
+
+    result = F.FusionResult(
+        sql_answer={
+            "rows": [
+                {"machine_name": "Makino V33 CNC Mill", "sales_revenue": 8_070_000_000},
+                {"machine_name": "AIDA NC1 Press 110T", "sales_revenue": 4_000_000_000},
+            ]
+        },
+        rag_answer={
+            "passages": [
+                {
+                    "source": "SOP bảo trì CNC",
+                    "text": "Nếu downtime đỏ, kiểm tra tooling, sensor, spindle load.",
+                }
+            ]
+        },
+        has_result=True,
+    )
+
+    fused = F.fuse_responses(
+        "Dựa trên dữ liệu doanh thu SKU và SOP bảo trì CNC, ORCA nên ưu tiên kiểm soát sản phẩm/máy nào nếu muốn giảm rủi ro giao hàng?",
+        result,
+    )
+
+    assert "---" not in fused.narrative
+    assert "\n>" not in fused.narrative and not fused.narrative.startswith(">")
+    assert "Theo dữ liệu SQL" in fused.narrative.splitlines()[0]
+    assert "Makino V33 CNC Mill" in fused.narrative
+    assert "ưu tiên AIDA NC1 Press 110T" not in fused.narrative
+
+
 def test_web_search_mode_off_hard_blocks_keyword_override(monkeypatch) -> None:
     """Founder decision for R2-6: web_search_mode=off is a hard stop, even
     when the question contains obvious web-search keywords.

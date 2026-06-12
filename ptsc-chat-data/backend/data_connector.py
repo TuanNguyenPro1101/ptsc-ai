@@ -170,19 +170,37 @@ class PostgreSQLConnector:
             adapted,
             flags=re.IGNORECASE,
         )
+        def _pg_date_arg(expr: str) -> str:
+            cleaned = str(expr or "").strip()
+            if re.fullmatch(r"['\"]now['\"]", cleaned, flags=re.IGNORECASE):
+                return "CURRENT_DATE"
+            if cleaned.upper() == "CURRENT_DATE":
+                return "CURRENT_DATE"
+            return f"({cleaned})::date"
+
+        def _replace_start_of_month(match: re.Match[str]) -> str:
+            base = f"date_trunc('month', {_pg_date_arg(match.group('expr'))})"
+            sign = str(match.group("sign") or "").strip()
+            count = str(match.group("count") or "").strip()
+            if not count:
+                return f"{base}::date"
+            op = "-" if sign == "-" else "+"
+            unit = "month" if count == "1" else "months"
+            return f"({base} {op} interval '{count} {unit}')::date"
+
+        date_arg_pattern = r"(?P<expr>['\"]now['\"]|CURRENT_DATE|[a-zA-Z_][a-zA-Z0-9_.]*)"
         adapted = re.sub(
-            r"date\(\s*([^,()]+?)\s*,\s*'start of month'\s*,\s*'-(\d+) months'\s*\)",
-            lambda match: f"(date_trunc('month', {match.group(1).strip()}::date) - interval '{match.group(2)} months')::date",
+            rf"date\(\s*{date_arg_pattern}\s*,\s*'start of month'\s*(?:,\s*'(?P<sign>[+-])(?P<count>\d+)\s+months?'\s*)?\)",
+            _replace_start_of_month,
             adapted,
             flags=re.IGNORECASE,
         )
         adapted = re.sub(
             r"date\(\s*([^,()]+?)\s*\)",
-            lambda match: f"({match.group(1).strip()})::date",
+            lambda match: _pg_date_arg(match.group(1)),
             adapted,
             flags=re.IGNORECASE,
         )
-        adapted = re.sub(r"\(['\"]now['\"]\)::date", "CURRENT_DATE", adapted, flags=re.IGNORECASE)
         adapted = re.sub(
             r"GROUP_CONCAT\(\s*DISTINCT\s+([^)]+?)\s*\)",
             lambda match: f"STRING_AGG(DISTINCT {match.group(1).strip()}::text, ', ')",

@@ -269,8 +269,8 @@ def _decision_metadata(plan: QueryPlan, question: str) -> dict[str, Any]:
     elif confidence >= settings.DECISION_CLARIFY_CONFIDENCE:
         mode = "auto_with_explain"
         explanation = (
-            f"Hệ thống hiểu câu hỏi theo metric '{metric or 'default'}'"
-            f" và dimension '{dimension or plan.intent}'."
+            "ORCA đã chọn cách phân tích phù hợp nhất với dữ liệu hiện có. "
+            "Bạn có thể hỏi nối tiếp để lọc theo máy, khách hàng, sản phẩm hoặc thời gian cụ thể."
         )
     else:
         mode = "clarification"

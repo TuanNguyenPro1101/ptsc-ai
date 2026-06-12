@@ -157,3 +157,36 @@ def test_mechanical_w1_builders_route_deterministic(qid: str, question: str) -> 
         assert _fires_deterministic(question), (
             f"{qid} no longer routes deterministic: {question!r}"
         )
+
+
+def test_mechanical_total_revenue_routes_to_aggregate_not_product_ranking() -> None:
+    question = "Tổng doanh thu hiện tại là bao nhiêu?"
+    with request_context_scope(RequestContext(org_id="mechanical_manufacturing")):
+        plan = heuristic_plan(question)
+        sql = build_deterministic_sql(plan, None)
+
+    assert plan.kpis[:1] == ["sales_revenue"]
+    assert plan.dimensions == []
+    assert sql is not None
+    lowered = sql.lower()
+    assert "sum(so.revenue)" in lowered
+    assert "fact_sales_order" in lowered
+    assert " group by " not in lowered
+    assert "product_name" not in lowered
+
+
+def test_mechanical_downtime_entity_ranking_keeps_machine_dimension_and_filters_month() -> None:
+    question = "Máy nào có downtime nhiều nhất trong tháng 5/2026?"
+    with request_context_scope(RequestContext(org_id="mechanical_manufacturing")):
+        plan = heuristic_plan(question)
+        sql = build_deterministic_sql(plan, None)
+
+    assert plan.dimensions[:1] == ["machine_name"]
+    assert sql is not None
+    lowered = sql.lower()
+    assert "m.machine_name" in lowered
+    assert "group by m.machine_name" in lowered
+    assert "dt.incident_date" in lowered
+    assert "2026-05-01" in sql
+    assert "2026-06-01" in sql
+    assert "period" not in lowered

@@ -45,7 +45,11 @@ def _replace_technical_field_names(text: str, labels_map: dict[str, str]) -> str
     label = labels_map.get(key, key)
     if not key or not label or key == label:
       continue
-    pattern = rf"(?<![A-Za-z0-9_]){re.escape(key)}(?![A-Za-z0-9_])"
+    suffix = label[len(key):] if label.lower().startswith(key.lower()) else ""
+    pattern = rf"(?<![A-Za-z0-9_]){re.escape(key)}"
+    if suffix:
+      pattern += rf"(?:{re.escape(suffix)})?"
+    pattern += r"(?![A-Za-z0-9_])"
     normalized = re.sub(pattern, label, normalized, flags=re.IGNORECASE)
   normalized = _replace_unknown_field_tokens(normalized)
   return normalized
@@ -494,7 +498,7 @@ def _build_derived_facts(
     return []
 
   numeric_cols = _numeric_columns(rows, columns)
-  metric_column = _pick_primary_metric(numeric_cols)
+  metric_column = _pick_primary_metric(numeric_cols, question=question)
   dimension_column = _pick_dimension_column(columns, rows, numeric_cols)
   if not metric_column or not dimension_column:
     return []
@@ -945,11 +949,53 @@ def _pick_target_id(row: dict[str, Any], dimension_column: str) -> str | None:
   return None
 
 
-def _pick_primary_metric(numeric_cols: list[str]) -> str:
+def _metric_preferences_from_question(question: str | None) -> list[str]:
+  normalized = str(question or "").lower()
+  if re.search(r"(doanh\s*thu|revenue|sales)", normalized, flags=re.IGNORECASE):
+    return ["sales_revenue", "revenue", "revenue_net", "recognized_revenue", "booking_revenue", "room_revenue"]
+  if re.search(r"(loi\s*nhuan|lợi\s*nhuận|bien\s*loi|biên\s*lợi|margin|profit)", normalized, flags=re.IGNORECASE):
+    return ["gross_margin_pct", "margin_pct", "gross_profit", "profit", "margin"]
+  if re.search(r"(downtime|dung\s*may|dừng\s*máy)", normalized, flags=re.IGNORECASE):
+    return ["downtime_hours", "duration_minutes", "downtime_minutes", "downtime_hours_by_reason"]
+  if re.search(r"\boee\b|hieu\s*suat|hiệu\s*suất", normalized, flags=re.IGNORECASE):
+    return ["oee", "availability", "performance", "quality_rate"]
+  if re.search(r"(san\s*luong|sản\s*lượng|output|yield)", normalized, flags=re.IGNORECASE):
+    return ["actual_qty", "output_qty", "production_yield", "yield_rate", "target_qty"]
+  if re.search(r"(ton\s*kho|tồn\s*kho|inventory|vong\s*quay|vòng\s*quay)", normalized, flags=re.IGNORECASE):
+    return ["inventory_turnover", "inventory_on_hand_days", "stock_qty", "inventory_qty"]
+  if re.search(r"(don\s*hang|đơn\s*hàng|order)", normalized, flags=re.IGNORECASE):
+    return ["order_count", "sales_revenue", "revenue"]
+  return []
+
+
+def _pick_primary_metric(
+  numeric_cols: list[str],
+  *,
+  question: str | None = None,
+  preferred_metric: str | None = None,
+) -> str:
+  if preferred_metric and preferred_metric in numeric_cols:
+    return preferred_metric
+  for key in _metric_preferences_from_question(question):
+    if key in numeric_cols:
+      return key
   preferred_order = [
+    "sales_revenue",
     "profit",
     "revenue",
+    "revenue_net",
+    "gross_profit",
+    "gross_margin_pct",
     "margin",
+    "oee",
+    "actual_qty",
+    "output_qty",
+    "production_yield",
+    "yield_rate",
+    "downtime_hours",
+    "duration_minutes",
+    "inventory_turnover",
+    "inventory_on_hand_days",
     "billing_gap",
     "project_progress",
     "actual_progress_avg",
@@ -1185,6 +1231,10 @@ def _fallback_chart_configs(
   ]
   if not numeric_cols:
     return []
+
+  primary_metric = _pick_primary_metric(numeric_cols, question=question)
+  if primary_metric in numeric_cols:
+    numeric_cols = [primary_metric, *[col for col in numeric_cols if col != primary_metric]]
 
   x_key = columns[0]
   is_time_axis = _x_is_time_axis(x_key, rows)
@@ -1429,7 +1479,7 @@ def build_deterministic_insight_payload(
     )
 
   dimension_column = _pick_dimension_column(columns, rows, numeric_cols)
-  metric_column = _pick_primary_metric(numeric_cols)
+  metric_column = _pick_primary_metric(numeric_cols, question=question)
   metric_values = [(_coerce_number(row.get(metric_column)), row) for row in rows]
   metric_values = [(value, row) for value, row in metric_values if value is not None]
   metric_label = labels_map.get(metric_column, field_label(metric_column))
@@ -1629,7 +1679,7 @@ def _build_deterministic_summary(
     if not numeric_cols:
         return f"Đã tìm thấy {n} kết quả. Đang phân tích chi tiết..."
 
-    metric_col = _pick_primary_metric(numeric_cols)
+    metric_col = _pick_primary_metric(numeric_cols, question=question)
     metric_label = field_label(metric_col)
     values = [_coerce_number(r.get(metric_col)) for r in rows if _coerce_number(r.get(metric_col)) is not None]
     if not values:

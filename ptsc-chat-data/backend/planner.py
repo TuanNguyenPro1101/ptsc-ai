@@ -451,6 +451,33 @@ def _detect_nonheavy_dimensions(question: str, template: str) -> list[str]:
     return []
 
 
+def _is_mechanical_total_revenue_question(question: str) -> bool:
+    text = match_text(question)
+    has_total = re.search(r"(tong|tổng|tong\s*cong|tổng\s*cộng|total)", text, flags=re.IGNORECASE)
+    has_revenue = re.search(r"(doanh\s*thu|revenue|sales)", text, flags=re.IGNORECASE)
+    has_entity = re.search(
+        r"(san\s*pham|sản\s*phẩm|sku|khach\s*hang|khách\s*hàng|may|máy|machine|kenh|kênh|line|day\s*chuyen|dây\s*chuyền)",
+        text,
+        flags=re.IGNORECASE,
+    )
+    return bool(has_total and has_revenue and not has_entity)
+
+
+def _extract_explicit_month(question: str) -> str | None:
+    text = match_text(question)
+    match = re.search(
+        r"(?:thang|tháng|month)\s*(\d{1,2})\s*(?:/|\s+nam\s+|\s+năm\s+|\s+year\s+)\s*((?:19|20)\d{2})",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if not match:
+        return None
+    month = int(match.group(1))
+    if month < 1 or month > 12:
+        return None
+    return f"{match.group(2)}-{month:02d}"
+
+
 def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPlan:
     # T2 honest-abstain: out-of-schema measure (emissions/payroll/CSAT/safety) →
     # abstain instead of confidently answering an incidental dimension. Checked
@@ -749,6 +776,17 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
     if _current_tpl != "heavy_industry" and intent == "generic":
         _nonheavy_dimensions = _detect_nonheavy_dimensions(question, _current_tpl)
     if _current_tpl == "mechanical_manufacturing":
+        if _is_mechanical_total_revenue_question(question):
+            intent = "generic"
+            query_mode = "generic"
+            detail_level = "summary"
+            kpis = ["sales_revenue"]
+            explicit_kpis = list(kpis)
+            _nonheavy_dimensions = []
+            requested_fields = ["sales_revenue", "gross_profit", "order_count"]
+            coverage_profile = requested_fields
+            ranking_metric = "sales_revenue"
+
         normalized_for_template = match_text(question)
         mechanical_kpis = set(kpis)
         deterministic_mechanical_hard_pattern = (
@@ -767,6 +805,13 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
             complexity = "medium"
             strategy = "deterministic"
 
+    rationale = with_rank_direction_rationale("heuristic-planner", question)
+    if _current_tpl == "mechanical_manufacturing" and _is_mechanical_total_revenue_question(question):
+        rationale = f"{rationale}|total_aggregate"
+    explicit_month = _extract_explicit_month(question)
+    if explicit_month:
+        rationale = f"{rationale}|explicit_month={explicit_month}"
+
     return _sanitize_plan(
         QueryPlan(
             intent=intent,
@@ -782,7 +827,7 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
             time_grain=detect_time_grain(question),
             limit=detect_limit(question),
             hard_reasoning=hard_reasoning,
-            rationale=with_rank_direction_rationale("heuristic-planner", question),
+            rationale=rationale,
         )
     )
 

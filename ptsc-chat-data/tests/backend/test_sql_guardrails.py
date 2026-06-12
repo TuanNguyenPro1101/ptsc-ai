@@ -152,6 +152,37 @@ def test_postgres_connector_adapts_sqlite_date_now_function() -> None:
     assert "CURRENT_DATE" in adapted
 
 
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        (
+            "SELECT date('now','start of month') AS month_start",
+            "date_trunc('month', CURRENT_DATE)::date",
+        ),
+        (
+            "SELECT date('now', 'start of month', '-1 month') AS prev_month",
+            "date_trunc('month', CURRENT_DATE) - interval '1 month'",
+        ),
+        (
+            "SELECT date('now', 'start of month', '+2 months') AS next_month",
+            "date_trunc('month', CURRENT_DATE) + interval '2 months'",
+        ),
+        (
+            "SELECT date(run_date, 'start of month', '-3 months') AS shifted",
+            "date_trunc('month', (run_date)::date) - interval '3 months'",
+        ),
+    ],
+)
+def test_postgres_connector_adapts_sqlite_start_of_month_modifiers(raw: str, expected: str) -> None:
+    from data_connector import PostgreSQLConnector
+
+    adapted = PostgreSQLConnector._adapt_sql(raw)
+
+    assert "date('now'" not in adapted.lower()
+    assert "start of month" not in adapted.lower()
+    assert expected in adapted
+
+
 def test_postgres_connector_adapts_day_grain_strftime() -> None:
     """Regression: day-grain trend SQL from the LLM path (strftime('%Y-%m-%d',
     col) / strftime('%d', col)) must convert to to_char on Postgres. The adapter
@@ -194,6 +225,8 @@ def test_decision_metadata_auto_with_explain_for_medium_confidence() -> None:
     decision = _decision_metadata(plan, "du an nao doanh thu cao")
     assert decision["mode"] in {"auto", "auto_with_explain"}
     assert decision["confidence"] >= 0.5
+    assert "metric '" not in decision["explanation"]
+    assert "dimension '" not in decision["explanation"]
 
 
 def test_validate_sql_rejects_non_select() -> None:

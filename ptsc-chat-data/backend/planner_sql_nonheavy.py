@@ -15,6 +15,8 @@ Priority order: accuracy > UX > speed/cost.
 
 from __future__ import annotations
 
+from datetime import date
+import re
 from typing import Any
 
 from metric_registry import get_current_org_template
@@ -41,6 +43,24 @@ def _is_real_estate() -> bool:
 
 def _is_mechanical() -> bool:
     return get_current_org_template() == "mechanical_manufacturing"
+
+
+def _combine_where(*clauses: str | None) -> str | None:
+    parts = [str(clause).strip() for clause in clauses if str(clause or "").strip()]
+    return " AND ".join(parts) if parts else None
+
+
+def _explicit_month_filter(plan: QueryPlan, column: str) -> str | None:
+    match = re.search(r"(?:^|\|)explicit_month=((?:19|20)\d{2})-(\d{2})(?:\||$)", str(plan.rationale or ""))
+    if not match:
+        return None
+    year = int(match.group(1))
+    month = int(match.group(2))
+    if month < 1 or month > 12:
+        return None
+    start = date(year, month, 1)
+    end = date(year + (month // 12), 1 if month == 12 else month + 1, 1)
+    return f"{date_cast(column)} >= '{start.isoformat()}' AND {date_cast(column)} < '{end.isoformat()}'"
 
 
 # ---------------------------------------------------------------------------
@@ -255,6 +275,15 @@ def _mechanical_production_ranking(
     dimension = plan.dimensions[0] if plan.dimensions else ""
     metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
 
+    if dimension == "" and metric in ("sales_revenue", "revenue") and "total_aggregate" in str(plan.rationale or ""):
+        return (
+            "SELECT ROUND(SUM(so.revenue), 0) AS sales_revenue, "
+            "ROUND(SUM(so.revenue - so.cogs), 0) AS gross_profit, "
+            "COUNT(DISTINCT so.order_id) AS order_count "
+            "FROM fact_sales_order so "
+            "WHERE so.status NOT IN ('cancelled', 'draft')"
+        )
+
     if metric == "oee" and {"defect_rate", "downtime_hours_by_reason"}.issubset(set(plan.kpis)):
         start_prev_month = month_offset("CURRENT_DATE", 1)
         start_this_month = month_offset("CURRENT_DATE", 0)
@@ -437,9 +466,12 @@ def _mechanical_downtime(
         )
         sql = apply_where_clause(
             sql,
-            build_followup_where_clause(
-                conversation_context,
-                {"machine_name": "m.machine_name", "reason_code": "dt.reason_code", "production_line": "m.production_line"},
+            _combine_where(
+                _explicit_month_filter(plan, "dt.incident_date"),
+                build_followup_where_clause(
+                    conversation_context,
+                    {"machine_name": "m.machine_name", "reason_code": "dt.reason_code", "production_line": "m.production_line"},
+                ),
             ),
         )
         return f"{sql} GROUP BY m.machine_name, m.production_line, dt.reason_code ORDER BY downtime_hours DESC LIMIT {limit}"
