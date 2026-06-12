@@ -185,6 +185,61 @@ def test_fallback_trend_period_renders_brushable_line(monkeypatch):
     assert primary.drill_dim == "period"
 
 
+def test_fallback_chart_prefers_revenue_metric_for_revenue_ranking(monkeypatch):
+    import insight
+
+    monkeypatch.setattr(insight, "_has_declared_metric_unit", lambda col: True)
+    rows = [
+        {"customer_name": "Samsung Supplier Center", "order_count": 13, "sales_revenue": 337_450_000},
+        {"customer_name": "Honda VN Vendor Hub", "order_count": 9, "sales_revenue": 185_580_000},
+    ]
+
+    charts = insight._fallback_chart_configs(
+        "Top 5 khách hàng theo doanh thu",
+        rows,
+        ["customer_name", "order_count", "sales_revenue"],
+        {"customer_name": "tên khách hàng", "order_count": "số đơn hàng", "sales_revenue": "doanh thu bán hàng"},
+    )
+
+    assert charts
+    assert charts[0].y_keys == ["sales_revenue"]
+
+
+def test_oee_label_is_not_duplicated_in_deterministic_insight() -> None:
+    import insight
+
+    payload = insight.build_deterministic_insight_payload(
+        "OEE theo ngày trong tháng 5/2026",
+        [{"period": "2026-05-01", "oee": 0.51}, {"period": "2026-05-02", "oee": 0.57}],
+        ["period", "oee"],
+        ["fact_production_run"],
+    )
+    rendered = " ".join([payload.summary, *payload.trends, *payload.causes])
+
+    assert "OEE (hiệu suất thiết bị) (hiệu suất thiết bị)" not in rendered
+    assert "OEE (hiệu suất thiết bị)" in rendered
+
+
+def test_day_grain_fallback_chart_renders_brushable_line(monkeypatch):
+    import insight
+
+    monkeypatch.setattr(insight, "_has_declared_metric_unit", lambda col: True)
+    monkeypatch.setattr(insight.settings, "CHART_DRILL_ENABLED", True)
+
+    rows = [
+        {"run_day": "2026-05-01", "oee": 0.52},
+        {"run_day": "2026-05-02", "oee": 0.59},
+        {"run_day": "2026-05-03", "oee": 0.55},
+    ]
+    charts = insight._apply_drillable(
+        insight._fallback_chart_configs("OEE theo ngày trong tháng 5/2026", rows, ["run_day", "oee"], {})
+    )
+
+    assert charts
+    assert charts[0].type == "line"
+    assert charts[0].brushable is True
+
+
 def test_drill_endpoint_parses_body_and_gates_on_flag(monkeypatch):
     """Flag-off → 404, which proves the request body model actually parses.
     (A broken/unresolved annotation on the route would 422 here instead — this

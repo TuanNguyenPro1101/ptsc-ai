@@ -376,8 +376,9 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
     : undefined;
   const ragDocLimit = Number(usage?.limits.rag_doc_limit || 0);
   const ragDocsUploaded = Number(usage?.usage.rag_docs_uploaded || 0);
+  const ragDocsUsed = Math.max(ragDocsUploaded, orgDocs.length);
   const ragUnavailable = ragDocLimit <= 0;
-  const ragAtLimit = !ragUnavailable && orgDocs.length >= ragDocLimit;
+  const ragAtLimit = !ragUnavailable && ragDocsUsed >= ragDocLimit;
 
   useEffect(() => {
     if (currentStep !== STEP_INDEX_BY_ID.done || ragUnavailable) return;
@@ -788,7 +789,7 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
                   <p className="font-semibold">Tài liệu cho RAG</p>
                   <p className="mt-2 leading-relaxed">
                     Sau khi hoàn tất, vào mục "Tài liệu (RAG)" trong cài đặt workspace để tải lên tài liệu của bạn (PDF, .md, .txt, .docx) và hỏi theo văn bản.
-                    {usage && !ragUnavailable && ` Hiện đang dùng ${ragDocsUploaded}/${ragDocLimit} tài liệu của gói.`}
+                    {usage && !ragUnavailable && ` Hiện đang dùng ${ragDocsUsed}/${ragDocLimit} tài liệu của gói.`}
                   </p>
                   {ragUnavailable && (
                     <span className="mt-2 block text-xs text-cyan-800">Plan hiện tại chưa mở RAG docs.</span>
@@ -1457,12 +1458,12 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
                   Tải tài liệu để hỏi theo văn bản (không bắt buộc)
                 </p>
                 <p className="mt-1 text-sm leading-relaxed text-cyan-800">
-                  Hỗ trợ PDF, .md, .txt, .docx. Đã dùng {orgDocs.length}/{ragDocLimit} tài liệu của gói.
+                  Hỗ trợ PDF, .md, .txt, .docx, .pptx, .xlsx. Đã dùng {ragDocsUsed}/{ragDocLimit} tài liệu của gói.
                 </p>
                 <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
                   <input
                     type="file"
-                    accept=".pdf,.md,.txt,.docx"
+                    accept=".pdf,.md,.txt,.docx,.pptx,.xlsx"
                     onChange={(event) => { setDocFile(event.target.files?.[0] || null); setDocError(''); }}
                     className="block w-full rounded-xl border border-cyan-200 bg-white px-3 py-2 text-sm sm:flex-1"
                   />

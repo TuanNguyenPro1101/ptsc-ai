@@ -2,6 +2,30 @@ import { useEffect } from 'react';
 import { ChartDrillResponse } from '../types';
 import { ChartView } from './ChartView';
 
+const DRILL_DIMENSION_LABELS: Record<string, string> = {
+  customer_name: 'khách hàng',
+  customer_id: 'khách hàng',
+  project_name: 'dự án',
+  project_id: 'dự án',
+  contract_name: 'hợp đồng',
+  contract_id: 'hợp đồng',
+  machine_name: 'máy',
+  machine_code: 'máy',
+  product_name: 'sản phẩm',
+  sku: 'SKU',
+  production_line: 'dây chuyền',
+  business_unit: 'đơn vị kinh doanh',
+  period: 'thời gian',
+  month: 'tháng',
+  run_day: 'ngày',
+};
+
+function drillDimensionLabel(response: ChartDrillResponse): string {
+  const raw = String(response.lineage?.drill_dimension || '').trim();
+  if (!raw) return 'đối tượng';
+  return response.column_labels?.[raw] || DRILL_DIMENSION_LABELS[raw] || raw.replaceAll('_', ' ');
+}
+
 /**
  * C2 (Phase 2): renders the result of a pipeline-backed chart drill.
  * The number, SQL and lineage are all from a real guarded query — never a
@@ -93,7 +117,7 @@ export function DrillResultModal({
 
             <div className="flex flex-wrap gap-2 mb-3 text-xs">
               <span className="px-2 py-1 rounded-lg bg-slate-100 text-ink-soft">
-                Drill: {response.lineage?.drill_dimension} = {response.lineage?.drill_value ?? '—'}
+                Chi tiết theo {drillDimensionLabel(response)}: {response.lineage?.drill_value ?? '—'}
               </span>
               {response.ast_enforced && (
                 <span className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700">AST enforced</span>
