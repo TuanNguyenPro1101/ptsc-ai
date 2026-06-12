@@ -201,6 +201,18 @@ class PostgreSQLConnector:
             adapted,
             flags=re.IGNORECASE,
         )
+        # After the date() conversions the RHS of a relative-date comparison is a
+        # real DATE (CURRENT_DATE / date_trunc(...)::date), but the LHS is often a
+        # TEXT date column (template date columns are stored as ISO strings) →
+        # Postgres "operator does not exist: text >= date". Cast a bare LHS column
+        # to ::date so both sides are dates. The negative lookbehind skips an
+        # already-cast LHS (``(col)::date >= …``). Prod E2E blocker: "OEE theo
+        # ngày" LLM SQL emitted ``r.run_date >= date('now', 'start of month', …)``.
+        adapted = re.sub(
+            r"(?<![:\w.])([a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)?)\s*(>=|<=|>|<|=)\s*(?=\(?\s*(?:date_trunc|CURRENT_DATE)\b)",
+            r"(\1)::date \2 ",
+            adapted,
+        )
         adapted = re.sub(
             r"GROUP_CONCAT\(\s*DISTINCT\s+([^)]+?)\s*\)",
             lambda match: f"STRING_AGG(DISTINCT {match.group(1).strip()}::text, ', ')",

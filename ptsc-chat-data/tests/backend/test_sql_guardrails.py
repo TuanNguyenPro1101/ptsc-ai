@@ -212,6 +212,32 @@ def test_postgres_connector_adapts_day_grain_strftime_now() -> None:
     assert "to_char(CURRENT_DATE, 'YYYY-MM-DD')" in adapted
 
 
+def test_postgres_connector_casts_text_date_lhs_against_date_rhs() -> None:
+    """Regression for the prod OEE-theo-ngày crash 'operator does not exist:
+    text >= date'. After date('now',…) converts the RHS to a real DATE, a bare
+    TEXT date column on the LHS must be cast to ::date so both sides are dates.
+    Must NOT double-cast an already-cast LHS, nor cast numeric/text-literal
+    comparisons."""
+    from data_connector import PostgreSQLConnector as P
+
+    crash = P._adapt_sql(
+        "SELECT * FROM fact_production_run r WHERE r.run_date >= date('now', 'start of month', '-1 month')"
+    )
+    assert "(r.run_date)::date >=" in crash
+    assert "interval '1 month')::date" in crash  # RHS is a real date
+
+    two_arg = P._adapt_sql("WHERE run_date >= date('now','start of month')")
+    assert "(run_date)::date >= date_trunc('month', CURRENT_DATE)::date" in two_arg
+
+    # already cast → no double cast
+    already = P._adapt_sql("WHERE (r.run_date)::date >= date('now','start of month')")
+    assert "((r.run_date)::date)::date" not in already
+
+    # numeric / text-literal comparisons must be left alone
+    assert P._adapt_sql("WHERE r.qty >= 100") == "WHERE r.qty >= 100"
+    assert P._adapt_sql("WHERE r.run_date >= '2026-05-01'") == "WHERE r.run_date >= '2026-05-01'"
+
+
 def test_decision_metadata_auto_with_explain_for_medium_confidence() -> None:
     plan = QueryPlan(
         intent="project",

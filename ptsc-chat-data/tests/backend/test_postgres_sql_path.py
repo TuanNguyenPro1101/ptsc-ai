@@ -251,6 +251,33 @@ def test_sqlite_start_of_month_modifiers_run_on_postgres(pg_mode, tenants):
     assert prev_month < this_month < next_month
 
 
+def test_text_date_column_compared_to_relative_date_runs_on_postgres(pg_mode, tenants):
+    """Regression for the live "OEE theo ngày" crash 'operator does not exist:
+    text >= date'. The LLM SQL path compares a TEXT date column (run_date) to a
+    converted relative-date expr; the connector must cast the LHS so both sides
+    are dates. Raw form fails; adapted runs."""
+    import psycopg
+    from data_connector import PostgreSQLConnector
+
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    raw = (
+        "SELECT COUNT(*) AS n FROM fact_production_run r "
+        "WHERE r.run_date >= date('now', 'start of month', '-1 month')"
+    )
+
+    # Raw SQLite date() does not exist on Postgres (proves the lane catches it).
+    with psycopg.connect(pg_mode, connect_timeout=10) as conn:
+        with conn.cursor() as cur:
+            cur.execute(f'SET search_path TO "{schema}", public')
+            with pytest.raises(psycopg.errors.UndefinedFunction):
+                cur.execute(raw)
+
+    adapted = PostgreSQLConnector._adapt_sql(raw)
+    assert "(r.run_date)::date >=" in adapted  # LHS cast applied
+    rows = _exec(pg_mode, schema, raw)  # must not raise 'text >= date'
+    assert rows and isinstance(rows[0][0], int)
+
+
 # ---------------------------------------------------------------------------
 # W1 — New mechanical builders Postgres lane
 # ---------------------------------------------------------------------------
