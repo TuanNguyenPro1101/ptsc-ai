@@ -4,6 +4,12 @@ dockerfilePath = "Dockerfile"
 
 [deploy]
 healthcheckPath = "/api/health"
-healthcheckTimeout = 30
+# The startup hook runs ~7 sequential Postgres bootstrap steps (migrations,
+# tenant-patch convergence, rls_guard DO-block over all public tables, table
+# ensures) before FastAPI serves /api/health — ~20s on Supabase, which raced the
+# old 30s window and intermittently left Railway serving the PREVIOUS deployment
+# ("Deploy failed", new code not promoted). 300s gives the slow-but-healthy boot
+# ample room so new deployments promote reliably.
+healthcheckTimeout = 300
 restartPolicyType = "on_failure"
 restartPolicyMaxRetries = 3
