@@ -6,7 +6,7 @@ from typing import Any, Callable
 from config import settings
 
 cache = diskcache.Cache(settings.CACHE_DIR)
-CACHE_KEY_VERSION = "sql-v73-metric-family-amount-qty"
+CACHE_KEY_VERSION = "sql-v74-inventory-days-label"
 
 # Per-org in-process cache version. Bumped when semantic overrides change so old
 # query-cache entries for that org become unreachable (different key).

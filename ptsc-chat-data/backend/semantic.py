@@ -781,6 +781,7 @@ FIELD_LABEL_OVERRIDES = {
   "qty_on_hand": "tồn kho",
   "qty_wip": "hàng dở dang (WIP)",
   "qty_reserved": "tồn kho đặt trước",
+  "inventory_on_hand_days": "số ngày tồn kho",
   "inventory_value": "giá trị tồn kho",
   "wip_value": "giá trị WIP",
   "outstanding_amount": "công nợ phải thu",

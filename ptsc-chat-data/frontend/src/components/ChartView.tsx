@@ -172,7 +172,12 @@ export function ChartView({
   const formatYAxis = (val: number) => {
     if (val >= 1000000) return `${(val / 1000000).toFixed(1)}M`;
     if (val >= 1000) return `${(val / 1000).toFixed(1)}k`;
-    return val.toString();
+    // Never dump a raw float onto an axis/data label (prod: a ratio metric like
+    // inventory_on_hand_days = 0.717520215633423 rendered full-precision). Round
+    // non-integers to 2 dp with vi-VN grouping; integers stay exact.
+    return Number.isInteger(val)
+      ? val.toLocaleString('vi-VN')
+      : val.toLocaleString('vi-VN', { maximumFractionDigits: 2 });
   };
 
   const metricKind = (field: string): MetricKind => {
