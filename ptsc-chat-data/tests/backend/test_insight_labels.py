@@ -313,3 +313,32 @@ def test_build_deterministic_insight_no_revenue_boilerplate_for_oee() -> None:
     )
     causes_text2 = " ".join(result2.causes).lower()
     assert "doanh thu" not in causes_text2, f"Revenue boilerplate leaked into downtime causes: {result2.causes}"
+
+
+def test_oee_chart_title_no_label_duplication() -> None:
+    """Batch 4: _build_chart_config must NOT double-apply _replace_technical_field_names
+    to the title — previously line 1213 + 1223 both ran, which could expand
+    'OEE (hiệu suất thiết bị)' label a second time on an already-humanized title."""
+    from semantic import field_labels as fl
+
+    rows = [
+        {"machine_name": "Máy A", "oee": 0.82},
+        {"machine_name": "Máy B", "oee": 0.71},
+    ]
+    cols = ["machine_name", "oee"]
+    labels = fl(cols)
+    oee_label = labels.get("oee", "oee")
+
+    # LLM provided a title that already uses the raw field name
+    raw_chart = {"type": "bar", "x_key": "machine_name", "y_keys": ["oee"],
+                 "title": "OEE theo máy", "description": ""}
+    chart = insight._sanitize_chart(raw_chart, rows=rows, columns=cols,
+                                    numeric_cols=["oee"], labels_map=labels)
+
+    assert chart is not None
+    # The label must appear exactly once — not "OEE (hiệu suất thiết bị) (hiệu suất thiết bị)"
+    title = chart.title
+    assert title.count(oee_label) <= 1, f"OEE label duplicated in title: {title!r}"
+    # And the raw field name should be gone
+    assert "oee" not in title.lower().replace(oee_label.lower(), ""), \
+        f"Raw 'oee' still present in title after label: {title!r}"
