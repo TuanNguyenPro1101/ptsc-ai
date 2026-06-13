@@ -185,6 +185,27 @@ def test_fallback_trend_period_renders_brushable_line(monkeypatch):
     assert primary.drill_dim == "period"
 
 
+def test_revenue_ranking_chart_does_not_coplot_order_count(monkeypatch):
+    """Prod blocker: "top khách hàng theo doanh thu" charted a combo of
+    sales_revenue (currency) + order_count (count) on one axis, which renders as
+    an order-count chart at a different scale. Only same-unit-family metrics may
+    share an axis — the count secondary is dropped."""
+    import insight
+
+    monkeypatch.setattr(insight, "_has_declared_metric_unit", lambda col: True)
+    rows = [
+        {"customer_name": "Samsung", "channel": "B2B", "sales_revenue": 337, "order_count": 12},
+        {"customer_name": "LG", "channel": "B2B", "sales_revenue": 210, "order_count": 20},
+    ]
+    charts = insight._fallback_chart_configs(
+        "Top 5 khách hàng theo doanh thu", rows,
+        ["customer_name", "channel", "sales_revenue", "order_count"], {},
+    )
+    assert charts, "a ranking must still produce charts"
+    assert all("order_count" not in (c.y_keys or []) for c in charts)  # never co-plotted
+    assert charts[0].y_keys == ["sales_revenue"]  # primary is the question metric
+
+
 def test_single_row_aggregate_insight_is_total_not_ranking(monkeypatch):
     """Prod blocker: "Tổng doanh thu" returns a single aggregate row, but the
     insight phrased it as "<value> đang dẫn đầu" (treating the SUM value as an

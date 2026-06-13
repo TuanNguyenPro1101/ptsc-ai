@@ -216,6 +216,29 @@ def test_fusion_guard_preserves_payment_terms_from_rag(monkeypatch) -> None:
     assert "15 ngày" in fused.narrative
 
 
+def test_sql_authority_headline_leads_with_question_concern_metric() -> None:
+    """Prod blocker: SQL ranked by revenue (Makino top row) but the question is
+    about delivery RISK (downtime → AIDA). The authority headline must lead with
+    the question's concern metric + the row that maximizes it, so it agrees with
+    the narrative's conclusion instead of asserting a revenue lead it contradicts."""
+    import fusion as F
+
+    sql = {"rows": [
+        {"machine_name": "Makino V33 CNC Mill", "sales_revenue": 136604434, "downtime_hours": 5.83},
+        {"machine_name": "AIDA NC1 Press 110T", "sales_revenue": 86536845, "downtime_hours": 19.05},
+    ]}
+    risk_q = ("Dựa trên dữ liệu doanh thu SKU và SOP bảo trì CNC, ORCA nên ưu tiên "
+              "kiểm soát sản phẩm/máy nào nếu muốn giảm rủi ro giao hàng?")
+    headline = F._sql_authority_headline(risk_q, sql)
+    assert "AIDA NC1 Press 110T" in headline  # the downtime leader
+    assert "downtime_hours" in headline
+    assert "Makino" not in headline  # not the revenue leader
+
+    # A pure revenue question still leads with revenue (unchanged behaviour).
+    rev = F._sql_authority_headline("Top máy theo doanh thu", sql)
+    assert "Makino V33 CNC Mill" in rev and "sales_revenue" in rev
+
+
 def test_fusion_strips_markdown_and_does_not_fabricate_lead(monkeypatch) -> None:
     """The fusion guard strips markdown artifacts and prepends the SQL-authority
     headline, but it must NOT string-replace entity names — a blind swap once

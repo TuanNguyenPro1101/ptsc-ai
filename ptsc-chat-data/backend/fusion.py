@@ -328,12 +328,64 @@ def _strip_fusion_markdown_artifacts(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
+# question keyword → candidate result-column substrings (priority order). The
+# SQL is often sorted by revenue, but the QUESTION may be about a different
+# driver (delivery risk → downtime). Leading the headline with the question's
+# concern keeps it consistent with the narrative's conclusion instead of
+# asserting a revenue lead the conclusion then contradicts (prod fusion blocker).
+_CONCERN_METRIC_HINTS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (r"rui ro|rủi ro|giao hang|giao hàng|tre giao|trễ giao|downtime|dung may|dừng máy",
+     ("downtime", "duration", "dung_may")),
+    (r"doanh thu|revenue|\bsales\b", ("sales_revenue", "revenue", "room_revenue")),
+    (r"loi nhuan|lợi nhuận|margin|profit", ("gross_profit", "profit", "margin")),
+    (r"san luong|sản lượng|output|yield", ("actual_qty", "output", "yield")),
+)
+
+
+def _to_float(value: Any) -> float | None:
+    if not _is_numeric_value(value):
+        return None
+    raw = str(value).strip()
+    raw = re.sub(r"(vnd|vnđ|đ|usd|%|pcs|sets|kg|m2|m3)$", "", raw, flags=re.IGNORECASE).strip()
+    raw = raw.replace(",", "").replace(" ", "")
+    try:
+        return float(raw)
+    except ValueError:
+        return None
+
+
+def _question_concern_column(question: str, columns: list[str]) -> str | None:
+    text = f"{_normalize_vi(question)} {question or ''}"
+    cols = {str(c).lower(): str(c) for c in columns}
+    for pattern, hints in _CONCERN_METRIC_HINTS:
+        if re.search(pattern, text, flags=re.IGNORECASE):
+            for hint in hints:
+                for col_lower, col in cols.items():
+                    if hint in col_lower:
+                        return col
+    return None
+
+
 def _sql_authority_headline(question: str, sql_answer: dict[str, Any] | None) -> str:
     if not _is_metric_question(question):
         return ""
-    row = _first_sql_row(sql_answer)
+    rows = (sql_answer or {}).get("rows") or (sql_answer or {}).get("data") or []
+    rows = [r for r in rows if isinstance(r, dict)]
+    row = rows[0] if rows else None
     if not row:
         return ""
+    # If the question's concern metric is present, lead with the row that
+    # maximizes it (the actual driver), not the SQL's incidental top row.
+    concern_col = _question_concern_column(question, list(row.keys()))
+    if concern_col:
+        ranked = [r for r in rows if _to_float(r.get(concern_col)) is not None]
+        if ranked:
+            lead = max(ranked, key=lambda r: _to_float(r.get(concern_col)))
+            dimension, _m = _select_sql_headline_fields(lead)
+            if dimension:
+                dk, dv = dimension
+                return f"Theo dữ liệu SQL, {dk} {dv} có {concern_col} = {lead.get(concern_col)}."
+            return f"Theo dữ liệu SQL, {concern_col} = {lead.get(concern_col)}."
     dimension, metric = _select_sql_headline_fields(row)
     if not metric:
         return ""

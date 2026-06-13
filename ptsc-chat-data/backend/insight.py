@@ -1258,15 +1258,23 @@ def _fallback_chart_configs(
     )
   )
 
-  if len(numeric_cols) >= 2:
+  # Only combine SAME-unit-family metrics on one axis. Pairing sales_revenue
+  # (currency) with order_count (count) renders the count series at a tiny scale
+  # and misreads "top khách hàng theo doanh thu" as an order-count chart (prod
+  # blocker). A different-family secondary is dropped rather than co-plotted.
+  _primary_family = metric_family_for_column(numeric_cols[0])
+  _combo_keys = [numeric_cols[0]] + [
+    col for col in numeric_cols[1:3] if metric_family_for_column(col) == _primary_family
+  ]
+  if len(_combo_keys) >= 2:
     second_type = "combo" if is_time_axis else "bar"
     charts.append(
       ChartConfig(
         type=second_type,
         x_key=x_key,
-        y_keys=numeric_cols[:2],
+        y_keys=_combo_keys,
         title="So sánh các chỉ số chính",
-        description=_build_chart_description(second_type, x_key, numeric_cols[:2], rows, labels_map),
+        description=_build_chart_description(second_type, x_key, _combo_keys, rows, labels_map),
         colors=DEFAULT_CHART_COLORS,
       )
     )
