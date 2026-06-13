@@ -1316,6 +1316,41 @@ def _mechanical_trend_6m(
 
 
 # ---------------------------------------------------------------------------
+# B8 — Chart point-drill: customer clicked on mechanical top-customer chart
+# ---------------------------------------------------------------------------
+
+def _mechanical_drill_by_customer(
+    plan: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+    limit: int,
+) -> str | None:
+    """B8: Direct customer-point drill for mechanical chart clicks.
+
+    Fires when conversation_context carries drill=True and focus_dimension=customer_name.
+    Returns correct mechanical columns (customer_name, channel, sales_revenue,
+    order_count) so the DrillResultModal never shows heavy-industry labels.
+    """
+    if not conversation_context or not conversation_context.get("drill"):
+        return None
+    focus_dim = str(conversation_context.get("focus_dimension") or "").strip().lower()
+    if focus_dim != "customer_name":
+        return None
+    sql = (
+        "SELECT c.customer_name AS customer_name, "
+        "c.channel AS channel, "
+        "ROUND(SUM(so.revenue), 0) AS sales_revenue, "
+        "COUNT(DISTINCT so.order_id) AS order_count "
+        "FROM fact_sales_order so "
+        "JOIN dim_customer c ON c.customer_id = so.customer_id "
+        "WHERE so.status NOT IN ('cancelled', 'draft')"
+    )
+    where = build_followup_where_clause(
+        conversation_context, {"customer_name": "c.customer_name", "channel": "c.channel"}
+    )
+    sql = apply_where_clause(sql, where)
+    return f"{sql} GROUP BY c.customer_name, c.channel ORDER BY sales_revenue DESC LIMIT {limit}"
+
+
 # B7 — Follow-up drill: machine → downtime reasons via conversation_context
 # ---------------------------------------------------------------------------
 
@@ -1570,7 +1605,11 @@ def build_nonheavy_deterministic_sql(
             return result
 
     elif template == "mechanical_manufacturing":
-        # B7 first — follow-up drill takes priority over generic builders
+        # B8 first — chart point-drill by customer (avoids heavy-label fallthrough to LLM)
+        result = _mechanical_drill_by_customer(plan, conversation_context, limit)
+        if result:
+            return result
+        # B7 — machine → downtime follow-up drill
         result = _mechanical_followup_downtime_drill(plan, conversation_context, limit)
         if result:
             return result

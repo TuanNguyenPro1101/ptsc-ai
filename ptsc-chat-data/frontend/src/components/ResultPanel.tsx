@@ -190,7 +190,7 @@ function ReadonlyActionCard({ action }: { action: ActionItem }) {
   );
 }
 
-export function ResultPanel({ data, isAdmin = false, onDrillClick, onBrushDrill }: { data: QueryResponse; isAdmin?: boolean; onDrillClick?: (dimension: string, value: string) => void; onBrushDrill?: (dimension: string, dateFrom: string, dateTo: string) => void }) {
+export function ResultPanel({ data, isAdmin = false, onDrillClick, onBrushDrill }: { data: QueryResponse; isAdmin?: boolean; onDrillClick?: (dimension: string, value: string, yKey?: string, yLabel?: string) => void; onBrushDrill?: (dimension: string, dateFrom: string, dateTo: string, yKey?: string, yLabel?: string) => void }) {
   const [activeTab, setActiveTab] = useState<'overview' | 'data'>('overview');
   const publicDemoMode = PUBLIC_DEMO_MODE;
 
