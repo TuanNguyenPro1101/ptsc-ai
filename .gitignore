@@ -23,3 +23,12 @@ __pycache__/
 # Import-preview/commit scratch dirs written under test_data by local smoke runs
 ptsc-chat-data/scripts/test_data/canonical_commit/
 ptsc-chat-data/scripts/test_data/canonical_preview/
+# Local agent/editor state (machine-specific; shared .claude config can still be added explicitly)
+.claude/settings.local.json
+.claude/worktrees/
+.vscode/
+# iCloud sync duplicate artifacts ("name 2.ext") — never commit these
+* [0-9].py
+* [0-9].md
+* [0-9].sql
+* [0-9].example

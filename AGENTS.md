@@ -16,6 +16,8 @@ Thứ tự bắt buộc:
 
 Nếu chưa đọc cả bốn, **dừng lại**. Không bắt đầu bất kỳ task nào.
 
+**Trước khi sửa luồng query/insight/chart**, đọc thêm `ptsc-chat-data/docs/ORCA_E2E_PIPELINE.md` (bản đồ request→response dựng từ source). Bài học lặp lại: fix ở tầng component (heuristic_plan / build_deterministic_sql / `_has_declared_metric_unit`) có thể PASS trong khi pipeline thật `run_pipeline` (LLM planner + vòng validate/correct + insight/fusion) vẫn FAIL — **luôn verify bằng `/api/query` thật**, và đừng monkeypatch chính hàm đang nghi lỗi trong test (sẽ che bug, để CI xanh mà prod đỏ).
+
 > Lưu ý cascade quan trọng (xem MEMORY.md §3): pipeline được xây heavy_industry-first. Khi sửa cho template non-heavy (`commerce_logistics`, `real_estate_services`, `mechanical_manufacturing`), audit ĐỦ các tầng sinh SQL (metric catalog → prompt → deterministic builders → QUERY_COMPILER → LLM), đừng chỉ sửa prompt. Repro RAG/intent phải bật `ENABLE_RAG=true` (local mặc định false).
 
 > Lưu ý setup local/prod (Mac): local manual-test hiện dùng frontend `http://localhost:5173` trỏ backend `http://localhost:8010/api`, auth header-mode (`VITE_AUTH_ENABLED=false`), user `codex@local`, org `default`, role `Admin`, template mặc định **heavy_industry + mock/sample data**. Không nhầm với prod: Railway/Vercel dùng Supabase JWT, `DATA_CONNECTOR=postgres`, tenant thật theo `orgs.industry` (có thể là mechanical/manufacturing), không mặc định heavy. Muốn test RAG/Web Fusion local phải bật flag tương ứng (`ENABLE_RAG=true`, `WEB_FUSION_ENABLED=true` + allowlist).
