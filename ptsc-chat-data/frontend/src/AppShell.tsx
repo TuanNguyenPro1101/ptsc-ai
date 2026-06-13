@@ -164,7 +164,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const effectiveLatestData = latestData ?? (isOffline ? snapshot.result : null);
 
   // C2 (Phase 2): a chart click runs a guarded finer-grain query via the pipeline.
-  const handleDrill = async (dimension: string, value: string) => {
+  const handleDrill = async (dimension: string, value: string, yKey?: string, yLabel?: string) => {
     if (!effectiveLatestData) return;
     setDrillLoading(true);
     setDrillResponse(null);
@@ -175,6 +175,8 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
         session_id: currentSessionId,
         dimension,
         value,
+        parent_metric: yKey,
+        parent_metric_label: yLabel,
       });
       setDrillResponse(resp);
     } catch {
@@ -185,7 +187,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   };
 
   // C2 brush: a confirmed time-range selection re-queries that window via the pipeline.
-  const handleBrushDrill = async (dimension: string, dateFrom: string, dateTo: string) => {
+  const handleBrushDrill = async (dimension: string, dateFrom: string, dateTo: string, yKey?: string, yLabel?: string) => {
     if (!effectiveLatestData) return;
     setDrillLoading(true);
     setDrillResponse(null);
@@ -198,6 +200,8 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
         date_from: dateFrom,
         date_to: dateTo,
         target_grain: dimension,
+        parent_metric: yKey,
+        parent_metric_label: yLabel,
       });
       setDrillResponse(resp);
     } catch {

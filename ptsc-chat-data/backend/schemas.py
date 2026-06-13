@@ -1306,6 +1306,11 @@ class ChartDrillRequest(BaseModel):
 
     persona_id: Optional[str] = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
 
+    # Parent chart metric context — used to keep the drill label consistent with
+    # the clicked chart (e.g. oee brush drill must not re-label as doanh thu).
+    parent_metric: Optional[str] = Field(default=None, max_length=100)
+    parent_metric_label: Optional[str] = Field(default=None, max_length=200)
+
 
 class ChartDrillLineage(BaseModel):
     parent_query_id: str
@@ -1336,3 +1341,7 @@ class ChartDrillResponse(BaseModel):
     self_verify_passed: Optional[bool] = None
     ast_enforced: bool = False
     cached: bool = False
+    # Echoed back from the request so the modal can label correctly even when
+    # the drill re-query returns different column names than the parent chart.
+    parent_metric: Optional[str] = None
+    parent_metric_label: Optional[str] = None

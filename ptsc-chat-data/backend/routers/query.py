@@ -1409,6 +1409,8 @@ async def chart_drill(req: ChartDrillRequest, request: Request):
         db_path=db_path,
         access_context=access_context,
         session_id=req.session_id,
+        parent_metric=req.parent_metric,
+        parent_metric_label=req.parent_metric_label,
     )
 
     if "error" in drill_result and not drill_result.get("sql"):
@@ -1434,6 +1436,13 @@ async def chart_drill(req: ChartDrillRequest, request: Request):
         except Exception as pp_err:
             logger.debug("chart_drill: postprocess failed (non-critical): %s", pp_err)
 
+    # Ensure column_labels is always populated — fall back to field_labels when
+    # the pipeline result didn't populate them (e.g. some abstain paths).
+    col_labels = drill_result.get("column_labels") or {}
+    if not col_labels and drill_result.get("columns"):
+        from semantic import field_labels as _field_labels
+        col_labels = _field_labels(drill_result["columns"])
+
     lineage = ChartDrillLineage(
         parent_query_id=drill_result["lineage"]["parent_query_id"],
         drill_dimension=drill_result["lineage"]["drill_dimension"],
@@ -1449,7 +1458,7 @@ async def chart_drill(req: ChartDrillRequest, request: Request):
         drill_question=drill_result["drill_question"],
         sql=drill_result.get("sql", ""),
         columns=drill_result.get("columns", []),
-        column_labels=drill_result.get("column_labels", {}),
+        column_labels=col_labels,
         rows=drill_result.get("rows", []),
         charts=charts,
         insight=insight,
@@ -1460,4 +1469,6 @@ async def chart_drill(req: ChartDrillRequest, request: Request):
         self_verify_passed=drill_result.get("self_verify_passed"),
         ast_enforced=drill_result.get("ast_enforced", False),
         cached=drill_result.get("cached", False),
+        parent_metric=req.parent_metric,
+        parent_metric_label=req.parent_metric_label,
     )

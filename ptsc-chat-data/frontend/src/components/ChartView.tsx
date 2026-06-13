@@ -137,10 +137,11 @@ export function ChartView({
    *  @param dimension - the drill dimension (config.drill_dim or config.x_key)
    *  @param value     - the clicked x-axis value (e.g. "Offshore", "2024-03")
    */
-  onDrillClick?: (dimension: string, value: string) => void;
+  onDrillClick?: (dimension: string, value: string, yKey?: string, yLabel?: string) => void;
   /** C2 brush: called when the user confirms a time-range selection on a
-   *  brushable line/area chart. Only fires when config.brushable === true. */
-  onBrushDrill?: (dimension: string, dateFrom: string, dateTo: string) => void;
+   *  brushable line/area chart. Only fires when config.brushable === true.
+   *  yKey/yLabel carry the primary metric so the drill modal can label correctly. */
+  onBrushDrill?: (dimension: string, dateFrom: string, dateTo: string, yKey?: string, yLabel?: string) => void;
 }) {
   const [isCompact, setIsCompact] = useState(false);
   const [visible, setVisible] = useState(false);
@@ -298,18 +299,21 @@ export function ChartView({
   };
 
   // C2: drill-down helper — only fires when config.drillable + onDrillClick provided
+  const primaryYKey = config.y_keys?.[0];
+  const primaryYLabel = primaryYKey ? (columnLabels?.[primaryYKey] || primaryYKey) : undefined;
+
   const handleBarClick = (barData: any) => {
     if (!config.drillable || !onDrillClick) return;
     const dim = config.drill_dim || config.x_key;
     const val = barData?.[config.x_key] ?? barData?.activeLabel ?? barData?.name;
-    if (dim && val != null) onDrillClick(String(dim), String(val));
+    if (dim && val != null) onDrillClick(String(dim), String(val), primaryYKey, primaryYLabel);
   };
 
   const handlePieClick = (pieData: any) => {
     if (!config.drillable || !onDrillClick) return;
     const dim = config.drill_dim || config.x_key;
     const val = pieData?.name ?? pieData?.[config.x_key];
-    if (dim && val != null) onDrillClick(String(dim), String(val));
+    if (dim && val != null) onDrillClick(String(dim), String(val), primaryYKey, primaryYLabel);
   };
 
   const drillCursor = config.drillable && onDrillClick ? 'pointer' : undefined;
@@ -323,7 +327,7 @@ export function ChartView({
   };
   const confirmBrushDrill = () => {
     if (!brushWindow || !onBrushDrill) return;
-    onBrushDrill(String(config.drill_dim || config.x_key), brushWindow.from, brushWindow.to);
+    onBrushDrill(String(config.drill_dim || config.x_key), brushWindow.from, brushWindow.to, primaryYKey, primaryYLabel);
     setBrushWindow(null);
   };
 

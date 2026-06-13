@@ -72,6 +72,8 @@ def _synthesise_drill_question(
     date_from: str | None,
     date_to: str | None,
     target_grain: str | None,
+    parent_metric: str | None = None,
+    parent_metric_label: str | None = None,
 ) -> str:
     """Build a concrete Vietnamese drill question from the drill context.
 
@@ -79,14 +81,22 @@ def _synthesise_drill_question(
       parent: "Top 5 dự án theo doanh thu" + dimension=business_unit + value=Offshore
       → "Phân tích chi tiết doanh thu cho đơn vị kinh doanh 'Offshore'"
 
-      parent question + date_from/date_to (brush)
-      → "Phân tích chi tiết theo tháng từ 2024-01 đến 2024-06: <parent_question>"
+      parent question + date_from/date_to (brush) + parent_metric=oee
+      → "Xu hướng OEE (hiệu suất thiết bị) theo ngày từ 2024-01 đến 2024-03"
     """
     dim_label = _dim_label(dimension)
 
     if date_from and date_to:
-        # Brush/zoom: re-query the selected date range
         grain_label = _dim_label(target_grain or "tháng")
+        # When the parent chart metric is known, lead with it so the planner
+        # gets an unambiguous signal (e.g. oee brush → "Xu hướng OEE theo ngày
+        # từ …" rather than the generic "Phân tích chi tiết" prefix which can
+        # mis-route to a revenue builder on the mechanical template).
+        if parent_metric_label:
+            return (
+                f"Xu hướng {parent_metric_label} theo {grain_label} "
+                f"từ {date_from} đến {date_to}: {parent_question}"
+            )
         return (
             f"Phân tích chi tiết theo {grain_label} từ {date_from} đến {date_to}: "
             f"{parent_question}"
@@ -125,6 +135,8 @@ async def execute_drill(
     db_path: str,
     access_context: dict[str, Any] | None,
     session_id: str,
+    parent_metric: str | None = None,
+    parent_metric_label: str | None = None,
 ) -> dict[str, Any]:
     """Run a drill-down query and record its lineage.
 
@@ -168,6 +180,8 @@ async def execute_drill(
         date_from=date_from,
         date_to=date_to,
         target_grain=target_grain,
+        parent_metric=parent_metric,
+        parent_metric_label=parent_metric_label,
     )
 
     # Build a conversation context that scopes the drill to the clicked value

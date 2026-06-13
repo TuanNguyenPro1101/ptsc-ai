@@ -26,6 +26,37 @@ function drillDimensionLabel(response: ChartDrillResponse): string {
   return response.column_labels?.[raw] || DRILL_DIMENSION_LABELS[raw] || raw.replaceAll('_', ' ');
 }
 
+/** Infer cell format from the column name. Mirrors ChartView's inferMetricKind. */
+function _inferKind(col: string): 'currency' | 'ratio' | 'count' | 'other' {
+  const n = col.toLowerCase();
+  if (/(revenue|profit|cost|value|billing|gap|billed|cogs|amount|commission|salary)/i.test(n)) return 'currency';
+  if (/(oee|_rate|_pct|margin|utilization|yield_rate|availability|performance|quality_rate)/i.test(n)) return 'ratio';
+  if (/(count|qty|quantity|units|orders|incident)/i.test(n)) return 'count';
+  return 'other';
+}
+
+/** Format a drill table cell value for display. */
+function formatDrillCell(col: string, value: unknown): string {
+  if (value == null || value === '') return '—';
+  const str = String(value);
+  const num = Number(str.replace(/,/g, ''));
+  if (isNaN(num)) return str;
+  const kind = _inferKind(col);
+  if (kind === 'currency') {
+    const abs = Math.abs(num);
+    if (abs >= 1e9) return `${(num / 1e9).toFixed(1)} tỷ`;
+    if (abs >= 1e6) return `${(num / 1e6).toFixed(1)} tr`;
+    return new Intl.NumberFormat('vi-VN').format(Math.round(num));
+  }
+  if (kind === 'ratio') {
+    const pct = Math.abs(num) <= 1.5 ? num * 100 : num;
+    return `${pct.toFixed(1)}%`;
+  }
+  if (kind === 'count') return new Intl.NumberFormat('vi-VN').format(Math.round(num));
+  if (Number.isInteger(num)) return str;
+  return num.toFixed(2);
+}
+
 /**
  * C2 (Phase 2): renders the result of a pipeline-backed chart drill.
  * The number, SQL and lineage are all from a real guarded query — never a
@@ -105,7 +136,7 @@ export function DrillResultModal({
                       <tr key={i} className="border-t border-slate-50">
                         {response.columns.map((c) => (
                           <td key={c} className="px-3 py-2 text-ink">
-                            {String(row[c] ?? '')}
+                            {formatDrillCell(c, row[c])}
                           </td>
                         ))}
                       </tr>
@@ -117,7 +148,9 @@ export function DrillResultModal({
 
             <div className="flex flex-wrap gap-2 mb-3 text-xs">
               <span className="px-2 py-1 rounded-lg bg-slate-100 text-ink-soft">
-                Chi tiết theo {drillDimensionLabel(response)}: {response.lineage?.drill_value ?? '—'}
+                {response.lineage?.date_from && response.lineage?.date_to
+                  ? `${response.parent_metric_label || drillDimensionLabel(response)} · ${response.lineage.date_from} → ${response.lineage.date_to}`
+                  : `Chi tiết theo ${drillDimensionLabel(response)}: ${response.lineage?.drill_value ?? '—'}`}
               </span>
               {response.ast_enforced && (
                 <span className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700">AST enforced</span>

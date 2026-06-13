@@ -51,6 +51,10 @@ export interface ChartDrillRequest {
   date_to?: string | null;
   target_grain?: string | null;
   persona_id?: string | null;
+  /** Parent chart metric key (e.g. "oee") — keeps drill label consistent with the clicked chart. */
+  parent_metric?: string | null;
+  /** Human-readable Vietnamese label for parent_metric (e.g. "OEE (hiệu suất thiết bị)"). */
+  parent_metric_label?: string | null;
 }
 
 /** C2 (Phase 2): drill response from /api/query/drill */
@@ -78,6 +82,8 @@ export interface ChartDrillResponse {
   self_verify_passed?: boolean | null;
   ast_enforced: boolean;
   cached: boolean;
+  parent_metric?: string | null;
+  parent_metric_label?: string | null;
 }
 
 export interface RequestIntentDecision {
