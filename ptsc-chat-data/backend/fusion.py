@@ -337,7 +337,7 @@ _CONCERN_METRIC_HINTS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (r"rui ro|rủi ro|giao hang|giao hàng|tre giao|trễ giao|downtime|dung may|dừng máy",
      ("downtime", "duration", "dung_may")),
     (r"doanh thu|revenue|\bsales\b", ("sales_revenue", "revenue", "room_revenue")),
-    (r"loi nhuan|lợi nhuận|margin|profit", ("gross_profit", "profit", "margin")),
+    (r"loi nhuan|lợi nhuận|margin|profit|bien loi|biên lợi", ("gross_margin_pct", "gross_profit", "profit", "margin")),
     (r"san luong|sản lượng|output|yield", ("actual_qty", "output", "yield")),
 )
 

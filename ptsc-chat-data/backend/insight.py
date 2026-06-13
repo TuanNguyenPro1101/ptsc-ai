@@ -1682,9 +1682,14 @@ def build_deterministic_insight_payload(
       f"Nhóm kết quả đang được sắp xếp theo {metric_label.lower()} và duy trì mức trung bình {_format_value_for_column(metric_column, avg_value)}."
     )
   if not causes:
-    causes.append(
-      f"Khác biệt hiệu quả giữa các {dimension_label.lower()} đến từ quy mô doanh thu và biên lợi nhuận không đồng đều."
-    )
+    if metric_family_for_column(metric_column) == "currency_vnd":
+      causes.append(
+        f"Khác biệt hiệu quả giữa các {dimension_label.lower()} đến từ quy mô doanh thu và biên lợi nhuận không đồng đều."
+      )
+    else:
+      causes.append(
+        f"Chênh lệch {metric_label.lower()} giữa các {dimension_label.lower()} phản ánh mức độ hoạt động và hiệu suất vận hành khác nhau."
+      )
   if not actions:
     actions.append(
       ActionItem(
