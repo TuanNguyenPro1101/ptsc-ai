@@ -335,3 +335,24 @@ def test_web_search_mode_off_downgrades_existing_web_fusion_intent(monkeypatch) 
 
     assert out.request_intent == "analytics_query"
     assert req.web_search_mode == "off"
+
+
+def test_sql_authority_headline_surfaces_gross_margin_pct_for_margin_questions() -> None:
+    """G3 (Batch 3): margin questions must lead with gross_margin_pct from SQL,
+    not incidental revenue. Uses the real _CONCERN_METRIC_HINTS — no stub."""
+    import fusion as F
+
+    sql = {"rows": [
+        {"customer_name": "Khách hàng A", "sales_revenue": 500_000_000, "gross_margin_pct": 0.32},
+        {"customer_name": "Khách hàng B", "sales_revenue": 800_000_000, "gross_margin_pct": 0.18},
+    ]}
+    margin_q = "Biên lợi nhuận gộp theo khách hàng tháng này là bao nhiêu?"
+    headline = F._sql_authority_headline(margin_q, sql)
+    # Revenue leader is B, but margin question → should lead with gross_margin_pct leader (A)
+    assert "gross_margin_pct" in headline
+    assert "Khách hàng A" in headline
+
+    # Revenue question still leads with revenue leader (B)
+    rev_q = "Doanh thu theo khách hàng tháng này là bao nhiêu?"
+    rev_headline = F._sql_authority_headline(rev_q, sql)
+    assert "Khách hàng B" in rev_headline

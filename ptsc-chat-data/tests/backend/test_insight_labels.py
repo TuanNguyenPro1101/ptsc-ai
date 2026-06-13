@@ -280,3 +280,36 @@ def test_ratio_sanitize_is_idempotent() -> None:
     once = insight._sanitize_insight_text_payload(payload, labels_map, rows, columns)
     twice = insight._sanitize_insight_text_payload(once, labels_map, rows, columns)
     assert once == twice
+
+
+def test_build_deterministic_insight_no_revenue_boilerplate_for_oee() -> None:
+    """P2 (Batch 3): the fallback causes text must NOT mention 'doanh thu/biên lợi nhuận'
+    when the primary metric is OEE, downtime, or production qty (count family).
+    Uses the real build_deterministic_insight_payload — no function stub."""
+    oee_rows = [
+        {"machine_name": "Máy A", "oee": 0.82},
+        {"machine_name": "Máy B", "oee": 0.65},
+        {"machine_name": "Máy C", "oee": 0.71},
+    ]
+    result = insight.build_deterministic_insight_payload(
+        question="OEE theo máy tháng này là bao nhiêu?",
+        rows=oee_rows,
+        columns=["machine_name", "oee"],
+        tables=["fact_production_run"],
+    )
+    causes_text = " ".join(result.causes).lower()
+    assert "doanh thu" not in causes_text, f"Revenue boilerplate leaked into OEE causes: {result.causes}"
+    assert "biên lợi nhuận" not in causes_text, f"Margin boilerplate leaked into OEE causes: {result.causes}"
+
+    downtime_rows = [
+        {"machine_name": "Máy A", "downtime_hours": 12.5},
+        {"machine_name": "Máy B", "downtime_hours": 3.2},
+    ]
+    result2 = insight.build_deterministic_insight_payload(
+        question="Thời gian dừng máy theo thiết bị tháng này?",
+        rows=downtime_rows,
+        columns=["machine_name", "downtime_hours"],
+        tables=["fact_production_run"],
+    )
+    causes_text2 = " ".join(result2.causes).lower()
+    assert "doanh thu" not in causes_text2, f"Revenue boilerplate leaked into downtime causes: {result2.causes}"
