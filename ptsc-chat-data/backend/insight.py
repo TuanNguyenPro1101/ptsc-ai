@@ -209,6 +209,13 @@ def _replace_exact_numeric_mentions(text: str, raw_value: float, replacement: st
   return output
 
 
+# Count-family columns are chartable only when they read as a real measure: a
+# unit-token suffix or a known dimensionless KPI. Keeps "OEE/downtime by day"
+# charts working without admitting arbitrary unknown numerics.
+_MEASURE_UNIT_TOKENS = ("_hours", "_qty", "_days", "_minutes", "_turnover", "_score", "_index")
+_KNOWN_BARE_METRICS = {"oee", "availability", "performance", "quality_rate", "yield_rate", "utilization"}
+
+
 def _has_declared_metric_unit(metric_key: str) -> bool:
   normalized = str(metric_key or "").strip().lower()
   if not normalized:
@@ -220,6 +227,20 @@ def _has_declared_metric_unit(metric_key: str) -> bool:
   if normalized.endswith("_count") or normalized.startswith("count_"):
     return True
   if normalized in {"active_contracts", "active_contracts_feb", "active_contracts_mar"}:
+    return True
+  # Reconcile with the family classifier: the narrow exact-match sets above miss
+  # real measures its substring/suffix rules already recognize — e.g. sales_revenue
+  # / product_sales_revenue (currency via "revenue") and gross_margin_pct (pct).
+  # Silently dropping these excluded them from charts (prod: "top khách hàng theo
+  # doanh thu" plotted order_count instead of revenue).
+  if metric_family_for_column(normalized) in {"currency_vnd", "ratio", "percentage"}:
+    return True
+  # Count-family bare measures: accept only ones carrying a unit token (e.g.
+  # downtime_hours, actual_qty, lead_time_days, mtbf_hours) or a known
+  # dimensionless KPI (oee/availability/...). This re-admits "OEE theo ngày"
+  # (prod: got NO chart) while still rejecting genuinely-unknown numerics like a
+  # stray "mystery_metric" — count alone is too broad to whitelist wholesale.
+  if normalized in _KNOWN_BARE_METRICS or normalized.endswith(_MEASURE_UNIT_TOKENS):
     return True
   return False
 
@@ -951,12 +972,23 @@ def _pick_target_id(row: dict[str, Any], dimension_column: str) -> str | None:
 
 def _metric_preferences_from_question(question: str | None) -> list[str]:
   normalized = str(question or "").lower()
+  # Delivery-risk / downtime concern is checked BEFORE revenue so the insight
+  # ranks the same driver the fusion headline does (mirrors
+  # fusion._CONCERN_METRIC_HINTS ordering). A question like "...giảm rủi ro giao
+  # hàng" that incidentally mentions "doanh thu SKU" must rank by downtime, not
+  # revenue — otherwise the Nguyên nhân/Xu hướng block contradicts the SQL-
+  # authority conclusion above it. If no downtime/OTD column exists, _pick_
+  # primary_metric falls through to the revenue/preferred_order fallback.
+  if re.search(
+    r"(rủi\s*ro|rui\s*ro|giao\s*hàng|giao\s*hang|trễ\s*giao|tre\s*giao|đúng\s*hạn|dung\s*hạn|downtime|dừng\s*máy|dung\s*may)",
+    normalized,
+    flags=re.IGNORECASE,
+  ):
+    return ["downtime_hours", "duration_minutes", "downtime_minutes", "otd_pct", "late_order_count", "downtime_hours_by_reason"]
   if re.search(r"(doanh\s*thu|revenue|sales)", normalized, flags=re.IGNORECASE):
     return ["sales_revenue", "revenue", "revenue_net", "recognized_revenue", "booking_revenue", "room_revenue"]
   if re.search(r"(loi\s*nhuan|lợi\s*nhuận|bien\s*loi|biên\s*lợi|margin|profit)", normalized, flags=re.IGNORECASE):
     return ["gross_margin_pct", "margin_pct", "gross_profit", "profit", "margin"]
-  if re.search(r"(downtime|dung\s*may|dừng\s*máy)", normalized, flags=re.IGNORECASE):
-    return ["downtime_hours", "duration_minutes", "downtime_minutes", "downtime_hours_by_reason"]
   if re.search(r"\boee\b|hieu\s*suat|hiệu\s*suất", normalized, flags=re.IGNORECASE):
     return ["oee", "availability", "performance", "quality_rate"]
   if re.search(r"(san\s*luong|sản\s*lượng|output|yield)", normalized, flags=re.IGNORECASE):

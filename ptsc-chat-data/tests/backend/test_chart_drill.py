@@ -285,6 +285,80 @@ def test_day_grain_fallback_chart_renders_brushable_line(monkeypatch):
     assert charts[0].brushable is True
 
 
+# --- Real-function regression guards (NO _has_declared_metric_unit monkeypatch) ---
+# The prod E2E re-test (2026-06-13) found "OEE theo ngày" rendered no chart and
+# "top khách hàng theo doanh thu" charted order_count — yet the tests above passed.
+# Root cause: those tests stub `_has_declared_metric_unit` to True, masking that the
+# REAL function returned False for sales_revenue / oee / downtime_hours (it gated on
+# narrow exact-match sets, disagreeing with metric_family_for_column). These guards
+# exercise the real function so the masking can't recur.
+
+
+def test_has_declared_metric_unit_matches_family_classifier():
+    import insight
+
+    for col in ("sales_revenue", "product_sales_revenue", "oee", "downtime_hours",
+                "gross_margin_pct", "run_count", "order_count"):
+        assert insight._has_declared_metric_unit(col) is True, col
+    # identifiers / text stay non-chartable
+    for col in ("customer_id", "machine_code", "order_id"):
+        assert insight._has_declared_metric_unit(col) is False, col
+
+
+def test_oee_by_day_produces_chart_with_real_unit_gate(monkeypatch):
+    """Câu 3 prod blocker: OEE-by-day rendered NO chart because the real
+    _has_declared_metric_unit dropped `oee` → numeric_cols empty → []."""
+    import insight
+
+    monkeypatch.setattr(insight.settings, "CHART_DRILL_ENABLED", True)
+    rows = [{"period": f"2026-05-{d:02d}", "oee": round(0.50 + 0.004 * d, 3)} for d in range(1, 20)]
+    charts = insight._apply_drillable(
+        insight._fallback_chart_configs("OEE theo ngày trong tháng gần nhất", rows, ["period", "oee"], {})
+    )
+    assert charts, "OEE-by-day must produce a chart"
+    assert charts[0].type == "line" and charts[0].y_keys == ["oee"]
+    assert charts[0].brushable is True
+
+
+def test_revenue_ranking_picks_revenue_with_real_unit_gate():
+    """Câu 4 prod blocker: real gate dropped sales_revenue, leaving only
+    order_count → chart plotted order_count despite "...theo doanh thu"."""
+    import insight
+
+    rows = [
+        {"customer_name": "Samsung Supplier Center", "sales_revenue": 337_450_000, "order_count": 13},
+        {"customer_name": "Honda VN Vendor Hub", "sales_revenue": 250_000_000, "order_count": 9},
+    ]
+    charts = insight._fallback_chart_configs(
+        "Top 5 khách hàng theo doanh thu", rows,
+        ["customer_name", "sales_revenue", "order_count"], {},
+    )
+    assert charts
+    assert charts[0].y_keys == ["sales_revenue"]  # the question metric, not order_count
+    assert all("order_count" not in (c.y_keys or []) for c in charts)
+
+
+def test_delivery_risk_insight_ranks_downtime_not_revenue():
+    """Câu 5 prod blocker: the question mentions "doanh thu SKU" but asks to reduce
+    delivery RISK → the insight must rank by downtime (matching the fusion headline),
+    not lead with revenue/Makino which contradicts the SQL-authority conclusion."""
+    import insight
+
+    q = ("Dựa trên dữ liệu doanh thu SKU và SOP bảo trì CNC, ORCA nên ưu tiên kiểm soát "
+         "sản phẩm/máy nào nếu muốn giảm rủi ro giao hàng?")
+    rows = [
+        {"machine_name": "Makino V33 CNC Mill", "sales_revenue": 136_604_434, "downtime_hours": 5.83, "run_count": 11},
+        {"machine_name": "AIDA NC1 Press 110T", "sales_revenue": 86_536_845, "downtime_hours": 19.05, "run_count": 38},
+        {"machine_name": "Haas ST-20 CNC Lathe", "sales_revenue": 123_192_362, "downtime_hours": 2.2, "run_count": 10},
+    ]
+    cols = ["machine_name", "sales_revenue", "downtime_hours", "run_count"]
+    payload = insight.build_deterministic_insight_payload(q, rows, cols, ["fact_sales_order", "dim_machine"])
+    blob = " ".join([payload.summary, *payload.trends, *payload.causes])
+    assert "AIDA NC1 Press 110T" in payload.summary  # ranked by the risk driver
+    assert "dừng máy" in payload.summary  # downtime, not "doanh thu"
+    assert "Makino" not in blob  # no revenue-leader contradiction
+
+
 def test_drill_endpoint_parses_body_and_gates_on_flag(monkeypatch):
     """Flag-off → 404, which proves the request body model actually parses.
     (A broken/unresolved annotation on the route would 422 here instead — this
