@@ -85,7 +85,9 @@ def metric_family_for_column(column: str, sample: Any = None) -> MetricFamily:
     if normalized in PERCENTAGE_COLUMNS or normalized.endswith("_pct") or normalized.endswith("_percent"):
         return "percentage"
     if normalized in CURRENCY_COLUMNS or any(
-        token in normalized for token in ("revenue", "cost", "profit", "value", "billed", "billing_gap", "exposure")
+        token in normalized
+        for token in ("revenue", "cost", "profit", "value", "billed", "billing_gap",
+                      "exposure", "amount", "cogs", "commission")
     ):
         return "currency_vnd"
     if normalized in RATIO_COLUMNS or any(

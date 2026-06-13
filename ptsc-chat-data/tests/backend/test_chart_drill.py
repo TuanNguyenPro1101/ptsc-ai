@@ -305,6 +305,29 @@ def test_has_declared_metric_unit_matches_family_classifier():
         assert insight._has_declared_metric_unit(col) is False, col
 
 
+def test_metric_unit_gate_covers_sibling_builder_columns():
+    """Audit follow-up (same bug class as câu 3/4): builder aliases that the
+    family classifier was misreading. Currency-amount columns must be currency
+    (fixes chart-drop AND raw-number formatting); inventory/total counts must be
+    chartable; identifiers stay out even when their name contains a measure token
+    (order_id contains 'order')."""
+    import insight
+    from units import metric_family_for_column
+
+    # money columns the classifier missed (no revenue/cost/value token) → currency
+    for col in ("outstanding_amount", "total_cogs", "total_commission"):
+        assert metric_family_for_column(col) == "currency_vnd", col
+        assert insight._has_declared_metric_unit(col) is True, col
+    # real count measures dropped before (qty_ prefix / total_ aggregates)
+    for col in ("qty_on_hand", "qty_wip", "total_units", "total_bookings", "total_deliveries"):
+        assert insight._has_declared_metric_unit(col) is True, col
+    # identifiers must stay rejected despite a measure substring in the name
+    for col in ("order_id", "line_id", "reason_code"):
+        assert insight._has_declared_metric_unit(col) is False, col
+    # genuinely-unknown numeric still rejected
+    assert insight._has_declared_metric_unit("mystery_metric") is False
+
+
 def test_oee_by_day_produces_chart_with_real_unit_gate(monkeypatch):
     """Câu 3 prod blocker: OEE-by-day rendered NO chart because the real
     _has_declared_metric_unit dropped `oee` → numeric_cols empty → []."""

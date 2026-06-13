@@ -209,10 +209,17 @@ def _replace_exact_numeric_mentions(text: str, raw_value: float, replacement: st
   return output
 
 
-# Count-family columns are chartable only when they read as a real measure: a
-# unit-token suffix or a known dimensionless KPI. Keeps "OEE/downtime by day"
-# charts working without admitting arbitrary unknown numerics.
-_MEASURE_UNIT_TOKENS = ("_hours", "_qty", "_days", "_minutes", "_turnover", "_score", "_index")
+# Count-family columns are chartable only when they read as a real measure: the
+# name carries a quantity/measure token (matched as a substring so qty_on_hand,
+# total_units, lead_time_days all qualify regardless of prefix/suffix) or it's a
+# known dimensionless KPI. Keeps "OEE/downtime/inventory by X" charts working
+# without admitting arbitrary unknown numerics (e.g. a stray "mystery_metric").
+_MEASURE_TOKENS = (
+    "hour", "qty", "quantity", "day", "minute", "count", "unit", "booking",
+    "delivery", "deliveries", "line", "order", "item", "incident", "shipment",
+    "turnover", "score", "index", "on_hand", "reserved", "wip", "available",
+    "runtime", "repair", "occupanc", "man_day",
+)
 _KNOWN_BARE_METRICS = {"oee", "availability", "performance", "quality_rate", "yield_rate", "utilization"}
 
 
@@ -233,14 +240,17 @@ def _has_declared_metric_unit(metric_key: str) -> bool:
   # / product_sales_revenue (currency via "revenue") and gross_margin_pct (pct).
   # Silently dropping these excluded them from charts (prod: "top khách hàng theo
   # doanh thu" plotted order_count instead of revenue).
-  if metric_family_for_column(normalized) in {"currency_vnd", "ratio", "percentage"}:
+  family = metric_family_for_column(normalized)
+  if family in {"currency_vnd", "ratio", "percentage"}:
     return True
-  # Count-family bare measures: accept only ones carrying a unit token (e.g.
-  # downtime_hours, actual_qty, lead_time_days, mtbf_hours) or a known
+  if family == "identifier":  # e.g. order_id — never a chartable measure
+    return False
+  # Count-family bare measures: accept ones carrying a quantity/measure token
+  # (downtime_hours, qty_on_hand, total_units, lead_time_days, …) or a known
   # dimensionless KPI (oee/availability/...). This re-admits "OEE theo ngày"
-  # (prod: got NO chart) while still rejecting genuinely-unknown numerics like a
-  # stray "mystery_metric" — count alone is too broad to whitelist wholesale.
-  if normalized in _KNOWN_BARE_METRICS or normalized.endswith(_MEASURE_UNIT_TOKENS):
+  # (prod: got NO chart) and inventory/AR charts while still rejecting genuinely-
+  # unknown numerics like a stray "mystery_metric" — count alone is too broad.
+  if normalized in _KNOWN_BARE_METRICS or any(token in normalized for token in _MEASURE_TOKENS):
     return True
   return False
 
