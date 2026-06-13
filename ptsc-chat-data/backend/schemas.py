@@ -229,7 +229,7 @@ class QueryPlan(BaseModel):
     ranking_metric: Optional[str] = None
     requested_fields: list[str] = []
     coverage_profile: list[str] = []
-    time_grain: Literal["month", "quarter", "year", "none"] = "none"
+    time_grain: Literal["day", "month", "quarter", "year", "none"] = "none"
     limit: int = 20
     hard_reasoning: bool = False
     rationale: str = ""

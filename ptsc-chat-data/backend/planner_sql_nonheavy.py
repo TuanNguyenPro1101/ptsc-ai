@@ -26,7 +26,7 @@ from planner_sql import (
 )
 from planner_text import sql_safe
 from schemas import QueryPlan
-from sql_dialect import date_cast, date_diff_days, month_bucket, month_offset
+from sql_dialect import date_cast, date_diff_days, day_bucket, month_bucket, month_offset
 
 
 # ---------------------------------------------------------------------------
@@ -1244,25 +1244,48 @@ def _mechanical_trend_6m(
     if plan.query_mode != "trend":
         return None
 
-    six_months_ago = month_offset("CURRENT_DATE", 6)
+    # Grain-aware bucket + window. "... theo ngày" → day bucket over a ~2-month
+    # window (covers the latest month at day grain → enough points for a
+    # brushable line); otherwise the original month bucket over 6 months. The
+    # bucket helper (a per-column closure) keeps each branch dialect-safe.
+    is_day = getattr(plan, "time_grain", "") == "day"
+    bucket = day_bucket if is_day else month_bucket
+    window_start = month_offset("CURRENT_DATE", 2 if is_day else 6)
+    period_limit = max(limit, 62) if is_day else limit
 
     if metric in ("sales_revenue", "revenue", "sales_by_channel"):
         dc = date_cast("so.order_date")
-        mb = month_bucket("so.order_date")
+        mb = bucket("so.order_date")
         return (
             f"SELECT {mb} AS period, "
             "ROUND(SUM(so.revenue), 0) AS sales_revenue, "
             "ROUND(SUM(so.revenue - so.cogs), 0) AS gross_profit, "
             "COUNT(DISTINCT so.order_id) AS order_count "
             "FROM fact_sales_order so "
-            f"WHERE {dc} >= {six_months_ago} "
+            f"WHERE {dc} >= {window_start} "
             "AND so.status NOT IN ('cancelled', 'draft') "
-            f"GROUP BY {mb} ORDER BY period ASC LIMIT {limit}"
+            f"GROUP BY {mb} ORDER BY period ASC LIMIT {period_limit}"
         )
 
-    if metric in ("oee", "production_yield", "defect_rate"):
+    # "Sản lượng / khối lượng sản xuất" is production VOLUME → lead with
+    # SUM(actual_qty); do NOT route it through the OEE formula (a ratio), which
+    # would chart OEE under a "sản lượng" question (prod E2E D2 finding).
+    if metric in ("production_yield", "production_output", "actual_qty"):
         dc = date_cast("pr.run_date")
-        mb = month_bucket("pr.run_date")
+        mb = bucket("pr.run_date")
+        return (
+            f"SELECT {mb} AS period, "
+            "SUM(pr.actual_qty) AS actual_qty, "
+            "SUM(pr.planned_qty) AS planned_qty, "
+            "SUM(pr.defect_qty) AS defect_qty "
+            "FROM fact_production_run pr "
+            f"WHERE {dc} >= {window_start} "
+            f"GROUP BY {mb} ORDER BY period ASC LIMIT {period_limit}"
+        )
+
+    if metric in ("oee", "defect_rate"):
+        dc = date_cast("pr.run_date")
+        mb = bucket("pr.run_date")
         return (
             f"SELECT {mb} AS period, "
             "ROUND(AVG(CASE WHEN pr.run_time_minutes > 0 AND m.capacity_per_hour > 0 THEN "
@@ -1273,20 +1296,20 @@ def _mechanical_trend_6m(
             "SUM(pr.actual_qty) AS actual_qty "
             "FROM fact_production_run pr "
             "JOIN dim_machine m ON m.machine_id = pr.machine_id "
-            f"WHERE {dc} >= {six_months_ago} "
-            f"GROUP BY {mb} ORDER BY period ASC LIMIT {limit}"
+            f"WHERE {dc} >= {window_start} "
+            f"GROUP BY {mb} ORDER BY period ASC LIMIT {period_limit}"
         )
 
     if metric in ("downtime_hours_by_reason", "downtime_hours"):
         dc = date_cast("dt.incident_date")
-        mb = month_bucket("dt.incident_date")
+        mb = bucket("dt.incident_date")
         return (
             f"SELECT {mb} AS period, "
             "ROUND(SUM(dt.duration_minutes) / 60.0, 2) AS downtime_hours, "
             "COUNT(dt.id) AS incident_count "
             "FROM fact_downtime dt "
-            f"WHERE {dc} >= {six_months_ago} "
-            f"GROUP BY {mb} ORDER BY period ASC LIMIT {limit}"
+            f"WHERE {dc} >= {window_start} "
+            f"GROUP BY {mb} ORDER BY period ASC LIMIT {period_limit}"
         )
 
     return None

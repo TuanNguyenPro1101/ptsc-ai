@@ -36,7 +36,7 @@ INTENT_PATTERN = {
 MODE_PATTERN = {
     "ranking": re.compile(r"(\btop(?:\s*\d+)?\b|xep\s*hang|xếp\s*hạng|cao\s*nhat|cao\s*nhất|thap\s*nhat|thấp\s*nhất|lon\s*nhat|lớn\s*nhất|nhi[eề]u\s*nh[aấ]t|liet\s*ke|liệt\s*kê|nào\s+lớn\s+nhất)", flags=re.IGNORECASE),
     "comparison": re.compile(r"(so\s*sanh|so\s*sánh|so\s*voi|so\s*với|compare|vs|đối\s*chiếu)", flags=re.IGNORECASE),
-    "trend": re.compile(r"(xu\s*huong|xu\s*hướng|trend|theo\s*thang|theo\s*tháng|theo\s*quy|theo\s*quý|theo\s*nam|theo\s*năm)", flags=re.IGNORECASE),
+    "trend": re.compile(r"(xu\s*huong|xu\s*hướng|trend|theo\s*ngay|theo\s*ngày|hang\s*ngay|hàng\s*ngày|theo\s*thang|theo\s*tháng|theo\s*quy|theo\s*quý|theo\s*nam|theo\s*năm)", flags=re.IGNORECASE),
     "risk": re.compile(r"(rui\s*ro|rủi\s*ro|cham|chậm|tre|trễ|risk|delay|cong\s*no|công\s*nợ)", flags=re.IGNORECASE),
     "breakdown": re.compile(r"(chi\s*tiet|chi\s*tiết|phan\s*ra|phân\s*rã|drill\s*down|breakdown)", flags=re.IGNORECASE),
 }
@@ -193,7 +193,7 @@ TEMPLATE_KPI_KEYWORDS = {
         ("defect_rate", re.compile(r"(t[yỷ]\s*l[eệ]\s*l[oỗ]i|defect|ph[eế]\s*ph[aẩ]m|\bng\b|scrap)", flags=re.IGNORECASE)),
         # B1 — lead time (narrow: must mention time/lead/cycle explicitly)
         ("production_lead_time_days", re.compile(r"(lead\s*time|th[oờ]i\s*gian\s*s[aả]n\s*xu[aấ]t|cycle\s*time|th[oờ]i\s*gian\s*ho[aà]n\s*th[aà]nh|s[aả]n\s*xu[aấ]t\s*m[aấ]t\s*bao\s*l[aâ]u)", flags=re.IGNORECASE)),
-        ("production_yield", re.compile(r"(s[aả]n\s*l[uư][oợ]ng|output|s[oố]\s*l[uư][oợ]ng\s*s[aả]n\s*xu[aấ]t|yield|good\s*qty|t[yỷiỉ]\s*l[eệ]\s*[đd][aạ]t|m[aá]y.*ch[aạ]y\s*nhi[eề]u|ch[aạ]y\s*nhi[eề]u\s*nh[aấ]t|ho[aạ]t\s*[đd][oộ]ng\s*nhi[eề]u)", flags=re.IGNORECASE)),
+        ("production_yield", re.compile(r"(s[aả]n\s*l[uư][oợ]ng|output|kh[oố]i\s*l[uư][oợ]ng\s*s[aả]n\s*xu[aấ]t|s[oố]\s*l[uư][oợ]ng\s*s[aả]n\s*xu[aấ]t|yield|good\s*qty|t[yỷiỉ]\s*l[eệ]\s*[đd][aạ]t|m[aá]y.*ch[aạ]y\s*nhi[eề]u|ch[aạ]y\s*nhi[eề]u\s*nh[aấ]t|ho[aạ]t\s*[đd][oộ]ng\s*nhi[eề]u)", flags=re.IGNORECASE)),
         ("mtbf_hours", re.compile(r"(\bmtbf\b|[đd][oộ]\s*tin\s*c[aậ]y\s*m[aá]y|th[oờ]i\s*gian\s*gi[uữ]a\s*h[oỏ]ng\s*h[oó]c|mean\s*time\s*between\s*failures?)", flags=re.IGNORECASE)),
         ("mttr_hours", re.compile(r"(\bmttr\b|th[oờ]i\s*gian\s*s[uử]a\s*ch[uữ]a|th[oờ]i\s*gian\s*kh[oô]i\s*ph[uụ]c|mean\s*time\s*to\s*repair)", flags=re.IGNORECASE)),
         ("downtime_hours_by_reason", re.compile(r"(downtime|d[uừ]ng\s*m[aá]y|gi[oờ]\s*d[uừ]ng\s*m[aá]y|th[oờ]i\s*gian\s*d[uừ]ng|breakdown)", flags=re.IGNORECASE)),
@@ -599,6 +599,12 @@ def detect_mode(question: str) -> str:
 
 def detect_time_grain(question: str) -> str:
     q = match_text(question).lower()
+    # Day grain is checked FIRST: "... theo ngày trong tháng gần nhất" wants a
+    # day-grain series WITHIN the latest month — day is the bucket, the month is
+    # only the window. A bare "ngay" (≈ "immediately") must not trip it, so
+    # require a grain phrase (theo/hàng/mỗi/từng ngày | daily | per/by day).
+    if re.search(r"theo\s*ng[aà]y|h[aà]ng\s*ng[aà]y|m[oỗ]i\s*ng[aà]y|t[uừ]ng\s*ng[aà]y|\bdaily\b|per\s*day|by\s*day", q):
+        return "day"
     if "quý" in q or "quy" in q or "quarter" in q:
         return "quarter"
     if "năm" in q or "nam" in q or "year" in q:

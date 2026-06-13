@@ -43,6 +43,17 @@ def month_bucket(column: str) -> str:
     return f"strftime('%Y-%m', {column})"
 
 
+def day_bucket(column: str) -> str:
+    """Generate a day-bucket expression (YYYY-MM-DD) for the given column.
+
+    Used for day-grain trends ("... theo ngày"). The value-shape matches the
+    insight._x_is_time_axis YYYY-MM-DD pattern → line chart + brush.
+    """
+    if current_dialect() == "postgres":
+        return f"to_char(({column})::date, 'YYYY-MM-DD')"
+    return f"strftime('%Y-%m-%d', {column})"
+
+
 def year_bucket(column: str) -> str:
     """Generate a year-bucket expression (YYYY) for the given column."""
     if current_dialect() == "postgres":

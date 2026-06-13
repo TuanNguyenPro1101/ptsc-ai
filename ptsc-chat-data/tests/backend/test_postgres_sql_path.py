@@ -417,6 +417,24 @@ def test_mechanical_trend_6m_oee_runs_on_postgres(pg_mode, tenants):
     assert isinstance(rows, list)
 
 
+def test_mechanical_trend_day_grain_production_runs_on_postgres(pg_mode, tenants):
+    """Batch 1: day-grain production VOLUME trend ("Sản lượng theo ngày"). The new
+    day_bucket() must emit to_char(...,'YYYY-MM-DD') (not strftime) and the
+    2-month window date_trunc/interval must execute on real Postgres; primary
+    metric is actual_qty, not the OEE ratio."""
+    from planner_sql_nonheavy import _mechanical_trend_6m
+
+    plan = _mech_plan(kpis=["production_yield"], dimensions=[], query_mode="trend", time_grain="day")
+    sql = _mechanical_trend_6m(plan, None, 12)
+    assert sql
+    assert "YYYY-MM-DD" in sql  # day bucket on Postgres
+    assert "strftime" not in sql
+    assert "SUM(pr.actual_qty) AS actual_qty" in sql  # volume, not OEE
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    rows = _exec(pg_mode, schema, sql)
+    assert isinstance(rows, list)
+
+
 def test_mechanical_otd_by_customer_runs_on_postgres(pg_mode, tenants):
     """P0: OTD by customer must execute on Postgres with date-safe comparisons."""
     from planner_sql_nonheavy import _mechanical_otd

@@ -157,3 +157,83 @@ def test_customer_lead_time_uses_distinct_customer_products_not_order_line_fanou
     row = conn.execute(sql).fetchone()
     assert row["customer_name"] == "ACME"
     assert row["run_count"] == 2
+
+
+# --- Batch 1: mechanical production day-grain + metric routing (prod E2E A-L) ---
+
+
+def test_detect_time_grain_recognizes_day() -> None:
+    """"... theo ngày" → day grain, and day wins over an enclosing month window;
+    a bare "ngay" (≈ immediately) must NOT trip the day grain."""
+    from planner_intent import detect_time_grain
+
+    assert detect_time_grain("Sản lượng theo ngày") == "day"
+    assert detect_time_grain("OEE theo ngày trong tháng gần nhất") == "day"
+    assert detect_time_grain("Doanh thu tháng 5") == "month"
+    assert detect_time_grain("Xu hướng theo tháng") == "month"
+    assert detect_time_grain("xu ly ngay lap tuc") == "none"
+
+
+def test_san_luong_theo_ngay_is_day_grain_production_volume() -> None:
+    """Prod E2E D2 (HEAVY): "Sản lượng theo ngày" false-abstained / collapsed to
+    month. It must route to a DAY-grain production-VOLUME trend (actual_qty),
+    never the OEE ratio, and execute returning day-distinct rows."""
+    org_patch, ctx = _mechanical_context()
+    with org_patch, ctx:
+        plan = heuristic_plan("Sản lượng theo ngày")
+        assert plan.query_mode == "trend"
+        assert plan.time_grain == "day"
+        assert plan.kpis[0] == "production_yield"
+        sql = build_deterministic_sql(plan, None)
+
+    assert "strftime('%Y-%m-%d'" in sql  # day bucket, not %Y-%m
+    # production volume leads (not the OEE formula)
+    first_metric = sql.split("AS period,", 1)[1].lstrip()
+    assert first_metric.startswith("SUM(pr.actual_qty)")
+    assert "AS oee" not in sql
+
+    conn = _sqlite_mechanical_conn()
+    for i in range(3):
+        conn.execute(
+            "INSERT INTO fact_production_run "
+            "(run_id, machine_id, run_date, planned_qty, actual_qty, defect_qty, run_time_minutes) "
+            f"VALUES ('R{i}', 1, date('now', '-{i} day'), 100, {90 + i}, {i}, 400)"
+        )
+    conn.commit()
+    rows = conn.execute(sql).fetchall()
+    conn.close()
+    periods = {r["period"] for r in rows}
+    assert len(periods) == 3  # 3 distinct DAY buckets, not collapsed to one month
+
+
+def test_khoi_luong_san_xuat_maps_to_production_not_revenue() -> None:
+    """Prod E2E D2: "Khối lượng sản xuất theo máy" mis-mapped to revenue."""
+    org_patch, ctx = _mechanical_context()
+    with org_patch, ctx:
+        plan = heuristic_plan("Khối lượng sản xuất theo máy")
+    assert plan.kpis[0] == "production_yield"
+    assert "revenue" not in plan.kpis
+
+
+def test_trend_theo_thang_stays_month_grain() -> None:
+    """Regression: month-grain trends must NOT become day grain."""
+    org_patch, ctx = _mechanical_context()
+    with org_patch, ctx:
+        plan = heuristic_plan("Xu hướng sản lượng theo tháng")
+        assert plan.time_grain == "month"
+        sql = build_deterministic_sql(plan, None)
+    assert "strftime('%Y-%m'," in sql
+    assert "%Y-%m-%d" not in sql
+
+
+def test_actual_vs_plan_with_explicit_month_keeps_machine_grain() -> None:
+    """Prod E2E F5 (HEAVY): "... thực tế so với kế hoạch theo máy trong tháng 5"
+    is a comparison; the explicit month must be a FILTER (grain=none) so the
+    plan-validation loop does not demand a period column and re-bucket the
+    machine breakdown into period grain."""
+    org_patch, ctx = _mechanical_context()
+    with org_patch, ctx:
+        plan = heuristic_plan("Sản lượng thực tế so với kế hoạch theo máy trong tháng 5/2026")
+    assert plan.query_mode == "comparison"
+    assert plan.dimensions == ["machine_name"]
+    assert plan.time_grain == "none"  # month is a filter, not the grain

@@ -135,7 +135,7 @@ def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
     query_mode = plan.query_mode if plan.query_mode in {"ranking", "comparison", "trend", "risk", "breakdown", "generic"} else "generic"
     strategy = plan.strategy if plan.strategy in {"deterministic", "llm"} else "llm"
     complexity = plan.complexity if plan.complexity in {"low", "medium", "hard"} else "medium"
-    time_grain = plan.time_grain if plan.time_grain in {"month", "quarter", "year", "none"} else "none"
+    time_grain = plan.time_grain if plan.time_grain in {"day", "month", "quarter", "year", "none"} else "none"
     detail_level = plan.detail_level if plan.detail_level in {"summary", "detail"} else "summary"
     if query_mode == "breakdown":
         detail_level = "detail"
@@ -819,7 +819,18 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
     # period and loses the machine ranking (prod E2E blocker: "Máy nào downtime
     # nhiều nhất trong tháng 5" returned by-period instead of by-machine).
     _time_grain = detect_time_grain(question)
-    if explicit_month and query_mode in {"ranking", "risk", "generic"}:
+    _effective_dims = _nonheavy_dimensions or dimension_for_intent(intent)
+    _time_dims = {"period", "month", "day", "date", "quarter", "year"}
+    _has_entity_dim = any((d or "") not in _time_dims for d in (_effective_dims or []))
+    # Comparison with an entity breakdown ("... thực tế so với kế hoạch theo máy
+    # trong tháng 5") is also filter+entity, not period grain — without this the
+    # plan keeps grain=month, _validate_sql_result_against_plan demands a period
+    # column, and the LLM re-buckets the machine breakdown into period grain
+    # (prod E2E F5). Bare time comparisons (no entity dim) keep their grain.
+    if explicit_month and (
+        query_mode in {"ranking", "risk", "generic"}
+        or (query_mode == "comparison" and _has_entity_dim)
+    ):
         _time_grain = "none"
 
     return _sanitize_plan(
