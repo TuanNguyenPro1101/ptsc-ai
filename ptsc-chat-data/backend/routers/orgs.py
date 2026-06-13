@@ -907,7 +907,7 @@ async def current_org_data_import(
         org_id=org_id,
         active_import_batch_id=result.batch_id,
         active_sqlite_db_path=result.db_path if connector == "sqlite" else None,
-        active_import_source_path=result.source_path,
+        active_import_source_path=filename,
         active_imported_at=utcnow_iso(),
     )
     bump_org_cache_version(org_id)

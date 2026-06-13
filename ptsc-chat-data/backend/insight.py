@@ -1210,7 +1210,6 @@ def _sanitize_chart(
     return None
 
   title = str(raw_chart.get("title", "")).strip() or f"Biểu đồ {labels_map.get(x_key, field_label(x_key))}"
-  title = _replace_technical_field_names(title, labels_map)
   fallback_description = str(raw_chart.get("description", "")).strip()
   description = _build_chart_description(chart_type, x_key, y_keys, rows, labels_map)
   if not description:
