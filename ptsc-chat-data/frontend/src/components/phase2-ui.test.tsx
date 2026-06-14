@@ -175,6 +175,57 @@ describe('Phase 2 UI fixes', () => {
     expect(screen.queryByText(/revenue|cost|project_name/i)).not.toBeInTheDocument();
   });
 
+  it('does not double the label suffix when the description already carries it (prod QA #11)', () => {
+    // The backend description + title already use the human label
+    // "OEE (hiệu suất thiết bị)". sanitizeDisplayText must be idempotent: it
+    // must NOT re-expand the "OEE" prefix and produce a doubled suffix.
+    render(
+      <ResultPanel
+        data={{
+          question: 'OEE theo ngày',
+          sql: 'SELECT period, oee FROM x',
+          columns: ['period', 'oee'],
+          column_labels: { period: 'kỳ', oee: 'OEE (hiệu suất thiết bị)' },
+          rows: [
+            { period: '2026-05-02', oee: 0.5 },
+            { period: '2026-05-13', oee: 0.58 },
+          ],
+          charts: [
+            {
+              type: 'line',
+              x_key: 'period',
+              y_keys: ['oee'],
+              title: 'OEE (hiệu suất thiết bị) theo kỳ',
+              description:
+                'Biểu đồ thể hiện OEE (hiệu suất thiết bị) theo kỳ. OEE (hiệu suất thiết bị) dao động từ 0,50 đến 0,58.',
+              colors: ['#1E3A5F'],
+            },
+          ],
+          insight: {
+            summary: 'ok',
+            trends: [],
+            anomalies: [],
+            causes: [],
+            actions: [],
+            confidence: 0.9,
+            data_sources: [],
+          },
+          entity_resolutions: [],
+          cached: false,
+          latency_ms: 1,
+          query_mode: 'trend',
+        }}
+      />
+    );
+
+    // The doubled suffix must never appear in the rendered UI.
+    expect(screen.queryByText(/\(hiệu suất thiết bị\)\s*\(hiệu suất thiết bị\)/)).not.toBeInTheDocument();
+    // And the correct single-suffix label is still present.
+    expect(
+      screen.getByText(/Biểu đồ thể hiện OEE \(hiệu suất thiết bị\) theo kỳ\./i)
+    ).toBeInTheDocument();
+  });
+
   it('renders enterprise tab labels and no-chart fallback safely', () => {
     render(
       <ResultPanel

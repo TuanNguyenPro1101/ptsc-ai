@@ -104,7 +104,20 @@ function sanitizeDisplayText(text: string, columnLabels: Record<string, string>)
   for (const key of keys) {
     const label = columnLabels[key];
     if (!key || !label || key === label) continue;
-    const pattern = new RegExp(`(?<![A-Za-z0-9_])${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_])`, 'gi');
+    const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // Idempotency guard: when the label begins with the key (e.g. label
+    // "OEE (hiệu suất thiết bị)" starts with key "oee"), an occurrence already
+    // followed by the label's suffix is ALREADY expanded. Re-replacing it
+    // doubled the suffix → "OEE (hiệu suất thiết bị) (hiệu suất thiết bị)"
+    // (prod QA #11, since the backend description already carries the label).
+    // A negative lookahead for the suffix skips already-expanded matches while
+    // still expanding raw field-name tokens.
+    let suffixGuard = '';
+    if (label.toLowerCase().startsWith(key.toLowerCase())) {
+      const suffix = label.slice(key.length);
+      if (suffix) suffixGuard = `(?!${suffix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`;
+    }
+    const pattern = new RegExp(`(?<![A-Za-z0-9_])${escapedKey}${suffixGuard}(?![A-Za-z0-9_])`, 'gi');
     output = output.replace(pattern, label);
   }
 
