@@ -32,6 +32,15 @@ TOPIC_RESET_MARKERS = re.compile(
     flags=re.IGNORECASE,
 )
 
+# Pronoun / group back-references to the previous result. FOLLOWUP_MARKERS only
+# catches the noun-phrase form ("nhóm … đó"); this also catches bare pronouns
+# ("của họ", "của nó") so a metric refinement on the prior entity-set keeps scope.
+BACKREF_MARKERS = re.compile(
+    r"(của\s*(họ|nó|chúng)|chúng\s*nó|tụi\s*nó|nhóm\s*(đó|này|trên|kia)|"
+    r"của\s*(các|những)\s*\w+\s*(đó|này|trên))",
+    flags=re.IGNORECASE,
+)
+
 SCOPE_BACKTRACK_MARKERS = re.compile(
     r"(quay\s*lại|trở\s*lại|trở\s*về|xem\s*lại|back\s*to|"
     r"như\s*câu\s*trước|nhóm\s*cũ|danh\s*sách\s*trước|"
@@ -118,6 +127,45 @@ class SessionContextStore:
     @staticmethod
     def _is_topic_reset(question: str) -> bool:
         return bool(TOPIC_RESET_MARKERS.search((question or "").strip()))
+
+    def _is_kpi_topic_switch(self, question: str, previous_planner: dict[str, Any]) -> bool:
+        """True when a follow-up names a metric/KPI orthogonal to the previous
+        turn's plan — e.g. "OEE theo ngày trong tháng gần nhất" after
+        "Top khách hàng theo doanh thu".
+
+        The explicit TOPIC_RESET_MARKERS (and the entity-mismatch branch below)
+        don't catch this *implicit* switch — OEE is a metric, not an entity — so
+        the prior customer scope is inherited into an OEE plan, producing a mixed
+        ``customer:trend:oee`` profile that demands ``dim_customer`` and fails
+        (prod QA M2). Conservative by construction: a genuine back-reference
+        follow-up ("…của họ") keeps scope; fires only when the follow-up's KPI
+        set is WHOLLY disjoint from the previous plan's. Template-aware (mirrors
+        planner_intent.detect_kpis). Fail-open → False."""
+        prev_kpis = {str(k) for k in (previous_planner.get("kpis") or [])}
+        if not prev_kpis:
+            return False
+        if self._looks_like_followup(question):
+            return False
+        # A pronoun/group back-reference to the previous result ("…của họ",
+        # "của nó", "nhóm đó/trên") legitimately keeps scope even with a new
+        # metric (FOLLOWUP_MARKERS only catches the "nhóm … đó" noun-phrase form).
+        if BACKREF_MARKERS.search(question.strip().lower()):
+            return False
+        try:
+            from metric_registry import get_current_org_template
+            from planner_intent import KPI_KEYWORDS, TEMPLATE_KPI_KEYWORDS
+            from planner_text import match_text
+
+            text = match_text(question)
+            mentioned = {name for name, pat in KPI_KEYWORDS.items() if pat.search(text)}
+            for name, pat in TEMPLATE_KPI_KEYWORDS.get(get_current_org_template(), []):
+                if pat.search(text):
+                    mentioned.add(name)
+        except Exception:
+            return False
+        if not mentioned:
+            return False
+        return mentioned.isdisjoint(prev_kpis)
 
     @staticmethod
     def _looks_like_scope_backtrack(question: str) -> bool:
@@ -782,6 +830,18 @@ class SessionContextStore:
 
         history = self._history.get(session_id)
         if not history:
+            return None
+
+        # Implicit KPI-topic switch (e.g. "OEE theo ngày…" after a customer/
+        # revenue query): a temporal-refinement phrase makes this look like a
+        # follow-up, so the customer scope would be inherited into an orthogonal
+        # OEE plan (mixed customer:trend:oee → demands dim_customer, fails — prod
+        # QA M2). Treat it as a fresh topic and clear focus, like an explicit reset.
+        if self._is_kpi_topic_switch(question, (history[-1] or {}).get("planner") or {}):
+            self._root_anchor.pop(session_id, None)
+            self._current_focus.pop(session_id, None)
+            self._active_focus_stack.pop(session_id, None)
+            self._scope_stack.pop(session_id, None)
             return None
 
         if not looks_followup and looks_refinement:
