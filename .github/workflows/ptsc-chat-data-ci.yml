@@ -157,6 +157,14 @@ jobs:
       - name: Install backend dependencies
         run: pip install -r requirements-dev.txt
 
+      # ptsc_demo.db is gitignored → absent in CI. The demo script connects to it
+      # but does not seed; seed the heavy demo here so the 9q run has tables.
+      - name: Seed demo DB
+        if: matrix.connector == 'sqlite'
+        env:
+          OPENAI_API_KEY: test-key
+        run: PYTHONPATH=backend python -c "import asyncio; from mock_data import init_db; asyncio.run(init_db('ptsc_demo.db'))"
+
       - name: Run Demo V4 9-question verification (${{ matrix.connector }})
         env:
           OPENAI_API_KEY: test-key
@@ -217,6 +225,11 @@ jobs:
       - name: Install backend dependencies
         run: pip install -r requirements-dev.txt
 
+      - name: Seed demo DB
+        env:
+          OPENAI_API_KEY: test-key
+        run: PYTHONPATH=backend python -c "import asyncio; from mock_data import init_db; asyncio.run(init_db('ptsc_demo.db'))"
+
       - name: Run ${{ matrix.template }} eval (planner correctness)
         env:
           OPENAI_API_KEY: test-key
@@ -248,6 +261,11 @@ jobs:
 
       - name: Install backend dependencies
         run: pip install -r requirements-dev.txt
+
+      - name: Seed demo DB
+        env:
+          OPENAI_API_KEY: test-key
+        run: PYTHONPATH=backend python -c "import asyncio; from mock_data import init_db; asyncio.run(init_db('ptsc_demo.db'))"
 
       - name: Run hybrid eval (cross-template planner)
         env:
