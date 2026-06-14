@@ -92,7 +92,12 @@ def test_api_query_returns_non_empty_rows_with_db_seed(tmp_path: Path, monkeypat
                 "/api/query",
                 json={"question": "billing chậm theo tháng", "session_id": session_id},
             )
-            assert response.status_code == 200
+            # Diagnostic: this test has historically returned 400 in the CI env
+            # (Py3.11) while passing locally (Py3.14). Surface the response body so a
+            # CI failure is actionable instead of a bare `assert 400 == 200`.
+            assert response.status_code == 200, (
+                f"/api/query returned {response.status_code}: {response.text[:600]}"
+            )
             payload = response.json()
             assert payload["rows"]
             assert payload["columns"]
