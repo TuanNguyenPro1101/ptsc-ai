@@ -6,7 +6,7 @@ from typing import Any, Callable
 from config import settings
 
 cache = diskcache.Cache(settings.CACHE_DIR)
-CACHE_KEY_VERSION = "sql-v78-drill-fusion-insight-ux"
+CACHE_KEY_VERSION = "sql-v79-drill-where-sku-margin"
 
 # Per-org in-process cache version. Bumped when semantic overrides change so old
 # query-cache entries for that org become unreachable (different key).

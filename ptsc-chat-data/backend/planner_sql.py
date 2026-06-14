@@ -454,9 +454,43 @@ def build_followup_where_clause(
 
 
 
+def _has_top_level_where(sql: str) -> bool:
+    """True when ``sql`` already has a WHERE at parenthesis-depth 0.
+
+    Several deterministic builders hardcode a base predicate (e.g.
+    ``WHERE so.status NOT IN ('cancelled','draft')``) and then call
+    ``apply_where_clause`` to add a follow-up/drill filter. Blindly appending a
+    second ``WHERE`` produced invalid SQL (two WHERE clauses) → execution failed
+    → the pipeline fell back to the LLM/heavy path → wrong-template columns in
+    the drill modal (prod QA #6/#7). Detecting an existing top-level WHERE lets
+    us append with ``AND`` instead. Skips parens (sub-query/CTE WHEREs) and
+    single-quoted string literals so the check only sees the outer query."""
+    depth = 0
+    in_str = False
+    upper = sql.upper()
+    n = len(upper)
+    for i, ch in enumerate(upper):
+        if in_str:
+            if ch == "'":
+                in_str = False
+        elif ch == "'":
+            in_str = True
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif depth == 0 and upper.startswith("WHERE", i):
+            before = upper[i - 1] if i > 0 else " "
+            after = upper[i + 5] if i + 5 < n else " "
+            if not (before.isalnum() or before == "_") and not (after.isalnum() or after == "_"):
+                return True
+    return False
+
+
 def apply_where_clause(sql: str, where_clause: str | None) -> str:
     if where_clause:
-        return f"{sql} WHERE {where_clause}"
+        connector = "AND" if _has_top_level_where(sql) else "WHERE"
+        return f"{sql} {connector} {where_clause}"
     return sql
 
 

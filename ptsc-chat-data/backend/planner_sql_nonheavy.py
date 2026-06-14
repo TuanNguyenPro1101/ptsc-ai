@@ -1226,6 +1226,49 @@ def _mechanical_customer_margin(
     return f"{sql} GROUP BY c.customer_name, c.channel ORDER BY sales_revenue DESC LIMIT {limit}"
 
 
+def _mechanical_sku_margin(
+    plan: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+    limit: int,
+) -> str | None:
+    """B5b: Gross margin by SKU/product (revenue, cogs from fact_sales_order).
+
+    Fires when a margin KPI is requested on a product/sku dimension. Routed
+    BEFORE the lead-time builder so a fusion question like
+    "...SKU... biên lợi nhuận" computes margin from SQL (authoritative) instead
+    of latching onto an incidental production_lead_time KPI and never emitting a
+    margin column — the prod QA #8 failure where SQL produced no margin, so the
+    SQL pipeline returned nothing and fusion degraded to RAG-only ("chưa thể tính
+    biên lợi nhuận"). Margin source-of-truth: metrics.yml gross_margin_by_sku.
+    """
+    margin_metrics = {"gross_margin_by_sku", "gross_margin_pct", "gross_profit"}
+    if not (set(plan.kpis or []) & margin_metrics or (plan.ranking_metric or "") in margin_metrics):
+        return None
+    dimension = plan.dimensions[0] if plan.dimensions else ""
+    if dimension not in ("product_name", "sku"):
+        return None
+    sql = (
+        "SELECT p.product_name AS product_name, "
+        "p.sku AS sku, "
+        "p.category AS category, "
+        "ROUND(SUM(so.revenue), 0) AS sales_revenue, "
+        "ROUND(SUM(so.revenue - so.cogs), 0) AS gross_profit, "
+        "ROUND((SUM(so.revenue - so.cogs)) * 100.0 / NULLIF(SUM(so.revenue), 0), 1) AS gross_margin_pct, "
+        "COUNT(DISTINCT so.order_id) AS order_count "
+        "FROM fact_sales_order so "
+        "JOIN dim_product p ON p.product_id = so.product_id "
+        "WHERE so.status NOT IN ('cancelled', 'draft')"
+    )
+    sql = apply_where_clause(
+        sql,
+        build_followup_where_clause(
+            conversation_context,
+            {"product_name": "p.product_name", "sku": "p.sku", "category": "p.category"},
+        ),
+    )
+    return f"{sql} GROUP BY p.product_name, p.sku, p.category ORDER BY sales_revenue DESC LIMIT {limit}"
+
+
 # ---------------------------------------------------------------------------
 # B6 — Time-series trend (6 months)
 # ---------------------------------------------------------------------------
@@ -1627,6 +1670,12 @@ def build_nonheavy_deterministic_sql(
             return result
         # B4 — shift breakdown
         result = _mechanical_shift_breakdown(plan, conversation_context, limit)
+        if result:
+            return result
+        # B5b — SKU/product gross margin. Before lead-time so a margin ask on a
+        # product dimension (incl. the SKU+quotation fusion question) computes
+        # margin from SQL instead of latching onto an incidental lead-time KPI.
+        result = _mechanical_sku_margin(plan, conversation_context, limit)
         if result:
             return result
         # B1 — lead time

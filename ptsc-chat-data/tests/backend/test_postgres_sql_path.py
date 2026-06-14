@@ -328,6 +328,36 @@ def test_mechanical_lead_time_by_customer_avoids_order_line_fanout_and_runs_on_p
     assert isinstance(rows, list)
 
 
+def test_mechanical_sku_margin_runs_on_postgres(pg_mode, tenants):
+    """B5b: gross margin by SKU. ROUND(double precision, 1) must be auto-cast to
+    numeric by _adapt_sql (the prod path) — otherwise Postgres raises
+    `function round(double precision, integer) does not exist`. Backs prod QA #8
+    (the fusion SQL side must compute margin reliably on Postgres)."""
+    from planner_sql_nonheavy import _mechanical_sku_margin
+
+    plan = _mech_plan(kpis=["gross_margin_by_sku"], dimensions=["product_name"])
+    sql = _mechanical_sku_margin(plan, None, 10)
+    assert sql and "gross_margin_pct" in sql
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    rows = _exec(pg_mode, schema, sql)
+    assert isinstance(rows, list)
+
+
+def test_mechanical_customer_drill_runs_on_postgres(pg_mode, tenants):
+    """B8 drill: a base WHERE (so.status...) plus a follow-up filter must combine
+    with AND into one top-level WHERE so the drill SQL is valid Postgres. The old
+    blind double-WHERE was invalid SQL → fallback → heavy columns (prod QA #6/#7)."""
+    from planner_sql_nonheavy import _mechanical_drill_by_customer
+
+    plan = _mech_plan(kpis=["sales_revenue"], dimensions=["customer_name"])
+    cc = {"focus_dimension": "customer_name", "focus_values": ["ACME"], "drill": True}
+    sql = _mechanical_drill_by_customer(plan, cc, 10)
+    assert sql and sql.count(" WHERE ") == 1
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    rows = _exec(pg_mode, schema, sql)
+    assert isinstance(rows, list)
+
+
 def test_mechanical_channel_mom_runs_on_postgres(pg_mode, tenants):
     """B2: MoM channel comparison — date_cast on TEXT order_date must not raise."""
     from planner_sql_nonheavy import _mechanical_channel_mom
