@@ -23,6 +23,12 @@ ANALYTICS_PATTERN = re.compile(
     r"gia von|cogs|margin|loi nhuan gop|chi tiet|phan tich)\b",
     flags=re.IGNORECASE,
 )
+# NOTE: operational/template KPI vocab (oee, san luong, downtime, occupancy, …)
+# is deliberately NOT added here. Broadening this global pattern would wrongly
+# flip pure-document questions that merely mention an operational noun (e.g.
+# "Theo SOP bảo trì CNC, khi downtime…") to SQL+RAG hybrid. Short operational
+# questions are instead recognized via the per-template KPI vocabulary in
+# `_has_template_analytics_signal` below (mirrors planner_intent.detect_kpis).
 
 OUT_OF_SCOPE_PATTERN = re.compile(
     r"\b(thoi tiet|weather|co phieu|stock|mua ma nao|nen mua|ban co phieu|gia vang|bitcoin|crypto|"
@@ -209,6 +215,32 @@ def _is_low_signal_question(normalized: str) -> bool:
     return False
 
 
+def _has_template_analytics_signal(question: str, template_slug: str | None) -> bool:
+    """True when the question matches a KPI keyword of the workspace template.
+
+    The global ANALYTICS_PATTERN is heavy/SMB-oriented and lacks template KPI
+    vocabulary (oee / san luong / downtime / occupancy / …), so a SHORT
+    operational question like "Sản lượng theo ngày" or "OEE theo ngày" was
+    flagged low-signal and short-circuited to greeting_or_help. Recognizing the
+    template's own KPI vocabulary keeps these on the analytics path WITHOUT
+    broadening the global pattern (which drives the document-lookup hybrid
+    decision). Reuses planner_intent.TEMPLATE_KPI_KEYWORDS via match_text so the
+    matching is identical to the planner's detect_kpis. Fail-open → False."""
+    if not template_slug:
+        return False
+    try:
+        from planner_intent import TEMPLATE_KPI_KEYWORDS
+        from planner_text import match_text
+
+        text = match_text(question)
+        for _kpi_name, pattern in TEMPLATE_KPI_KEYWORDS.get(template_slug, []):
+            if pattern.search(text):
+                return True
+    except Exception:
+        return False
+    return False
+
+
 def _should_use_llm_intent_classifier(normalized: str) -> bool:
     """Use LLM routing only where regex signals are genuinely ambiguous."""
     if not settings.ENABLE_RAG or not settings.ENABLE_LLM_INTENT_CLASSIFIER:
@@ -326,7 +358,11 @@ def classify_request_intent(question: str, template_slug: str | None = None) -> 
             suggested_questions=suggested,
         )
 
-    if GREETING_HELP_PATTERN.search(normalized) and not ANALYTICS_PATTERN.search(normalized):
+    if (
+        GREETING_HELP_PATTERN.search(normalized)
+        and not ANALYTICS_PATTERN.search(normalized)
+        and not _has_template_analytics_signal(question, template_slug)
+    ):
         return RequestIntentDecision(
             request_intent="greeting_or_help",
             confidence=0.95,
@@ -377,7 +413,7 @@ def classify_request_intent(question: str, template_slug: str | None = None) -> 
             hybrid_mode=hybrid,
         )
 
-    if _is_low_signal_question(normalized):
+    if _is_low_signal_question(normalized) and not _has_template_analytics_signal(question, template_slug):
         return RequestIntentDecision(
             request_intent="greeting_or_help",
             confidence=0.72,
