@@ -20,6 +20,7 @@ to `sql_engine.run_pipeline`.  Insight generation reuses the existing pipeline.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 import time
@@ -27,6 +28,7 @@ import uuid
 from typing import Any
 
 from config import settings
+from request_context import RequestContext, request_context_scope
 
 logger = logging.getLogger(__name__)
 
@@ -203,15 +205,54 @@ async def execute_drill(
             "drill": True,
         }
 
+    # Resolve the drill's own org context explicitly. On prod the ambient
+    # request_context can be stale/empty by the time the drill's pipeline runs,
+    # which makes get_current_org_template() fall back to "heavy_industry" and
+    # return heavy customer-detail columns (project_count/contract_count/...) on
+    # a non-heavy tenant. Re-asserting the org from the drill's own resolved
+    # access_context closes that gap (idempotent: a no-op if already in scope).
+    ctx_ac = access_context or {}
+    drill_org_id = str(ctx_ac.get("org_id") or "").strip()
+
     # Delegate to the main pipeline — same guards, allowlist, AST validation
     try:
+        from metric_registry import get_current_org_template
         from sql_engine import run_pipeline
-        pipeline_result = await run_pipeline(
-            question=drill_question,
-            db_path=db_path,
-            conversation_context=conversation_context,
-            access_context=access_context,
+
+        # Only pin the scope when we actually resolved an org; otherwise run as
+        # before (don't force "default" over a legitimately-broader context).
+        org_scope = (
+            request_context_scope(
+                RequestContext(
+                    org_id=drill_org_id,
+                    user_id=str(ctx_ac.get("user_id") or "anonymous"),
+                    role=str(ctx_ac.get("role") or ""),
+                    department=str(ctx_ac.get("department") or ""),
+                )
+            )
+            if drill_org_id
+            else contextlib.nullcontext()
         )
+        with org_scope:
+            logger.info(
+                "chart_drill: running drill org_id=%s template=%s dimension=%s has_value=%s",
+                drill_org_id or "<ambient>",
+                get_current_org_template(),
+                dimension,
+                bool(value),
+            )
+            pipeline_result = await run_pipeline(
+                question=drill_question,
+                db_path=db_path,
+                conversation_context=conversation_context,
+                access_context=access_context,
+            )
+            logger.info(
+                "chart_drill: drill result org_id=%s template=%s columns=%s",
+                drill_org_id or "<ambient>",
+                get_current_org_template(),
+                list(pipeline_result.get("columns") or []),
+            )
     except Exception as pipeline_err:
         logger.warning("chart_drill: pipeline error for '%s': %s", drill_question, pipeline_err)
         return {

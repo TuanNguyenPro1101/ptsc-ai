@@ -760,6 +760,17 @@ def is_refinement_compatible_with_previous(question: str, previous_plan: QueryPl
     mentioned_kpis = {
         kpi_name for kpi_name, pattern in KPI_KEYWORDS.items() if pattern.search(search_text)
     }
+    # Global KPI_KEYWORDS is heavy_industry-oriented and misses template KPIs
+    # (oee/production_yield/downtime/...). Union in the current template's
+    # patterns so a topic switch on a non-heavy template is detected — otherwise
+    # mentioned_kpis stays empty and a fresh topic is mistaken for a refinement.
+    try:
+        template = get_current_org_template()
+    except Exception:
+        template = ""
+    for kpi_name, pattern in TEMPLATE_KPI_KEYWORDS.get(template, []):
+        if pattern.search(search_text):
+            mentioned_kpis.add(kpi_name)
     previous_kpis = set(previous_plan.kpis or [])
     if mentioned_kpis and previous_kpis and not mentioned_kpis.issubset(previous_kpis):
         return False

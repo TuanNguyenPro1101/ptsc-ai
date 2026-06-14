@@ -453,3 +453,61 @@ def test_drill_endpoint_flag_on_runs_guard_preamble_without_crashing(monkeypatch
     body = res.json()
     assert body["sql"] == "SELECT 1 AS v"
     assert body["lineage"]["parent_query_id"] == "p1"
+
+
+def test_drill_resolves_template_from_access_context_not_ambient(monkeypatch):
+    """Prod blocker (#6/#7): drilling a customer bar on a mechanical tenant
+    returned heavy_industry columns (project_count/contract_count/project_value)
+    because get_current_org_template() fell back to "heavy_industry" — the
+    drill's pipeline ran without the drill's own org in request-context scope.
+
+    This proves the fix: execute_drill must re-assert the org from its resolved
+    access_context, so the template resolves to mechanical_manufacturing even
+    when the AMBIENT request context is a stale/default heavy_industry state.
+    Before the fix the captured template would be "heavy_industry".
+    """
+    import chart_drill
+    import metric_registry
+    from request_context import RequestContext, request_context_scope
+
+    monkeypatch.setattr(settings, "CHART_DRILL_ENABLED", True)
+
+    MECH_ORG = "org-mech-123"
+    captured: dict = {}
+
+    async def fake_pipeline(*, question, db_path, conversation_context, access_context):
+        # Record the template resolution *inside* the pipeline call — this is the
+        # exact moment the heavy builder gate reads get_current_org_template().
+        captured["template"] = metric_registry.get_current_org_template()
+        return {"sql": "SELECT 1", "columns": ["customer_name", "sales_revenue"], "rows": []}
+
+    # Org-id → industry: the mechanical tenant is mechanical; "default" is heavy.
+    def fake_get_org(org_id=None, *, include_trial_count=True):
+        if org_id == MECH_ORG:
+            return {"id": MECH_ORG, "industry": "mechanical_manufacturing"}
+        return {"id": "default", "industry": "heavy_industry"}
+
+    monkeypatch.setattr("sql_engine.run_pipeline", fake_pipeline)
+    monkeypatch.setattr("org_store.get_org", fake_get_org)
+    monkeypatch.setattr("artifact_store.create_artifact", lambda **kw: type("A", (), {"id": "art_x"})())
+
+    # AMBIENT context is the stale/default heavy state (what the gap exposed).
+    with request_context_scope(RequestContext(org_id="default")):
+        # Sanity: ambient really does resolve to heavy before the drill scopes.
+        assert metric_registry.get_current_org_template() == "heavy_industry"
+        asyncio.run(
+            chart_drill.execute_drill(
+                parent_query_id="p1",
+                parent_question="Top 5 khách hàng theo doanh thu",
+                dimension="customer_name",
+                value="ACME",
+                date_from=None,
+                date_to=None,
+                target_grain=None,
+                db_path=":memory:",
+                access_context={"org_id": MECH_ORG, "user_id": "u", "role": "admin"},
+                session_id="s1",
+            )
+        )
+
+    assert captured["template"] == "mechanical_manufacturing"  # not heavy_industry
