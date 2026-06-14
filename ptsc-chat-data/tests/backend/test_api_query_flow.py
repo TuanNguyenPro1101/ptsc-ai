@@ -80,6 +80,12 @@ def test_api_query_returns_non_empty_rows_with_db_seed(tmp_path: Path, monkeypat
     monkeypatch.setattr(main, "generate_insight_payload", fake_insight)
     monkeypatch.setattr(main, "generate_chart_configs", fake_charts)
     monkeypatch.setattr(main, "DB_PATH", db_path)
+    # The query pipeline resolves its DB via resolve_workspace_db_path(settings.DB_PATH,
+    # org_id) — NOT main.DB_PATH. Without pinning settings.DB_PATH too, startup seeds
+    # the tmp DB while the query reads the ambient ./ptsc_demo.db: locally that file
+    # exists (test passes for the wrong reason); in CI it doesn't → "no such table:
+    # fact_project_finance" → 400. Pin both so the test reads its own seed (hermetic).
+    monkeypatch.setattr(main.settings, "DB_PATH", db_path)
     monkeypatch.setattr(main.settings, "OPENAI_API_KEY", "sk-test-key")
     monkeypatch.setattr(main.settings, "AUTH_ENABLED", False)
     monkeypatch.setattr(main.settings, "OPERATIONS_STORE", "sqlite")
@@ -92,7 +98,12 @@ def test_api_query_returns_non_empty_rows_with_db_seed(tmp_path: Path, monkeypat
                 "/api/query",
                 json={"question": "billing chậm theo tháng", "session_id": session_id},
             )
-            assert response.status_code == 200
+            # Diagnostic: this test has historically returned 400 in the CI env
+            # (Py3.11) while passing locally (Py3.14). Surface the response body so a
+            # CI failure is actionable instead of a bare `assert 400 == 200`.
+            assert response.status_code == 200, (
+                f"/api/query returned {response.status_code}: {response.text[:600]}"
+            )
             payload = response.json()
             assert payload["rows"]
             assert payload["columns"]
