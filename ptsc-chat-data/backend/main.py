@@ -17,6 +17,7 @@ import inspect
 import json  # noqa: F401 (re-exported for tests that import json via main)
 import logging
 import sqlite3  # noqa: F401 (re-exported for tests that import sqlite3 via main)
+import sys
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
@@ -159,6 +160,25 @@ from routers import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _configure_app_logging() -> None:
+    """Make application-level ``logger.info()`` reach stdout (→ Railway logs).
+
+    Uvicorn configures only its own named loggers (``uvicorn`` / ``uvicorn.access``
+    / ``uvicorn.error``) and leaves the ROOT logger unconfigured, so module-level
+    ``logging.getLogger(__name__).info(...)`` calls fall through to Python's
+    last-resort handler (WARNING+ to stderr) and INFO is silently dropped — which
+    is why the ``chart_drill:`` diagnostics never appeared in prod logs. Set the
+    root logger to INFO and attach a single stdout StreamHandler when none exists
+    (idempotent; in tests an existing handler — e.g. pytest's caplog — is left
+    untouched so capture still works)."""
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    if not any(isinstance(h, logging.StreamHandler) for h in root.handlers):
+        handler = logging.StreamHandler(sys.stdout)
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+        root.addHandler(handler)
 
 
 def _fastapi_docs_kwargs() -> dict[str, str | None]:
@@ -371,6 +391,7 @@ async def _handle_hybrid_query(*, req, request_intent, start, trace_id, query_id
 
 @app.on_event("startup")
 async def startup_event():
+    _configure_app_logging()
     settings.validate_runtime_settings()
     settings.validate_required_settings()
     await init_db(DB_PATH)
