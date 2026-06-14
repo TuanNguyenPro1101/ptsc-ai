@@ -312,10 +312,19 @@ def build_entity_detail_sql(
 
 
 
+# DETAIL_COVERAGE_BY_INTENT is a heavy_industry field map (its `customer` entry
+# is customer_name/project_count/contract_count/project_value/revenue/cost/profit
+# /margin). Applying it to a NON-heavy detail plan demands heavy columns the
+# template's deterministic builder never emits, so the plan-validation loop
+# regenerates SQL that joins dim_contract/fact_project_finance — which on a
+# mechanical tenant resolve from the shared `public` schema (search_path
+# fallback) and surface heavy "số lượng dự án / giá trị dự án" labels in the
+# drill modal (prod QA #6/#7). Non-heavy detail plans must instead cover the
+# detected dimension + KPIs, which match the non-heavy builders' output.
 def build_requested_fields(intent: str, detail_level: str, kpis: list[str]) -> list[str]:
     defaults = dimension_for_intent(intent)
     if detail_level == "detail":
-        if intent in COMPILER_FIRST_INTENTS and kpis:
+        if (intent in COMPILER_FIRST_INTENTS and kpis) or not _is_heavy_industry():
             defaults.extend(kpis[:3])
             return normalize_fields(defaults)
         defaults.extend(DETAIL_COVERAGE_BY_INTENT.get(intent, DETAIL_COVERAGE_BY_INTENT["generic"]))
@@ -327,7 +336,7 @@ def build_requested_fields(intent: str, detail_level: str, kpis: list[str]) -> l
 
 def build_coverage_profile(intent: str, detail_level: str, kpis: list[str]) -> list[str]:
     if detail_level == "detail":
-        if intent in COMPILER_FIRST_INTENTS and kpis:
+        if (intent in COMPILER_FIRST_INTENTS and kpis) or not _is_heavy_industry():
             defaults = dimension_for_intent(intent)
             defaults.extend(kpis[:3])
             return normalize_fields(defaults)
