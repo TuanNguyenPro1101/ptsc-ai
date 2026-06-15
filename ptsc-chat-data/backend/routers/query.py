@@ -1461,6 +1461,11 @@ async def chart_drill(req: ChartDrillRequest, request: Request):
         column_labels=col_labels,
         rows=drill_result.get("rows", []),
         charts=charts,
+        unit_metadata=(
+            build_unit_metadata(drill_result.get("rows", []), drill_result.get("columns", []))
+            if drill_result.get("rows") and drill_result.get("columns")
+            else {}
+        ),
         insight=insight,
         latency_ms=int((time.monotonic() - t_start) * 1000),
         lineage=lineage,

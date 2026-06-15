@@ -455,6 +455,53 @@ def test_drill_endpoint_flag_on_runs_guard_preamble_without_crashing(monkeypatch
     assert body["lineage"]["parent_query_id"] == "p1"
 
 
+def test_drill_response_carries_unit_metadata_so_ratio_is_not_a_count(monkeypatch):
+    """T0-1 regression: the drill ChartDrillResponse must carry unit_metadata
+    (parity with the main result panel) so the modal's ChartView formats OEE as a
+    ratio, not a bare count. Before the fix, DrillResultModal got no unitMetadata
+    and ChartView fell back to name-regex heuristics → OEE 0.87 rendered as `1`."""
+    import chart_drill
+    import main
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(main.settings, "CHART_DRILL_ENABLED", True)
+    monkeypatch.setattr(main.settings, "OPENAI_API_KEY", "sk-test-key")
+    monkeypatch.setattr(main.settings, "AUTH_ENABLED", False)
+    monkeypatch.setattr(main.settings, "RATE_LIMIT_ENABLED", False)
+
+    async def fake_execute_drill(**kwargs):
+        # A mechanical OEE-by-machine drill result. _pipeline_result empty → the
+        # endpoint skips postprocess, so unit_metadata must come from the response
+        # assembly itself (build_unit_metadata over rows/columns), not postprocess.
+        return {
+            "query_id": "drill_oee", "drill_question": "OEE theo máy",
+            "sql": "SELECT machine_name, oee FROM v WHERE 1=1", "columns": ["machine_name", "oee"],
+            "column_labels": {}, "rows": [{"machine_name": "AIDA", "oee": 0.87}],
+            "charts": [], "insight": None, "latency_ms": 1,
+            "lineage": {"parent_query_id": "p1", "drill_dimension": "machine_name",
+                        "drill_value": "AIDA", "date_from": None, "date_to": None,
+                        "target_grain": None, "artifact_id": None},
+            "abstained": False, "abstain_message": None, "self_verify_passed": None,
+            "ast_enforced": False, "cached": False,
+            "_pipeline_result": {},
+        }
+
+    monkeypatch.setattr(chart_drill, "execute_drill", fake_execute_drill)
+
+    with TestClient(main.app) as client:
+        res = client.post(
+            "/api/query/drill",
+            json={"parent_query_id": "p1", "parent_question": "OEE theo máy",
+                  "session_id": "s1", "dimension": "machine_name", "value": "AIDA"},
+        )
+    assert res.status_code == 200, res.text
+    unit_meta = res.json().get("unit_metadata") or {}
+    assert "oee" in unit_meta, "drill response dropped unit_metadata for the OEE column"
+    assert unit_meta["oee"]["family"] in {"ratio", "percentage"}, (
+        f"OEE must be a ratio/percentage, not {unit_meta['oee']['family']!r}"
+    )
+
+
 def test_drill_resolves_template_from_access_context_not_ambient(monkeypatch):
     """Prod blocker (#6/#7): drilling a customer bar on a mechanical tenant
     returned heavy_industry columns (project_count/contract_count/project_value)
