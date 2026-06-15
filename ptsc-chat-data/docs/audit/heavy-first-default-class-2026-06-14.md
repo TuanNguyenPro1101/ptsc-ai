@@ -83,6 +83,29 @@ each step is low-risk and independently verifiable.
 coverage (the eval suites already exist for all 4 templates). **But** it eliminates the class
 permanently, makes template #5 trivial, and aligns the architecture with the pilot-first reality.
 
+### When to start Tier 2 — the TRIGGER (owner decision, 2026-06-15)
+Owner chose **priority = stability / reduce fire-drills** and **Tier 2 only when triggered**
+(not now: the pilot is materially safer after Tier-1 G+F). Start the `profile_for(template)`
+refactor when **ANY** of these fires — so the deferral is a decision with a defined exit, not drift:
+1. **A 2nd template enters paid pilot** (commerce / real_estate) — heavy-first will bite hardest
+   on a freshly-exercised template; the consolidation pays for itself there (template #5 trivial).
+2. **The runtime heavy-leak detector fires on prod** for a real customer (a `heavy_leak:` log /
+   Sentry event — see the stability net below) — i.e. a new instance actually reached production.
+3. **The next QA / eval round surfaces a new heavy-first instance** (a 7th).
+
+### Interim stability net (shipped 2026-06-15, instead of Tier 2)
+Rather than vá each remaining instance (whack-a-mole) or refactor now, the class was made
+**fail LOUD** so the team discovers the next instance before the customer:
+- **Runtime detector** — `detect_heavy_leak` / `_warn_if_heavy_leak` in
+  [sql_engine.py](../../backend/sql_engine.py), hooked in `_execute_sql_query`: a non-heavy
+  tenant whose executed SQL touches a heavy-only table emits a PII-safe `heavy_leak:` log +
+  Sentry warning. **Detection only — never raises, zero behaviour change.** Covers the LLM path
+  and prod's *imported* data that fixtures can't reproduce (the #6/#7 blind spot).
+- **CI guard** — [test_no_heavy_leak_nonheavy.py](../../tests/backend/test_no_heavy_leak_nonheavy.py)
+  drives each non-heavy template's bank through the deterministic path and asserts zero leak.
+- This complements **G** (which *prevents* the known amplifier path); the net *detects* the rest.
+  See [heavy-first-tier1-fixes-2026-06-15.md](heavy-first-tier1-fixes-2026-06-15.md).
+
 ### The demo reframe (per owner directive, 2026-06-14)
 **`verify_demo_9q_local.py` (9 heavy questions) is a DEMO fixture, not an architectural
 constraint.** Consequences for this plan:
