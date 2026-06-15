@@ -1,13 +1,22 @@
-"""Chat session CRUD endpoints: list, get, upsert, rename, delete."""
+"""Chat session CRUD endpoints: list, get, upsert, rename, delete.
+
+Durable storage: chat history (the `chat_sessions` table) lives in Postgres when
+`DATA_CONNECTOR=postgres` (control-plane `public.chat_sessions`, tenant-scoped by
+org_id+user_id, mirroring document_store/feature_settings_store) and in the SQLite
+`DB_PATH` file otherwise. The SQLite file on a container is ephemeral, so storing
+history there would lose it on every deploy — Postgres is the durable home on prod.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import json
 import sqlite3
+import threading
 
 from fastapi import APIRouter, HTTPException, Request
 
+from config import settings
 from observability import utcnow_iso
 from routers._deps import _reject_public_demo_admin_access, _require_authenticated_access
 from schemas import (
@@ -20,8 +29,15 @@ from schemas import (
 
 router = APIRouter()
 
+_pg_tables_ensured = False
+_pg_tables_lock = threading.Lock()
 
-def _connect_sessions_db() -> sqlite3.Connection:
+
+def _is_postgres() -> bool:
+    return str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres"
+
+
+def _connect_sqlite() -> sqlite3.Connection:
     """Tests patch `main.DB_PATH`; lazy-import to read the patched value at call time."""
     import main as _main
     conn = sqlite3.connect(_main.DB_PATH)
@@ -29,7 +45,74 @@ def _connect_sessions_db() -> sqlite3.Connection:
     return conn
 
 
-def _row_to_summary(row: sqlite3.Row) -> ChatSessionSummary:
+def _ensure_sqlite_tables(conn: sqlite3.Connection) -> None:
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS chat_sessions (
+            org_id TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            first_question TEXT,
+            messages TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            message_count INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (org_id, user_id, id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_chat_sessions_owner_updated
+            ON chat_sessions (org_id, user_id, updated_at DESC);
+        """
+    )
+
+
+def _pg_tables_sql() -> str:
+    # created_at/updated_at/messages kept as TEXT (not TIMESTAMPTZ/JSONB) so the Python
+    # read/write path is byte-identical to SQLite; ISO-8601 strings still sort correctly
+    # for ORDER BY updated_at DESC.
+    return """
+CREATE TABLE IF NOT EXISTS public.chat_sessions (
+    org_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    first_question TEXT,
+    messages TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    message_count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (org_id, user_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_chat_sessions_owner_updated
+    ON public.chat_sessions (org_id, user_id, updated_at DESC);
+"""
+
+
+def _ensure_postgres_tables(database_url: str) -> None:
+    global _pg_tables_ensured
+    if _pg_tables_ensured:
+        return
+    from postgres_pool import acquire
+
+    with _pg_tables_lock:
+        if _pg_tables_ensured:
+            return
+        with acquire(database_url) as conn:
+            conn.execute(_pg_tables_sql())
+        _pg_tables_ensured = True
+
+
+def _connect_postgres():
+    from postgres_pool import acquire
+
+    database_url = str(settings.DATABASE_URL or "").strip()
+    if not database_url:
+        raise RuntimeError("Chat sessions require DATABASE_URL for Postgres mode")
+    _ensure_postgres_tables(database_url)
+    return acquire(database_url)
+
+
+def _row_to_summary(row) -> ChatSessionSummary:
     return ChatSessionSummary(
         id=row["id"],
         title=row["title"],
@@ -48,8 +131,17 @@ def _session_scope(access_context: dict[str, str]) -> tuple[str, str]:
 
 
 def _list_sessions_sync(org_id: str, user_id: str) -> list[ChatSessionSummary]:
-    conn = _connect_sessions_db()
+    if _is_postgres():
+        with _connect_postgres() as conn:
+            rows = conn.execute(
+                "SELECT id, title, first_question, created_at, updated_at, message_count "
+                "FROM public.chat_sessions WHERE org_id = %s AND user_id = %s ORDER BY updated_at DESC",
+                (org_id, user_id),
+            ).fetchall()
+        return [_row_to_summary(r) for r in rows]
+    conn = _connect_sqlite()
     try:
+        _ensure_sqlite_tables(conn)
         cur = conn.execute(
             "SELECT id, title, first_question, created_at, updated_at, message_count "
             "FROM chat_sessions WHERE org_id = ? AND user_id = ? ORDER BY updated_at DESC",
@@ -60,41 +152,79 @@ def _list_sessions_sync(org_id: str, user_id: str) -> list[ChatSessionSummary]:
         conn.close()
 
 
-def _get_session_sync(org_id: str, user_id: str, session_id: str) -> ChatSessionDetail | None:
-    conn = _connect_sessions_db()
+def _detail_from_row(row) -> ChatSessionDetail:
     try:
+        messages = json.loads(row["messages"]) if row["messages"] else []
+    except json.JSONDecodeError:
+        messages = []
+    return ChatSessionDetail(
+        id=row["id"],
+        title=row["title"],
+        first_question=row["first_question"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+        message_count=row["message_count"] or 0,
+        messages=messages,
+    )
+
+
+def _get_session_sync(org_id: str, user_id: str, session_id: str) -> ChatSessionDetail | None:
+    if _is_postgres():
+        with _connect_postgres() as conn:
+            row = conn.execute(
+                "SELECT id, title, first_question, messages, created_at, updated_at, message_count "
+                "FROM public.chat_sessions WHERE org_id = %s AND user_id = %s AND id = %s",
+                (org_id, user_id, session_id),
+            ).fetchone()
+        return _detail_from_row(row) if row else None
+    conn = _connect_sqlite()
+    try:
+        _ensure_sqlite_tables(conn)
         cur = conn.execute(
             "SELECT id, title, first_question, messages, created_at, updated_at, message_count "
             "FROM chat_sessions WHERE org_id = ? AND user_id = ? AND id = ?",
             (org_id, user_id, session_id),
         )
         row = cur.fetchone()
-        if not row:
-            return None
-        try:
-            messages = json.loads(row["messages"]) if row["messages"] else []
-        except json.JSONDecodeError:
-            messages = []
-        return ChatSessionDetail(
-            id=row["id"],
-            title=row["title"],
-            first_question=row["first_question"],
-            created_at=row["created_at"],
-            updated_at=row["updated_at"],
-            message_count=row["message_count"] or 0,
-            messages=messages,
-        )
+        return _detail_from_row(row) if row else None
     finally:
         conn.close()
 
 
 def _upsert_session_sync(org_id: str, user_id: str, req: ChatSessionUpsertRequest) -> ChatSessionDetail:
-    conn = _connect_sessions_db()
-    try:
-        now = utcnow_iso()
-        messages_json = json.dumps(req.messages, ensure_ascii=False)
-        message_count = len(req.messages)
+    now = utcnow_iso()
+    messages_json = json.dumps(req.messages, ensure_ascii=False)
+    message_count = len(req.messages)
 
+    if _is_postgres():
+        with _connect_postgres() as conn:
+            row = conn.execute(
+                "INSERT INTO public.chat_sessions "
+                "(org_id, user_id, id, title, first_question, messages, created_at, updated_at, message_count) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
+                "ON CONFLICT (org_id, user_id, id) DO UPDATE SET "
+                "title = EXCLUDED.title, "
+                "first_question = COALESCE(EXCLUDED.first_question, public.chat_sessions.first_question), "
+                "messages = EXCLUDED.messages, "
+                "updated_at = EXCLUDED.updated_at, "
+                "message_count = EXCLUDED.message_count "
+                "RETURNING created_at",
+                (org_id, user_id, req.id, req.title, req.first_question, messages_json, now, now, message_count),
+            ).fetchone()
+        created_at = row["created_at"] if row else now
+        return ChatSessionDetail(
+            id=req.id,
+            title=req.title,
+            first_question=req.first_question,
+            created_at=created_at,
+            updated_at=now,
+            message_count=message_count,
+            messages=req.messages,
+        )
+
+    conn = _connect_sqlite()
+    try:
+        _ensure_sqlite_tables(conn)
         cur = conn.execute(
             "SELECT created_at FROM chat_sessions WHERE org_id = ? AND user_id = ? AND id = ?",
             (org_id, user_id, req.id),
@@ -130,9 +260,19 @@ def _upsert_session_sync(org_id: str, user_id: str, req: ChatSessionUpsertReques
 
 
 def _rename_session_sync(org_id: str, user_id: str, session_id: str, title: str) -> ChatSessionSummary | None:
-    conn = _connect_sessions_db()
+    now = utcnow_iso()
+    if _is_postgres():
+        with _connect_postgres() as conn:
+            row = conn.execute(
+                "UPDATE public.chat_sessions SET title = %s, updated_at = %s "
+                "WHERE org_id = %s AND user_id = %s AND id = %s "
+                "RETURNING id, title, first_question, created_at, updated_at, message_count",
+                (title, now, org_id, user_id, session_id),
+            ).fetchone()
+        return _row_to_summary(row) if row else None
+    conn = _connect_sqlite()
     try:
-        now = utcnow_iso()
+        _ensure_sqlite_tables(conn)
         cur = conn.execute(
             "UPDATE chat_sessions SET title = ?, updated_at = ? "
             "WHERE org_id = ? AND user_id = ? AND id = ?",
@@ -153,8 +293,16 @@ def _rename_session_sync(org_id: str, user_id: str, session_id: str, title: str)
 
 
 def _delete_session_sync(org_id: str, user_id: str, session_id: str) -> bool:
-    conn = _connect_sessions_db()
+    if _is_postgres():
+        with _connect_postgres() as conn:
+            cur = conn.execute(
+                "DELETE FROM public.chat_sessions WHERE org_id = %s AND user_id = %s AND id = %s",
+                (org_id, user_id, session_id),
+            )
+            return cur.rowcount > 0
+    conn = _connect_sqlite()
     try:
+        _ensure_sqlite_tables(conn)
         cur = conn.execute(
             "DELETE FROM chat_sessions WHERE org_id = ? AND user_id = ? AND id = ?",
             (org_id, user_id, session_id),
