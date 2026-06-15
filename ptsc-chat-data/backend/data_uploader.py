@@ -770,13 +770,22 @@ def _insert_rows(conn: sqlite3.Connection, table_name: str, rows: list[dict[str,
 
 
 def _aggregate_dropped_items(raw: list[dict]) -> list[dict]:
-    """Consolidate per-row dropped records into (sheet, fk_column, target_table) → count."""
+    """Consolidate per-row dropped records into (sheet, fk_column, target_table) →
+    count, plus up to 8 distinct offending values (``sample_values``) so the wizard
+    can name the unresolved codes instead of only showing an opaque count."""
     totals: dict[tuple, int] = {}
+    samples: dict[tuple, list[str]] = {}
     for item in raw:
         key = (item["sheet"], item["fk_column"], item["target_table"])
         totals[key] = totals.get(key, 0) + item["count"]
+        val = str(item.get("value") or "").strip()
+        if val:
+            bucket = samples.setdefault(key, [])
+            if val not in bucket and len(bucket) < 8:
+                bucket.append(val)
     return [
-        {"sheet": s, "fk_column": fc, "target_table": tt, "count": n}
+        {"sheet": s, "fk_column": fc, "target_table": tt, "count": n,
+         "sample_values": samples.get((s, fc, tt), [])}
         for (s, fc, tt), n in sorted(totals.items())
     ]
 
@@ -1334,7 +1343,7 @@ def _import_mechanical_mfg_tables(
         product_id = product_ids.get(_text(row, "sku"))
         if machine_id is None:
             # machine_code is a hard required FK — no dim_machine row = drop
-            dropped_items.append({"sheet": "fact_production_run", "fk_column": "machine_code", "target_table": "dim_machine", "count": 1})
+            dropped_items.append({"sheet": "fact_production_run", "fk_column": "machine_code", "target_table": "dim_machine", "value": _text(row, "machine_code"), "count": 1})
             continue
         # product_id is optional FK: partial import without dim_product inserts NULL
         # (fact_production_run.product_id is nullable per schema.sql)
@@ -1366,7 +1375,7 @@ def _import_mechanical_mfg_tables(
     for row in tables.get("fact_downtime", []):
         machine_id = machine_ids.get(_text(row, "machine_code"))
         if machine_id is None:
-            dropped_items.append({"sheet": "fact_downtime", "fk_column": "machine_code", "target_table": "dim_machine", "count": 1})
+            dropped_items.append({"sheet": "fact_downtime", "fk_column": "machine_code", "target_table": "dim_machine", "value": _text(row, "machine_code"), "count": 1})
             continue
         reason_code, reason_desc = _resolve_mechanical_reason_code(row.get("reason_code"), row.get("reason_desc"))
         conn.execute(
@@ -1391,7 +1400,7 @@ def _import_mechanical_mfg_tables(
     for row in tables.get("fact_inventory_on_hand", []):
         product_id = product_ids.get(_text(row, "sku"))
         if product_id is None:
-            dropped_items.append({"sheet": "fact_inventory_on_hand", "fk_column": "sku", "target_table": "dim_product", "count": 1})
+            dropped_items.append({"sheet": "fact_inventory_on_hand", "fk_column": "sku", "target_table": "dim_product", "value": _text(row, "sku"), "count": 1})
             continue
         conn.execute(
             """
@@ -1416,10 +1425,10 @@ def _import_mechanical_mfg_tables(
         product_id = product_ids.get(sku)
         customer_id = customer_ids.get(_text(row, "customer_code"))
         if product_id is None:
-            dropped_items.append({"sheet": "fact_sales_order", "fk_column": "sku", "target_table": "dim_product", "count": 1})
+            dropped_items.append({"sheet": "fact_sales_order", "fk_column": "sku", "target_table": "dim_product", "value": sku, "count": 1})
             continue
         if customer_id is None:
-            dropped_items.append({"sheet": "fact_sales_order", "fk_column": "customer_code", "target_table": "dim_customer", "count": 1})
+            dropped_items.append({"sheet": "fact_sales_order", "fk_column": "customer_code", "target_table": "dim_customer", "value": _text(row, "customer_code"), "count": 1})
             continue
         qty = _number(row, "qty", 0.0)
         unit_price = _number(row, "unit_price", 0.0)
@@ -1457,7 +1466,7 @@ def _import_mechanical_mfg_tables(
     for row in tables.get("fact_invoice", []):
         customer_id = customer_ids.get(_text(row, "customer_code"))
         if customer_id is None:
-            dropped_items.append({"sheet": "fact_invoice", "fk_column": "customer_code", "target_table": "dim_customer", "count": 1})
+            dropped_items.append({"sheet": "fact_invoice", "fk_column": "customer_code", "target_table": "dim_customer", "value": _text(row, "customer_code"), "count": 1})
             continue
         conn.execute(
             """
@@ -1485,7 +1494,7 @@ def _import_mechanical_mfg_tables(
     for row in tables.get("fact_ar_aging", []):
         customer_id = customer_ids.get(_text(row, "customer_code"))
         if customer_id is None:
-            dropped_items.append({"sheet": "fact_ar_aging", "fk_column": "customer_code", "target_table": "dim_customer", "count": 1})
+            dropped_items.append({"sheet": "fact_ar_aging", "fk_column": "customer_code", "target_table": "dim_customer", "value": _text(row, "customer_code"), "count": 1})
             continue
         conn.execute(
             """

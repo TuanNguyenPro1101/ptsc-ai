@@ -1332,6 +1332,9 @@ class ChartDrillResponse(BaseModel):
     column_labels: dict[str, str] = Field(default_factory=dict)
     rows: list[dict[str, Any]]
     charts: list[ChartConfig] = Field(default_factory=list)
+    # Per-column unit/format authority so the drill modal's ChartView formats
+    # OEE/ratio/currency correctly instead of falling back to name-regex heuristics.
+    unit_metadata: dict[str, MetricUnit] = Field(default_factory=dict)
     insight: Optional[Any] = None   # InsightResponse shape, relaxed for now
     latency_ms: int = 0
     lineage: ChartDrillLineage

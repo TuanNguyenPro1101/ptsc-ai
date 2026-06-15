@@ -115,7 +115,7 @@ export function DrillResultModal({
           <>
             {response.charts && response.charts.length > 0 && (
               <div className="mb-4 h-72">
-                <ChartView config={response.charts[0]} data={response.rows} columnLabels={response.column_labels} />
+                <ChartView config={response.charts[0]} data={response.rows} columnLabels={response.column_labels} unitMetadata={response.unit_metadata} />
               </div>
             )}
 

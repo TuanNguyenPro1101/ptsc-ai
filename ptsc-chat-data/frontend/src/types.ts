@@ -66,6 +66,9 @@ export interface ChartDrillResponse {
   column_labels: Record<string, string>;
   rows: Record<string, unknown>[];
   charts: ChartConfig[];
+  /** Per-column unit/format authority so ChartView formats OEE/ratio/currency
+   * correctly in the drill modal (parity with the main result panel). */
+  unit_metadata?: Record<string, MetricUnit>;
   insight: unknown | null;
   latency_ms: number;
   lineage: {
@@ -695,6 +698,9 @@ export interface DataImportDroppedRowsItem {
   sheet: string;
   fk_column: string;
   target_table: string;
+  /** A few distinct unresolved FK values so the wizard can name the offending
+   * codes (e.g. machine_code "CNC-07") instead of only showing a count. */
+  sample_values?: string[];
   count: number;
 }
 
