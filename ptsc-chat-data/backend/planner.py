@@ -359,6 +359,15 @@ def _apply_metric_followup_to_fallback(
     mentioned_kpis = [
         kpi_name for kpi_name, pattern in KPI_KEYWORDS.items() if pattern.search(search_text)
     ]
+    # NOTE (instance E, deferred): KPI_KEYWORDS is heavy_industry-scoped, so this
+    # metric-followup graft does not fire for pilot KPIs. Naively unioning
+    # TEMPLATE_KPI_KEYWORDS here is unsafe — it (a) collides with the round-4
+    # topic-switch gate (a disjoint follow-up like "OEE theo ngày…" must plan
+    # FRESH, not graft onto the previous customer scope) and (b) would graft a
+    # machine metric (OEE) onto a customer dimension, which is nonsensical. Doing
+    # it correctly needs a metric→compatible-dimension map; until then the
+    # disjoint case is already handled correctly by conversation_context's
+    # _is_kpi_topic_switch (fresh plan). See docs/audit/heavy-first-tier1-fixes-2026-06-15.md.
     if not mentioned_kpis:
         return fallback
 

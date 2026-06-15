@@ -1138,8 +1138,12 @@ def _required_tables_for_plan(plan: QueryPlan) -> list[str]:
     # recognised as valid metrics and don't accidentally trigger the strict-schema branch.
     _eff_metrics = effective_metric_names()
     has_metric_kpi = any(str(k).strip().lower() in _eff_metrics for k in (plan.kpis or []))
+    # REGISTRY is heavy_industry-scoped; requiring its entity tables on a non-heavy
+    # tenant makes the plan-validation loop regenerate heavy SQL (resolved from the
+    # shared `public` schema via search_path). Gate every REGISTRY-derived demand.
+    is_heavy = get_current_org_template() == "heavy_industry"
 
-    if is_detail and intent in STRICT_SCHEMA_INTENTS and not has_metric_kpi:
+    if is_heavy and is_detail and intent in STRICT_SCHEMA_INTENTS and not has_metric_kpi:
         entity_spec = REGISTRY.entity_by_type.get(intent)
         return [entity_spec.table] if entity_spec else []
 
@@ -1156,9 +1160,8 @@ def _required_tables_for_plan(plan: QueryPlan) -> list[str]:
         tables.update(metric_table_map[metric])
 
     # fact_project_finance is a heavy_industry-only table; don't require it for
-    # other templates or the SQL validator will reject correct non-heavy SQL.
-    is_heavy = get_current_org_template() == "heavy_industry"
-
+    # other templates or the SQL validator will reject correct non-heavy SQL
+    # (is_heavy is computed at the top of this function).
     if intent == "project":
         if is_heavy:
             tables.update({"dim_project", "fact_project_finance"})
@@ -1186,7 +1189,15 @@ def _required_tables_for_plan(plan: QueryPlan) -> list[str]:
 def _required_columns_for_plan(plan: QueryPlan) -> list[str]:
     detail_mode = plan.detail_level == "detail" or plan.query_mode == "breakdown"
     has_metric_kpi = any(str(k).strip().lower() in effective_metric_names() for k in (plan.kpis or []))
-    if detail_mode and plan.intent in STRICT_SCHEMA_INTENTS and not has_metric_kpi:
+    # default_detail_fields comes from the heavy_industry REGISTRY; for non-heavy
+    # tenants fall through to the (template-aware) coverage_profile instead so the
+    # validator can't demand heavy columns and trigger heavy-SQL regeneration.
+    if (
+        detail_mode
+        and plan.intent in STRICT_SCHEMA_INTENTS
+        and not has_metric_kpi
+        and get_current_org_template() == "heavy_industry"
+    ):
         entity_spec = REGISTRY.entity_by_type.get(plan.intent)
         if entity_spec and entity_spec.default_detail_fields:
             return [str(col).strip() for col in entity_spec.default_detail_fields if str(col).strip()]

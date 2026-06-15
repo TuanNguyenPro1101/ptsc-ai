@@ -569,6 +569,13 @@ def is_strict_demo_script_question(question: str) -> bool:
 
 def should_use_demo_script_plan(question: str) -> bool:
     from config import settings  # local import to avoid module-load order dependency
+    # The demo-script plans (q1..q9) are heavy_industry fixtures with hardcoded
+    # heavy intents/KPIs. They must never sit on a non-heavy (pilot) path — a canned
+    # heavy plan would silently mis-serve the tenant. Demo is demo-only. (No-context
+    # callers default to heavy_industry, so the demo 9q + DEMO_SCRIPT_MODE are
+    # unaffected; only real non-heavy tenants are gated out.)
+    if get_current_org_template() != "heavy_industry":
+        return False
     return bool(settings.DEMO_SCRIPT_MODE or is_strict_demo_script_question(question))
 
 
