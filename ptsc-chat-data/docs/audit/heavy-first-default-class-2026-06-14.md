@@ -1,6 +1,17 @@
 # Audit + Fix Plan — the "heavy-first default not template-scoped" bug class (2026-06-14)
 
-**Author:** CTO. **Status:** audit complete; **no code changed by this doc** — fix plan for decision.
+> **UPDATE 2026-06-15 — Tier 1 (partial) SHIPPED + instance-I corrected.** Instances
+> **F and G** are now **fixed + gated**; **E was reverted/deferred** (it conflicted with
+> the round-4 topic-switch and grafted a machine metric onto a customer dimension — needs
+> a metric-dimension map). See [heavy-first-tier1-fixes-2026-06-15.md](heavy-first-tier1-fixes-2026-06-15.md);
+> cache `sql-v83-heavy-first-tier1-gates`. **Instance I was overstated here** — the
+> business data-plane already runs tenant-only (`include_public=False`, commit
+> `301cc57`, 2026-05-21, ~3 weeks before round-5) and is **already guarded** by
+> `test_postgres_tenant_isolation.py`. No prod search_path change was made or needed;
+> the round-5 "runtime search_path = tenant, public" was the inspector's connection,
+> not the runtime. See the §Instances / instance-I notes below (annotated inline).
+
+**Author:** CTO. **Status:** audit complete; Tier 1 (E/F/G) shipped 2026-06-15.
 **Trigger:** five consecutive prod QA rounds (#1, M2, #6/#7) were all one class.
 
 ---
@@ -38,14 +49,14 @@ because the app had **no root-logger config** (fixed round 4).
 | C | `conversation_context.get_followup_context` topic-reset gate | explicit markers only → OEE-after-customer inherits customer scope | r4 (`_is_kpi_topic_switch`) |
 | D | `planner_sql.build_coverage_profile` / `build_requested_fields` | heavy `DETAIL_COVERAGE_BY_INTENT` on non-heavy detail plan → heavy drill columns | r5 (template-aware) |
 
-### Latent (found in this audit, NOT yet fixed)
+### Tier-1 status (updated 2026-06-15)
 | # | Location | Mechanism | Severity | Notes |
 |---|---|---|---|---|
-| **E** | `planner._apply_metric_followup` (planner.py:~360) | `mentioned_kpis` from heavy `KPI_KEYWORDS`; empty for non-heavy KPIs → returns fallback | **Med (UX gap)** | Safe-by-accident (no contamination), but the metric-followup feature ("còn OEE thì sao") **does not work for pilot KPIs**. Fix: union `TEMPLATE_KPI_KEYWORDS` like B. |
-| **F** | Heavy demo-script plans on the shared planner path (`should_use_demo_script_plan` → `is_strict_demo_script_question` + `is_demo_q1..q9` heavy plans, planner.py:~500–700) | content-gated to exact heavy demo phrasings; **but `settings.DEMO_SCRIPT_MODE` forces it for ALL templates**, and the heavy demo plans sit on the pilot code path | **Med** | **Demo is demo-only — it must not be on the pilot path.** Gate the whole demo-plan block to `heavy_industry` (or `DEMO_SCRIPT_MODE`-only) so the pilot can never be served a canned heavy plan. |
-| **G** (amplifier) | `sql_engine._validate_sql_result_against_plan` / `_required_columns_for_plan` | derives `required_columns` from `plan.coverage_profile`; a non-heavy builder whose columns ≠ the (heavy) coverage → regenerate via LLM → heavy SQL via `public` fallback | **Med–High** | This is what turned D into actual heavy SQL. Even with coverage fixed it's a fragile coupling. Fix: for non-heavy, derive required columns from the **builder's actual output** (or relax to dimension+ranking_metric), so a mismatch can't silently escalate to heavy regeneration. |
-| **H** | `INTENT_PATTERN` assigns heavy intents (`customer`/`project`/`contract`) to non-heavy questions | heavy intent pulls heavy baggage (coverage map, dimension map) | **Low–Med** | Mostly benign (`customer_name` is cross-template) but it's the *entry point* that reaches the heavy defaults. Addressed structurally by Tier 2. |
-| **I** (substrate) | tenant Postgres `search_path = "org_org_<id>", public`; heavy demo dataset in `public` | unqualified business-table refs resolve cross-schema from `public` → heavy SQL succeeds silently instead of failing loud | **Med** | The substrate that makes every other instance fail *silently*. Already filed as a background task. Removing it converts silent contamination into a loud error caught in testing. Also: schema name double-`org_` prefix (cosmetic provisioning bug). |
+| **E** ⏸️ | `planner._apply_metric_followup_to_fallback` (planner.py:~360) | `mentioned_kpis` from heavy `KPI_KEYWORDS`; empty for non-heavy KPIs → returns fallback | **Med (UX gap)** | ⏸️ **DEFERRED 2026-06-15** — the naive `TEMPLATE_KPI_KEYWORDS` union was implemented then **reverted**: it grafts the new metric onto the *previous* plan's scope, which (a) broke the round-4 topic-switch (disjoint "OEE theo ngày…" must plan FRESH, not graft onto customer) and (b) is semantically wrong (OEE-by-customer). Needs a metric→compatible-dimension map (Tier 2). Disjoint case already correct via round-4. No regression today. |
+| **F** ✅ | Heavy demo-script plans on the shared planner path (`should_use_demo_script_plan` → `is_strict_demo_script_question` + `is_demo_q1..q9` heavy plans, planner.py:~500–700) | content-gated to exact heavy demo phrasings; **but `settings.DEMO_SCRIPT_MODE` forces it for ALL templates**, and the heavy demo plans sit on the pilot code path | **Med** | ✅ **FIXED 2026-06-15** — `should_use_demo_script_plan` now returns `False` unless `get_current_org_template()=="heavy_industry"`. No-context callers default to heavy → demo 9q + `DEMO_SCRIPT_MODE` unaffected. Demo is demo-only. |
+| **G** ✅ (amplifier) | `sql_engine._required_columns_for_plan` / `_required_tables_for_plan` (the two `STRICT_SCHEMA_INTENTS` early-returns) | derives `required_columns`/`tables` from the heavy `REGISTRY` for any strict-intent detail plan → non-heavy mismatch → regenerate via LLM → heavy SQL | **Med–High** | ✅ **FIXED 2026-06-15** — gated both REGISTRY-derived branches to `heavy_industry` (the customer/project/contract branches were already gated). Non-heavy falls through to the template-aware coverage / `[dimension, metric]`. Defuses the whole class's silent-escalation. |
+| **H** | `INTENT_PATTERN` assigns heavy intents (`customer`/`project`/`contract`) to non-heavy questions | heavy intent pulls heavy baggage (coverage map, dimension map) | **Low–Med** | Still open. Mostly benign (`customer_name` is cross-template) but it's the *entry point* that reaches the heavy defaults. Addressed structurally by Tier 2. |
+| **I** ✅ (substrate) | tenant Postgres `search_path`; heavy demo dataset in `public` | — | **N/A (already closed)** | ✅ **ALREADY CLOSED — audit overstated this.** Business data-plane uses `include_public=False` (commit `301cc57`, 2026-05-21, in HEAD, ~3 weeks before round-5) → an unqualified heavy table ref **errors loudly**, not silently. **Guarded** by `test_postgres_tenant_isolation.py::test_tenant_data_queries_do_not_fall_through_to_public` (real `build_data_connector` path). The round-5 "search_path = tenant, public" was the *inspector's* psycopg connection, not the runtime. `org_org_<id>` is **not** a code bug (single-prefixed in `postgres_pool.py:140`; the org_id value carries its own `org_`). No prod change made or needed. |
 
 ---
 
