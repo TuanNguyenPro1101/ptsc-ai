@@ -24,6 +24,7 @@ import sqlite3
 import re
 import json
 import os
+import hashlib
 from datetime import date, datetime
 from decimal import Decimal
 from functools import lru_cache
@@ -374,6 +375,73 @@ def _store_semantic_sql(db_path: str, question: str, sql: str, tables_used: list
 def extract_tables(sql: str) -> list[str]:
     tables = re.findall(r"\b(?:from|join)\s+([a-zA-Z_][a-zA-Z0-9_]*)", sql, flags=re.IGNORECASE)
     return sorted({t.lower() for t in tables})
+
+
+@lru_cache(maxsize=1)
+def _heavy_only_tables() -> frozenset[str]:
+    """Tables that exist ONLY in the heavy_industry schema (absent from every pilot
+    template). A non-heavy tenant whose SQL references one of these has leaked into
+    heavy-land — the "heavy-first default not template-scoped" bug class
+    (docs/audit/heavy-first-default-class-2026-06-14.md). Used for observability only.
+
+    Note: derived from each template's OWN schema.sql, NOT _template_validation_sets
+    (which unions the heavy baseline and would wrongly report heavy tables as shared).
+    """
+    def _tables(template: str) -> set[str]:
+        try:
+            return {name.lower() for name in SchemaParser(load_template_schema_ddl(template)).tables}
+        except Exception:
+            return set()
+
+    heavy = _tables("heavy_industry")
+    nonheavy: set[str] = set()
+    for template in ("commerce_logistics", "real_estate_services", "mechanical_manufacturing"):
+        nonheavy |= _tables(template)
+    return frozenset(heavy - nonheavy)
+
+
+def detect_heavy_leak(sql: str, template: str) -> list[str]:
+    """Return the heavy-only tables a non-heavy tenant's SQL references (empty = clean).
+
+    Static check (no execution). heavy_industry tenants always return [] — they own the
+    tables. The amplifier gate (G) PREVENTS the known path that produced these; this
+    DETECTS any residual/unknown path, incl. on prod imported data that fixtures can't
+    reproduce (the #6/#7 blind spot).
+    """
+    if not sql or (template or "").strip().lower() == "heavy_industry":
+        return []
+    used = set(extract_tables(sql))
+    return sorted(used & _heavy_only_tables())
+
+
+def _warn_if_heavy_leak(sql: str) -> None:
+    """Loud (log + Sentry) when a non-heavy tenant's SQL touches a heavy-only table.
+    Observability only — must NEVER raise into the query path. PII-safe: logs the org
+    id, template, leaked table names and a sql hash, never the SQL text or row values.
+    """
+    try:
+        template = get_current_org_template()
+        leaked = detect_heavy_leak(sql, template)
+        if not leaked:
+            return
+        from request_context import get_current_org_id
+        org_id = get_current_org_id() or "?"
+        sql_hash = hashlib.sha1((sql or "").encode("utf-8")).hexdigest()[:12]
+        logger.warning(
+            "heavy_leak: org=%s template=%s tables=%s sql_hash=%s",
+            org_id, template, ",".join(leaked), sql_hash,
+        )
+        try:
+            import sentry_sdk
+            sentry_sdk.capture_message(
+                f"heavy_leak template={template} tables={','.join(leaked)}",
+                level="warning",
+            )
+        except Exception:
+            pass
+    except Exception:
+        # Detection must never break the query path.
+        pass
 
 
 def _extract_subquery_aliases(sql: str) -> set[str]:
@@ -1291,6 +1359,11 @@ def _validate_sql_result_against_plan(
 async def _execute_sql_query(db_path: str, sql: str) -> tuple[list[dict], list[str]]:
     query_text = str(sql or "").strip().lower()
     is_read_query = bool(re.match(r"^(select|with)\b", query_text, flags=re.IGNORECASE))
+    if is_read_query:
+        # Observability net for the "heavy-first" bug class: loud-warn (log + Sentry)
+        # when a non-heavy tenant's SQL touches a heavy-only table. Detection only —
+        # never raises. See docs/audit/heavy-first-default-class-2026-06-14.md.
+        _warn_if_heavy_leak(sql)
 
     # Trial orgs always read the shared SQLite demo dataset, even when the
     # platform connector is Postgres — they have no per-tenant data. db_path is
