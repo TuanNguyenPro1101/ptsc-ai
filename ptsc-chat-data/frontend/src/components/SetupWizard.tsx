@@ -1356,6 +1356,7 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
                       <th className="pb-1 text-left font-semibold text-amber-700">Sheet</th>
                       <th className="pb-1 text-left font-semibold text-amber-700">Cột FK</th>
                       <th className="pb-1 text-left font-semibold text-amber-700">Bảng tham chiếu</th>
+                      <th className="pb-1 text-left font-semibold text-amber-700">Mã thiếu (ví dụ)</th>
                       <th className="pb-1 text-right font-semibold text-amber-700">Số dòng bỏ</th>
                     </tr>
                   </thead>
@@ -1365,6 +1366,7 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
                         <td className="py-1 pr-3 text-amber-900">{item.sheet}</td>
                         <td className="py-1 pr-3 text-amber-900">{item.fk_column}</td>
                         <td className="py-1 pr-3 text-amber-900">{item.target_table}</td>
+                        <td className="py-1 pr-3 text-amber-700">{item.sample_values && item.sample_values.length > 0 ? item.sample_values.join(', ') : '—'}</td>
                         <td className="py-1 text-right font-semibold text-amber-900">{item.count}</td>
                       </tr>
                     ))}
