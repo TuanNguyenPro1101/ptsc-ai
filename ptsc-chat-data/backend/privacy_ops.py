@@ -42,7 +42,7 @@ def _sqlite_connect() -> sqlite3.Connection:
 def _postgres_connect(org_id: str | None = None):
     from postgres_pool import acquire
 
-    return acquire(settings.DATABASE_URL, org_id=org_id, include_public=org_id is None)
+    return acquire(settings.DATABASE_URL, org_id=org_id, include_public=False)
 
 
 def _sqlite_table_exists(conn: sqlite3.Connection, table_name: str) -> bool:

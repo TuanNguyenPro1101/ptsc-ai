@@ -150,7 +150,7 @@ class Settings(BaseSettings):
     WEB_FUSION_TIMEOUT_SECONDS: float = 6.0
     WEB_FUSION_MODEL: str = "gpt-5.4-nano-2026-03-17"
     WEB_SEARCH_AGENT_ENABLED: bool = False
-    WEB_SEARCH_AGENT_DEFAULT_ON: bool = True
+    WEB_SEARCH_AGENT_DEFAULT_ON: bool = False
     WEB_SEARCH_AGENT_TIERS: str = "growth,business"
     WEB_SEARCH_MODEL: str = "gpt-5"
     WEB_SEARCH_TIMEOUT_SECONDS: float = 60.0

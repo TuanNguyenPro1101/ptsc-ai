@@ -10,7 +10,7 @@ BACKEND_DIR = ROOT_DIR / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from fna_excel_importer import import_fna_excel
+from data_uploader import import_fna_excel
 
 
 def main() -> int:

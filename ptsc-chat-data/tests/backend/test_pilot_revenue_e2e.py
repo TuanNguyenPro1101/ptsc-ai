@@ -186,6 +186,105 @@ def _heavy_workbook_bytes() -> bytes:
     return buf.getvalue()
 
 
+def _mechanical_workbook_bytes() -> bytes:
+    """Cold-start fixture: enough mechanical data for import + first query."""
+    wb = Workbook()
+    wb.remove(wb.active)
+    sheets = {
+        "dim_machine": [
+            [
+                "machine_code",
+                "machine_name",
+                "machine_type",
+                "production_line",
+                "capacity_per_hour",
+                "maintenance_cycle_days",
+                "commissioned_date",
+            ],
+            ["MC-001", "Mazak QT-200", "cnc_lathe", "LINE-A", 120, 30, "2026-01-01"],
+        ],
+        "dim_product": [
+            [
+                "sku",
+                "product_name",
+                "category",
+                "unit_cost",
+                "unit_price",
+                "unit_of_measure",
+                "standard_cycle_min",
+            ],
+            ["SKU-001", "Truc inox 12mm", "finished_good", 82000, 135000, "piece", 4.5],
+            ["SKU-002", "Phoi inox", "raw_material", 28000, 0, "piece", 0],
+        ],
+        "dim_bom": [
+            ["sku", "component_sku", "qty_per_unit", "unit_cost"],
+            ["SKU-001", "SKU-002", 1.2, 28000],
+        ],
+        "dim_customer": [
+            ["customer_code", "customer_name", "industry", "channel", "region", "credit_limit"],
+            ["CUS-001", "Honda Viet Nam", "automotive", "oem", "mien_nam", 5000000000],
+        ],
+        "fact_production_run": [
+            [
+                "run_id",
+                "machine_code",
+                "sku",
+                "run_date",
+                "shift",
+                "planned_qty",
+                "actual_qty",
+                "defect_qty",
+                "defect_reason",
+                "downtime_minutes",
+                "setup_minutes",
+                "run_time_minutes",
+            ],
+            ["RUN-001", "MC-001", "SKU-001", "2026-05-01", "day", 1200, 1140, 18, "tooling", 35, 20, 480],
+        ],
+        "fact_downtime": [
+            ["downtime_id", "machine_code", "incident_date", "duration_minutes", "reason_code", "reason_desc", "shift"],
+            ["DT-001", "MC-001", "2026-05-01", 42, "mechanical", "Gay dao cat", "day"],
+        ],
+        "fact_inventory_on_hand": [
+            ["sku", "snapshot_date", "qty_on_hand", "qty_wip", "qty_reserved", "unit_cost"],
+            ["SKU-001", "2026-05-01", 680, 95, 210, 82000],
+        ],
+        "fact_sales_order": [
+            [
+                "order_id",
+                "sku",
+                "customer_code",
+                "order_date",
+                "promised_date",
+                "actual_ship_date",
+                "qty",
+                "unit_price",
+                "discount_pct",
+                "revenue",
+                "cogs",
+                "channel",
+                "status",
+            ],
+            ["SO-001", "SKU-001", "CUS-001", "2026-05-01", "2026-05-08", "2026-05-07", 400, 135000, 0.03, 52380000, 32800000, "oem", "shipped"],
+        ],
+        "fact_invoice": [
+            ["invoice_id", "order_id", "customer_code", "invoice_date", "due_date", "gross_amount", "vat_amount", "net_amount", "paid_amount", "status"],
+            ["INV-001", "SO-001", "CUS-001", "2026-05-02", "2026-05-30", 52380000, 5238000, 57618000, 30000000, "partial"],
+        ],
+        "fact_ar_aging": [
+            ["customer_code", "invoice_id", "snapshot_date", "days_outstanding", "outstanding_amount", "bucket"],
+            ["CUS-001", "INV-001", "2026-05-31", 29, 27618000, "1-30"],
+        ],
+    }
+    for sheet_name, rows in sheets.items():
+        ws = wb.create_sheet(title=sheet_name)
+        for row in rows:
+            ws.append(row)
+    buf = BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
 # ─── RAG mock helpers ──────────────────────────────────────────────────────────
 
 _FAKE_INGEST = SimpleNamespace(
@@ -439,6 +538,67 @@ def test_pilot_revenue_e2e(tmp_path: Path) -> None:
 
         finally:
             _restore_settings(originals)
+
+
+def test_mechanical_import_cold_start_query_returns_rows(tmp_path: Path) -> None:
+    """Cold-start harness: fresh mechanical import must answer the first SQL query."""
+    originals, _db_path = _patch_settings(tmp_path)
+    main.settings.AUTH_MODE = "header"
+    main.settings.AUTH_ENABLED = False
+    main.settings.APP_API_KEY = "local-secret"
+
+    try:
+        with TestClient(main.app, raise_server_exceptions=False) as client:
+            create_res = client.post(
+                "/api/auth/post-signup",
+                headers={"X-App-Key": "local-secret"},
+                json={
+                    "user_id": "pilot@mechanical.example",
+                    "email": "pilot@mechanical.example",
+                    "org_name": "Mechanical Pilot",
+                    "org_id": "mechanical-pilot",
+                    "industry": "mechanical_manufacturing",
+                    "role": "admin",
+                    "plan": "active",
+                },
+            )
+            assert create_res.status_code == 200, create_res.text
+
+            import_res = client.post(
+                "/api/orgs/current/data/import",
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "mechanical-pilot", "X-PTSC-Role": "Admin"},
+                files={
+                    "file": (
+                        "mechanical.xlsx",
+                        _mechanical_workbook_bytes(),
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    )
+                },
+            )
+            assert import_res.status_code == 200, import_res.text
+            import_payload = import_res.json()
+            assert import_payload["template_slug"] == "mechanical_manufacturing"
+            assert import_payload["imported_tables"].get("fact_sales_order", 0) >= 1
+
+            query_res = client.post(
+                "/api/query",
+                headers={
+                    "X-App-Key": "local-secret",
+                    "X-PTSC-Org-Id": "mechanical-pilot",
+                    "X-PTSC-Role": "Admin",
+                    "X-PTSC-User": "pilot@mechanical.example",
+                },
+                json={
+                    "question": "top 5 sản phẩm có doanh thu cao nhất",
+                    "session_id": "cold_start_mechanical_query",
+                },
+            )
+            assert query_res.status_code == 200, query_res.text
+            payload = query_res.json()
+            assert payload.get("sql"), payload
+            assert payload.get("rows"), payload
+    finally:
+        _restore_settings(originals)
 
 
 # ─── W2.2: Gap tests ──────────────────────────────────────────────────────────

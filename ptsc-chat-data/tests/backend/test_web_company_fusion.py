@@ -280,6 +280,19 @@ def test_resolve_web_search_feature_state_normalizes_datetime_updated_at(monkeyp
     assert payload["updated_at"] == "2026-06-01T13:07:20Z"
 
 
+def test_resolve_web_search_feature_state_defaults_off_until_explicitly_enabled(monkeypatch) -> None:
+    monkeypatch.setattr(feature_settings_store.settings, "WEB_SEARCH_AGENT_ENABLED", True)
+    monkeypatch.setattr(feature_settings_store.settings, "WEB_SEARCH_AGENT_DEFAULT_ON", False)
+    monkeypatch.setattr(feature_settings_store.settings, "WEB_SEARCH_AGENT_TIERS", "growth,business")
+    monkeypatch.setattr(feature_settings_store, "get_org", lambda org_id: {"org_id": org_id, "plan": "growth"})
+    monkeypatch.setattr(feature_settings_store, "get_feature_setting", lambda feature_key, *, org_id=None: None)
+
+    payload = feature_settings_store.resolve_web_search_feature_state(org_id="growth-org")
+
+    assert payload["allowed"] is True
+    assert payload["enabled"] is False
+
+
 def test_api_query_web_search_mode_off_routes_to_internal_pipeline(monkeypatch, tmp_path) -> None:
     original_db_path = main.DB_PATH
     original_settings_db_path = main.settings.DB_PATH
