@@ -217,7 +217,7 @@ async def execute_drill(
     # Delegate to the main pipeline — same guards, allowlist, AST validation
     try:
         from metric_registry import get_current_org_template
-        from sql_engine import run_pipeline
+        from sql_engine import _warn_if_heavy_leak, run_pipeline
 
         # Only pin the scope when we actually resolved an org; otherwise run as
         # before (don't force "default" over a legitimately-broader context).
@@ -247,6 +247,7 @@ async def execute_drill(
                 conversation_context=conversation_context,
                 access_context=access_context,
             )
+            _warn_if_heavy_leak(str(pipeline_result.get("sql") or ""))
             logger.info(
                 "chart_drill: drill result org_id=%s template=%s columns=%s",
                 drill_org_id or "<ambient>",

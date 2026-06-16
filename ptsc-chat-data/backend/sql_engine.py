@@ -1920,7 +1920,6 @@ async def run_pipeline(
     heuristic_profile = _planner_profile_name(heuristic)
     uses_external_sql_generator = getattr(generate_sql, "__module__", "") != "llm"
     cache_meta = {
-        "pipeline_cache_version": "demo_sql_v7",
         "primary_intent": primary_intent or "",
         "heuristic_profile": heuristic_profile,
         "planner_rationale": heuristic.rationale or "",
