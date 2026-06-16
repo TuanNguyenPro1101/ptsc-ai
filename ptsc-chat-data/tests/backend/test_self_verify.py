@@ -96,6 +96,16 @@ def test_self_verify_kpi_in_range_passes():
     assert result.passed is True
 
 
+def test_self_verify_legit_extreme_margin_no_longer_retries() -> None:
+    from self_verify import run_self_verify
+    rows = [{"project_name": "P1", "margin": 2.5}]  # 250% can be extreme but still legitimate
+    columns = ["project_name", "margin"]
+    plan = _FakePlan(intent="project", strategy="llm", kpis=["margin"], ranking_metric="margin")
+    result = run_self_verify(rows, columns, plan, "biên lợi nhuận")
+    assert result.passed is True
+    assert "kpi_out_of_range" not in result.anomaly_types
+
+
 def test_self_verify_fail_open_on_exception():
     """Any exception in plan attrs must result in passed=True (fail-open)."""
     from self_verify import run_self_verify

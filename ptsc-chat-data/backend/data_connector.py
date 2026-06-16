@@ -231,16 +231,14 @@ class PostgreSQLConnector:
             adapted,
             flags=re.IGNORECASE,
         )
+        adapted = re.sub(
+            r"julianday\(\s*(?P<expr>(?:[^()]|\([^()]*\))+?)\s*\)",
+            lambda match: _pg_date_arg(match.group("expr")),
+            adapted,
+            flags=re.IGNORECASE,
+        )
         adapted = adapted.replace("ROUND(MIN(mar.revenue, feb.revenue * 0.92), 2)", "ROUND(LEAST(mar.revenue, feb.revenue * 0.92), 2)")
         adapted = adapted.replace("MAX(mar.active_contracts, feb.active_contracts)", "GREATEST(mar.active_contracts, feb.active_contracts)")
-        adapted = adapted.replace(
-            "julianday(MAX(f.date)) - julianday(MIN(f.date))",
-            "(MAX(f.date)::date - MIN(f.date)::date)",
-        )
-        adapted = adapted.replace(
-            "julianday(MAX(date)) - julianday(MIN(date))",
-            "(MAX(date)::date - MIN(date)::date)",
-        )
         adapted = adapted.replace(
             "HAVING unpaid_pct > 30",
             "HAVING ROUND((SUM(ct.contract_value) - SUM(COALESCE(b.billed_total, 0))) / NULLIF(SUM(ct.contract_value), 0) * 100, 2) > 30",

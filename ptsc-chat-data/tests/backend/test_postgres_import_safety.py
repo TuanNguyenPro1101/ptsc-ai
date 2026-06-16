@@ -181,6 +181,12 @@ def test_import_route_returns_structured_409_for_unresolved_schema_drift(monkeyp
     import main
     import routers.orgs as orgs_router
 
+    captured_events: list[dict[str, object]] = []
+    monkeypatch.setitem(
+        sys.modules,
+        "sentry_sdk",
+        type("_FakeSentry", (), {"capture_event": staticmethod(captured_events.append)}),
+    )
     monkeypatch.setattr(main.settings, "DB_PATH", str(tmp_path / "schema_drift_route.db"))
     monkeypatch.setattr(main.settings, "OPENAI_API_KEY", "sk-test-key")
     monkeypatch.setattr(main.settings, "APP_API_KEY", "local-secret")
@@ -221,6 +227,9 @@ def test_import_route_returns_structured_409_for_unresolved_schema_drift(monkeyp
     assert response.status_code == 409
     payload = response.json()
     assert payload["detail"]["code"] == "tenant_schema_mismatch"
+    assert captured_events
+    assert captured_events[-1]["message"] == "workspace_import_failure:tenant_schema_mismatch"
+    assert captured_events[-1]["tags"]["status_code"] == "409"
     assert payload["detail"]["template_slug"] == "mechanical_manufacturing"
 
 
