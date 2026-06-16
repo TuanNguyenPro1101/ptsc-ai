@@ -15,6 +15,10 @@ from observability import utcnow_iso
 MAX_VERSIONS = 10
 
 
+def _legacy_store_enabled() -> bool:
+    return str(settings.DATA_CONNECTOR or "").strip().lower() != "postgres"
+
+
 def _connect() -> sqlite3.Connection:
     conn = sqlite3.connect(settings.DB_PATH)
     conn.row_factory = sqlite3.Row
@@ -37,6 +41,8 @@ def _parse_yaml_or_json(text: str) -> dict[str, Any]:
 
 def load_latest_override(org_id: str) -> dict[str, Any]:
     """Return the latest semantic override for org_id (empty dict if none)."""
+    if not _legacy_store_enabled():
+        return {}
     safe_org = str(org_id or "").strip() or "default"
     try:
         conn = _connect()
@@ -65,6 +71,8 @@ def save_semantic_override(
     updated_by: str = "",
 ) -> int:
     """Insert a new version row; prune to MAX_VERSIONS. Returns new version."""
+    if not _legacy_store_enabled():
+        raise RuntimeError("legacy semantic override store retired; use org_memory instead")
     safe_org = str(org_id or "").strip() or "default"
     safe_template = str(template or "").strip() or "heavy_industry"
     now = utcnow_iso()
@@ -133,6 +141,8 @@ def save_semantic_override(
 
 def list_override_versions(org_id: str) -> list[dict[str, Any]]:
     """Return version history (newest first), excluding override_yaml blob."""
+    if not _legacy_store_enabled():
+        return []
     safe_org = str(org_id or "").strip() or "default"
     try:
         conn = _connect()
@@ -155,6 +165,8 @@ def list_override_versions(org_id: str) -> list[dict[str, Any]]:
 
 def get_override_at_version(org_id: str, version: int) -> dict[str, Any] | None:
     """Return the parsed override at a specific version (for rollback preview)."""
+    if not _legacy_store_enabled():
+        return None
     safe_org = str(org_id or "").strip() or "default"
     try:
         conn = _connect()
