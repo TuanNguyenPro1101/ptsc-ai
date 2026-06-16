@@ -7,8 +7,9 @@ on:
       - '.github/workflows/ptsc-chat-data-ci.yml'
   pull_request:
     # Explicit: gate every PR that targets v7-fast-track (prod auto-deploy branch).
-    # Branch protection on v7-fast-track MUST require this workflow as a status
-    # check — otherwise a red CI can still be merged. Configure in:
+    # Branch protection on v7-fast-track MUST require `backend-tests-postgres`
+    # and `secret-scan` as status checks — otherwise a red CI can still be
+    # merged. Configure in:
     # Settings → Branches → Branch protection rules → Require status checks.
     branches:
       - v7-fast-track
@@ -77,20 +78,6 @@ jobs:
     defaults:
       run:
         working-directory: ptsc-chat-data
-    services:
-      postgres:
-        image: pgvector/pgvector:pg16
-        env:
-          POSTGRES_DB: ptsc_ai
-          POSTGRES_USER: ptsc
-          POSTGRES_PASSWORD: ptsc
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U ptsc -d ptsc_ai"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 10
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -103,14 +90,8 @@ jobs:
       - name: Install backend dependencies
         run: pip install -r requirements-dev.txt
 
-      - name: Apply Postgres init scripts (control-plane bootstrap)
-        env:
-          PGPASSWORD: ptsc
-        run: |
-          for f in infra/postgres/init/*.sql; do
-            echo "applying $f"
-            psql -h localhost -U ptsc -d ptsc_ai -v ON_ERROR_STOP=0 -f "$f" || true
-          done
+      - name: Start Postgres via docker compose
+        run: docker compose up -d postgres --wait
 
       - name: Run Postgres SQL-path lane
         env:
@@ -121,14 +102,11 @@ jobs:
           TEMP: ${{ github.workspace }}/ptsc-chat-data/.tmp
         run: |
           mkdir -p .tmp
-          # One import-safety test depends on the control-plane bootstrap being
-          # applied the way docker-compose does it (init scripts run by the postgres
-          # entrypoint at first-init), not our post-start tolerant psql apply — it
-          # provisions a tenant whose FK-safe delete touches fact_ar_aging. It passes
-          # on the local `docker compose` PG lane; deselect here until the CI service
-          # bootstrap matches compose. Tracking: docs/cto-state-assessment-2026-06-13.md.
-          pytest tests/backend -m postgres -q \
-            --deselect 'tests/backend/test_postgres_import_safety.py::test_postgres_partial_dim_reimport_does_not_cascade_delete_mechanical_facts'
+          pytest tests/backend -m postgres -q
+
+      - name: Stop Postgres
+        if: always()
+        run: docker compose down -v
 
   # E2/E4: Demo V4 9-question gate. Failing this job blocks merge.
   demo-9q-verification:
