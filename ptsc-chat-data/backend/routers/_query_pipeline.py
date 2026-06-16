@@ -20,19 +20,18 @@ from config import settings
 from confidence import compute_confidence
 from document_store import search_documents
 from fusion import fuse_responses, run_hybrid_pipelines
+import insight as insight_module
+import sql_engine
 from insight import (
     _apply_drillable,
     _fallback_chart_configs,
     build_deterministic_insight_payload,
-    generate_chart_configs,
-    generate_insight_payload,
 )
 from observability import finalize_trace, record_stage_latency
 from rag_reranker import rerank as rag_rerank
 from request_intent import RequestIntentDecision
 from routers._audit import _append_audit_log, _append_query_log
 from semantic import field_labels
-from sql_engine import run_pipeline
 from units import build_unit_metadata, metric_family_for_column
 from workspace_dataset import resolve_workspace_db_path, trial_demo_db_path
 
@@ -439,7 +438,7 @@ async def _resolve_postprocess_results(
         started = time.perf_counter()
         try:
             generated = await asyncio.wait_for(
-                generate_insight_payload(question, sql, rows, tables_used),
+                insight_module.generate_insight_payload(question, sql, rows, tables_used),
                 timeout=timeout,
             )
             if isinstance(generated, InsightResponse):
@@ -458,7 +457,7 @@ async def _resolve_postprocess_results(
         started = time.perf_counter()
         try:
             generated = await asyncio.wait_for(
-                generate_chart_configs(question, sql, rows, columns, tables_used),
+                insight_module.generate_chart_configs(question, sql, rows, columns, tables_used),
                 timeout=timeout,
             )
             charts: list[ChartConfig] = []
@@ -1052,15 +1051,15 @@ async def _run_pipeline_with_access(
     followup_context: dict[str, Any] | None,
     access_context: dict[str, Any],
 ) -> dict[str, Any]:
-    signature = inspect.signature(run_pipeline)
+    signature = inspect.signature(sql_engine.run_pipeline)
     if "access_context" in signature.parameters:
-        return await run_pipeline(
+        return await sql_engine.run_pipeline(
             question,
             db_path,
             conversation_context=followup_context,
             access_context=access_context,
         )
-    return await run_pipeline(question, db_path, conversation_context=followup_context)
+    return await sql_engine.run_pipeline(question, db_path, conversation_context=followup_context)
 
 
 def _resolve_query_db_path(access_context: dict[str, Any]) -> str:

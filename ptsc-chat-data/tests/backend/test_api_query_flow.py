@@ -9,6 +9,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import main
+import insight
 import rate_limit
 import sql_engine
 from auth import AuthPrincipal
@@ -77,8 +78,8 @@ def test_api_query_returns_non_empty_rows_with_db_seed(tmp_path: Path, monkeypat
         return []
 
     monkeypatch.setattr(sql_engine, "generate_sql", fake_generate_sql)
-    monkeypatch.setattr(main, "generate_insight_payload", fake_insight)
-    monkeypatch.setattr(main, "generate_chart_configs", fake_charts)
+    monkeypatch.setattr(insight, "generate_insight_payload", fake_insight)
+    monkeypatch.setattr(insight, "generate_chart_configs", fake_charts)
     monkeypatch.setattr(main, "DB_PATH", db_path)
     # The query pipeline resolves its DB via resolve_workspace_db_path(settings.DB_PATH,
     # org_id) — NOT main.DB_PATH. Without pinning settings.DB_PATH too, startup seeds
@@ -211,7 +212,7 @@ def test_api_query_requires_pilot_key_when_configured(tmp_path: Path) -> None:
 
 def test_api_query_returns_409_for_ambiguous_generic_followup() -> None:
     original_store = main.session_context_store
-    original_run_pipeline = main.run_pipeline
+    original_run_pipeline = sql_engine.run_pipeline
     original_api_key = main.settings.OPENAI_API_KEY
 
     store = SessionContextStore()
@@ -234,7 +235,7 @@ def test_api_query_returns_409_for_ambiguous_generic_followup() -> None:
         raise AssertionError("run_pipeline should not be called when ambiguity requires clarification")
 
     main.session_context_store = store
-    main.run_pipeline = should_not_run_pipeline
+    sql_engine.run_pipeline = should_not_run_pipeline
     main.settings.OPENAI_API_KEY = "sk-test-key"
 
     try:
@@ -248,12 +249,12 @@ def test_api_query_returns_409_for_ambiguous_generic_followup() -> None:
             assert "chưa đủ rõ" in payload.get("detail", "").lower()
     finally:
         main.session_context_store = original_store
-        main.run_pipeline = original_run_pipeline
+        sql_engine.run_pipeline = original_run_pipeline
         main.settings.OPENAI_API_KEY = original_api_key
 
 
 def test_api_query_greeting_or_help_bypasses_pipeline_and_logs_request_intent(tmp_path: Path) -> None:
-    original_run_pipeline = main.run_pipeline
+    original_run_pipeline = sql_engine.run_pipeline
     original_api_key = main.settings.OPENAI_API_KEY
     original_log_file = main.settings.LOG_FILE
     main.settings.OPENAI_API_KEY = "sk-test-key"
@@ -262,7 +263,7 @@ def test_api_query_greeting_or_help_bypasses_pipeline_and_logs_request_intent(tm
     async def should_not_run_pipeline(_question: str, _db_path: str, conversation_context=None):
         raise AssertionError("run_pipeline should not be called for greeting/help")
 
-    main.run_pipeline = should_not_run_pipeline
+    sql_engine.run_pipeline = should_not_run_pipeline
 
     try:
         with TestClient(main.app) as client:
@@ -282,13 +283,13 @@ def test_api_query_greeting_or_help_bypasses_pipeline_and_logs_request_intent(tm
         log_text = Path(main.settings.LOG_FILE).read_text(encoding="utf-8")
         assert '"request_intent": "greeting_or_help"' in log_text
     finally:
-        main.run_pipeline = original_run_pipeline
+        sql_engine.run_pipeline = original_run_pipeline
         main.settings.OPENAI_API_KEY = original_api_key
         main.settings.LOG_FILE = original_log_file
 
 
 def test_api_query_greeting_or_help_uses_workspace_template_examples() -> None:
-    original_run_pipeline = main.run_pipeline
+    original_run_pipeline = sql_engine.run_pipeline
     original_api_key = main.settings.OPENAI_API_KEY
     original_auth_enabled = main.settings.AUTH_ENABLED
     main.settings.OPENAI_API_KEY = "sk-test-key"
@@ -297,7 +298,7 @@ def test_api_query_greeting_or_help_uses_workspace_template_examples() -> None:
     async def should_not_run_pipeline(_question: str, _db_path: str, conversation_context=None):
         raise AssertionError("run_pipeline should not be called for greeting/help")
 
-    main.run_pipeline = should_not_run_pipeline
+    sql_engine.run_pipeline = should_not_run_pipeline
 
     from routers import query as query_router
 
@@ -324,20 +325,20 @@ def test_api_query_greeting_or_help_uses_workspace_template_examples() -> None:
             assert "OEE" in summary
     finally:
         query_router.get_org = original_get_org
-        main.run_pipeline = original_run_pipeline
+        sql_engine.run_pipeline = original_run_pipeline
         main.settings.OPENAI_API_KEY = original_api_key
         main.settings.AUTH_ENABLED = original_auth_enabled
 
 
 def test_api_query_out_of_scope_bypasses_pipeline() -> None:
-    original_run_pipeline = main.run_pipeline
+    original_run_pipeline = sql_engine.run_pipeline
     original_api_key = main.settings.OPENAI_API_KEY
     main.settings.OPENAI_API_KEY = "sk-test-key"
 
     async def should_not_run_pipeline(_question: str, _db_path: str, conversation_context=None):
         raise AssertionError("run_pipeline should not be called for out-of-scope requests")
 
-    main.run_pipeline = should_not_run_pipeline
+    sql_engine.run_pipeline = should_not_run_pipeline
 
     try:
         with TestClient(main.app) as client:
@@ -354,7 +355,7 @@ def test_api_query_out_of_scope_bypasses_pipeline() -> None:
             assert "mua/bán" in payload["insight"]["summary"]
             assert "top 20" not in payload["insight"]["summary"].lower()
     finally:
-        main.run_pipeline = original_run_pipeline
+        sql_engine.run_pipeline = original_run_pipeline
         main.settings.OPENAI_API_KEY = original_api_key
 
 
@@ -386,17 +387,17 @@ def test_api_query_rate_limit_blocks_second_request() -> None:
     async def fake_charts(_question: str, _sql: str, _rows: list[dict], _columns: list[str], _tables: list[str]):
         return []
 
-    original_run_pipeline = main.run_pipeline
-    original_insight = main.generate_insight_payload
-    original_charts = main.generate_chart_configs
+    original_run_pipeline = sql_engine.run_pipeline
+    original_insight = insight.generate_insight_payload
+    original_charts = insight.generate_chart_configs
     original_api_key = main.settings.OPENAI_API_KEY
     original_rate_limit_enabled = main.settings.RATE_LIMIT_ENABLED
     original_rate_limit_window = main.settings.RATE_LIMIT_WINDOW_SECONDS
     original_rate_limit_max = main.settings.RATE_LIMIT_MAX_REQUESTS
 
-    main.run_pipeline = fake_run_pipeline
-    main.generate_insight_payload = fake_insight
-    main.generate_chart_configs = fake_charts
+    sql_engine.run_pipeline = fake_run_pipeline
+    insight.generate_insight_payload = fake_insight
+    insight.generate_chart_configs = fake_charts
     main.settings.OPENAI_API_KEY = "sk-test-key"
     main.settings.RATE_LIMIT_ENABLED = True
     main.settings.RATE_LIMIT_WINDOW_SECONDS = 60
@@ -418,9 +419,9 @@ def test_api_query_rate_limit_blocks_second_request() -> None:
             assert second.status_code == 429
             assert "Rate limit exceeded" in second.json().get("detail", "")
     finally:
-        main.run_pipeline = original_run_pipeline
-        main.generate_insight_payload = original_insight
-        main.generate_chart_configs = original_charts
+        sql_engine.run_pipeline = original_run_pipeline
+        insight.generate_insight_payload = original_insight
+        insight.generate_chart_configs = original_charts
         main.settings.OPENAI_API_KEY = original_api_key
         main.settings.RATE_LIMIT_ENABLED = original_rate_limit_enabled
         main.settings.RATE_LIMIT_WINDOW_SECONDS = original_rate_limit_window
@@ -456,9 +457,9 @@ def test_public_demo_quota_limits_requests_per_forwarded_ip(tmp_path: Path) -> N
     async def fake_charts(_question: str, _sql: str, _rows: list[dict], _columns: list[str], _tables: list[str]):
         return []
 
-    original_run_pipeline = main.run_pipeline
-    original_insight = main.generate_insight_payload
-    original_charts = main.generate_chart_configs
+    original_run_pipeline = sql_engine.run_pipeline
+    original_insight = insight.generate_insight_payload
+    original_charts = insight.generate_chart_configs
     original_db_path = main.DB_PATH
     original_api_key = main.settings.OPENAI_API_KEY
     original_public_demo_mode = main.settings.PUBLIC_DEMO_MODE
@@ -467,9 +468,9 @@ def test_public_demo_quota_limits_requests_per_forwarded_ip(tmp_path: Path) -> N
     original_enable_rag = main.settings.ENABLE_RAG
     original_ops_store = main.settings.OPERATIONS_STORE
 
-    main.run_pipeline = fake_run_pipeline
-    main.generate_insight_payload = fake_insight
-    main.generate_chart_configs = fake_charts
+    sql_engine.run_pipeline = fake_run_pipeline
+    insight.generate_insight_payload = fake_insight
+    insight.generate_chart_configs = fake_charts
     main.DB_PATH = str(tmp_path / "public_demo_quota.db")
     main.settings.OPENAI_API_KEY = "sk-test-key"
     main.settings.PUBLIC_DEMO_MODE = True
@@ -496,9 +497,9 @@ def test_public_demo_quota_limits_requests_per_forwarded_ip(tmp_path: Path) -> N
             assert blocked.json().get("detail", "") == "Demo đang nhận nhiều yêu cầu. Vui lòng thử lại sau ít phút."
             assert other_ip.status_code == 200
     finally:
-        main.run_pipeline = original_run_pipeline
-        main.generate_insight_payload = original_insight
-        main.generate_chart_configs = original_charts
+        sql_engine.run_pipeline = original_run_pipeline
+        insight.generate_insight_payload = original_insight
+        insight.generate_chart_configs = original_charts
         main.DB_PATH = original_db_path
         main.settings.OPENAI_API_KEY = original_api_key
         main.settings.PUBLIC_DEMO_MODE = original_public_demo_mode
@@ -704,16 +705,16 @@ def test_api_query_falls_back_when_generated_insight_is_blank(tmp_path: Path) ->
     async def fake_charts(_question: str, _sql: str, _rows: list[dict], _columns: list[str], _tables: list[str]):
         return []
 
-    original_run_pipeline = main.run_pipeline
-    original_insight = main.generate_insight_payload
-    original_charts = main.generate_chart_configs
+    original_run_pipeline = sql_engine.run_pipeline
+    original_insight = insight.generate_insight_payload
+    original_charts = insight.generate_chart_configs
     original_db_path = main.DB_PATH
     original_openai_key = main.settings.OPENAI_API_KEY
     original_auth_enabled = main.settings.AUTH_ENABLED
 
-    main.run_pipeline = fake_run_pipeline
-    main.generate_insight_payload = fake_insight
-    main.generate_chart_configs = fake_charts
+    sql_engine.run_pipeline = fake_run_pipeline
+    insight.generate_insight_payload = fake_insight
+    insight.generate_chart_configs = fake_charts
     main.DB_PATH = db_path
     main.settings.OPENAI_API_KEY = "sk-test-key"
     main.settings.AUTH_ENABLED = False
@@ -730,9 +731,9 @@ def test_api_query_falls_back_when_generated_insight_is_blank(tmp_path: Path) ->
             assert payload["insight"]["summary"].strip()
             assert payload["insight"]["summary"] != "Đang phân tích dữ liệu..."
     finally:
-        main.run_pipeline = original_run_pipeline
-        main.generate_insight_payload = original_insight
-        main.generate_chart_configs = original_charts
+        sql_engine.run_pipeline = original_run_pipeline
+        insight.generate_insight_payload = original_insight
+        insight.generate_chart_configs = original_charts
         main.DB_PATH = original_db_path
         main.settings.OPENAI_API_KEY = original_openai_key
         main.settings.AUTH_ENABLED = original_auth_enabled
@@ -777,16 +778,16 @@ def test_api_query_returns_controlled_missing_data_response(tmp_path: Path) -> N
     async def fake_charts(_question: str, _sql: str, _rows: list[dict], _columns: list[str], _tables: list[str]):
         return [{"type": "bar", "x_key": "contract_name", "y_keys": ["billing_gap"], "title": "t", "description": "d", "colors": ["#1E3A5F"]}]
 
-    original_run_pipeline = main.run_pipeline
-    original_insight = main.generate_insight_payload
-    original_charts = main.generate_chart_configs
+    original_run_pipeline = sql_engine.run_pipeline
+    original_insight = insight.generate_insight_payload
+    original_charts = insight.generate_chart_configs
     original_db_path = main.DB_PATH
     original_openai_key = main.settings.OPENAI_API_KEY
     original_auth_enabled = main.settings.AUTH_ENABLED
 
-    main.run_pipeline = fake_run_pipeline
-    main.generate_insight_payload = fake_insight
-    main.generate_chart_configs = fake_charts
+    sql_engine.run_pipeline = fake_run_pipeline
+    insight.generate_insight_payload = fake_insight
+    insight.generate_chart_configs = fake_charts
     main.DB_PATH = db_path
     main.settings.OPENAI_API_KEY = "sk-test-key"
     main.settings.AUTH_ENABLED = False
@@ -804,9 +805,9 @@ def test_api_query_returns_controlled_missing_data_response(tmp_path: Path) -> N
             assert "Không đủ dữ liệu phù hợp" in payload["insight"]["summary"]
             assert "dừng suy diễn proxy" in " ".join(payload["insight"].get("causes", []))
     finally:
-        main.run_pipeline = original_run_pipeline
-        main.generate_insight_payload = original_insight
-        main.generate_chart_configs = original_charts
+        sql_engine.run_pipeline = original_run_pipeline
+        insight.generate_insight_payload = original_insight
+        insight.generate_chart_configs = original_charts
         main.DB_PATH = original_db_path
         main.settings.OPENAI_API_KEY = original_openai_key
         main.settings.AUTH_ENABLED = original_auth_enabled
@@ -844,9 +845,9 @@ def test_public_demo_query_response_uses_sanitized_schema(tmp_path: Path) -> Non
     async def fake_charts(_question: str, _sql: str, _rows: list[dict], _columns: list[str], _tables: list[str]):
         return []
 
-    original_run_pipeline = main.run_pipeline
-    original_insight = main.generate_insight_payload
-    original_charts = main.generate_chart_configs
+    original_run_pipeline = sql_engine.run_pipeline
+    original_insight = insight.generate_insight_payload
+    original_charts = insight.generate_chart_configs
     original_db_path = main.DB_PATH
     original_openai_key = main.settings.OPENAI_API_KEY
     original_auth_enabled = main.settings.AUTH_ENABLED
@@ -855,9 +856,9 @@ def test_public_demo_query_response_uses_sanitized_schema(tmp_path: Path) -> Non
     original_rate_limit_enabled = main.settings.RATE_LIMIT_ENABLED
     original_demo_quota = main.settings.PUBLIC_DEMO_MAX_REQUESTS_PER_IP
 
-    main.run_pipeline = fake_run_pipeline
-    main.generate_insight_payload = fake_insight
-    main.generate_chart_configs = fake_charts
+    sql_engine.run_pipeline = fake_run_pipeline
+    insight.generate_insight_payload = fake_insight
+    insight.generate_chart_configs = fake_charts
     main.DB_PATH = db_path
     main.settings.OPENAI_API_KEY = "sk-test-key"
     main.settings.AUTH_ENABLED = False
@@ -902,9 +903,9 @@ def test_public_demo_query_response_uses_sanitized_schema(tmp_path: Path) -> Non
             ):
                 assert blocked_key not in payload
     finally:
-        main.run_pipeline = original_run_pipeline
-        main.generate_insight_payload = original_insight
-        main.generate_chart_configs = original_charts
+        sql_engine.run_pipeline = original_run_pipeline
+        insight.generate_insight_payload = original_insight
+        insight.generate_chart_configs = original_charts
         main.DB_PATH = original_db_path
         main.settings.OPENAI_API_KEY = original_openai_key
         main.settings.AUTH_ENABLED = original_auth_enabled
@@ -945,9 +946,9 @@ def test_public_demo_stream_sanitizes_table_and_done_events(tmp_path: Path) -> N
     async def fake_charts(_question: str, _sql: str, _rows: list[dict], _columns: list[str], _tables: list[str]):
         return []
 
-    original_run_pipeline = main.run_pipeline
-    original_insight = main.generate_insight_payload
-    original_charts = main.generate_chart_configs
+    original_run_pipeline = sql_engine.run_pipeline
+    original_insight = insight.generate_insight_payload
+    original_charts = insight.generate_chart_configs
     original_db_path = main.DB_PATH
     original_openai_key = main.settings.OPENAI_API_KEY
     original_auth_enabled = main.settings.AUTH_ENABLED
@@ -956,9 +957,9 @@ def test_public_demo_stream_sanitizes_table_and_done_events(tmp_path: Path) -> N
     original_rate_limit_enabled = main.settings.RATE_LIMIT_ENABLED
     original_demo_quota = main.settings.PUBLIC_DEMO_MAX_REQUESTS_PER_IP
 
-    main.run_pipeline = fake_run_pipeline
-    main.generate_insight_payload = fake_insight
-    main.generate_chart_configs = fake_charts
+    sql_engine.run_pipeline = fake_run_pipeline
+    insight.generate_insight_payload = fake_insight
+    insight.generate_chart_configs = fake_charts
     main.DB_PATH = db_path
     main.settings.OPENAI_API_KEY = "sk-test-key"
     main.settings.AUTH_ENABLED = False
@@ -1001,9 +1002,9 @@ def test_public_demo_stream_sanitizes_table_and_done_events(tmp_path: Path) -> N
                 assert blocked_key not in table_event["data"]
                 assert blocked_key not in done_event["data"]["response"]
     finally:
-        main.run_pipeline = original_run_pipeline
-        main.generate_insight_payload = original_insight
-        main.generate_chart_configs = original_charts
+        sql_engine.run_pipeline = original_run_pipeline
+        insight.generate_insight_payload = original_insight
+        insight.generate_chart_configs = original_charts
         main.DB_PATH = original_db_path
         main.settings.OPENAI_API_KEY = original_openai_key
         main.settings.AUTH_ENABLED = original_auth_enabled
