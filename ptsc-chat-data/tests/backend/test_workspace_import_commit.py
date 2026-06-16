@@ -3,6 +3,7 @@ import sys
 import os
 import asyncio
 import json
+import types
 from io import BytesIO
 from pathlib import Path
 
@@ -303,7 +304,7 @@ def test_workspace_import_commit_creates_isolated_sqlite_mart(tmp_path) -> None:
         main.settings.TENANT_DATASET_DIR = original_dataset_dir
 
 
-def test_workspace_import_commit_returns_422_when_preview_has_block_errors(tmp_path) -> None:
+def test_workspace_import_commit_returns_422_when_preview_has_block_errors(monkeypatch, tmp_path) -> None:
     original_db_path = main.DB_PATH
     original_settings_db_path = main.settings.DB_PATH
     original_api_key = main.settings.OPENAI_API_KEY
@@ -315,6 +316,8 @@ def test_workspace_import_commit_returns_422_when_preview_has_block_errors(tmp_p
     main.settings.OPENAI_API_KEY = "sk-test-key"
     main.settings.APP_API_KEY = "local-secret"
     main.settings.DATA_CONNECTOR = "sqlite"
+    sentry_events: list[dict] = []
+    monkeypatch.setitem(sys.modules, "sentry_sdk", types.SimpleNamespace(capture_event=sentry_events.append))
 
     try:
         with TestClient(main.app) as client:
@@ -343,6 +346,82 @@ def test_workspace_import_commit_returns_422_when_preview_has_block_errors(tmp_p
             # 1 required_missing block + 2 core_table_empty blocks (dim_project, fact_project_finance).
             assert payload["summary"]["block_count"] == 3
             assert payload["summary"]["can_commit"] is False
+            assert sentry_events
+            assert sentry_events[-1]["message"] == "workspace_import_failure:preview_blocked_zero_committable"
+            assert sentry_events[-1]["tags"]["status_code"] == "422"
+    finally:
+        main.DB_PATH = original_db_path
+        main.settings.DB_PATH = original_settings_db_path
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.APP_API_KEY = original_ptsc_key
+        main.settings.DATA_CONNECTOR = original_connector
+
+
+def test_workspace_import_commit_emits_sentry_warning_on_zero_row_commit(monkeypatch, tmp_path) -> None:
+    import routers.orgs as orgs_router
+
+    original_db_path = main.DB_PATH
+    original_settings_db_path = main.settings.DB_PATH
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_ptsc_key = main.settings.APP_API_KEY
+    original_connector = main.settings.DATA_CONNECTOR
+
+    main.DB_PATH = str(tmp_path / "workspace_import_zero_rows.db")
+    main.settings.DB_PATH = main.DB_PATH
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.APP_API_KEY = "local-secret"
+    main.settings.DATA_CONNECTOR = "sqlite"
+
+    sentry_events: list[dict] = []
+    monkeypatch.setitem(sys.modules, "sentry_sdk", types.SimpleNamespace(capture_event=sentry_events.append))
+    monkeypatch.setattr(
+        orgs_router,
+        "build_preview_payload",
+        lambda **_: {"summary": {"committable_tables_count": 1}},
+    )
+    monkeypatch.setattr(
+        orgs_router,
+        "commit_with_mapping",
+        lambda **_: (
+            types.SimpleNamespace(
+                tables={"dim_business_unit": 0},
+                dropped_rows=[],
+                dropped_total=0,
+                batch_id="batch-zero",
+                db_path="",
+            ),
+            {"skipped_tables": []},
+        ),
+    )
+
+    try:
+        with TestClient(main.app) as client:
+            create_res = client.post(
+                "/api/auth/post-signup",
+                headers={"X-App-Key": "local-secret"},
+                json={
+                    "user_id": "owner@example.com",
+                    "email": "owner@example.com",
+                    "org_name": "Zero Row Import Org",
+                    "org_id": "zero-row-import-org",
+                    "industry": "heavy_industry",
+                    "role": "admin",
+                    "plan": "active",
+                },
+            )
+            assert create_res.status_code == 200
+
+            import_res = client.post(
+                "/api/orgs/current/data/import",
+                headers={"X-App-Key": "local-secret", "X-PTSC-Org-Id": "zero-row-import-org", "X-PTSC-Role": "Admin"},
+                files={"file": ("empty.xlsx", _invalid_heavy_workbook_bytes(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            )
+            assert import_res.status_code == 422
+            payload = import_res.json()["detail"]
+            assert payload["code"] == "import_committed_zero_rows"
+            assert sentry_events
+            assert sentry_events[-1]["message"] == "workspace_import_failure:import_committed_zero_rows"
+            assert sentry_events[-1]["tags"]["status_code"] == "422"
     finally:
         main.DB_PATH = original_db_path
         main.settings.DB_PATH = original_settings_db_path
