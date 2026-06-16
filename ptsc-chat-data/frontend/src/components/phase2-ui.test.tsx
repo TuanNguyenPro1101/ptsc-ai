@@ -258,4 +258,46 @@ describe('Phase 2 UI fixes', () => {
     expect(screen.getByText('Chưa có biểu đồ phù hợp để hiển thị cho kết quả hiện tại.')).toBeInTheDocument();
   });
 
+  it('falls back to a table with a note when chart unit metadata is incomplete', async () => {
+    render(
+      <ResultPanel
+        data={{
+          question: 'Doanh thu theo tháng',
+          sql: 'SELECT month, revenue FROM x',
+          columns: ['month', 'revenue'],
+          column_labels: { month: 'Tháng', revenue: 'Doanh thu' },
+          rows: [{ month: '2026-05', revenue: 1_250_000_000 }],
+          charts: [
+            {
+              type: 'bar',
+              x_key: 'month',
+              y_keys: ['revenue'],
+              title: 'Doanh thu theo tháng',
+              description: 'Test',
+              colors: ['#1E3A5F'],
+            },
+          ],
+          unit_metadata: {},
+          insight: {
+            summary: 'ok',
+            trends: [],
+            anomalies: [],
+            causes: [],
+            actions: [],
+            confidence: 0.9,
+            data_sources: [],
+          },
+          entity_resolutions: [],
+          cached: false,
+          latency_ms: 1,
+          query_mode: 'trend',
+        }}
+      />
+    );
+
+    expect(screen.getByText('Không đủ thông tin định dạng — hiển thị bảng.')).toBeInTheDocument();
+    expect(await screen.findByText('Tổng cộng 1 dòng')).toBeInTheDocument();
+    expect(screen.queryByText('Không đủ dữ liệu để vẽ biểu đồ')).not.toBeInTheDocument();
+  });
+
 });

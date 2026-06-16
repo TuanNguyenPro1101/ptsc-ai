@@ -315,6 +315,27 @@ def test_build_deterministic_insight_no_revenue_boilerplate_for_oee() -> None:
     assert "doanh thu" not in causes_text2, f"Revenue boilerplate leaked into downtime causes: {result2.causes}"
 
 
+def test_build_deterministic_insight_mechanical_revenue_avoids_heavy_margin_boilerplate(monkeypatch) -> None:
+    monkeypatch.setattr(insight, "get_current_org_template", lambda: "mechanical_manufacturing")
+    rows = [
+        {"product_name": "Truc inox 12mm", "sales_revenue": 26_000_000},
+        {"product_name": "Vo hop so", "sales_revenue": 25_000_000},
+        {"product_name": "Bac dan", "sales_revenue": 24_000_000},
+        {"product_name": "Gia do", "sales_revenue": 23_000_000},
+    ]
+
+    result = insight.build_deterministic_insight_payload(
+        question="Top sản phẩm theo doanh thu tháng này?",
+        rows=rows,
+        columns=["product_name", "sales_revenue"],
+        tables=["fact_sales_order"],
+    )
+
+    causes_text = " ".join(result.causes).lower()
+    assert "biên lợi nhuận" not in causes_text
+    assert "mix sản phẩm" in causes_text
+
+
 def test_oee_chart_title_no_label_duplication() -> None:
     """Batch 4: _build_chart_config must NOT double-apply _replace_technical_field_names
     to the title — previously line 1213 + 1223 both ran, which could expand

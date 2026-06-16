@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { ChartDrillResponse } from '../types';
 import { ChartView } from './ChartView';
+import { TableView } from './TableView';
 
 const DRILL_DIMENSION_LABELS: Record<string, string> = {
   customer_name: 'khách hàng',
@@ -57,6 +58,12 @@ function formatDrillCell(col: string, value: unknown): string {
   return num.toFixed(2);
 }
 
+function canRenderChart(response: ChartDrillResponse | null): boolean {
+  const config = response?.charts?.[0];
+  const yKeys = config?.y_keys || [];
+  return yKeys.length > 0 && yKeys.every((key) => !!response?.unit_metadata?.[key]);
+}
+
 /**
  * C2 (Phase 2): renders the result of a pipeline-backed chart drill.
  * The number, SQL and lineage are all from a real guarded query — never a
@@ -71,6 +78,10 @@ export function DrillResultModal({
   loading?: boolean;
   onClose: () => void;
 }) {
+  const primaryChart = response?.charts?.[0];
+  const renderableChart = canRenderChart(response);
+  const showRawTable = !!response?.rows?.length && (!primaryChart || renderableChart);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -113,13 +124,22 @@ export function DrillResultModal({
           </div>
         ) : response ? (
           <>
-            {response.charts && response.charts.length > 0 && (
+            {primaryChart && renderableChart && (
               <div className="mb-4 h-72">
-                <ChartView config={response.charts[0]} data={response.rows} columnLabels={response.column_labels} unitMetadata={response.unit_metadata} />
+                <ChartView config={primaryChart} data={response.rows} columnLabels={response.column_labels} unitMetadata={response.unit_metadata} />
               </div>
             )}
 
-            {response.rows && response.rows.length > 0 && (
+            {primaryChart && !renderableChart && (
+              <div className="mb-4 space-y-3">
+                <p className="text-xs text-ink-soft">Không đủ thông tin định dạng — hiển thị bảng.</p>
+                <div className="h-72 overflow-hidden rounded-xl border border-slate-100">
+                  <TableView columns={response.columns} rows={response.rows} columnLabels={response.column_labels} unitMetadata={response.unit_metadata} />
+                </div>
+              </div>
+            )}
+
+            {showRawTable && (
               <div className="overflow-auto max-h-60 mb-4 border border-slate-100 rounded-xl">
                 <table className="w-full text-sm">
                   <thead className="bg-slate-50 text-ink-soft">
