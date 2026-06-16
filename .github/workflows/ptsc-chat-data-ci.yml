@@ -91,7 +91,13 @@ jobs:
         run: pip install -r requirements-dev.txt
 
       - name: Start Postgres via docker compose
-        run: docker compose up -d postgres --wait
+        run: |
+          # The backend service has `env_file: .env`, which is gitignored (absent
+          # in CI). `up postgres` doesn't need it, but `compose down` parses all
+          # services and errors on the missing file — create an empty one. The
+          # postgres env is hardcoded in the compose file; backend isn't started.
+          touch .env
+          docker compose up -d postgres --wait
 
       - name: Run Postgres SQL-path lane
         env:
@@ -113,7 +119,7 @@ jobs:
 
       - name: Stop Postgres
         if: always()
-        run: docker compose down -v
+        run: docker compose down -v || true
 
   # E2/E4: Demo V4 9-question gate. Failing this job blocks merge.
   demo-9q-verification:
