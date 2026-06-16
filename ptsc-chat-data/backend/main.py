@@ -6,14 +6,13 @@ helpers live in `backend/routers/_*.py`.
 
 Several symbols are re-exported below for backward compatibility with tests
 that patch `main.X` directly (DB_PATH, _RATE_LIMIT_EVENTS, _append_query_log,
-generate_insight_payload, etc.). See `docs/refactor/main-router-split-plan.md`
-and ADR-013.
+etc.). Query-pipeline tests should patch the canonical modules instead of
+`main.py`. See `docs/refactor/main-router-split-plan.md` and ADR-013.
 """
 
 from __future__ import annotations
 
 import asyncio
-import inspect
 import json  # noqa: F401 (re-exported for tests that import json via main)
 import logging
 import sqlite3  # noqa: F401 (re-exported for tests that import sqlite3 via main)
@@ -42,19 +41,12 @@ from auth import get_header_value, hydrate_principal_membership, resolve_request
 from conversation_store import build_conversation_state_store
 from document_store import ensure_document_tables
 from evals import get_latest_eval_result, run_all_evals  # noqa: F401 (re-exported for tests)
-from insight import (  # noqa: F401 (re-exported for tests patching main.generate_insight_payload)
-    _fallback_chart_configs,
-    build_deterministic_insight_payload,
-    generate_chart_configs,
-    generate_insight_payload,
-)
 from learning_store import ensure_postgres_learning_tables
 from mdm import mdm_resolver
 from mock_data import init_db
 from observability import utcnow_iso  # noqa: F401 (used by re-exported helpers historically)
 from request_context import RequestContext, reset_request_context, set_request_context
 from request_intent import classify_request_intent  # noqa: F401 (re-exported for tests)
-from sql_engine import run_pipeline
 from sqlite_migrations import run_migrations
 
 # Helpers extracted into router-aware modules; re-exported so tests patching
@@ -318,10 +310,9 @@ async def request_context_middleware(request: Request, call_next):
 
 
 # ----------------------------------------------------------------------------
-# Compat wrappers — kept here (rather than in routers/_query_pipeline.py) so
-# tests that patch `main.run_pipeline`, `main.generate_insight_payload`,
-# `main.generate_chart_configs` keep working. Wrappers reference the module
-# bindings above; routers/query.py calls these via `main._main.X` lazy import.
+# Compat wrappers — kept here so routers/query.py can lazy-import `main` without
+# pulling router-local state into tests. Query-pipeline tests should patch the
+# canonical modules (`sql_engine`, `insight`) rather than `main.py`.
 # ----------------------------------------------------------------------------
 
 async def _run_pipeline_with_access(
@@ -330,14 +321,12 @@ async def _run_pipeline_with_access(
     followup_context: dict[str, Any] | None,
     access_context: dict[str, Any],
 ) -> dict[str, Any]:
-    signature = inspect.signature(run_pipeline)
-    if "access_context" in signature.parameters:
-        return await run_pipeline(
-            question, db_path,
-            conversation_context=followup_context,
-            access_context=access_context,
-        )
-    return await run_pipeline(question, db_path, conversation_context=followup_context)
+    return await _pipeline_run_pipeline_with_access(
+        question=question,
+        db_path=db_path,
+        followup_context=followup_context,
+        access_context=access_context,
+    )
 
 
 async def _resolve_postprocess_results(
@@ -349,20 +338,14 @@ async def _resolve_postprocess_results(
     tables_used: list[str],
     planner: dict[str, Any] | None = None,
 ):
-    import routers._query_pipeline as query_pipeline
-
-    original_insight = query_pipeline.generate_insight_payload
-    original_charts = query_pipeline.generate_chart_configs
-    query_pipeline.generate_insight_payload = generate_insight_payload
-    query_pipeline.generate_chart_configs = generate_chart_configs
-    try:
-        return await _pipeline_resolve_postprocess_results(
-            question=question, sql=sql, rows=rows,
-            columns=columns, tables_used=tables_used, planner=planner,
-        )
-    finally:
-        query_pipeline.generate_insight_payload = original_insight
-        query_pipeline.generate_chart_configs = original_charts
+    return await _pipeline_resolve_postprocess_results(
+        question=question,
+        sql=sql,
+        rows=rows,
+        columns=columns,
+        tables_used=tables_used,
+        planner=planner,
+    )
 
 
 async def _handle_document_lookup(*, req, request_intent, start, trace_id, query_id, access_context):

@@ -11,7 +11,9 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import main
+import insight
 import planner as planner_module
+import sql_engine
 from observability import activate_trace, begin_trace, finalize_trace, reset_trace
 from planner import build_deterministic_sql, heuristic_plan
 from schemas import ChartConfig, InsightResponse, QueryPlan
@@ -622,14 +624,14 @@ def test_query_stream_emits_progressive_events() -> None:
             )
         ]
 
-    original_run_pipeline = main.run_pipeline
-    original_insight = main.generate_insight_payload
-    original_charts = main.generate_chart_configs
+    original_run_pipeline = sql_engine.run_pipeline
+    original_insight = insight.generate_insight_payload
+    original_charts = insight.generate_chart_configs
     original_api_key = main.settings.OPENAI_API_KEY
 
-    main.run_pipeline = fake_run_pipeline
-    main.generate_insight_payload = fake_insight
-    main.generate_chart_configs = fake_charts
+    sql_engine.run_pipeline = fake_run_pipeline
+    insight.generate_insight_payload = fake_insight
+    insight.generate_chart_configs = fake_charts
     main.settings.OPENAI_API_KEY = "sk-test-key"
 
     try:
@@ -645,9 +647,9 @@ def test_query_stream_emits_progressive_events() -> None:
             assert '"event": "charts"' in body
             assert '"event": "done"' in body
     finally:
-        main.run_pipeline = original_run_pipeline
-        main.generate_insight_payload = original_insight
-        main.generate_chart_configs = original_charts
+        sql_engine.run_pipeline = original_run_pipeline
+        insight.generate_insight_payload = original_insight
+        insight.generate_chart_configs = original_charts
         main.settings.OPENAI_API_KEY = original_api_key
 
 
@@ -679,17 +681,17 @@ def test_query_stream_rate_limit_blocks_second_request() -> None:
     async def fake_charts(_question: str, _sql: str, _rows: list[dict], _columns: list[str], _tables: list[str]):
         return []
 
-    original_run_pipeline = main.run_pipeline
-    original_insight = main.generate_insight_payload
-    original_charts = main.generate_chart_configs
+    original_run_pipeline = sql_engine.run_pipeline
+    original_insight = insight.generate_insight_payload
+    original_charts = insight.generate_chart_configs
     original_api_key = main.settings.OPENAI_API_KEY
     original_rate_limit_enabled = main.settings.RATE_LIMIT_ENABLED
     original_rate_limit_window = main.settings.RATE_LIMIT_WINDOW_SECONDS
     original_rate_limit_max = main.settings.RATE_LIMIT_MAX_REQUESTS
 
-    main.run_pipeline = fake_run_pipeline
-    main.generate_insight_payload = fake_insight
-    main.generate_chart_configs = fake_charts
+    sql_engine.run_pipeline = fake_run_pipeline
+    insight.generate_insight_payload = fake_insight
+    insight.generate_chart_configs = fake_charts
     main.settings.OPENAI_API_KEY = "sk-test-key"
     main.settings.RATE_LIMIT_ENABLED = True
     main.settings.RATE_LIMIT_WINDOW_SECONDS = 60
@@ -712,9 +714,9 @@ def test_query_stream_rate_limit_blocks_second_request() -> None:
             assert first.status_code == 200
             assert second.status_code == 429
     finally:
-        main.run_pipeline = original_run_pipeline
-        main.generate_insight_payload = original_insight
-        main.generate_chart_configs = original_charts
+        sql_engine.run_pipeline = original_run_pipeline
+        insight.generate_insight_payload = original_insight
+        insight.generate_chart_configs = original_charts
         main.settings.OPENAI_API_KEY = original_api_key
         main.settings.RATE_LIMIT_ENABLED = original_rate_limit_enabled
         main.settings.RATE_LIMIT_WINDOW_SECONDS = original_rate_limit_window

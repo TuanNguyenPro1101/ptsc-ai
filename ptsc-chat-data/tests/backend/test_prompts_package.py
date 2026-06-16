@@ -93,3 +93,9 @@ def test_rag_user_prompt_has_required_placeholders() -> None:
 
     for placeholder in ("{question}", "{n}", "{chunks_text}"):
         assert placeholder in prompts.RAG_RERANK_USER_PROMPT, f"RAG user prompt missing {placeholder}"
+
+
+def test_chart_prompt_forces_line_or_area_for_time_axes() -> None:
+    import prompts
+
+    assert "line hoặc area" in prompts.CHART_SYSTEM_PROMPT
