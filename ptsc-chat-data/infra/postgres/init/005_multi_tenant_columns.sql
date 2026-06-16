@@ -29,30 +29,36 @@ CREATE INDEX IF NOT EXISTS idx_feedback_tenant_created
   ON feedback (tenant_id, created_at);
 
 -- ─── document_chunks ──────────────────────────────────────────────────────────
+-- Guarded on TABLE existence: 004_rag_embedding_dim.sql drops document_chunks on a
+-- fresh init (the backend's ensure_document_tables recreates it with the active
+-- embedding dim + tenant_id), so the table can be absent here. Skip rather than
+-- fail the strict entrypoint init — the old "psql … || true" apply silently
+-- swallowed this; docker-compose first-init does not.
 DO $$ BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM information_schema.columns
-    WHERE table_name='document_chunks' AND column_name='tenant_id'
-  ) THEN
-    ALTER TABLE document_chunks ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default';
+  IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name='document_chunks') THEN
+    IF NOT EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_name='document_chunks' AND column_name='tenant_id'
+    ) THEN
+      ALTER TABLE document_chunks ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default';
+    END IF;
+    EXECUTE 'CREATE INDEX IF NOT EXISTS idx_document_chunks_tenant ON document_chunks (tenant_id)';
   END IF;
 END $$;
-
-CREATE INDEX IF NOT EXISTS idx_document_chunks_tenant
-  ON document_chunks (tenant_id);
 
 -- ─── documents ────────────────────────────────────────────────────────────────
+-- Same guard as document_chunks above (004 drops documents on a fresh init).
 DO $$ BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM information_schema.columns
-    WHERE table_name='documents' AND column_name='tenant_id'
-  ) THEN
-    ALTER TABLE documents ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default';
+  IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name='documents') THEN
+    IF NOT EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_name='documents' AND column_name='tenant_id'
+    ) THEN
+      ALTER TABLE documents ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default';
+    END IF;
+    EXECUTE 'CREATE INDEX IF NOT EXISTS idx_documents_tenant ON documents (tenant_id)';
   END IF;
 END $$;
-
-CREATE INDEX IF NOT EXISTS idx_documents_tenant
-  ON documents (tenant_id);
 
 -- ─── few_shot_examples ────────────────────────────────────────────────────────
 DO $$ BEGIN
