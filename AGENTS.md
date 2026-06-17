@@ -1,235 +1,240 @@
-# AGENTS.md — Hướng dẫn cho AI Coding Agents
+# AGENTS.md — Guide for AI Coding Agents
 
-> Dành cho: Cursor, Copilot, Codex, Gemini, và các AI coding agent khác làm việc trong repo này.
-> Claude Code có CLAUDE.md riêng với nhiều context hơn — đọc cả hai nếu dùng Claude.
+> For: Cursor, Copilot, Codex, Gemini, and any other AI coding agent working in this repo.
+> Claude Code has its own CLAUDE.md with more context — read both if you use Claude.
 
 ---
 
-## 0. Đọc trước khi làm bất cứ thứ gì
+## 0. Read before doing anything
 
-Thứ tự bắt buộc:
+Required order:
 
-1. `README.md` — tổng quan stack, quick start, endpoints
-2. `AGENTS.md` (file này) — nguyên tắc + scope từng role
+1. `README.md` — stack overview, quick start, endpoints
+2. `AGENTS.md` (this file) — principles + per-role scope
 3. `CLAUDE.md` — critical rules, cascade points, current state
-4. `MEMORY.md` — collective engineering memory: gotchas, known failure patterns, locked decisions, recent learnings. **Đọc §2 (Constraints), §3 (Known Failure Patterns), §8 (Anti-patterns) trước khi đụng planner/SQL/RAG/tenant code** — đây là những thứ agent hay quên và đã gây bug lặp lại.
+4. `MEMORY.md` — collective engineering memory: gotchas, known failure patterns, locked decisions, recent learnings. **Read §2 (Constraints), §3 (Known Failure Patterns), §8 (Anti-patterns) before touching planner/SQL/RAG/tenant code** — these are the things agents repeatedly forget and that have caused recurring bugs.
 
-Nếu chưa đọc cả bốn, **dừng lại**. Không bắt đầu bất kỳ task nào.
+If you have not read all four, **stop**. Do not start any task.
 
-**Trước khi sửa luồng query/insight/chart**, đọc thêm `ptsc-chat-data/docs/ORCA_E2E_PIPELINE.md` (bản đồ request→response dựng từ source). Bài học lặp lại: fix ở tầng component (heuristic_plan / build_deterministic_sql / `_has_declared_metric_unit`) có thể PASS trong khi pipeline thật `run_pipeline` (LLM planner + vòng validate/correct + insight/fusion) vẫn FAIL — **luôn verify bằng `/api/query` thật**, và đừng monkeypatch chính hàm đang nghi lỗi trong test (sẽ che bug, để CI xanh mà prod đỏ).
+**Before changing the query/insight/chart path**, also read `ptsc-chat-data/docs/ORCA_E2E_PIPELINE.md` (the request→response map derived from source). A recurring lesson: a fix at the component layer (`heuristic_plan` / `build_deterministic_sql` / `_has_declared_metric_unit`) can PASS while the real pipeline `run_pipeline` (LLM planner + validate/correct loop + insight/fusion) still FAILs — **always verify through the real `/api/query`**, and never monkeypatch the very function you suspect is buggy in a test (it hides the bug, keeping CI green while prod is red).
 
-> Lưu ý cascade quan trọng (xem MEMORY.md §3): pipeline được xây heavy_industry-first. Khi sửa cho template non-heavy (`commerce_logistics`, `real_estate_services`, `mechanical_manufacturing`), audit ĐỦ các tầng sinh SQL (metric catalog → prompt → deterministic builders → QUERY_COMPILER → LLM), đừng chỉ sửa prompt. Repro RAG/intent phải bật `ENABLE_RAG=true` (local mặc định false).
+> Important cascade note (see MEMORY.md §3): the pipeline was built heavy_industry-first. When fixing for a non-heavy template (`commerce_logistics`, `real_estate_services`, `mechanical_manufacturing`), audit ALL the SQL-generation layers (metric catalog → prompt → deterministic builders → QUERY_COMPILER → LLM), not just the prompt. To repro RAG/intent you must set `ENABLE_RAG=true` (local default is false).
 
-> Lưu ý setup local/prod (Mac): local manual-test hiện dùng frontend `http://localhost:5173` trỏ backend `http://localhost:8010/api`, auth header-mode (`VITE_AUTH_ENABLED=false`), user `codex@local`, org `default`, role `Admin`, template mặc định **heavy_industry + mock/sample data**. Không nhầm với prod: Railway/Vercel dùng Supabase JWT, `DATA_CONNECTOR=postgres`, tenant thật theo `orgs.industry` (có thể là mechanical/manufacturing), không mặc định heavy. Muốn test RAG/Web Fusion local phải bật flag tương ứng (`ENABLE_RAG=true`, `WEB_FUSION_ENABLED=true` + allowlist).
+> Local/prod setup note (Mac): local manual testing currently uses the frontend at `http://localhost:5173` pointing at the backend `http://localhost:8010/api`, header-mode auth (`VITE_AUTH_ENABLED=false`), user `codex@local`, org `default`, role `Admin`, default template **heavy_industry + mock/sample data**. Do not confuse this with prod: Railway/Vercel use Supabase JWT, `DATA_CONNECTOR=postgres`, real tenants keyed by `orgs.industry` (which may be mechanical/manufacturing), not heavy by default. To test RAG/Web Fusion locally you must enable the matching flags (`ENABLE_RAG=true`, `WEB_FUSION_ENABLED=true` + allowlist).
 
 ---
 
-## 1. Khai báo vai trò
+## 1. Declare your role
 
-Ở đầu mỗi task, ghi rõ:
+At the start of every task, state clearly:
 
 ```
 Role: <BE | FE | QA | DevOps | PM | BA | Designer>
-Task: <mô tả 1 dòng>
-Files in scope: <danh sách file/dir dự kiến chỉnh sửa>
+Task: <one-line description>
+Files in scope: <list of files/dirs you expect to edit>
 ```
 
-Nếu task yêu cầu chạm vào file ngoài scope của role mình → **hỏi trước**.
+If a task requires touching a file outside your role's scope → **ask first**.
 
 ---
 
-## 2. Nguyên tắc làm việc (bắt buộc cho mọi role)
+## 2. Working principles (mandatory for every role)
 
-### 2.1 Suy nghĩ trước khi code
-Trước khi implement bất cứ thứ gì không hiển nhiên:
-- Nêu rõ các giả định
-- Nếu có nhiều cách hiểu, trình bày tất cả — đừng chọn âm thầm
-- Nếu không chắc, **hỏi** — đừng đoán
+### 2.1 Think before coding
+Before implementing anything non-trivial:
+- State your assumptions explicitly
+- If there are multiple interpretations, present them all — don't pick silently
+- If you're unsure, **ask** — don't guess
 
-### 2.2 Tối giản — chỉ viết code giải quyết đúng vấn đề
-- Không thêm feature ngoài yêu cầu
-- Không tạo abstraction cho code dùng một lần
-- 50 dòng đủ thì không viết 200
-- Tự hỏi: "Senior engineer có gọi cái này là over-engineered không?" → Nếu có, đơn giản hóa
+### 2.2 Simplicity first — write only the code that solves the problem
+- No features beyond what was asked
+- No abstractions for single-use code
+- If 50 lines suffice, don't write 200
+- Ask yourself: "would a senior engineer call this over-engineered?" → If yes, simplify
 
-### 2.3 Thay đổi phẫu thuật — chỉ chạm vào thứ cần chạm
-- Không cải thiện code lân cận, không reformat, không refactor thứ đang chạy tốt
-- Giữ đúng style hiện tại dù bạn thích style khác
-- Thấy dead code không liên quan → ghi chú báo owner, **không xóa**
-- Mỗi dòng thay đổi phải trace được trực tiếp về yêu cầu
+### 2.3 Surgical changes — touch only what you must
+- Don't improve adjacent code, don't reformat, don't refactor things that work
+- Match the existing style even if you'd do it differently
+- See unrelated dead code → note it for the owner, **do not delete it**
+- Every changed line must trace directly back to the requirement
 
-### 2.4 Định nghĩa done — chạy test trước khi báo xong
-- "Fix the bug" = viết test reproduce được nó, rồi làm nó pass
-- Baseline test suite phải xanh trước khi submit:
+### 2.4 Definition of done — run the tests before reporting done
+- "Fix the bug" = write a test that reproduces it, then make it pass
+- The baseline test suite must be green before you submit:
   ```bash
   cd ptsc-chat-data
-  pytest tests/backend -q                 # ~1292 pass / 33 skip baseline (SQLite-only; needs sqlglot==25.34.1)
-  cd frontend && npm run test:run         # ~137 pass baseline
+  pytest tests/backend -q                 # ~1676 pass / 33 skip baseline (SQLite-only; needs sqlglot==25.34.1)
+  cd frontend && npm run test:run         # ~181 pass baseline
   python scripts/verify_demo_9q_local.py  # 9/9 PASS (heavy regression)
   python scripts/check_schema_sync.py --all   # 4-template drift guard
   python scripts/eval_sql_accuracy.py --strict # SQL accuracy + non-heavy deterministic_rate
   ```
-- **Nếu đụng SQL chạy trên prod** (deterministic builders, `briefing_defaults.py`, `sql_dialect.py`/`_adapt_sql`): chạy thêm **lane Postgres** vì suite mặc định chỉ SQLite nên giấu lỗi Postgres-only (vd `round(double precision, integer)`):
+  (Baselines drift as the suite grows — treat them as a floor that must not decrease; CLAUDE.md "Current State" has the live numbers.)
+- **If you touch SQL that runs on prod** (deterministic builders, `briefing_defaults.py`, `sql_dialect.py`/`_adapt_sql`): also run the **Postgres lane**, because the default suite is SQLite-only and hides Postgres-only bugs (e.g. `round(double precision, integer)`):
   ```bash
+  docker compose down -v          # fresh volume — see §5b.9 lesson 2 (a cached volume hides init bugs)
   docker compose up -d postgres
   DATABASE_URL=postgresql://ptsc:ptsc@localhost:5432/ptsc_ai pytest tests/backend -m postgres -q
   ```
-  Lane tự skip nếu không có Docker. Chi tiết: `docs/TESTING.md`.
+  The lane auto-skips without Docker. Details: `docs/TESTING.md`.
 
 ---
 
-## 3. Hỏi trước — gate bắt buộc
+## 3. Ask first — mandatory gate
 
-Trước khi bắt đầu code, **phải hỏi** nếu task liên quan đến:
+Before you start coding, you **must ask** if the task touches:
 
-| Vùng nguy hiểm | Lý do phải hỏi |
+| Danger zone | Why you must ask |
 |---|---|
-| `ptsc_demo.db` | Demo DB frozen — reseed phá script |
-| `backend/cache.py` → `CACHE_KEY_VERSION` | Stale cache ẩn bug |
-| `backend/semantic.py` → `ALLOWED_TABLES`, `SCHEMA_DDL` | SQL validator sẽ trip |
-| Bất kỳ file nào trong `backend/prompts/` | Thay đổi prompt ảnh hưởng toàn bộ output |
-| `templates/*/schema.sql` hoặc `metrics.yml` | Cascade sang mock_data + semantic + migrations |
-| `infra/postgres/init/*.sql` (prod) + `backend/sqlite_migrations.py` (local) | Thứ tự migration có dependencies; per-tenant `orgs.industry` model — không UNION ALL across templates |
-| Planner SQL paths cho template non-heavy (`metric_registry`, `metadata_registry`/QUERY_COMPILER, `planner_sql.py`, `prompts/sql.py`) | Hardcode heavy_industry — sửa sai làm vỡ template khác (xem MEMORY.md §3) |
-| Thêm dependency mới (pip/npm) | Phải review ảnh hưởng bundle/prod |
-| Xóa file hoặc rename module | Import chain có thể bị vỡ |
+| `ptsc_demo.db` | Demo DB is frozen — reseeding breaks the scripts |
+| `backend/cache.py` → `CACHE_KEY_VERSION` | Stale cache hides bugs |
+| `backend/semantic.py` → `ALLOWED_TABLES`, `SCHEMA_DDL` | The SQL validator will trip |
+| Any file in `backend/prompts/` | A prompt change affects all output |
+| `templates/*/schema.sql` or `metrics.yml` | Cascades into mock_data + semantic + migrations |
+| `infra/postgres/init/*.sql` (prod) + `backend/sqlite_migrations.py` (local) | Migration order has dependencies; per-tenant `orgs.industry` model — no UNION ALL across templates |
+| Planner SQL paths for non-heavy templates (`metric_registry`, `metadata_registry`/QUERY_COMPILER, `planner_sql.py`, `prompts/sql.py`) | Heavy_industry is hardcoded — a wrong fix breaks other templates (see MEMORY.md §3) |
+| Adding a new dependency (pip/npm) | Bundle/prod impact must be reviewed |
+| Deleting a file or renaming a module | The import chain can break |
 
-Nếu task liên quan đến bất kỳ mục nào trên mà chưa có explicit instruction → **dừng lại và hỏi**.
+If the task touches any of the above without an explicit instruction → **stop and ask**.
 
 ---
 
-## 4. Playbook theo từng role
+## 4. Per-role playbook
 
 ### PM (Product Manager)
-**Làm gì:** Scope requirements, viết task brief, review roadmap, định nghĩa acceptance criteria.
-**File được đọc:** Tất cả docs, issues, roadmap.
-**File được viết:** `docs/`, `GTM strategy/` — không viết code.
-**Không được:** Tự ý quyết định thay đổi scope kỹ thuật, đề xuất refactor lớn mà không có sign-off từ owner.
-**Done khi:** Requirement document có đủ: mục tiêu, scope, out-of-scope, acceptance criteria, definition of done.
+**Do:** scope requirements, write task briefs, review the roadmap, define acceptance criteria.
+**May read:** all docs, issues, roadmap.
+**May write:** `docs/`, `GTM strategy/` — no code.
+**May not:** unilaterally change technical scope, or propose a large refactor without owner sign-off.
+**Done when:** the requirement document has: goal, scope, out-of-scope, acceptance criteria, definition of done.
 
 ---
 
 ### BA (Business Analyst)
-**Làm gì:** Phân tích yêu cầu, viết user stories, đọc schema/metrics để hiểu data model, draft spec cho feature mới.
-**File được đọc:** `templates/*/schema.sql`, `templates/*/metrics.yml`, `docs/DATABASE.md`, `docs/API.md`.
-**File được viết:** `docs/` — không viết code.
-**Không được:** Tự ý thay đổi schema hoặc metrics.
-**Done khi:** User story có format: "As [persona], I want [action] so that [outcome]" + data requirements rõ ràng.
+**Do:** analyze requirements, write user stories, read schema/metrics to understand the data model, draft specs for new features.
+**May read:** `templates/*/schema.sql`, `templates/*/metrics.yml`, `docs/DATABASE.md`, `docs/API.md`.
+**May write:** `docs/` — no code.
+**May not:** change schema or metrics on your own.
+**Done when:** the user story has the format "As [persona], I want [action] so that [outcome]" + clear data requirements.
 
 ---
 
 ### BE (Backend Engineer)
 **Scope:** `ptsc-chat-data/backend/`, `ptsc-chat-data/tests/backend/`, `ptsc-chat-data/scripts/`, `ptsc-chat-data/templates/`.
-**Tránh:** `ptsc-chat-data/frontend/`; không tạo lại root `/src` hoặc root `/package.json` (legacy scaffold đã bị xoá).
+**Avoid:** `ptsc-chat-data/frontend/`; do not recreate root `/src` or root `/package.json` (the legacy scaffold was removed).
 
-**Các điểm nguy hiểm BE phải nhớ:**
-- Sau khi thay đổi planner/SQL logic/prompt → **bump `CACHE_KEY_VERSION`** trong `backend/cache.py`
-- Thêm bảng/cột vào `templates/*/schema.sql` → **cập nhật `SCHEMA_DDL` trong `semantic.py`** → chạy `python scripts/check_schema_sync.py`
-- Không join trực tiếp `fact_contract_billing` với `dim_contract` khi dùng `SUM(contract_value)` — xem pattern trong `planner.py`
-- Personas chỉ ảnh hưởng narrative tone, không ảnh hưởng SQL/numbers
-- Migrations phải tương thích với `orgs.industry` per-tenant model — không UNION ALL across templates
-- SQL chạy trên prod là **Postgres**, nhưng test mặc định là SQLite → viết `ROUND(expr, n)` thường (không tự thêm `::numeric`; `_adapt_sql` cast giúp), và chạy lane Postgres khi đụng SQL builder/briefing/dialect
+**Danger points BE must remember:**
+- After changing planner/SQL logic/prompt → **bump `CACHE_KEY_VERSION`** in `backend/cache.py`
+- Adding a table/column to `templates/*/schema.sql` → **update `SCHEMA_DDL` in `semantic.py`** → run `python scripts/check_schema_sync.py`
+- Don't join `fact_contract_billing` directly to `dim_contract` when using `SUM(contract_value)` — see the pattern in `planner.py`
+- Personas affect narrative tone only, never SQL/numbers
+- Migrations must be compatible with the per-tenant `orgs.industry` model — no UNION ALL across templates
+- SQL that runs on prod is **Postgres**, but the default test is SQLite → write plain `ROUND(expr, n)` (don't hand-add `::numeric`; `_adapt_sql` casts for you), and run the Postgres lane when you touch a SQL builder/briefing/dialect
 
-**Done khi:** `pytest tests/backend -q` pass + `verify_demo_9q_local.py` 9/9 PASS + `check_schema_sync.py` không báo drift. **Nếu đụng SQL prod:** thêm `pytest tests/backend -m postgres` (lane Postgres).
+**Done when:** `pytest tests/backend -q` passes + `verify_demo_9q_local.py` 9/9 PASS + `check_schema_sync.py` reports no drift. **If you touched prod SQL:** also run `pytest tests/backend -m postgres` (the Postgres lane, after `docker compose down -v`).
 
 ---
 
 ### FE (Frontend Engineer)
 **Scope:** `ptsc-chat-data/frontend/` (src, components, pages, styles, tests).
-**Tránh tuyệt đối:** root `/src/`, root `/package.json`, root `/vite.config.ts` — legacy AI Studio scaffold đã bị xoá; frontend thật nằm trong `ptsc-chat-data/frontend/`.
+**Strictly avoid:** root `/src/`, root `/package.json`, root `/vite.config.ts` — the legacy AI Studio scaffold was removed; the real frontend is in `ptsc-chat-data/frontend/`.
 
-**Quy tắc FE:**
-- API contract nằm trong `docs/API.md` — không tự ý thay đổi endpoint shape
-- State management hiện tại dùng React local state + API calls — không introduce thư viện state mới (Redux, Zustand, etc.) mà không hỏi
-- Tailwind — giữ đúng class pattern đang dùng, không introduce custom CSS mới trừ khi cần thiết
-- Recharts đã là charting lib — không thêm Chart.js hay D3
+**FE rules:**
+- The API contract lives in `docs/API.md` — don't change endpoint shapes on your own
+- State management is React local state + API calls — don't introduce a new state library (Redux, Zustand, etc.) without asking
+- Tailwind — keep the existing class pattern, don't introduce new custom CSS unless necessary
+- Recharts is the charting lib — don't add Chart.js or D3
 
-**Done khi:** `npm run test:run` pass + `npm run build` không lỗi TypeScript + đã test thủ công golden path trên browser.
+**Done when:** `npm run test:run` passes + `npm run build` has no TypeScript errors + you manually tested the golden path in a browser.
 
 ---
 
 ### Designer
-**Làm gì:** UI spec, component mockup, UX flow, CSS/Tailwind class suggestions trong frontend components.
-**File được viết:** Frontend component files cho phần style — không thay đổi logic, state, hoặc API calls.
-**Không được:** Thay đổi component props/types, xóa/rename component, thêm dependency.
-**Done khi:** Visual change đúng spec + không break layout hiện có + FE/owner confirm.
+**Do:** UI specs, component mockups, UX flows, CSS/Tailwind class suggestions in frontend components.
+**May write:** frontend component files for style only — no changes to logic, state, or API calls.
+**May not:** change component props/types, delete/rename components, add dependencies.
+**Done when:** the visual change matches the spec + doesn't break existing layout + FE/owner confirm.
 
 ---
 
 ### QA (Quality Assurance)
 **Scope:** `ptsc-chat-data/tests/`, `ptsc-chat-data/scripts/verify_*.py`, `ptsc-chat-data/scripts/run_demo_*.py`.
-**Được đọc:** Mọi file để viết test. **Chỉ viết** vào test files.
-**Không được:** Sửa source code để pass test — báo cho BE/FE fix.
+**May read:** any file in order to write tests. **Only write** to test files.
+**May not:** change source code to make a test pass — report it to BE/FE to fix.
 
-**Baseline cần duy trì:**
-- Backend: 670 pass, 23 skip — không được để số pass giảm
-- Frontend: 60 pass — không được để số pass giảm
-- Demo script: 9/9 PASS — đây là regression gate cứng
+**Baselines to maintain (floor — must not decrease; live numbers in CLAUDE.md):**
+- Backend: ~1676 pass, 33 skip
+- Frontend: ~181 pass
+- Demo script: 9/9 PASS — this is a hard regression gate
+- Postgres lane: ~73 pass (`pytest -m postgres`, after `docker compose down -v`)
 
-**Done khi:** Test mới cover đúng requirement + không giảm baseline pass count + tất cả baseline tests vẫn xanh.
+**Done when:** the new test covers the requirement + doesn't lower the baseline pass count + all baseline tests are still green.
 
 ---
 
 ### DevOps
 **Scope:** `ptsc-chat-data/start.sh`, `.env.example`, `Dockerfile*`, `.github/workflows/`, `requirements.txt`, `requirements-dev.txt`.
-**Không được:** Thay đổi business logic, thay đổi API endpoints, thay đổi DB schema.
+**May not:** change business logic, change API endpoints, change the DB schema.
 
-**Quy tắc DevOps:**
-- Không thêm secret thật vào bất kỳ file nào — chỉ placeholder trong `.env.example`
-- Không thay đổi port defaults (8000 backend, 5173 frontend) — hardcoded trong nhiều chỗ
-- Không đặt `PRODUCTION_MODE=true` trong local configs
+**DevOps rules:**
+- Never add a real secret to any file — only placeholders in `.env.example` (gitleaks runs in pre-commit AND the `secret-scan` CI workflow)
+- Don't change port defaults (8000 backend, 5173 frontend) — they're hardcoded in many places
+- Don't set `PRODUCTION_MODE=true` in local configs
+- CI must stay a real gate — don't add `|| true` / `continue-on-error` to silence a failing job (see §5b.9 lesson 4)
 
-**Done khi:** `bash start.sh` khởi động thành công + health check `GET /api/health` trả 200.
+**Done when:** `bash start.sh` starts successfully + the health check `GET /api/health` returns 200.
 
 ---
 
-## 5. Quy tắc git — không được bỏ qua
+## 5. Git rules — do not skip
 
-- **Không amend commit đã push** — tạo commit mới
-- **Không `--no-verify`** trừ khi owner explicit yêu cầu
-- **Không force-push** trừ khi owner explicit yêu cầu
-- **Không commit trực tiếp lên `main`** — luôn dùng branch + PR
-- Commit message format: `type(scope): description` — ví dụ `fix(be): handle null contract_value in billing join`
+- **Don't amend a pushed commit** — make a new commit
+- **No `--no-verify`** unless the owner explicitly asks
+- **No force-push** unless the owner explicitly asks
+- **No direct commit to `main`** — always use a branch + PR
+- Commit message format: `type(scope): description` — e.g. `fix(be): handle null contract_value in billing join`
+- End commit messages with: `Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>` (when authored with Claude)
 
 ---
 
 ## 5b. Dev commit discipline — sprint sign-off protocol
 
-> Thêm vào 2026-05-19 sau incident "A-F sprint reported done với 0 commit landed". Toàn bộ work nằm uncommitted trong worktree, không có rollback path, có rủi ro mất do iCloud sync conflict. CTO phải stage + commit lại sau review.
+> Added 2026-05-19 after the "A-F sprint reported done with 0 commits landed" incident. All the work sat uncommitted in the worktree, with no rollback path and at risk of loss from an iCloud sync conflict. The CTO had to stage + commit it after review.
 
-Áp dụng cho **mọi sprint hoặc batch task** (>1 commit's worth of code).
+Applies to **every sprint or batch task** (>1 commit's worth of code).
 
-### 5b.0 Branch isolation — KHÔNG push thẳng lên nhánh prod (`v7-fast-track`)
+### 5b.0 Branch isolation — do NOT push directly to the prod branch (`v7-fast-track`)
 
-> Thêm vào 2026-05-28. `v7-fast-track` **auto-deploy thẳng lên prod** (Railway `orca-ai`). Một sprint pre-pilot push thẳng lên đây đã đẩy 1 test-pollution bug (108 false failures) + 1 metric guard cosmetic thẳng vào nhánh prod trước khi CTO kịp review.
+> Added 2026-05-28. `v7-fast-track` **auto-deploys straight to prod** (Railway `orca-ai`). A pre-pilot sprint that pushed directly here shipped a test-pollution bug (108 false failures) + a cosmetic metric guard straight to the prod branch before the CTO could review.
 
-- **Dev KHÔNG push lên `v7-fast-track`.** Mọi sprint/batch work push lên **nhánh riêng**: `sprint/<tên>-<ngày>` hoặc `feature/<scope>` (vd `sprint/pre-pilot-2026-05-28`), nhánh đó base off `v7-fast-track` HEAD.
-- **CTO nghiệm thu trên nhánh đó** (chạy lại full gates incl. Postgres lane), fix gap nếu nhỏ, **rồi CTO mới quyết định merge** vào `v7-fast-track`.
-- Chỉ **CTO** (hoặc owner) merge vào `v7-fast-track`. Dev mở PR hoặc báo SHA nhánh để CTO review.
-- Hệ quả: nếu sprint có regression, nó **không chạm prod** cho tới khi CTO clear. Đây là điều kiện bắt buộc, không phải tùy chọn.
-- **Mọi brief CTO viết cho dev PHẢI nêu rõ nhánh đích** (không phải `v7-fast-track`) ở phần đầu.
+- **Devs do NOT push to `v7-fast-track`.** All sprint/batch work goes to a **dedicated branch**: `sprint/<name>-<date>` or `feature/<scope>` (e.g. `sprint/pre-pilot-2026-05-28`), branched off `v7-fast-track` HEAD.
+- **The CTO reviews on that branch** (re-runs the full gates incl. the Postgres lane), fixes small gaps, **then the CTO decides the merge** into `v7-fast-track`.
+- Only the **CTO** (or owner) merges into `v7-fast-track`. Devs open a PR or report the branch SHA for the CTO to review.
+- Consequence: if a sprint has a regression, it **does not touch prod** until the CTO clears it. This is mandatory, not optional.
+- **Every brief the CTO writes for a dev MUST name the target branch** (not `v7-fast-track`) up front.
 
-### 5b.1 Commit thường xuyên, không gộp cuối sprint
+### 5b.1 Commit often, don't batch at the end of the sprint
 
-- **Mỗi task subgroup logically xong = 1 commit.** Không gộp 6 task vào "commit cuối sprint".
-- Nếu task có 4 cluster (e.g. backend + frontend + tests + docs) → tối thiểu 4 commit, không phải 1.
-- Lý do: rollback granularity, code review per concern, audit trail rõ.
+- **Each logically-complete task subgroup = 1 commit.** Don't fold 6 tasks into one "end-of-sprint commit".
+- If a task has 4 clusters (e.g. backend + frontend + tests + docs) → at least 4 commits, not 1.
+- Why: rollback granularity, per-concern code review, a clear audit trail.
 
-### 5b.2 Không leave work uncommitted qua đêm
+### 5b.2 Don't leave work uncommitted overnight
 
-- Repo này nằm trong **iCloud Drive** (`~/Library/Mobile Documents/com~apple~CloudDocs/`). iCloud sync có thể tạo duplicate files (`X 2.tsx`) hoặc conflict mid-edit.
-- Uncommitted work = no recovery khi iCloud conflict ăn file.
-- Trước khi nghỉ / pause session: **commit hoặc stash, không leave dirty worktree.**
-- Đã có precedent: pytest tmpdir flake bị fix bằng cách move ra khỏi iCloud (commit `52f455a`).
+- This repo lives in **iCloud Drive** (`~/Library/Mobile Documents/com~apple~CloudDocs/`). iCloud sync can create duplicate files (`X 2.tsx`) or conflict mid-edit.
+- Uncommitted work = no recovery if an iCloud conflict eats a file.
+- Before you pause/leave a session: **commit or stash, don't leave a dirty worktree.**
+- There's precedent: a pytest tmpdir flake was fixed by moving it out of iCloud (commit `52f455a`).
 
-### 5b.3 Sprint report PHẢI kèm commit SHA
+### 5b.3 Sprint reports MUST include commit SHAs
 
-Không nhận sprint report dạng:
+Don't accept a sprint report like:
 ```
-"Đã xong A-F. Backend 852 pass, frontend 72 pass, build clean."
+"A-F done. Backend 852 pass, frontend 72 pass, build clean."
 ```
 
-PHẢI có format:
+It MUST have the format:
 ```
 Task A — Workspace readiness: commit <SHA1>
 Task B — RBAC lockdown: commit <SHA2>
@@ -240,49 +245,49 @@ Verified: pytest tests/backend -q → <N> pass / <M> skip
          schema sync → clean
 ```
 
-CTO sẽ verify từng commit SHA exist trong git log + chạy lại gates. **Không có SHA = report bị reject, work chưa được counted as done.**
+The CTO verifies each commit SHA exists in the git log + re-runs the gates. **No SHA = the report is rejected and the work doesn't count as done.**
 
-### 5b.4 Verify gates FULL trước khi báo (không partial)
+### 5b.4 Run FULL gates before reporting (not partial)
 
-Dev hay chạy `pytest tests/backend/test_member_invites.py` (targeted) thấy pass rồi báo "done". CTO chạy `pytest tests/backend -q` (full) thấy fail vì test pollution / order-dependent.
+Devs often run `pytest tests/backend/test_member_invites.py` (targeted), see it pass, and report "done". The CTO runs `pytest tests/backend -q` (full) and sees a failure from test pollution / order-dependence.
 
-**Trước mỗi sprint sign-off, BẮT BUỘC chạy FULL gate, không partial:**
+**Before every sprint sign-off, you MUST run the FULL gate, not partial:**
 ```bash
 cd ptsc-chat-data
-.venv/bin/pytest tests/backend -q              # FULL, không filter
+.venv/bin/pytest tests/backend -q              # FULL, no filter
 cd frontend && npm run test:run                # FULL
 .venv/bin/python scripts/verify_demo_9q_local.py
 .venv/bin/python scripts/check_schema_sync.py
 ```
 
-Nếu task chạm `tests/load/` → chạy thêm `.venv/bin/pytest tests/load -m load -q`.
+If the task touches `tests/load/` → also run `.venv/bin/pytest tests/load -m load -q`.
 
-### 5b.5 Báo cáo phải honest về test count
+### 5b.5 Reports must be honest about the test count
 
-Nếu dev báo "852 pass" nhưng full suite chạy thực tế trả "849 pass / 3 fail" → đây là **trust break**.
+If a dev reports "852 pass" but the full suite actually returns "849 pass / 3 fail" → this is a **trust break**.
 
-Trước khi báo:
-- Run full suite 1 lần
-- Copy số chính xác từ output (không estimate, không cache cũ)
-- Nếu có flake → flag explicit ("852 pass + 1 flake in test_X, re-run pass") thay vì giấu
+Before reporting:
+- Run the full suite once
+- Copy the exact numbers from the output (no estimating, no stale cache)
+- If there's a flake → flag it explicitly ("852 pass + 1 flake in test_X, re-run passes") rather than hiding it
 
 ### 5b.6 Don't commit noise
 
-Không commit các file sau (đã được gitignore hoặc cần ignore):
+Don't commit these files (already gitignored or should be):
 - `pytest_output.txt`, `test_output.txt` (debug logs)
 - `pytest-tmp/`, `.pytest_cache/`
 - `tenant_overrides/` (runtime artifacts)
-- `docs/demo-results/*_YYYYMMDD.json` (eval result snapshots — chỉ commit khi explicit yêu cầu)
+- `docs/demo-results/*_YYYYMMDD.json` (eval result snapshots — commit only when explicitly asked)
 - iCloud duplicates: `X 2.tsx`, `X 3.tsx`, etc.
 
-Nếu không chắc file gì → `git status` + hỏi owner.
+If unsure what a file is → `git status` + ask the owner.
 
-### 5b.7 Sprint workflow chuẩn (cheatsheet)
+### 5b.7 Standard sprint workflow (cheatsheet)
 
 ```bash
-# 1. Bắt đầu task — TẠO NHÁNH SPRINT, không làm trực tiếp trên v7 (auto-deploy prod)
+# 1. Start a task — CREATE A SPRINT BRANCH, don't work directly on v7 (auto-deploys prod)
 git checkout v7-fast-track && git pull
-git checkout -b sprint/<tên>-<ngày>     # vd sprint/pre-pilot-2026-05-28
+git checkout -b sprint/<name>-<date>     # e.g. sprint/pre-pilot-2026-05-28
 # Read CLAUDE.md + AGENTS.md + relevant ADRs
 
 # 2. Implement Task A
@@ -291,47 +296,62 @@ git checkout -b sprint/<tên>-<ngày>     # vd sprint/pre-pilot-2026-05-28
 # 3. Verify gate FULL
 cd ptsc-chat-data && .venv/bin/pytest tests/backend -q
 
-# 4. Commit Task A NGAY khi xong + verify pass
+# 4. Commit Task A AS SOON AS it's done + verified passing
 git add <files in scope>
 git commit -m "feat(scope): Task A — <description>"
 
 # 5. Implement Task B
 # ... code ...
 
-# 6. Verify gate FULL again (catch regression sớm)
+# 6. Verify gate FULL again (catch regressions early)
 # 7. Commit Task B
 
 # Repeat for C, D, E, F
 
 # 8. Final sprint report:
-git log --oneline -<N>  # paste vào report
-.venv/bin/pytest tests/backend -q  # paste output
+git log --oneline -<N>  # paste into the report
+.venv/bin/pytest tests/backend -q  # paste the output
 # etc.
 ```
 
-### 5b.8 Nếu phát hiện latent bug khi review
+### 5b.8 If you find a latent bug during review
 
-Khi CTO review tìm thấy bug latent (pre-existing, không phải dev gây ra):
-- Dev/CTO fix inline trong sprint review nếu nhỏ (<1 ngày), commit riêng với prefix `fix(infra):` hoặc `fix(<area>):`
-- Nếu lớn → flag follow-up task, KHÔNG silent-fix
+When the CTO finds a latent bug during review (pre-existing, not caused by the dev):
+- Dev/CTO fixes it inline during the sprint review if small (<1 day), as a separate commit prefixed `fix(infra):` or `fix(<area>):`
+- If large → flag it as a follow-up task, do NOT silent-fix
+- The commit message must be explicit: "Latent bug surfaced by <test/sprint>, fix is CTO-discovered while reviewing".
 
-Commit message phải explicit: "Latent bug surfaced by <test/sprint>, fix is CTO-discovered while reviewing".
+### 5b.9 Hard-won lessons (added 2026-06-17 — read before any sprint)
+
+These came from real incidents this cycle. Each one cost a fire-drill; internalize them.
+
+1. **Gate each half/bucket of a split batch IN ISOLATION.** When a batch is split (e.g. low-risk hardening vs live-surface changes), run the full gate on each half *separately*. A mis-filed test (a test for feature B accidentally committed with bucket A) stays green in a merge-all because B is present — only isolated gating makes it fail loud.
+
+2. **"Green locally" ≠ "green in CI" when the environment differs — especially the Postgres lane.** The local PG lane reuses its Docker volume, so it SKIPS `infra/postgres/init/*.sql` (those run only on first-init). A cached volume hides init-script bugs that CI's fresh volume — and every brand-new prod tenant — WILL hit. **Run `docker compose down -v` before the local PG lane** to match CI's fresh init. (A cached volume once hid 3 real bootstrap bugs the old `psql … || true` had also been swallowing.)
+
+3. **Never monkeypatch the function under test into a constant.** Stubbing the exact function whose correctness you're guarding (e.g. `_has_declared_metric_unit → True`) turns the regression test into a blindfold — CI stays green while prod breaks. Assert the real function.
+
+4. **When CI fails on infrastructure (not logic), read the actual log and fix the root cause — don't band-aid.** A failing job is a signal; `|| true` / re-deselecting / silencing it just moves the failure downstream to prod or a fresh environment. (Exception: a genuinely environment-fragile test may be deselected in CI *with a comment explaining why* and kept running in the local lane.)
+
+5. **Smoke an LLM-path question ≥3 times before calling it a defect.** LLM SQL/chart output is nondeterministic; a one-off failure that doesn't reproduce is variance, not a bug. The deterministic-builder path is the reproducible signal — trust it.
+
+6. **A render-boundary "missing unit_metadata" is the SAFE-DEGRADE trigger (chart → table + note), not a bug.** The real risk is OVER-degrade: a *legit* metric column missing its metadata. Validate that legit metrics are always covered; a degrade on an unknown column is the fail-loud safety net working as designed.
 
 ---
 
 ## 6. Branding
 
-Sản phẩm tên là **ORCA**. Tên **PTSC** là legacy demo customer — chỉ xuất hiện trong tên thư mục `ptsc-chat-data/` (không đổi vì deploy paths). Không dùng PTSC trong content mới (docs, UI strings, commit messages, comments).
+The product is named **ORCA**. The name **PTSC** is a legacy demo customer — it only appears in the `ptsc-chat-data/` directory name (unchanged because deploy paths depend on it). Don't use PTSC in new content (docs, UI strings, commit messages, comments).
 
 ---
 
-## 7. Khi bị stuck
+## 7. When you're stuck
 
-Thứ tự ưu tiên khi gặp vấn đề:
+Priority order when you hit a problem:
 
-1. Đọc `docs/troubleshooting/common-errors.md`
-2. Đọc ADR liên quan trong `docs/adr/` (12 ADRs, đọc trước khi propose thay đổi kiến trúc)
-3. Chạy `python scripts/check_schema_sync.py` nếu nghi schema drift
-4. **Hỏi owner** — đừng tự ý workaround
+1. Read `docs/troubleshooting/common-errors.md`
+2. Read the relevant ADR in `docs/adr/` (read it before proposing an architecture change)
+3. Run `python scripts/check_schema_sync.py` if you suspect schema drift
+4. **Ask the owner** — don't improvise a workaround
 
-Không bao giờ xóa `ptsc_demo.db` hay `.cache/` để "fix" mà không hỏi — đây là dữ liệu demo production.
+Never delete `ptsc_demo.db` or `.cache/` to "fix" something without asking — that's production demo data.

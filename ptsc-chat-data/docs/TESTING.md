@@ -58,11 +58,18 @@ Postgres** and runs briefing/builder SQL through the live
 
 ```bash
 cd ptsc-chat-data
+docker compose down -v                   # FRESH volume — REQUIRED (see note below)
 docker compose up -d postgres            # pgvector/pg16 on :5432, runs infra/postgres/init/*.sql
 DATABASE_URL=postgresql://ptsc:ptsc@localhost:5432/ptsc_ai \
   pytest tests/backend -m postgres -q
-docker compose down                       # stop when done
+docker compose down -v                    # stop + drop the volume when done
 ```
+
+> ⚠️ **Run `docker compose down -v` FIRST.** The init scripts (`infra/postgres/init/*.sql`)
+> run **only on a fresh volume** (first-init). A reused volume silently SKIPS them, so a
+> cached local volume hides init-script bugs that CI's fresh volume — and every brand-new
+> prod tenant — WILL hit. (A cached volume once hid 3 real bootstrap bugs that the old
+> CI `psql … || true` apply had also been swallowing.) Fresh volume = CI parity.
 
 - Marked with `@pytest.mark.postgres`; **excluded from the default `-m`** and
   **auto-skips** when no reachable `DATABASE_URL`, so dev/CI without Docker stay green.
