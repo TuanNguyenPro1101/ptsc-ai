@@ -16,10 +16,13 @@
 ## Monitoring setup
 
 ### Sentry (error tracking)
-- **Backend project:** `orca-backend` — DSN in 1Password › ORCA Production › `SENTRY_DSN`
-- **Frontend project:** `orca-frontend` — DSN in 1Password › ORCA Production › `VITE_SENTRY_DSN`
+- **Backend project:** `python-fastapi` (org `the-geng`, id `4511411389792256`) — DSN set on Railway service `orca-ai` as `SENTRY_DSN` *(verified live 2026-06-17; the older `orca-backend` name was aspirational)*
+- **Frontend project:** not yet provisioned — the `VITE_SENTRY_DSN` path exists in code but no FE project exists yet
 - Events are tagged with `org_id` for tenant filtering
-- Alert rule: any 5xx spike >5 errors/minute → Telegram + email
+- **Alert rule (actual):** the Sentry default — *"high priority issues"* (`level=error` → priority high) → email *IssueOwners → ActiveMembers*. **Warning-level events land as `medium` and do NOT page.** No 5xx-rate or Telegram rule is configured yet.
+- **Fail-loud net (heavy_leak + import failures), the level→priority→alert gap, and `sentry-cli` verification:** see [sentry-failloud-net.md](sentry-failloud-net.md).
+
+> ⚠️ The **UptimeRobot / Cloud Run / `gcloud`** references elsewhere in this runbook predate the Railway migration and have **not** been reconciled — prod is Railway (`api.orca.thegeng.com`), not Cloud Run. Treat those steps as legacy pending a separate monitoring-runbook pass.
 
 ### UptimeRobot (availability)
 - Monitor: `GET https://api.<domain>/api/health` every 60 seconds from 3 regions (US, EU, SG)

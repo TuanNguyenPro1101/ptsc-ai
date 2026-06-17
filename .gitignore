@@ -32,3 +32,30 @@ ptsc-chat-data/scripts/test_data/canonical_preview/
 * [0-9].md
 * [0-9].sql
 * [0-9].example
+* [0-9].ts
+* [0-9].tsx
+* [0-9].js
+* [0-9].jsx
+* [0-9].json
+* [0-9].yml
+* [0-9].yaml
+* [0-9].toml
+* [0-9].sh
+* [0-9].txt
+* [0-9].env
+
+# macOS system files
+.DS_Store
+**/.DS_Store
+Icon\r
+
+# Python virtual envs
+.venv/
+venv/
+env/
+
+# Sentry CLI artifacts
+.sentryclirc
+
+# Runtime artifacts
+ptsc-chat-data/.demo-runtime/
