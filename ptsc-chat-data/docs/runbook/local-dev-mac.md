@@ -3,8 +3,10 @@
 Authoritative guide for running ORCA AI **locally on this machine**. `docs/DEPLOYMENT.md`
 covers prod (Railway). **Local does NOT use Supabase** — see the note at the bottom.
 
-> The repo path contains a space and brackets (`.../[local] ORCA AI/ptsc-chat-data`).
-> Always **quote** paths in shell commands.
+> **Canonical local checkout: `/Users/zik/ORCA`** (copied out of iCloud — iCloud's
+> sync layer makes file-heavy work like `pytest` pathologically slow). Do all dev/test
+> work there. An iCloud copy at `.../[local] ORCA AI/` still exists as a source backup;
+> don't run tests from it. The iCloud path has a space + brackets, so **quote** it.
 
 ## TL;DR — start everything
 
@@ -69,7 +71,14 @@ cd "<repo>/ptsc-chat-data/frontend" && npm run dev -- --host 0.0.0.0 --port 5173
 2. **The chat UI calls `/api/query/stream` (SSE), not `/api/query`.** When verifying chat or
    web-search behavior, hit the **stream** endpoint — the two paths can diverge (they did, once).
 3. **Hard-refresh the browser** after FE edits. Vite HMR is usually fine, but the bundle cache occasionally isn't.
-4. **Tests:** `.venv/bin/python -m pytest tests/backend -q` (SQLite-only by default). Frontend: `cd frontend && npm run test:run`.
+4. **Tests — use the wrapper, NOT raw pytest.** Run `bash scripts/test-backend.sh -q`
+   (pass any pytest args). Raw `pytest tests/backend` is a **40-minute trap**: the
+   committed `.env` points config at the live Supabase Postgres + Redis, so pytest
+   *collection* hangs ~6.5 min on import-time network calls (0% CPU) and execution
+   makes real OpenAI calls. The wrapper moves `.env` aside (restored on any exit) and
+   sets `OPENAI_API_KEY=test-key` → CI parity → ~5 min, fully green. (Env-var overrides
+   alone aren't enough — subprocess tests like `test_activation_cli` re-read `.env` from
+   disk.) Frontend: `cd frontend && npm run test:run`.
 5. **Reseed is a no-op when data exists.** Don't reset the local DB unless you know why (see Reset below).
 
 ## Local auth (no login screen)
