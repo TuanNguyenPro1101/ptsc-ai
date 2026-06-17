@@ -214,13 +214,31 @@ def _replace_exact_numeric_mentions(text: str, raw_value: float, replacement: st
 # total_units, lead_time_days all qualify regardless of prefix/suffix) or it's a
 # known dimensionless KPI. Keeps "OEE/downtime/inventory by X" charts working
 # without admitting arbitrary unknown numerics (e.g. a stray "mystery_metric").
-_MEASURE_TOKENS = (
-    "hour", "qty", "quantity", "day", "minute", "count", "unit", "booking",
-    "delivery", "deliveries", "line", "order", "item", "incident", "shipment",
-    "turnover", "score", "index", "on_hand", "reserved", "wip", "available",
-    "runtime", "repair", "occupanc", "man_day",
-)
 _KNOWN_BARE_METRICS = {"oee", "availability", "performance", "quality_rate", "yield_rate", "utilization"}
+_COUNT_MEASURE_SUFFIXES = (
+    "count", "counts", "qty", "quantity", "quantities", "hour", "hours",
+    "day", "days", "minute", "minutes", "booking", "bookings", "delivery",
+    "deliveries", "shipment", "shipments", "incident", "incidents", "item",
+    "items", "turnover", "score", "index", "runtime", "repair", "occupancy",
+    "occupancies", "man_day", "man_days", "unit", "units",
+)
+_COUNT_MEASURE_SPECIAL_SUFFIXES = ("_on_hand", "_reserved", "_wip", "_available")
+
+
+def _is_count_family_measure_name(normalized: str) -> bool:
+  if not normalized:
+    return False
+  if normalized in _KNOWN_BARE_METRICS:
+    return True
+  if normalized.startswith(("count_", "qty_")):
+    return True
+  if any(normalized.endswith(f"_{suffix}") for suffix in _COUNT_MEASURE_SUFFIXES):
+    return True
+  if normalized.startswith("total_") and any(normalized.endswith(f"_{suffix}") for suffix in _COUNT_MEASURE_SUFFIXES):
+    return True
+  if any(normalized.endswith(suffix) for suffix in _COUNT_MEASURE_SPECIAL_SUFFIXES):
+    return True
+  return False
 
 
 def _has_declared_metric_unit(metric_key: str) -> bool:
@@ -245,12 +263,12 @@ def _has_declared_metric_unit(metric_key: str) -> bool:
     return True
   if family == "identifier":  # e.g. order_id — never a chartable measure
     return False
-  # Count-family bare measures: accept ones carrying a quantity/measure token
+  # Count-family bare measures: accept explicit quantity/measure shapes
   # (downtime_hours, qty_on_hand, total_units, lead_time_days, …) or a known
-  # dimensionless KPI (oee/availability/...). This re-admits "OEE theo ngày"
-  # (prod: got NO chart) and inventory/AR charts while still rejecting genuinely-
-  # unknown numerics like a stray "mystery_metric" — count alone is too broad.
-  if normalized in _KNOWN_BARE_METRICS or any(token in normalized for token in _MEASURE_TOKENS):
+  # dimensionless KPI (oee/availability/...). A raw substring match is too broad:
+  # it silently admits dimensions like unit_price / order_type_code because they
+  # merely contain "unit"/"order".
+  if _is_count_family_measure_name(normalized):
     return True
   return False
 
@@ -1282,7 +1300,7 @@ def _fallback_chart_configs(
   if primary_metric in numeric_cols:
     numeric_cols = [primary_metric, *[col for col in numeric_cols if col != primary_metric]]
 
-  x_key = columns[0]
+  x_key = _pick_dimension_column(columns, rows, numeric_cols)
   is_time_axis = _x_is_time_axis(x_key, rows)
 
   charts: list[ChartConfig] = []
@@ -1681,14 +1699,14 @@ def build_deterministic_insight_payload(
       f"Nhóm kết quả đang được sắp xếp theo {metric_label.lower()} và duy trì mức trung bình {_format_value_for_column(metric_column, avg_value)}."
     )
   if not causes:
-    if metric_family_for_column(metric_column) == "currency_vnd":
-      causes.append(
-        f"Khác biệt hiệu quả giữa các {dimension_label.lower()} đến từ quy mô doanh thu và biên lợi nhuận không đồng đều."
+    causes.append(
+      _default_deterministic_cause(
+        template=get_current_org_template(),
+        metric_column=metric_column,
+        metric_label=metric_label,
+        dimension_label=dimension_label,
       )
-    else:
-      causes.append(
-        f"Chênh lệch {metric_label.lower()} giữa các {dimension_label.lower()} phản ánh mức độ hoạt động và hiệu suất vận hành khác nhau."
-      )
+    )
   if not actions:
     actions.append(
       ActionItem(
@@ -1716,6 +1734,40 @@ def build_deterministic_insight_payload(
       }
     ).score,
     data_sources=tables,
+  )
+
+
+def _default_deterministic_cause(
+  *,
+  template: str,
+  metric_column: str,
+  metric_label: str,
+  dimension_label: str,
+) -> str:
+  if metric_family_for_column(metric_column) != "currency_vnd":
+    return (
+      f"Chênh lệch {metric_label.lower()} giữa các {dimension_label.lower()} "
+      "phản ánh mức độ hoạt động và hiệu suất vận hành khác nhau."
+    )
+
+  if template == "mechanical_manufacturing":
+    return (
+      f"Khác biệt giữa các {dimension_label.lower()} chủ yếu đến từ mix sản phẩm, "
+      "giá bán, sản lượng và hiệu suất vận hành không đồng đều."
+    )
+  if template == "commerce_logistics":
+    return (
+      f"Khác biệt giữa các {dimension_label.lower()} chủ yếu đến từ mix sản phẩm, "
+      "chính sách giá và kênh bán hàng không đồng đều."
+    )
+  if template == "real_estate_services":
+    return (
+      f"Khác biệt giữa các {dimension_label.lower()} chủ yếu đến từ cơ cấu sản phẩm, "
+      "mức giá và tốc độ chốt giao dịch không đồng đều."
+    )
+  return (
+    f"Khác biệt hiệu quả giữa các {dimension_label.lower()} đến từ quy mô doanh thu "
+    "và biên lợi nhuận không đồng đều."
   )
 
 

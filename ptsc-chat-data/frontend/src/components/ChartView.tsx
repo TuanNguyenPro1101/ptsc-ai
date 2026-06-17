@@ -225,9 +225,9 @@ export function ChartView({
     return text.length > 14 ? `${text.slice(0, 14)}...` : text;
   };
 
-  const formatDataLabel = (value: unknown) => {
+  const formatDataLabel = (field: string, value: unknown) => {
     if (typeof value !== 'number') return '';
-    return formatYAxis(value);
+    return formatYAxisByField(field, value);
   };
 
   const labelForField = (field: string) => columnLabels?.[field] || field;
@@ -344,7 +344,7 @@ export function ChartView({
             {config.y_keys.map((key, i) => (
               <Bar key={key} dataKey={key} fill={chartColors[i % chartColors.length]} radius={[6, 6, 0, 0]} maxBarSize={56} isAnimationActive animationDuration={600} animationEasing="ease-out">
                 {showValueLabels && (
-                  <LabelList dataKey={key} position="top" formatter={formatDataLabel} fill={CHART_LABEL} fontSize={10} />
+                  <LabelList dataKey={key} position="top" formatter={(value: unknown) => formatDataLabel(key, value)} fill={CHART_LABEL} fontSize={10} />
                 )}
               </Bar>
             ))}
@@ -361,7 +361,7 @@ export function ChartView({
             {config.y_keys.map((key, i) => (
               <Line key={key} type="monotone" dataKey={key} stroke={chartColors[i % chartColors.length]} strokeWidth={2.5} dot={{ r: 3, strokeWidth: 1.5, fill: 'var(--color-paper)' }} activeDot={{ r: 5 }} isAnimationActive animationDuration={700}>
                 {showValueLabels && (
-                  <LabelList dataKey={key} position="top" formatter={formatDataLabel} fill={CHART_LABEL} fontSize={10} />
+                  <LabelList dataKey={key} position="top" formatter={(value: unknown) => formatDataLabel(key, value)} fill={CHART_LABEL} fontSize={10} />
                 )}
               </Line>
             ))}
@@ -389,7 +389,7 @@ export function ChartView({
             {config.y_keys.map((key, i) => (
               <Area key={key} type="monotone" dataKey={key} stroke={chartColors[i % chartColors.length]} fill={`url(#area-grad-${key})`} strokeWidth={2.2} isAnimationActive animationDuration={700}>
                 {showValueLabels && (
-                  <LabelList dataKey={key} position="top" formatter={formatDataLabel} fill={CHART_LABEL} fontSize={10} />
+                  <LabelList dataKey={key} position="top" formatter={(value: unknown) => formatDataLabel(key, value)} fill={CHART_LABEL} fontSize={10} />
                 )}
               </Area>
             ))}
@@ -432,7 +432,7 @@ export function ChartView({
                 return (
                   <Bar key={key} yAxisId="left" dataKey={key} fill={chartColors[0]} radius={[6, 6, 0, 0]} maxBarSize={56} isAnimationActive animationDuration={600} animationEasing="ease-out">
                     {showValueLabels && (
-                      <LabelList dataKey={key} position="top" formatter={formatDataLabel} fill={CHART_LABEL} fontSize={10} />
+                      <LabelList dataKey={key} position="top" formatter={(value: unknown) => formatDataLabel(key, value)} fill={CHART_LABEL} fontSize={10} />
                     )}
                   </Bar>
                 );
@@ -441,7 +441,7 @@ export function ChartView({
               return (
                 <Line key={key} yAxisId={yAxisId} type="monotone" dataKey={key} stroke={chartColors[1] || 'var(--color-orca-amber)'} strokeWidth={2.5} dot={{ r: 3, fill: 'var(--color-paper)', strokeWidth: 1.5 }} isAnimationActive animationDuration={700}>
                   {showValueLabels && (
-                    <LabelList dataKey={key} position="top" formatter={formatDataLabel} fill={CHART_LABEL} fontSize={10} />
+                    <LabelList dataKey={key} position="top" formatter={(value: unknown) => formatDataLabel(key, value)} fill={CHART_LABEL} fontSize={10} />
                   )}
                 </Line>
               );

@@ -41,6 +41,19 @@ describe('ResultPanel ErrorBoundary', () => {
           columns: ['project_name', 'revenue'],
           column_labels: { project_name: 'tên dự án', revenue: 'doanh thu' },
           rows: [{ project_name: 'A', revenue: 1000 }],
+          unit_metadata: {
+            revenue: {
+              family: 'currency_vnd',
+              raw_value: 1000,
+              raw_text: null,
+              display_value: '1 nghìn đồng',
+              raw_display_value: '1,000',
+              unit: 'nghìn đồng',
+              scale: 1000,
+              precision: 1,
+              already_scaled: false,
+            },
+          },
           charts: [
             {
               type: 'bar',
