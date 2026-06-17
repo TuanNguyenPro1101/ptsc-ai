@@ -14,6 +14,7 @@ if str(BACKEND_DIR) not in sys.path:
 import fusion as F
 from routers import query as query_router
 from schemas import QueryRequest, RequestIntentDecision
+from semantic import field_label
 
 
 # ---------------------------------------------------------------------------
@@ -126,6 +127,34 @@ class TestSummaryHelpers:
         assert F._summarise_rag({}) == "(không có tài liệu liên quan)"
 
 
+def test_sql_only_degraded_fusion_adds_provenance_and_source_kind() -> None:
+    result = F.FusionResult(
+        sql_answer={"rows": [{"project_name": "P1", "revenue": 1000}]},
+        rag_error="rag_timeout",
+        has_result=True,
+    )
+
+    fused = F.fuse_responses("doanh thu dự án", result)
+
+    assert fused.source_kind == "sql"
+    assert fused.narrative.startswith("Theo dữ liệu SQL:")
+    assert "P1" in fused.narrative
+
+
+def test_rag_only_degraded_fusion_adds_provenance_and_source_kind() -> None:
+    result = F.FusionResult(
+        rag_answer={"passages": [{"source": "SOP-01", "text": "Quy trình kiểm tra cuối chuyền."}]},
+        sql_error="sql_timeout",
+        has_result=True,
+    )
+
+    fused = F.fuse_responses("quy trình kiểm tra chất lượng", result)
+
+    assert fused.source_kind == "document"
+    assert fused.narrative.startswith("Theo tài liệu nội bộ:")
+    assert "SOP-01" in fused.narrative
+
+
 # ---------------------------------------------------------------------------
 # Premium tier gate — fused path only, primary SQL/RAG route preserved
 # ---------------------------------------------------------------------------
@@ -231,12 +260,15 @@ def test_sql_authority_headline_leads_with_question_concern_metric() -> None:
               "kiểm soát sản phẩm/máy nào nếu muốn giảm rủi ro giao hàng?")
     headline = F._sql_authority_headline(risk_q, sql)
     assert "AIDA NC1 Press 110T" in headline  # the downtime leader
-    assert "downtime_hours" in headline
+    assert "downtime_hours" not in headline
+    assert field_label("downtime_hours") in headline
     assert "Makino" not in headline  # not the revenue leader
 
     # A pure revenue question still leads with revenue (unchanged behaviour).
     rev = F._sql_authority_headline("Top máy theo doanh thu", sql)
-    assert "Makino V33 CNC Mill" in rev and "sales_revenue" in rev
+    assert "Makino V33 CNC Mill" in rev
+    assert "sales_revenue" not in rev
+    assert "doanh thu bán hàng" in rev
 
 
 def test_fusion_strips_markdown_and_does_not_fabricate_lead(monkeypatch) -> None:
@@ -349,7 +381,8 @@ def test_sql_authority_headline_surfaces_gross_margin_pct_for_margin_questions()
     margin_q = "Biên lợi nhuận gộp theo khách hàng tháng này là bao nhiêu?"
     headline = F._sql_authority_headline(margin_q, sql)
     # Revenue leader is B, but margin question → should lead with gross_margin_pct leader (A)
-    assert "gross_margin_pct" in headline
+    assert "gross_margin_pct" not in headline
+    assert field_label("gross_margin_pct") in headline
     assert "Khách hàng A" in headline
 
     # Revenue question still leads with revenue leader (B)

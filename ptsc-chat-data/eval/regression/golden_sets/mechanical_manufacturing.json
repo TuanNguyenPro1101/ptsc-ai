@@ -1,12 +1,149 @@
 [
-  {"question": "doanh thu tháng này bao nhiêu", "expected_intent": "analytics_query", "expected_kpis": ["sales_revenue"], "forbidden_tables": ["fact_project_finance"]},
-  {"question": "top 5 sản phẩm có doanh thu cao nhất", "expected_intent": "analytics_query", "expected_kpis": ["sales_revenue"], "forbidden_tables": ["fact_project_finance"]},
-  {"question": "máy nào có downtime cao nhất", "expected_intent": "analytics_query", "expected_kpis": ["downtime_hours_by_reason"], "forbidden_tables": ["fact_project_finance"]},
-  {"question": "tỷ lệ lỗi sản xuất theo tháng", "expected_intent": "analytics_query", "expected_kpis": ["defect_rate"], "forbidden_tables": ["fact_project_finance"]},
-  {"question": "so sánh doanh thu quý 1 và quý 2", "expected_intent": "analytics_query", "expected_kpis": ["sales_revenue"], "forbidden_tables": ["fact_project_finance"]},
-  {"question": "điều khoản thanh toán trong hợp đồng là gì", "expected_intent": "document_lookup", "expected_kpis": []},
-  {"question": "các báo giá gần nhất có giá trị bao nhiêu", "expected_intent": "document_lookup", "expected_kpis": []},
-  {"question": "quy trình kiểm tra chất lượng", "expected_intent": "document_lookup", "expected_kpis": []},
-  {"question": "xu hướng công nợ 6 tháng gần nhất", "expected_intent": "analytics_query", "expected_kpis": ["ar_days_outstanding"], "forbidden_tables": ["fact_project_finance"]},
-  {"question": "sản lượng thực xuất năm nay", "expected_intent": "analytics_query", "expected_kpis": ["production_yield"], "forbidden_tables": ["fact_project_finance"]}
+  {
+    "question": "doanh thu tháng này bao nhiêu",
+    "expected_intent": "analytics_query",
+    "expected_kpis": ["sales_revenue"],
+    "expected_sql_tables": ["fact_sales_order"],
+    "forbidden_tables": ["fact_project_finance"]
+  },
+  {
+    "question": "top 5 sản phẩm có doanh thu cao nhất",
+    "expected_intent": "analytics_query",
+    "expected_kpis": ["sales_revenue"],
+    "expected_sql_tables": ["fact_sales_order", "dim_product"],
+    "forbidden_tables": ["fact_project_finance"]
+  },
+  {
+    "question": "khách hàng nào mua nhiều nhất",
+    "expected_intent": "analytics_query",
+    "expected_kpis": [],
+    "expected_sql_tables": ["fact_sales_order", "dim_customer"],
+    "forbidden_tables": ["fact_project_finance"]
+  },
+  {
+    "question": "máy nào có downtime cao nhất",
+    "expected_intent": "analytics_query",
+    "expected_kpis": ["downtime_hours_by_reason"],
+    "expected_sql_tables": ["fact_downtime", "dim_machine"],
+    "forbidden_tables": ["fact_project_finance"]
+  },
+  {
+    "question": "tỷ lệ lỗi sản xuất theo tháng",
+    "expected_intent": "analytics_query",
+    "expected_kpis": ["defect_rate"],
+    "forbidden_tables": ["fact_project_finance"]
+  },
+  {
+    "question": "oee nhà máy tháng này",
+    "expected_intent": "analytics_query",
+    "expected_kpis": ["oee"],
+    "expected_sql_tables": ["fact_production_run", "dim_machine"],
+    "forbidden_tables": ["fact_project_finance"]
+  },
+  {
+    "question": "mtbf theo máy hiện tại",
+    "expected_intent": "analytics_query",
+    "expected_kpis": ["mtbf_hours"],
+    "expected_sql_tables": ["fact_production_run", "fact_downtime", "dim_machine"],
+    "forbidden_tables": ["fact_project_finance"]
+  },
+  {
+    "question": "mttr theo dây chuyền hiện tại",
+    "expected_intent": "analytics_query",
+    "expected_kpis": ["mttr_hours"],
+    "expected_sql_tables": ["fact_production_run", "fact_downtime", "dim_machine"],
+    "forbidden_tables": ["fact_project_finance"]
+  },
+  {
+    "question": "tỷ lệ giao hàng đúng hạn hiện tại",
+    "expected_intent": "analytics_query",
+    "expected_kpis": ["otd_pct"],
+    "forbidden_tables": ["fact_project_finance"]
+  },
+  {
+    "question": "lead time đơn hàng thực tế hiện tại",
+    "expected_intent": "analytics_query",
+    "expected_kpis": ["order_lead_time_days"],
+    "forbidden_tables": ["fact_project_finance"]
+  },
+  {
+    "question": "xu hướng công nợ 6 tháng gần nhất",
+    "expected_intent": "analytics_query",
+    "expected_kpis": ["ar_days_outstanding"],
+    "expected_sql_tables": ["fact_ar_aging"],
+    "forbidden_tables": ["fact_project_finance"]
+  },
+  {
+    "question": "sản lượng thực xuất năm nay",
+    "expected_intent": "analytics_query",
+    "expected_kpis": ["production_yield"],
+    "expected_sql_tables": ["fact_production_run"],
+    "forbidden_tables": ["fact_project_finance"]
+  },
+  {
+    "question": "tồn kho hiện tại theo từng sản phẩm",
+    "expected_intent": "analytics_query",
+    "expected_kpis": ["inventory_on_hand_days"],
+    "expected_sql_tables": ["fact_inventory_on_hand", "dim_product"],
+    "forbidden_tables": ["fact_project_finance"]
+  },
+  {
+    "question": "top sku có giá trị wip cao nhất",
+    "expected_intent": "analytics_query",
+    "expected_kpis": ["wip_value"],
+    "expected_sql_tables": ["fact_inventory_on_hand", "dim_product"],
+    "forbidden_tables": ["fact_project_finance"]
+  },
+  {
+    "question": "downtime theo ca làm việc và nguyên nhân trong tháng này",
+    "expected_intent": "analytics_query",
+    "expected_kpis": ["downtime_hours_by_reason"],
+    "expected_sql_tables": ["fact_downtime"],
+    "forbidden_tables": ["fact_project_finance"]
+  },
+  {
+    "question": "sản phẩm nào đang có tỷ lệ lỗi cao nhất",
+    "expected_intent": "analytics_query",
+    "expected_kpis": ["defect_rate"],
+    "expected_sql_tables": ["fact_production_run", "dim_product"],
+    "forbidden_tables": ["fact_project_finance"]
+  },
+  {
+    "question": "doanh thu theo kênh bán hàng",
+    "expected_intent": "analytics_query",
+    "expected_kpis": ["sales_revenue"],
+    "forbidden_tables": ["fact_project_finance"]
+  },
+  {
+    "question": "máy nào chạy nhiều nhất",
+    "expected_intent": "analytics_query",
+    "expected_kpis": ["production_yield"],
+    "forbidden_tables": ["fact_project_finance"]
+  },
+  {
+    "question": "sản lượng và tỷ lệ lỗi theo ca làm việc trong tháng này",
+    "expected_intent": "analytics_query",
+    "expected_kpis": ["defect_rate"],
+    "forbidden_tables": ["fact_project_finance"]
+  },
+  {
+    "question": "điều khoản thanh toán trong hợp đồng là gì",
+    "expected_intent": "document_lookup",
+    "expected_kpis": []
+  },
+  {
+    "question": "các báo giá gần nhất có giá trị bao nhiêu",
+    "expected_intent": "document_lookup",
+    "expected_kpis": []
+  },
+  {
+    "question": "quy trình kiểm tra chất lượng",
+    "expected_intent": "document_lookup",
+    "expected_kpis": []
+  },
+  {
+    "question": "sop bảo trì cnc quy định gì",
+    "expected_intent": "document_lookup",
+    "expected_kpis": []
+  }
 ]

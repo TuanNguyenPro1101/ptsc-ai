@@ -106,6 +106,40 @@ def _is_import_schema_mismatch_error(exc: Exception) -> bool:
     ) and any(marker in text for marker in ("column", "table", "relation", "schema"))
 
 
+def _capture_import_warning(
+    *,
+    org_id: str,
+    template_slug: str,
+    status_code: int,
+    code: str,
+    detail: Any,
+) -> None:
+    try:
+        import sentry_sdk
+    except Exception:
+        return
+
+    try:
+        sentry_sdk.capture_event(
+            {
+                "level": "warning",
+                "message": f"workspace_import_failure:{code}",
+                "tags": {
+                    "surface": "workspace_import",
+                    "org_id": org_id,
+                    "template": template_slug,
+                    "status_code": str(status_code),
+                    "error_code": code,
+                },
+                "extra": {
+                    "detail": detail,
+                },
+            }
+        )
+    except Exception:
+        logger.debug("workspace import warning capture failed", exc_info=True)
+
+
 def _build_org_feature_settings_payload(*, org_id: str, org: dict[str, Any] | None = None) -> OrgFeatureSettingsResponse:
     web_search = resolve_web_search_feature_state(org_id=org_id, org=org)
     ai_excel_import = resolve_ai_excel_import_feature_state(org_id=org_id, org=org)
@@ -845,6 +879,13 @@ async def current_org_data_import(
             # Only gate on zero-committable (nobody can proceed) — not on individual table blocks.
             committable_count = int((preview_summary or {}).get("committable_tables_count") or 0)
             if committable_count == 0:
+                _capture_import_warning(
+                    org_id=org_id,
+                    template_slug=template_slug,
+                    status_code=422,
+                    code="preview_blocked_zero_committable",
+                    detail=preview,
+                )
                 raise HTTPException(status_code=422, detail=preview)
             dataset_db_path = (
                 build_dataset_db_path(org_id, template_slug, utcnow().strftime("%Y%m%d%H%M%S"))
@@ -867,7 +908,15 @@ async def current_org_data_import(
             detail = str(exc)
             if detail.startswith("{"):
                 try:
-                    raise HTTPException(status_code=422, detail=json.loads(detail)) from exc
+                    parsed_detail = json.loads(detail)
+                    _capture_import_warning(
+                        org_id=org_id,
+                        template_slug=template_slug,
+                        status_code=422,
+                        code="import_validation_error",
+                        detail=parsed_detail,
+                    )
+                    raise HTTPException(status_code=422, detail=parsed_detail) from exc
                 except json.JSONDecodeError:
                     pass
             raise HTTPException(status_code=400, detail=detail) from exc
@@ -875,29 +924,45 @@ async def current_org_data_import(
             raise HTTPException(status_code=400, detail=f"Invalid mapping_plan_json: {exc}") from exc
         except Exception as exc:
             if _is_import_schema_mismatch_error(exc):
+                mismatch_detail = {
+                    "code": "tenant_schema_mismatch",
+                    "message": (
+                        "Workspace schema is behind the current template. "
+                        "Please re-run tenant schema convergence before importing."
+                    ),
+                    "template_slug": template_slug,
+                }
+                _capture_import_warning(
+                    org_id=org_id,
+                    template_slug=template_slug,
+                    status_code=409,
+                    code="tenant_schema_mismatch",
+                    detail=mismatch_detail,
+                )
                 raise HTTPException(
                     status_code=409,
-                    detail={
-                        "code": "tenant_schema_mismatch",
-                        "message": (
-                            "Workspace schema is behind the current template. "
-                            "Please re-run tenant schema convergence before importing."
-                        ),
-                        "template_slug": template_slug,
-                    },
+                    detail=mismatch_detail,
                 ) from exc
             raise
 
     if sum(int(count or 0) for count in (result.tables or {}).values()) == 0:
+        zero_rows_detail = {
+            "code": "import_committed_zero_rows",
+            "message": "Không có dòng dữ liệu hợp lệ nào được nhập. Workspace chưa được đánh dấu đã import.",
+            "skipped_tables": applied_plan.get("skipped_tables") or [],
+            "dropped_rows": result.dropped_rows or [],
+            "dropped_total": int(result.dropped_total or 0),
+        }
+        _capture_import_warning(
+            org_id=org_id,
+            template_slug=template_slug,
+            status_code=422,
+            code="import_committed_zero_rows",
+            detail=zero_rows_detail,
+        )
         raise HTTPException(
             status_code=422,
-            detail={
-                "code": "import_committed_zero_rows",
-                "message": "Không có dòng dữ liệu hợp lệ nào được nhập. Workspace chưa được đánh dấu đã import.",
-                "skipped_tables": applied_plan.get("skipped_tables") or [],
-                "dropped_rows": result.dropped_rows or [],
-                "dropped_total": int(result.dropped_total or 0),
-            },
+            detail=zero_rows_detail,
         )
 
     if connector == "postgres":
@@ -1238,36 +1303,13 @@ async def put_current_org_semantic(
     req: SemanticOverrideSaveRequest,
     access_context: dict[str, Any] = Depends(_require_admin_role),
 ):
-    """C4.1 — Save a new semantic override version; atomic, prunes history to 10."""
-    org_id = str(access_context.get("org_id") or "default")
-    user_id = str(access_context.get("user_id") or "")
-    from semantic_overrides import save_semantic_override, load_latest_override, list_override_versions
-    import yaml as _yaml
-    try:
-        parsed = _yaml.safe_load(req.override_yaml or "")
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid YAML: {exc}") from exc
-    if parsed is not None and not isinstance(parsed, dict):
-        raise HTTPException(status_code=400, detail="Override YAML must be a mapping (dict) at root level")
-    await asyncio.to_thread(
-        save_semantic_override,
-        org_id,
-        req.template or "heavy_industry",
-        req.override_yaml or "",
-        updated_by=req.updated_by or user_id,
-    )
-    payload = await asyncio.to_thread(load_latest_override, org_id)
-    history = await asyncio.to_thread(list_override_versions, org_id)
-    try:
-        override_yaml = _yaml.safe_dump(payload, sort_keys=False, allow_unicode=True) if payload else ""
-    except Exception:
-        override_yaml = req.override_yaml or ""
-    latest_version = history[0]["version"] if history else None
-    return SemanticOverrideResponse(
-        org_id=org_id,
-        override_yaml=override_yaml,
-        version=latest_version,
-        history=history,
+    """Legacy semantic override writes are retired in favor of org_memory."""
+    raise HTTPException(
+        status_code=410,
+        detail=(
+            "Legacy semantic override writes are retired. "
+            "Use /api/org-memory for glossary and approved term management."
+        ),
     )
 
 

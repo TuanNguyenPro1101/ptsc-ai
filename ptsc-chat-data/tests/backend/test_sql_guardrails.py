@@ -238,6 +238,21 @@ def test_postgres_connector_casts_text_date_lhs_against_date_rhs() -> None:
     assert P._adapt_sql("WHERE r.run_date >= '2026-05-01'") == "WHERE r.run_date >= '2026-05-01'"
 
 
+def test_postgres_connector_adapts_general_julianday_expressions() -> None:
+    """General regression guard: julianday(expr) must adapt even when expr is a
+    nested function call (e.g. COALESCE), not only the exact MAX/MIN strings."""
+    from data_connector import PostgreSQLConnector
+
+    adapted = PostgreSQLConnector._adapt_sql(
+        "SELECT julianday(COALESCE(actual_ship_date, promised_date)) - julianday(order_date) AS lead_days "
+        "FROM fact_sales_order"
+    )
+
+    assert "julianday" not in adapted.lower()
+    assert "(COALESCE(actual_ship_date, promised_date))::date" in adapted
+    assert "(order_date)::date" in adapted
+
+
 def test_decision_metadata_auto_with_explain_for_medium_confidence() -> None:
     plan = QueryPlan(
         intent="project",

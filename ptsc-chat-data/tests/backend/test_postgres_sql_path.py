@@ -193,6 +193,78 @@ def test_mechanical_oee_combo_builder_runs_on_postgres(pg_mode, tenants):
     assert isinstance(rows, list)
 
 
+def test_heavy_duration_vs_plan_builder_runs_on_postgres(pg_mode, tenants):
+    from planner_sql import build_deterministic_sql
+    from request_context import RequestContext, request_context_scope
+    from schemas import QueryPlan
+
+    plan = QueryPlan(
+        intent="customer",
+        query_mode="ranking",
+        strategy="deterministic",
+        kpis=["duration_vs_plan"],
+        ranking_metric="duration_vs_plan",
+        dimensions=["customer_name"],
+        limit=5,
+    )
+    with request_context_scope(RequestContext(org_id="heavy_industry")):
+        sql = build_deterministic_sql(plan, None)
+    assert sql, "heavy duration_vs_plan builder must produce SQL"
+    assert "julianday" not in sql.lower()
+
+    schema = f"org_{tenants['heavy_industry']}"
+    rows = _exec(pg_mode, schema, sql)
+    assert isinstance(rows, list)
+
+
+def test_heavy_business_unit_comparison_builder_runs_on_postgres(pg_mode, tenants):
+    from planner_sql import build_business_unit_comparison_sql
+    from request_context import RequestContext, request_context_scope
+    from schemas import QueryPlan
+
+    plan = QueryPlan(
+        intent="business_unit",
+        query_mode="comparison",
+        strategy="deterministic",
+        kpis=["margin"],
+        dimensions=["operation_zone"],
+        limit=3,
+    )
+    with request_context_scope(RequestContext(org_id="heavy_industry")):
+        sql = build_business_unit_comparison_sql(plan, None, 3)
+    assert sql, "heavy BU comparison builder must produce SQL"
+
+    schema = f"org_{tenants['heavy_industry']}"
+    rows = _exec(pg_mode, schema, sql)
+    assert isinstance(rows, list)
+
+
+def test_heavy_q6_causal_builder_runs_on_postgres(pg_mode, tenants):
+    from planner_sql import build_q6_causal_month_compare_sql
+    from request_context import RequestContext, request_context_scope
+
+    with request_context_scope(RequestContext(org_id="heavy_industry")):
+        sql = build_q6_causal_month_compare_sql()
+    assert sql, "heavy q6 builder must produce SQL"
+
+    schema = f"org_{tenants['heavy_industry']}"
+    rows = _exec(pg_mode, schema, sql)
+    assert isinstance(rows, list)
+
+
+def test_heavy_q8_board_report_builder_runs_on_postgres(pg_mode, tenants):
+    from planner_sql import build_q8_board_report_sql
+    from request_context import RequestContext, request_context_scope
+
+    with request_context_scope(RequestContext(org_id="heavy_industry")):
+        sql = build_q8_board_report_sql()
+    assert sql, "heavy q8 builder must produce SQL"
+
+    schema = f"org_{tenants['heavy_industry']}"
+    rows = _exec(pg_mode, schema, sql)
+    assert isinstance(rows, list)
+
+
 def test_day_grain_strftime_runs_on_postgres(pg_mode, tenants):
     """Regression for the live 'Xu hướng ... theo ngày' 400: a day-grain
     strftime('%Y-%m-%d', run_date) from the LLM SQL path raised

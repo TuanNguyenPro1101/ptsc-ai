@@ -17,6 +17,7 @@ from typing import Any
 
 from llm import generate_text_sync
 from pii import mask as _pii_mask
+from semantic import field_label
 
 
 # ---------------------------------------------------------------------------
@@ -64,6 +65,7 @@ class FusionResult:
     narrative: str = ""
     sql_error: str = ""
     rag_error: str = ""
+    source_kind: str = ""
     # True when at least one pipeline returned a result
     has_result: bool = False
     # True when the LLM fusion narrative was generated
@@ -182,6 +184,7 @@ def fuse_responses(
     if result.sql_answer is None or result.rag_answer is None:
         result.narrative = _format_single_pipeline(result)
         return result
+    result.source_kind = "fusion"
 
     sql_summary = _summarise_sql(result.sql_answer)
     rag_passages = _summarise_rag(result.rag_answer)
@@ -384,8 +387,8 @@ def _sql_authority_headline(question: str, sql_answer: dict[str, Any] | None) ->
             dimension, _m = _select_sql_headline_fields(lead)
             if dimension:
                 dk, dv = dimension
-                return f"Theo dữ liệu SQL, {dk} {dv} có {concern_col} = {lead.get(concern_col)}."
-            return f"Theo dữ liệu SQL, {concern_col} = {lead.get(concern_col)}."
+                return f"Theo dữ liệu SQL, {field_label(dk)} {dv} có {field_label(concern_col)} = {lead.get(concern_col)}."
+            return f"Theo dữ liệu SQL, {field_label(concern_col)} = {lead.get(concern_col)}."
     dimension, metric = _select_sql_headline_fields(row)
     if not metric:
         return ""
@@ -393,10 +396,10 @@ def _sql_authority_headline(question: str, sql_answer: dict[str, Any] | None) ->
     if dimension:
         dimension_key, dimension_value = dimension
         return (
-            f"Theo dữ liệu SQL, {dimension_key} {dimension_value} có "
-            f"{metric_key} = {metric_value}."
+            f"Theo dữ liệu SQL, {field_label(dimension_key)} {dimension_value} có "
+            f"{field_label(metric_key)} = {metric_value}."
         )
-    return f"Theo dữ liệu SQL, {metric_key} = {metric_value}."
+    return f"Theo dữ liệu SQL, {field_label(metric_key)} = {metric_value}."
 
 
 def _summarise_sql_authority(question: str, sql_answer: dict[str, Any] | None) -> str:
@@ -496,13 +499,17 @@ def _guard_fusion_narrative(question: str, narrative: str, pinned_facts: str) ->
 def _format_single_pipeline(result: FusionResult) -> str:
     """Narrative when only one pipeline returned a result."""
     if result.sql_answer and not result.rag_answer:
+        result.source_kind = "sql"
         sql_text = _summarise_sql(result.sql_answer)
+        prefix = "Theo dữ liệu SQL:"
         if result.rag_error:
-            return f"{sql_text}\n\n(Không tìm thấy tài liệu liên quan đủ mạnh.)"
-        return sql_text
+            return f"{prefix}\n{sql_text}\n\n(Không tìm thấy tài liệu liên quan đủ mạnh.)"
+        return f"{prefix}\n{sql_text}"
     if result.rag_answer and not result.sql_answer:
+        result.source_kind = "document"
         rag_text = _summarise_rag(result.rag_answer)
+        prefix = "Theo tài liệu nội bộ:"
         if result.sql_error:
-            return f"{rag_text}\n\n(Dữ liệu bảng tính chưa đủ để phân tích định lượng cho câu hỏi này.)"
-        return rag_text
+            return f"{prefix}\n{rag_text}\n\n(Dữ liệu bảng tính chưa đủ để phân tích định lượng cho câu hỏi này.)"
+        return f"{prefix}\n{rag_text}"
     return ""

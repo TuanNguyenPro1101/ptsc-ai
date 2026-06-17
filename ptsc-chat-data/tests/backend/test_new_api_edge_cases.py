@@ -25,6 +25,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import main
+import insight
 from schemas import RequestIntentDecision
 from sql_engine import (
     _build_temporal_sql_clause,
@@ -121,7 +122,7 @@ def test_api_query_falls_back_to_deterministic_insight_when_llm_fails(tmp_path: 
     """When generate_insight_payload raises, the endpoint returns 200 with
     a non-empty insight.summary built from the deterministic fallback."""
     original_pipeline = main._run_pipeline_with_access
-    original_insight = main.generate_insight_payload
+    original_insight = insight.generate_insight_payload
     original_db_path = main.DB_PATH
 
     async def _fake_pipeline(*_args, **_kwargs):
@@ -133,7 +134,7 @@ def test_api_query_falls_back_to_deterministic_insight_when_llm_fails(tmp_path: 
         raise RuntimeError("LLM unavailable in test")
 
     main._run_pipeline_with_access = _fake_pipeline
-    main.generate_insight_payload = _failing_insight
+    insight.generate_insight_payload = _failing_insight
     main.DB_PATH = str(tmp_path / "ptsc_demo.db")
     try:
         with TestClient(main.app) as client:
@@ -151,7 +152,7 @@ def test_api_query_falls_back_to_deterministic_insight_when_llm_fails(tmp_path: 
             assert payload["insight"].get("summary"), "Fallback insight.summary is empty"
     finally:
         main._run_pipeline_with_access = original_pipeline
-        main.generate_insight_payload = original_insight
+        insight.generate_insight_payload = original_insight
         main.DB_PATH = original_db_path
 
 

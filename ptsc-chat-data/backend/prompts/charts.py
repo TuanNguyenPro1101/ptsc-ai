@@ -5,7 +5,7 @@ Consumed by ``backend.insight`` chart-generation path. Bump
 cache key (see ADR-001).
 """
 
-CHART_PROMPT_VERSION = "charts-v4-extracted-prompts"
+CHART_PROMPT_VERSION = "charts-v5-time-axis-line"
 
 CHART_SYSTEM_PROMPT = """Bạn là chuyên gia trực quan hóa dữ liệu phân tích doanh nghiệp.
 Nhiệm vụ: đề xuất danh sách biểu đồ phù hợp nhất với câu hỏi và kết quả dữ liệu được cung cấp.
@@ -20,6 +20,7 @@ Yêu cầu bắt buộc:
 7. title và description dùng tên nghiệp vụ tiếng Việt từ field_labels — không để lộ tên trường snake_case.
 8. x_key và y_keys giữ nguyên tên kỹ thuật để frontend render chính xác.
 9. description ngắn gọn, nêu rõ ý nghĩa phân tích chính của biểu đồ.
+10. Nếu x_key là cột thời gian (ví dụ: month, period, date, ngày), bắt buộc chọn type là line hoặc area.
 
 Cấu trúc JSON đầu ra:
 {

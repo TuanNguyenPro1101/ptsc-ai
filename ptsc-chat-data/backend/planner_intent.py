@@ -17,6 +17,7 @@ from metadata_registry import REGISTRY
 from metric_registry import allowed_metric_names, get_current_org_template
 from planner_text import match_text, normalize_compact, normalize_text
 from schemas import QueryPlan
+from semantic import load_template_schema_ddl
 
 
 # ───── Intent / mode / temporal patterns ──────────────────────────────────────
@@ -288,6 +289,21 @@ COMPILER_FIRST_INTENTS = {
 
 ENTITY_TYPE_TO_DIMENSION = dict(REGISTRY.entity_type_to_dimension)
 SUPPORTED_INTENTS = set(REGISTRY.entity_by_type.keys()) | {"generic"}
+
+
+@functools.lru_cache(maxsize=None)
+def _supported_intents_for_template(template: str) -> frozenset[str]:
+    resolved_template = str(template or "").strip() or "heavy_industry"
+    try:
+        ddl = load_template_schema_ddl(resolved_template).lower()
+    except Exception:
+        return frozenset(SUPPORTED_INTENTS)
+
+    supported = {"generic"}
+    for intent, dimension in ENTITY_TYPE_TO_DIMENSION.items():
+        if re.search(rf"\b{re.escape(str(dimension or '').lower())}\b", ddl):
+            supported.add(intent)
+    return frozenset(supported)
 
 DETAIL_COVERAGE_BY_INTENT = {
     "project": [
@@ -583,11 +599,14 @@ def should_use_demo_script_plan(question: str) -> bool:
 
 def detect_intent(question: str, primary_intent: str | None) -> str:
     search_text = match_text(question)
-    if primary_intent in SUPPORTED_INTENTS:
+    supported_intents = _supported_intents_for_template(get_current_org_template())
+    if primary_intent in supported_intents:
         return primary_intent
-    if re.search(r"\b(offshore|onshore|marine)\b", search_text, flags=re.IGNORECASE):
+    if "business_unit" in supported_intents and re.search(r"\b(offshore|onshore|marine)\b", search_text, flags=re.IGNORECASE):
         return "business_unit"
     for key, pattern in INTENT_PATTERN.items():
+        if key not in supported_intents:
+            continue
         if pattern.search(search_text):
             return key
     return "generic"
@@ -758,8 +777,10 @@ def is_refinement_candidate(question: str) -> bool:
 def is_refinement_compatible_with_previous(question: str, previous_plan: QueryPlan) -> bool:
     search_text = match_text(question)
 
+    supported_intents = _supported_intents_for_template(get_current_org_template())
     explicit_intents = {
         intent for intent, pattern in INTENT_PATTERN.items() if pattern.search(search_text)
+        if intent in supported_intents
     }
     if explicit_intents and previous_plan.intent not in explicit_intents:
         return False

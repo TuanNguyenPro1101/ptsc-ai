@@ -8,7 +8,9 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import main
+import insight
 import personas
+import sql_engine
 
 
 def test_load_personas_for_templates_returns_common_persona_set() -> None:
@@ -125,9 +127,9 @@ def test_query_request_accepts_persona_id() -> None:
 
 
 def test_persona_only_changes_narrative_not_sql_or_rows() -> None:
-    original_run_pipeline = main.run_pipeline
-    original_insight = main.generate_insight_payload
-    original_charts = main.generate_chart_configs
+    original_run_pipeline = sql_engine.run_pipeline
+    original_insight = insight.generate_insight_payload
+    original_charts = insight.generate_chart_configs
     original_api_key = main.settings.OPENAI_API_KEY
     original_auth_enabled = main.settings.AUTH_ENABLED
 
@@ -165,9 +167,9 @@ def test_persona_only_changes_narrative_not_sql_or_rows() -> None:
 
     from routers import query as query_router
 
-    main.run_pipeline = fake_run_pipeline
-    main.generate_insight_payload = fake_insight
-    main.generate_chart_configs = fake_charts
+    sql_engine.run_pipeline = fake_run_pipeline
+    insight.generate_insight_payload = fake_insight
+    insight.generate_chart_configs = fake_charts
     main.settings.OPENAI_API_KEY = "sk-test-key"
     main.settings.AUTH_ENABLED = False
 
@@ -218,8 +220,8 @@ def test_persona_only_changes_narrative_not_sql_or_rows() -> None:
         assert "CEO / Tổng Giám đốc" in ceo_payload["insight"]["summary"]
     finally:
         query_router.get_org = original_get_org
-        main.run_pipeline = original_run_pipeline
-        main.generate_insight_payload = original_insight
-        main.generate_chart_configs = original_charts
+        sql_engine.run_pipeline = original_run_pipeline
+        insight.generate_insight_payload = original_insight
+        insight.generate_chart_configs = original_charts
         main.settings.OPENAI_API_KEY = original_api_key
         main.settings.AUTH_ENABLED = original_auth_enabled

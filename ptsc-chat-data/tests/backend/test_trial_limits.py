@@ -15,6 +15,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 import main
 import billing_webhooks
+import insight
 from schemas import RequestIntentDecision
 
 
@@ -116,8 +117,8 @@ def test_trial_query_30_returns_warning_header_and_increments_counter(tmp_path) 
     original_connector = main.settings.DATA_CONNECTOR
     original_ops_store = main.settings.OPERATIONS_STORE
     original_pipeline = main._run_pipeline_with_access
-    original_insight = main.generate_insight_payload
-    original_charts = main.generate_chart_configs
+    original_insight = insight.generate_insight_payload
+    original_charts = insight.generate_chart_configs
     original_intent = main.classify_request_intent
 
     main.DB_PATH = str(tmp_path / "trial_warn.db")
@@ -129,8 +130,8 @@ def test_trial_query_30_returns_warning_header_and_increments_counter(tmp_path) 
 
     fake_pipeline, fake_insight, fake_charts, fake_intent = _make_successful_pipeline()
     main._run_pipeline_with_access = fake_pipeline
-    main.generate_insight_payload = fake_insight
-    main.generate_chart_configs = fake_charts
+    insight.generate_insight_payload = fake_insight
+    insight.generate_chart_configs = fake_charts
     main.classify_request_intent = fake_intent
 
     try:
@@ -168,8 +169,8 @@ def test_trial_query_30_returns_warning_header_and_increments_counter(tmp_path) 
         main.settings.DATA_CONNECTOR = original_connector
         main.settings.OPERATIONS_STORE = original_ops_store
         main._run_pipeline_with_access = original_pipeline
-        main.generate_insight_payload = original_insight
-        main.generate_chart_configs = original_charts
+        insight.generate_insight_payload = original_insight
+        insight.generate_chart_configs = original_charts
         main.classify_request_intent = original_intent
 
 
@@ -181,8 +182,8 @@ def test_trial_query_49_still_succeeds_but_50th_attempt_blocks(tmp_path) -> None
     original_connector = main.settings.DATA_CONNECTOR
     original_ops_store = main.settings.OPERATIONS_STORE
     original_pipeline = main._run_pipeline_with_access
-    original_insight = main.generate_insight_payload
-    original_charts = main.generate_chart_configs
+    original_insight = insight.generate_insight_payload
+    original_charts = insight.generate_chart_configs
     original_intent = main.classify_request_intent
 
     main.DB_PATH = str(tmp_path / "trial_limit.db")
@@ -194,8 +195,8 @@ def test_trial_query_49_still_succeeds_but_50th_attempt_blocks(tmp_path) -> None
 
     fake_pipeline, fake_insight, fake_charts, fake_intent = _make_successful_pipeline()
     main._run_pipeline_with_access = fake_pipeline
-    main.generate_insight_payload = fake_insight
-    main.generate_chart_configs = fake_charts
+    insight.generate_insight_payload = fake_insight
+    insight.generate_chart_configs = fake_charts
     main.classify_request_intent = fake_intent
 
     try:
@@ -240,8 +241,8 @@ def test_trial_query_49_still_succeeds_but_50th_attempt_blocks(tmp_path) -> None
         main.settings.DATA_CONNECTOR = original_connector
         main.settings.OPERATIONS_STORE = original_ops_store
         main._run_pipeline_with_access = original_pipeline
-        main.generate_insight_payload = original_insight
-        main.generate_chart_configs = original_charts
+        insight.generate_insight_payload = original_insight
+        insight.generate_chart_configs = original_charts
         main.classify_request_intent = original_intent
 
 
@@ -253,8 +254,8 @@ def test_trial_day_11_without_payment_method_blocks(tmp_path) -> None:
     original_connector = main.settings.DATA_CONNECTOR
     original_ops_store = main.settings.OPERATIONS_STORE
     original_pipeline = main._run_pipeline_with_access
-    original_insight = main.generate_insight_payload
-    original_charts = main.generate_chart_configs
+    original_insight = insight.generate_insight_payload
+    original_charts = insight.generate_chart_configs
     original_intent = main.classify_request_intent
 
     main.DB_PATH = str(tmp_path / "trial_day11_block.db")
@@ -266,8 +267,8 @@ def test_trial_day_11_without_payment_method_blocks(tmp_path) -> None:
 
     fake_pipeline, fake_insight, fake_charts, fake_intent = _make_successful_pipeline()
     main._run_pipeline_with_access = fake_pipeline
-    main.generate_insight_payload = fake_insight
-    main.generate_chart_configs = fake_charts
+    insight.generate_insight_payload = fake_insight
+    insight.generate_chart_configs = fake_charts
     main.classify_request_intent = fake_intent
 
     try:
@@ -306,8 +307,8 @@ def test_trial_day_11_without_payment_method_blocks(tmp_path) -> None:
         main.settings.DATA_CONNECTOR = original_connector
         main.settings.OPERATIONS_STORE = original_ops_store
         main._run_pipeline_with_access = original_pipeline
-        main.generate_insight_payload = original_insight
-        main.generate_chart_configs = original_charts
+        insight.generate_insight_payload = original_insight
+        insight.generate_chart_configs = original_charts
         main.classify_request_intent = original_intent
 
 
@@ -319,8 +320,8 @@ def test_trial_day_11_with_payment_method_allows_query(tmp_path) -> None:
     original_connector = main.settings.DATA_CONNECTOR
     original_ops_store = main.settings.OPERATIONS_STORE
     original_pipeline = main._run_pipeline_with_access
-    original_insight = main.generate_insight_payload
-    original_charts = main.generate_chart_configs
+    original_insight = insight.generate_insight_payload
+    original_charts = insight.generate_chart_configs
     original_intent = main.classify_request_intent
 
     main.DB_PATH = str(tmp_path / "trial_day11_allow.db")
@@ -332,8 +333,8 @@ def test_trial_day_11_with_payment_method_allows_query(tmp_path) -> None:
 
     fake_pipeline, fake_insight, fake_charts, fake_intent = _make_successful_pipeline()
     main._run_pipeline_with_access = fake_pipeline
-    main.generate_insight_payload = fake_insight
-    main.generate_chart_configs = fake_charts
+    insight.generate_insight_payload = fake_insight
+    insight.generate_chart_configs = fake_charts
     main.classify_request_intent = fake_intent
 
     try:
@@ -373,8 +374,8 @@ def test_trial_day_11_with_payment_method_allows_query(tmp_path) -> None:
         main.settings.DATA_CONNECTOR = original_connector
         main.settings.OPERATIONS_STORE = original_ops_store
         main._run_pipeline_with_access = original_pipeline
-        main.generate_insight_payload = original_insight
-        main.generate_chart_configs = original_charts
+        insight.generate_insight_payload = original_insight
+        insight.generate_chart_configs = original_charts
         main.classify_request_intent = original_intent
 
 
@@ -386,8 +387,8 @@ def test_pilot_discount_bypasses_trial_limit_and_card_gate(tmp_path) -> None:
     original_connector = main.settings.DATA_CONNECTOR
     original_ops_store = main.settings.OPERATIONS_STORE
     original_pipeline = main._run_pipeline_with_access
-    original_insight = main.generate_insight_payload
-    original_charts = main.generate_chart_configs
+    original_insight = insight.generate_insight_payload
+    original_charts = insight.generate_chart_configs
     original_intent = main.classify_request_intent
 
     main.DB_PATH = str(tmp_path / "pilot_bypass.db")
@@ -399,8 +400,8 @@ def test_pilot_discount_bypasses_trial_limit_and_card_gate(tmp_path) -> None:
 
     fake_pipeline, fake_insight, fake_charts, fake_intent = _make_successful_pipeline()
     main._run_pipeline_with_access = fake_pipeline
-    main.generate_insight_payload = fake_insight
-    main.generate_chart_configs = fake_charts
+    insight.generate_insight_payload = fake_insight
+    insight.generate_chart_configs = fake_charts
     main.classify_request_intent = fake_intent
 
     try:
@@ -443,8 +444,8 @@ def test_pilot_discount_bypasses_trial_limit_and_card_gate(tmp_path) -> None:
         main.settings.DATA_CONNECTOR = original_connector
         main.settings.OPERATIONS_STORE = original_ops_store
         main._run_pipeline_with_access = original_pipeline
-        main.generate_insight_payload = original_insight
-        main.generate_chart_configs = original_charts
+        insight.generate_insight_payload = original_insight
+        insight.generate_chart_configs = original_charts
         main.classify_request_intent = original_intent
 
 

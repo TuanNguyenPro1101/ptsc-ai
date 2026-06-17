@@ -126,20 +126,20 @@ def _preview_csv_bytes() -> bytes:
     ).encode("utf-8")
 
 
-CASES: dict[str, dict[str, str]] = {
-    "members_create": {"industry": "heavy_industry"},
-    "members_invite": {"industry": "heavy_industry"},
-    "template_apply": {"industry": "heavy_industry"},
-    "import_preview": {"industry": "heavy_industry"},
-    "import_commit": {"industry": "commerce_logistics"},
-    "definitions_update": {"industry": "commerce_logistics"},
-    "semantic_save": {"industry": "heavy_industry"},
-    "export": {"industry": "heavy_industry"},
-    "delete_org": {"industry": "heavy_industry"},
-    "audit_prune": {"industry": "heavy_industry"},
-    "billing_selection": {"industry": "heavy_industry"},
-    "billing_checkout": {"industry": "heavy_industry"},
-    "billing_portal": {"industry": "heavy_industry"},
+CASES: dict[str, dict[str, str | int]] = {
+    "members_create": {"industry": "heavy_industry", "admin_status": 200},
+    "members_invite": {"industry": "heavy_industry", "admin_status": 200},
+    "template_apply": {"industry": "heavy_industry", "admin_status": 200},
+    "import_preview": {"industry": "heavy_industry", "admin_status": 200},
+    "import_commit": {"industry": "commerce_logistics", "admin_status": 200},
+    "definitions_update": {"industry": "commerce_logistics", "admin_status": 200},
+    "semantic_save": {"industry": "heavy_industry", "admin_status": 410},
+    "export": {"industry": "heavy_industry", "admin_status": 200},
+    "delete_org": {"industry": "heavy_industry", "admin_status": 200},
+    "audit_prune": {"industry": "heavy_industry", "admin_status": 200},
+    "billing_selection": {"industry": "heavy_industry", "admin_status": 200},
+    "billing_checkout": {"industry": "heavy_industry", "admin_status": 200},
+    "billing_portal": {"industry": "heavy_industry", "admin_status": 200},
 }
 
 
@@ -285,7 +285,7 @@ def test_admin_endpoints_allow_admin(case_name: str, tmp_path) -> None:
 
             response = _perform_case_request(client, case_name=case_name, headers=admin_headers)
 
-        assert response.status_code == 200
+        assert response.status_code == int(CASES[case_name]["admin_status"])
     finally:
         main.DB_PATH = original_db_path
         main.settings.DB_PATH = original_settings_db_path

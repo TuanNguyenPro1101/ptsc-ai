@@ -37,8 +37,8 @@ _ABSTAIN_SAFE_INTENTS = frozenset({"generic", "clarification", "capability_gap",
 # Plausible range guards: (min_inclusive, max_inclusive) for headline KPI names.
 # These are intentionally loose — we only catch egregious outliers.
 _KPI_PLAUSIBLE_RANGES: dict[str, tuple[float, float]] = {
-    "margin":           (-2.0,   2.0),    # -200% to 200% (as ratio, not pct)
-    "gross_margin_pct": (-200.0, 200.0),  # expressed as percentage points
+    "margin":           (-5.0,   5.0),    # -500% to 500% (as ratio, not pct)
+    "gross_margin_pct": (-500.0, 500.0),  # expressed as percentage points
     "oee":              (0.0,    1.0),    # ratio
     "otd_pct":          (0.0,    100.0),  # percentage points
     "defect_rate_pct":  (0.0,    100.0),

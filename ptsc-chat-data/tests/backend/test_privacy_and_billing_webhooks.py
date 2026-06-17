@@ -13,6 +13,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import main
+import privacy_ops
 from privacy_ops import pii_mask_payload
 
 
@@ -31,11 +32,30 @@ def test_privacy_mask_endpoint_masks_vietnamese_pii() -> None:
     assert len(payload["spans"]) >= 2
 
 
+def test_privacy_postgres_connector_is_fail_closed_for_public_scope(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_acquire(database_url: str, org_id=None, include_public=None):
+        captured["database_url"] = database_url
+        captured["org_id"] = org_id
+        captured["include_public"] = include_public
+        return object()
+
+    monkeypatch.setattr(privacy_ops.settings, "DATABASE_URL", "postgresql://orca/test")
+    monkeypatch.setattr("postgres_pool.acquire", fake_acquire)
+
+    privacy_ops._postgres_connect()
+
+    assert captured["org_id"] is None
+    assert captured["include_public"] is False
+
+
 def test_org_export_and_delete_flow_in_sqlite(tmp_path) -> None:
     original_db_path = main.DB_PATH
     original_settings_db_path = main.settings.DB_PATH
     original_api_key = main.settings.OPENAI_API_KEY
     original_ptsc_key = main.settings.APP_API_KEY
+    original_auth_enabled = main.settings.AUTH_ENABLED
     original_connector = main.settings.DATA_CONNECTOR
     original_ops_store = main.settings.OPERATIONS_STORE
 
@@ -43,6 +63,7 @@ def test_org_export_and_delete_flow_in_sqlite(tmp_path) -> None:
     main.settings.DB_PATH = main.DB_PATH
     main.settings.OPENAI_API_KEY = "sk-test-key"
     main.settings.APP_API_KEY = "local-secret"
+    main.settings.AUTH_ENABLED = False
     main.settings.DATA_CONNECTOR = "sqlite"
     main.settings.OPERATIONS_STORE = "sqlite"
 
@@ -99,6 +120,7 @@ def test_org_export_and_delete_flow_in_sqlite(tmp_path) -> None:
         main.settings.DB_PATH = original_settings_db_path
         main.settings.OPENAI_API_KEY = original_api_key
         main.settings.APP_API_KEY = original_ptsc_key
+        main.settings.AUTH_ENABLED = original_auth_enabled
         main.settings.DATA_CONNECTOR = original_connector
         main.settings.OPERATIONS_STORE = original_ops_store
 

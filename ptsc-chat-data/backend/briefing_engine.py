@@ -27,7 +27,7 @@ from observability import utcnow_iso
 from operational_store import OperationalStore
 from org_store import get_org, get_org_member, list_org_members
 from routers._deps import _get_user_policy_sync
-from sql_engine import _apply_row_level_filters, _execute_sql_query
+from sql_engine import _apply_row_level_filters, _execute_sql_query, _warn_if_heavy_leak
 from workspace_dataset import resolve_workspace_db_path
 
 
@@ -181,6 +181,7 @@ def _format_value(value: float | int | None) -> str:
 
 async def _fetch_scalar(db_path: str, sql: str, access_context: dict[str, Any]) -> tuple[float | int | None, int]:
     filtered_sql, _ = _apply_row_level_filters(sql, access_context)
+    _warn_if_heavy_leak(filtered_sql)
     rows, _columns = await _execute_sql_query(db_path, filtered_sql)
     if not rows:
         return None, 0
@@ -193,6 +194,7 @@ async def _fetch_scalar(db_path: str, sql: str, access_context: dict[str, Any]) 
 
 async def _fetch_data_as_of(db_path: str, sql: str, access_context: dict[str, Any]) -> date | None:
     filtered_sql, _ = _apply_row_level_filters(sql, access_context)
+    _warn_if_heavy_leak(filtered_sql)
     rows, _columns = await _execute_sql_query(db_path, filtered_sql)
     if not rows or rows[0].get("data_as_of") in {None, ""}:
         return None
