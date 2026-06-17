@@ -57,4 +57,17 @@ describe('DrillResultModal', () => {
     fireEvent.click(container.firstChild as Element); // backdrop
     expect(onClose).toHaveBeenCalledTimes(2);
   });
+
+  it('falls back to a table when drill chart unit metadata is missing', () => {
+    const response = {
+      ...baseResponse,
+      charts: [{ type: 'bar', x_key: 'month', y_keys: ['revenue'], title: 'chart', description: '', colors: ['#1E3A5F'] }],
+      unit_metadata: {},
+    } as ChartDrillResponse;
+
+    const { container } = render(<DrillResultModal response={response} onClose={() => {}} />);
+    expect(within(container).getByText('Không đủ thông tin định dạng — hiển thị bảng.')).toBeInTheDocument();
+    expect(within(container).queryByTestId('mock-chartview')).not.toBeInTheDocument();
+    expect(within(container).getByText('Tổng cộng 1 dòng')).toBeInTheDocument();
+  });
 });

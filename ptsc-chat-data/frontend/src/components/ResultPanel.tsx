@@ -76,6 +76,11 @@ type ResultTab = {
   icon: JSX.Element;
 };
 
+function canRenderChart(config: ChartConfig | undefined, unitMetadata?: Record<string, MetricUnit>): boolean {
+  const yKeys = config?.y_keys || [];
+  return yKeys.length > 0 && yKeys.every((key) => !!unitMetadata?.[key]);
+}
+
 function formatMetric(value: number): string {
   const absValue = Math.abs(value);
   if (absValue >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(2)} tỷ`;
@@ -594,11 +599,22 @@ export function ResultPanel({ data, isAdmin = false, onDrillClick, onBrushDrill 
                       </div>
 
                       <div className="min-h-[260px] h-[260px] sm:min-h-[320px] sm:h-[320px]">
-                        <ErrorBoundary area="chart">
-                          <Suspense fallback={<ChartSkeleton />}>
-                            <ChartView config={chart} data={data.rows} columnLabels={data.column_labels} unitMetadata={data.unit_metadata} onDrillClick={onDrillClick} onBrushDrill={onBrushDrill} />
-                          </Suspense>
-                        </ErrorBoundary>
+                        {canRenderChart(chart, data.unit_metadata) ? (
+                          <ErrorBoundary area="chart">
+                            <Suspense fallback={<ChartSkeleton />}>
+                              <ChartView config={chart} data={data.rows} columnLabels={data.column_labels} unitMetadata={data.unit_metadata} onDrillClick={onDrillClick} onBrushDrill={onBrushDrill} />
+                            </Suspense>
+                          </ErrorBoundary>
+                        ) : (
+                          <div className="h-full space-y-3">
+                            <p className="text-xs text-ink-soft">Không đủ thông tin định dạng — hiển thị bảng.</p>
+                            <ErrorBoundary area="table">
+                              <Suspense fallback={<div className="p-8 text-center text-ink-soft">Đang tải bảng dữ liệu...</div>}>
+                                <TableView columns={data.columns} rows={data.rows} columnLabels={data.column_labels} unitMetadata={data.unit_metadata} />
+                              </Suspense>
+                            </ErrorBoundary>
+                          </div>
+                        )}
                       </div>
                     </article>
                   ))}

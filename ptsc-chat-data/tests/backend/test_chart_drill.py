@@ -166,8 +166,6 @@ def test_fallback_trend_period_renders_brushable_line(monkeypatch):
     import insight
     from schemas import ChartConfig  # noqa: F401
 
-    # Unit-declaration is template-scoped; pin it so the chart is built regardless.
-    monkeypatch.setattr(insight, "_has_declared_metric_unit", lambda col: True)
     monkeypatch.setattr(insight.settings, "CHART_DRILL_ENABLED", True)
 
     rows = [
@@ -185,14 +183,13 @@ def test_fallback_trend_period_renders_brushable_line(monkeypatch):
     assert primary.drill_dim == "period"
 
 
-def test_revenue_ranking_chart_does_not_coplot_order_count(monkeypatch):
+def test_revenue_ranking_chart_does_not_coplot_order_count():
     """Prod blocker: "top khách hàng theo doanh thu" charted a combo of
     sales_revenue (currency) + order_count (count) on one axis, which renders as
     an order-count chart at a different scale. Only same-unit-family metrics may
     share an axis — the count secondary is dropped."""
     import insight
 
-    monkeypatch.setattr(insight, "_has_declared_metric_unit", lambda col: True)
     rows = [
         {"customer_name": "Samsung", "channel": "B2B", "sales_revenue": 337, "order_count": 12},
         {"customer_name": "LG", "channel": "B2B", "sales_revenue": 210, "order_count": 20},
@@ -206,14 +203,13 @@ def test_revenue_ranking_chart_does_not_coplot_order_count(monkeypatch):
     assert charts[0].y_keys == ["sales_revenue"]  # primary is the question metric
 
 
-def test_single_row_aggregate_insight_is_total_not_ranking(monkeypatch):
+def test_single_row_aggregate_insight_is_total_not_ranking():
     """Prod blocker: "Tổng doanh thu" returns a single aggregate row, but the
     insight phrased it as "<value> đang dẫn đầu" (treating the SUM value as an
     entity) and charted x=sales_revenue y=sales_revenue. A single-row no-dimension
     result must read as a total and produce NO chart."""
     import insight
 
-    monkeypatch.setattr(insight, "_has_declared_metric_unit", lambda col: True)
     rows = [{"sales_revenue": 839084600, "gross_profit": 210000000, "order_count": 36}]
     columns = ["sales_revenue", "gross_profit", "order_count"]
 
@@ -230,10 +226,9 @@ def test_single_row_aggregate_insight_is_total_not_ranking(monkeypatch):
     assert charts == []  # a single aggregate point is not chartable
 
 
-def test_fallback_chart_prefers_revenue_metric_for_revenue_ranking(monkeypatch):
+def test_fallback_chart_prefers_revenue_metric_for_revenue_ranking():
     import insight
 
-    monkeypatch.setattr(insight, "_has_declared_metric_unit", lambda col: True)
     rows = [
         {"customer_name": "Samsung Supplier Center", "order_count": 13, "sales_revenue": 337_450_000},
         {"customer_name": "Honda VN Vendor Hub", "order_count": 9, "sales_revenue": 185_580_000},
@@ -268,7 +263,6 @@ def test_oee_label_is_not_duplicated_in_deterministic_insight() -> None:
 def test_day_grain_fallback_chart_renders_brushable_line(monkeypatch):
     import insight
 
-    monkeypatch.setattr(insight, "_has_declared_metric_unit", lambda col: True)
     monkeypatch.setattr(insight.settings, "CHART_DRILL_ENABLED", True)
 
     rows = [
@@ -301,8 +295,23 @@ def test_has_declared_metric_unit_matches_family_classifier():
                 "gross_margin_pct", "run_count", "order_count"):
         assert insight._has_declared_metric_unit(col) is True, col
     # identifiers / text stay non-chartable
-    for col in ("customer_id", "machine_code", "order_id"):
+    for col in ("customer_id", "machine_code", "order_id", "unit_price", "order_type_code"):
         assert insight._has_declared_metric_unit(col) is False, col
+
+
+def test_fallback_chart_prefers_label_dimension_over_id_column():
+    import insight
+
+    rows = [
+        {"machine_id": "MC-001", "machine_name": "Makino V33 CNC Mill", "oee": 0.87},
+        {"machine_id": "MC-002", "machine_name": "AIDA NC1 Press 110T", "oee": 0.79},
+    ]
+    charts = insight._fallback_chart_configs(
+        "OEE theo máy", rows, ["machine_id", "machine_name", "oee"], {}
+    )
+
+    assert charts
+    assert charts[0].x_key == "machine_name"
 
 
 def test_metric_unit_gate_covers_sibling_builder_columns():
