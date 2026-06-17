@@ -29,12 +29,36 @@ if settings.SENTRY_DSN:
     import sentry_sdk
     from sentry_sdk.integrations.fastapi import FastApiIntegration
     from sentry_sdk.integrations.starlette import StarletteIntegration
+
+    # Drop expected, benign noise so it never pages or burns quota. Matched as
+    # exact substrings against the exception value / log message. Defensive: any
+    # unexpected event shape falls through and the event is KEPT (we never want
+    # the filter to swallow a real error). See docs/runbook/sentry-failloud-net.md.
+    _SENTRY_DROP_SUBSTRINGS = (
+        "JWT verification failed: Signature has expired",  # expired client token — expected
+    )
+
+    def _sentry_before_send(event, hint):
+        try:
+            haystacks = [
+                exc.get("value") or ""
+                for exc in (event.get("exception") or {}).get("values") or []
+            ]
+            haystacks.append((event.get("logentry") or {}).get("message") or "")
+            haystacks.append(event.get("message") or "")
+            blob = "\n".join(h for h in haystacks if h)
+            if any(s in blob for s in _SENTRY_DROP_SUBSTRINGS):
+                return None
+        except Exception:
+            pass
+        return event
+
     sentry_sdk.init(
         dsn=settings.SENTRY_DSN,
         environment=settings.SENTRY_ENVIRONMENT,
         traces_sample_rate=settings.SENTRY_TRACES_SAMPLE_RATE,
         integrations=[StarletteIntegration(), FastApiIntegration()],
-        before_send=lambda event, hint: event,
+        before_send=_sentry_before_send,
     )
 
 from auth import get_header_value, hydrate_principal_membership, resolve_request_principal

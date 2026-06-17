@@ -433,9 +433,18 @@ def _warn_if_heavy_leak(sql: str) -> None:
         )
         try:
             import sentry_sdk
-            sentry_sdk.capture_message(
-                f"heavy_leak template={template} tables={','.join(leaked)}",
-                level="warning",
+            # level="error" → Sentry priority "high" → fires the existing high-priority
+            # alert rule (a "warning" lands as "medium" and pages no one). A heavy-only
+            # table reaching a non-heavy tenant is a should-never-happen correctness leak,
+            # so it is page-worthy. capture_event does NOT raise — the never-raise
+            # contract above is preserved. Tags let an alert rule match precisely.
+            # See docs/runbook/sentry-failloud-net.md.
+            sentry_sdk.capture_event(
+                {
+                    "level": "error",
+                    "message": f"heavy_leak template={template} tables={','.join(leaked)}",
+                    "tags": {"alert_class": "heavy_leak", "template": template},
+                }
             )
         except Exception:
             pass
