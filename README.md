@@ -2,9 +2,9 @@
 <img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
 </div>
 
-# PTSC AI
+# ORCA AI
 
-Chat-to-data analytics for PTSC. Users ask questions in Vietnamese; the system plans an intent, generates guarded SQL against a SQLite demo database, and returns rows + chart configs + a narrative insight. Runtime source of truth is the [ptsc-chat-data/](ptsc-chat-data/) folder.
+Multi-tenant chat-to-data analytics for Vietnamese businesses. Users ask questions in Vietnamese; ORCA plans an intent, generates guarded SQL against tenant data, and returns rows + chart configs + a narrative insight. Runtime source of truth is the [ptsc-chat-data/](ptsc-chat-data/) folder; the directory name is retained for deployment compatibility.
 
 ## Tech Stack
 
