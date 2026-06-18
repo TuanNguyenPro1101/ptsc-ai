@@ -423,6 +423,14 @@ class Settings(BaseSettings):
             raise ValueError("BILLING_TRIAL_DAYS must be greater than 0")
 
         if self.PRODUCTION_MODE:
+            for flag, name in (
+                (self.AUTH_ENABLED, "AUTH_ENABLED"),
+                (self.RBAC_ENABLED, "RBAC_ENABLED"),
+                (self.RATE_LIMIT_ENABLED, "RATE_LIMIT_ENABLED"),
+            ):
+                if not flag:
+                    raise ValueError(f"PRODUCTION_MODE requires {name}=true")
+
             localhost_origins = [
                 origin
                 for origin in self.cors_origins_list
