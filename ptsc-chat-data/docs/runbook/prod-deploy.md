@@ -94,15 +94,27 @@ deployment are purged ("Deployment not found"); query the active SUCCESS one.
 
 ## CI and branch protection on v7
 
-Verified 2026-06-18: CI is green and branch protection requires the lint, backend,
-frontend, SQLite demo, Postgres, schema-sync, hybrid-eval, and four template-eval
-checks before a normal merge to `v7-fast-track`. Keep the independent CTO local-gate
-run in step 2: it verifies the exact sprint branch and catches environment differences.
+Verified 2026-06-18: branch protection requires **12** status checks before a normal
+merge to `v7-fast-track` — lint, backend-tests, frontend-tests, backend-tests-postgres,
+the SQLite demo, schema-sync, hybrid-eval, the four template-evals, and **`gitleaks`**
+(the secret scan, added as a required check 2026-06-18). Keep the independent CTO
+local-gate run in step 2: it verifies the exact sprint branch and catches environment
+differences.
 
-Two owner-controlled gaps remain: `secret-scan` runs on every push/PR but is not yet a
-required status check, and branch protection has `enforce_admins=false`. Until the owner
-closes those gaps, an admin can bypass the merge gate. Developers still never push
-directly to `v7-fast-track`.
+> **Gotcha — required-check context = the *job* name, not the workflow name.** The secret
+> scan lives in the `secret-scan` *workflow* but its check-run is named `gitleaks` (the
+> job). A required status check matches the job name; requiring `"secret-scan"` would have
+> matched no run and **silently blocked every merge**. When adding a required check, read
+> the exact name from `gh api repos/<owner>/<repo>/commits/<sha>/check-runs --jq '.check_runs[].name'`.
+
+One owner-controlled gap remains: branch protection has `enforce_admins=false` **and
+direct pushes to `v7-fast-track` are allowed (no required PR)**. Required checks gate
+*PR merges*, not admin direct-pushes — so an admin can still `git push` straight to v7,
+which **auto-deploys to prod before CI completes** (observed twice on 2026-06-17:
+health 200 while `ptsc-chat-data-ci` was still `in_progress`). Closing it = `enforce_admins=true`
++ require PRs (heavier workflow), or gate the Railway deploy on CI success (cleaner, keeps
+direct-push). Until then, the CTO local-gate + sprint-branch CI (step 2) is the real
+safety net. Developers still never push directly to `v7-fast-track`.
 
 ## Rollback
 
