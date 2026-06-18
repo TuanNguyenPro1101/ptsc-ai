@@ -92,17 +92,17 @@ curl -o /dev/null -w "%{http_code}" -X POST https://api.orca.thegeng.com/api/org
 `railway logs -b <id>` (build) / `-d <id>` (runtime) — note: logs of a **REMOVED**
 deployment are purged ("Deployment not found"); query the active SUCCESS one.
 
-## ⚠️ CI is bypassed on v7 (pending cleanup)
+## CI and branch protection on v7
 
-Branch protection on `v7-fast-track` requires 3 checks: `lint`, `backend-tests`,
-`frontend-tests`. **`lint` and `backend-tests` have been chronically RED and merges
-bypass them** (admin override) — this predates the mechanical-pilot merge (the prior
-v7 head `1edc9c7` was already 2/3 red). So **a genuinely broken commit can slip
-through** — the CTO local-gate re-run (step 2) is the *real* safety net, not CI.
-- `lint`: ~198 ruff E/F/W (mostly unused imports, auto-fixable).
-- `backend-tests`: fails in the CI env (Python 3.11 + `requirements-dev.txt`) while the
-  full suite passes locally — a CI-environment issue, not a code regression.
-Cleanup task tracked in MEMORY.md §7. Until fixed, treat CI green/red as advisory only.
+Verified 2026-06-18: CI is green and branch protection requires the lint, backend,
+frontend, SQLite demo, Postgres, schema-sync, hybrid-eval, and four template-eval
+checks before a normal merge to `v7-fast-track`. Keep the independent CTO local-gate
+run in step 2: it verifies the exact sprint branch and catches environment differences.
+
+Two owner-controlled gaps remain: `secret-scan` runs on every push/PR but is not yet a
+required status check, and branch protection has `enforce_admins=false`. Until the owner
+closes those gaps, an admin can bypass the merge gate. Developers still never push
+directly to `v7-fast-track`.
 
 ## Rollback
 

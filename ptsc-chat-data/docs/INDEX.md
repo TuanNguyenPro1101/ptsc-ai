@@ -1,6 +1,6 @@
 # Documentation Index
 
-Navigation hub for everything in `ptsc-chat-data/docs/`. ORCA is a multi-tenant chat-to-data analytics platform with 3 industry templates (heavy_industry, commerce_logistics, real_estate_services) + a shared VAS TT200 accounting overlay.
+Navigation hub for everything in `ptsc-chat-data/docs/`. ORCA is a multi-tenant chat-to-data analytics platform with 4 industry templates (heavy_industry, commerce_logistics, real_estate_services, mechanical_manufacturing) + a shared VAS TT200 accounting overlay.
 
 ## I want to start developing
 

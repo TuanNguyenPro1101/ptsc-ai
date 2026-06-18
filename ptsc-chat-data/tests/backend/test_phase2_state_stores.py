@@ -277,7 +277,11 @@ def test_settings_validate_runtime_fails_fast_for_redis_without_url() -> None:
 def test_settings_validate_runtime_blocks_mcp_gateway_in_production() -> None:
     cfg = Settings(
         PRODUCTION_MODE=True,
+        AUTH_ENABLED=True,
+        RBAC_ENABLED=True,
+        RATE_LIMIT_ENABLED=True,
         OPENAI_API_KEY="sk-test-key",
+        APP_API_KEY="test-app-key",
         CONVERSATION_STORE="redis",
         REDIS_URL="redis://localhost:6379/0",
         TRACE_STORE="jsonl",
@@ -291,3 +295,29 @@ def test_settings_validate_runtime_blocks_mcp_gateway_in_production() -> None:
         assert False, "expected ValueError when MCP_GATEWAY_ENABLED=true in production"
     except ValueError as exc:
         assert "MCP_GATEWAY_ENABLED=false" in str(exc)
+
+
+def test_settings_validate_runtime_requires_security_flags_in_production() -> None:
+    required_flags = ("AUTH_ENABLED", "RBAC_ENABLED", "RATE_LIMIT_ENABLED")
+
+    for missing_flag in required_flags:
+        values = {flag: True for flag in required_flags}
+        values[missing_flag] = False
+        cfg = Settings(
+            PRODUCTION_MODE=True,
+            OPENAI_API_KEY="sk-test-key",
+            APP_API_KEY="test-app-key",
+            CONVERSATION_STORE="redis",
+            REDIS_URL="redis://localhost:6379/0",
+            TRACE_STORE="jsonl",
+            AUTH_MODE="jwt",
+            CORS_ORIGINS="https://orca.example.com",
+            DB_PATH="/tmp/orca.db",
+            **values,
+        )
+
+        try:
+            cfg.validate_runtime_settings()
+            assert False, f"expected ValueError when {missing_flag}=false in production"
+        except ValueError as exc:
+            assert f"PRODUCTION_MODE requires {missing_flag}=true" in str(exc)
