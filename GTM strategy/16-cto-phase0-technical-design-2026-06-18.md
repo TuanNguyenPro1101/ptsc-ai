@@ -1,9 +1,9 @@
-# 16 · CTO Phase 0 Technical Design — Operating-Loop Program (v2.1, single-agent build-ready)
+# 16 · CTO Phase 0 Technical Design — Operating-Loop Program (v2.2, large-brief build-ready)
 
 **Date:** 2026-06-18
 **Author:** CTO
 **In response to:** [15 · PM Product Upgrade Request](15-pm-product-upgrade-request-to-cto-2026-06-18.md) + PM reviews of v1 and v2
-**Status:** v2.1 — PM v2 review folded (2 B0 correctness fixes + 3 execution clarifications). **For Founder/PM final review.** No code until approved; then **one brief at a time** to a single coding agent.
+**Status:** v2.2 — execution model = **large fully-specified briefs, one nghiệm thu each** (owner choice). **Brief 1 ([17](17-dev-brief-1-tier2-b0-b1-2026-06-18.md)) READY for owner sign-off.** No code until the brief is approved.
 
 > **Execution model:** CTO authors the design + per-brief dev-briefs; **a single coding agent** executes **one narrowly-scoped brief at a time** (never the whole doc — it would overrun scope); CTO **reviews & accepts (nghiệm thu)** each independently against its DoD, then issues the next brief.
 > **Production safety:** `v7-fast-track` is prod-only and auto-deploys; nothing here pushes to it. Work is on `sprint/*`/`feature/*` branches off a program integration branch, behind flags, on synthetic tenants. **Cold-start dry-run + pilot stability stay P0 and pre-empt this program.**
@@ -17,6 +17,8 @@
 4. **B0 excludes fact-table `batch_id`** — that's a separate owner-approved DDL before B1 (removes the scope ambiguity).
 5. **Tier-2 fail-loud** on unknown template + `profile_for()` read-only.
 6. **B0 split: preflight (design) → approve → implement.** Single-agent sequential issuance.
+
+**v2.1→v2.2 (owner):** execution model = **large fully-specified briefs → many logical commits → one nghiệm thu per brief**. CTO specifies the danger parts (DDL/cache/contracts) in the brief so the agent implements (not designs); owner approves the brief up front (= the §9 migration approval). **Brief 1 = Tier-2 + B0 + B1** ([17](17-dev-brief-1-tier2-b0-b1-2026-06-18.md)); Brief 2 = B2 + B3; then A/C/D. (Supersedes v2.1's B0-preflight split.)
 
 ---
 
@@ -122,28 +124,18 @@ ruff E,F,W 0 · backend via `scripts/test-backend.sh` · **PG lane fresh-volume*
 - **Commit discipline:** logical commits, co-author trailer `Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>`, no `--no-verify`/amend/force-push.
 - **Handback (DoD):** branch + per-commit SHAs · exact gate output · per-file changes · deviations/uncertainties · owner-approval items hit. **Do only the brief's scope — stop and ask if blocked; do not expand.**
 
-### 12.2 Strict issuance order (single agent) + branch strategy
-1. **Tier-2** (§12.4) → implement → CTO nghiệm thu.
-2. **B0 preflight** (§12.3a) → design only, **NO code** → CTO/owner approve.
-3. **B0 implementation** (§12.3b) → only after approval → CTO nghiệm thu.
-4. Then CTO writes & issues **B1**; then B2, B3, A, C, D — each brief written just-in-time on accepted prior contracts. **Never hand the agent the whole doc.**
+### 12.2 Execution model — large fully-specified briefs, one nghiệm thu each
+**Owner-chosen model:** one large scope per brief, split into ordered logical commits, **CTO nghiệm thu ONCE per brief** (not per commit). CTO **fully specifies the danger parts (exact DDL / cache diff / contracts) in the brief** → the agent implements, does not design → the §9 owner-approval-before-migration gate is satisfied by **owner approving the brief up front**. PM's scope-overrun concern is handled by precise specs + explicit scope boundaries + per-part ACs + "do only this brief's scope, stop if blocked".
 
-**Integration-branch strategy (PM):** the program doesn't merge to prod `v7-fast-track` during dev, so later waves must not base off a stale v7.
-- Program staging branch **`feature/operating-loop-integration-2026-06`** off current v7 HEAD.
-- CTO merges each **accepted** bucket into integration.
-- **B1/B2/B3/A/C/D branch from integration HEAD** (never stale v7).
+**Brief sequence (single agent, one brief at a time, CTO nghiệm thu between each):**
+- **Brief 1 = Tier-2 + B0 + B1** → **[17 · Dev Brief 1](17-dev-brief-1-tier2-b0-b1-2026-06-18.md)** (per-template resolution + version substrate + safe append). Fully specified; **READY for owner sign-off.**
+- **Brief 2 = B2 + B3** (replace-period + snapshot rollback + dims-upsert — the destructive/highest-corruption ops, kept in their own focused review). Written after Brief 1 nghiệm thu.
+- Then **A**, **C**, **D** feature briefs, just-in-time on accepted prior contracts.
+
+**Integration-branch strategy:** the program doesn't merge to prod `v7-fast-track` during dev, so later briefs must not base off a stale v7.
+- Program staging branch **`feature/operating-loop-integration-2026-06`** off current v7 HEAD (CTO creates it).
+- CTO merges each **accepted** brief into integration; subsequent briefs branch from integration HEAD (never stale v7).
 - Integration is periodically reconciled with v7; final prod-merge(s) per the §9 governance gate.
-
-### 12.3a Brief — B0 **PREFLIGHT (design only, NO code)** *(branch `sprint/incremental-data-ops-2026-06` off integration)*
-**Deliverable = a short design doc, then STOP:** (1) exact DDL for `data_batches`, `data_batch_snapshots`, `org_data_versions` (PG + SQLite); (2) the `cache.py` `get_cache_key` diff folding the **monotonic, Postgres-authoritative, per-request-memoized** version (Redis NOT the version authority); (3) a written proof the version is **monotonic across commit AND rollback** and **Redis-down never yields a stale version**; (4) the explicit B0-vs-B1 scope line (B0 = control-plane/version only, **no fact-table changes**). **No migration/cache code.** Hand to CTO/owner for approval.
-
-### 12.3b Brief — B0 **IMPLEMENTATION** *(same branch, only after 12.3a approved)*
-Build exactly the approved DDL + a `data_version` module (`current_org_data_version(org_id)` = Postgres indexed read, per-request memoized; `record_version_event(org_id, event, batch_id)`) + wire `get_cache_key`. **DoD/gates:** §3-B0 DoD (monotonic-on-rollback test, Redis-down-not-stale test, tenant isolation) + §11.
-
-### 12.4 Brief — Tier-2 `profile_for` *(branch `feature/template-profile-tier2-2026-06` off integration)* — READY
-**Build:** `backend/template_profile.py` `profile_for(template)` per §2; migrate `investigation._resolve_metric_table` to it (drop the `fact_project_finance` default at :117); expose metric/dimension maps for dashboard + decomposition.
-**Acceptance:** all 4 templates resolve metric→table + dimensions correctly; **unknown/unsupported template RAISES (fail-loud) — NEVER heavy fallback**; `profile_for()` is **read-only (must not mutate/write schema/metrics)**; non-heavy synthetic tenant shows **zero heavy-table leakage** (`detect_heavy_leak`); demo 9/9 + 4 template-evals unchanged (update the heavy fixture only if legitimately changed, with a note).
-**Owner-approval-first:** none expected (no schema/migration); if it needs to touch `planner_sql_nonheavy.py`/`semantic.py` beyond reads, surface first. **Gates:** §11 (no FE).
 
 ---
 
