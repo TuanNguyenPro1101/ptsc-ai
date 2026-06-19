@@ -72,6 +72,40 @@ def _invoice_replace_workbook_bytes() -> bytes:
     return buffer.getvalue()
 
 
+def _dims_upsert_workbook_bytes() -> bytes:
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+
+    customers = workbook.create_sheet(title="dim_customer")
+    customers.append(["customer_code", "customer_name", "industry", "channel", "region", "credit_limit"])
+    customers.append(["CUS-001", "Honda Viet Nam Updated", "automotive", "oem", "mien_nam", 6500000000])
+    customers.append(["CUS-002", "Yamaha Motor Viet Nam", "automotive", "oem", "mien_bac", 4200000000])
+
+    facts = workbook.create_sheet(title="fact_sales_order")
+    facts.append(
+        [
+            "order_id",
+            "sku",
+            "customer_code",
+            "order_date",
+            "promised_date",
+            "actual_ship_date",
+            "qty",
+            "unit_price",
+            "discount_pct",
+            "revenue",
+            "cogs",
+            "channel",
+            "status",
+        ]
+    )
+    facts.append(["SO-FACT-REJECT", "SKU-001", "CUS-001", "2026-05-01", "2026-05-08", "2026-05-07", 10, 135000, 0, 1350000, 820000, "oem", "confirmed"])
+
+    buffer = BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
 def _seed_workspace_for_sales(db_path: Path) -> None:
     conn = sqlite3.connect(db_path)
     try:
@@ -220,6 +254,7 @@ def test_replace_period_preview_and_commit_only_touch_target_partition(monkeypat
     )
 
     assert result.tables["fact_sales_order"] == 2
+    assert result.row_counts == preview["replace_period_preview"]["row_counts"]
     assert "fact_sales_order" in applied_plan["imported_tables"]
 
     conn = sqlite3.connect(workspace_db)
@@ -334,6 +369,70 @@ def test_replace_period_preview_blocks_invoice_delete_when_ar_aging_exists_outsi
     assert preview["summary"]["can_commit"] is False
     assert preview["replace_period_preview"]["delete_counts"]["fact_invoice"] == 1
     assert any(str(item.get("code") or "") == "replace_period_fk_conflict" for item in preview["errors"])
+
+
+def test_dims_upsert_preview_matches_commit_and_rejects_fact_tables(monkeypatch, tmp_path) -> None:
+    control_db = tmp_path / "control-plane.sqlite"
+    workspace_db = tmp_path / "workspace.sqlite"
+    workbook_path = tmp_path / "dims-upsert.xlsx"
+    workbook_path.write_bytes(_dims_upsert_workbook_bytes())
+    _seed_workspace_for_sales(workspace_db)
+
+    monkeypatch.setattr("config.settings.DB_PATH", str(control_db))
+    monkeypatch.setattr("config.settings.DATA_CONNECTOR", "sqlite")
+    monkeypatch.setattr("config.settings.DATABASE_URL", "")
+
+    conn = sqlite3.connect(workspace_db)
+    try:
+        original_customer_id = conn.execute(
+            "SELECT customer_id FROM dim_customer WHERE customer_code = 'CUS-001'"
+        ).fetchone()[0]
+    finally:
+        conn.close()
+
+    file_entries = [{"file_name": workbook_path.name, "file_size_bytes": workbook_path.stat().st_size, "path": str(workbook_path)}]
+    preview = build_preview_payload(
+        file_entries=file_entries,
+        template="mechanical_manufacturing",
+        org_id="dims-upsert-org",
+        plan="growth",
+        mode="dims_upsert",
+        sqlite_db_path=str(workspace_db),
+    )
+
+    counts = preview["dims_upsert_preview"]["row_counts"]["dim_customer"]
+    assert preview["summary"]["can_commit"] is True
+    assert counts["insert"] == 1
+    assert counts["update"] == 1
+    assert any(str(item.get("code") or "") == "dims_upsert_facts_rejected" for item in preview["errors"])
+
+    result, applied_plan = commit_with_mapping(
+        file_entries=file_entries,
+        template="mechanical_manufacturing",
+        org_id="dims-upsert-org",
+        plan="growth",
+        connector="sqlite",
+        mapping_plan_id=str(preview.get("mapping_plan_id") or ""),
+        sqlite_db_path=str(workspace_db),
+        mode="dims_upsert",
+    )
+
+    assert result.row_counts == preview["dims_upsert_preview"]["row_counts"]
+    assert "dim_customer" in applied_plan["imported_tables"]
+    assert "fact_sales_order" not in applied_plan["imported_tables"]
+
+    conn = sqlite3.connect(workspace_db)
+    try:
+        customers = conn.execute(
+            "SELECT customer_id, customer_code, customer_name, credit_limit FROM dim_customer ORDER BY customer_code"
+        ).fetchall()
+        facts = conn.execute("SELECT COUNT(*) FROM fact_sales_order").fetchone()[0]
+    finally:
+        conn.close()
+
+    assert customers[0] == (original_customer_id, "CUS-001", "Honda Viet Nam Updated", 6500000000.0)
+    assert customers[1][1:] == ("CUS-002", "Yamaha Motor Viet Nam", 4200000000.0)
+    assert facts == 2
 
 
 def test_replace_period_rollback_restores_snapshot_and_records_forward_version(monkeypatch, tmp_path) -> None:

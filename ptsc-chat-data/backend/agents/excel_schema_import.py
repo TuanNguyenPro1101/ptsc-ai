@@ -21,6 +21,7 @@ from typing import Any
 from append_import import SourceFileProfile, build_append_preview, commit_append_import
 from config import settings
 from data_uploader import _resolve_mechanical_reason_code, import_excel, import_excel_to_postgres
+from dims_upsert_import import build_dims_upsert_preview, commit_dims_upsert
 from import_mapping_store import (
     create_mapping_plan,
     find_reusable_mapping_plan,
@@ -1719,7 +1720,7 @@ def _merge_preview_errors(*, mapping_issues: list[dict[str, Any]], preview_paylo
 
 def _normalize_import_mode(mode: str) -> str:
     resolved = str(mode or "replace").strip().lower() or "replace"
-    if resolved not in {"replace", "append", "replace_period"}:
+    if resolved not in {"replace", "append", "replace_period", "dims_upsert"}:
         raise ValueError(f"Unsupported import mode: {mode}")
     return resolved
 
@@ -1858,6 +1859,19 @@ def build_preview_payload(
             sqlite_db_path=sqlite_db_path,
             database_url=database_url,
         )
+    elif resolved_mode == "dims_upsert":
+        preview_payload = build_dims_upsert_preview(
+            tables=tables,
+            template=template,
+            org_id=org_id,
+            plan=plan,
+            file_name=display_name,
+            file_size_bytes=sum(source.file_size_bytes for source in sources),
+            committable_tables=committable_tables,
+            skipped_tables=skipped_tables,
+            sqlite_db_path=sqlite_db_path,
+            database_url=database_url,
+        )
     else:
         # Preview always writes all tables (for visual inspection); commit writes only committable ones
         preview_dir = _write_canonical_dir(Path(file_entries[0]["path"]).parent / "canonical_preview", tables, template)
@@ -1909,6 +1923,7 @@ def build_preview_payload(
     effective_skipped_tables = list(
         preview_payload.get("append_skipped_tables")
         or preview_payload.get("replace_period_skipped_tables")
+        or preview_payload.get("dims_upsert_skipped_tables")
         or skipped_tables
     )
 
@@ -1928,6 +1943,8 @@ def build_preview_payload(
             all_mapping_issues.append(_mapping_issue(sheet=tbl, code="append_facts_only", severity="warn", message=f"Bảng '{tbl}' là dimension/master table nên append mode sẽ bỏ qua.", fix="Dùng replace mode nếu cần nạp lại master data."))
         elif reason == "replace_period_facts_only":
             all_mapping_issues.append(_mapping_issue(sheet=tbl, code="replace_period_facts_only", severity="warn", message=f"Bảng '{tbl}' là dimension/master table nên replace_period mode sẽ bỏ qua.", fix="Dùng replace mode hoặc dims_upsert nếu cần cập nhật master data."))
+        elif reason == "dims_upsert_facts_rejected":
+            all_mapping_issues.append(_mapping_issue(sheet=tbl, code="dims_upsert_facts_rejected", severity="warn", message=f"Bảng '{tbl}' là fact table nên dims_upsert mode sẽ bỏ qua.", fix="Dùng replace hoặc replace_period cho bảng fact."))
 
     preview_payload["errors"] = _merge_preview_errors(
         mapping_issues=all_mapping_issues,
@@ -1944,11 +1961,15 @@ def build_preview_payload(
         if resolved_mode == "append"
         else bool((preview_payload.get("replace_period_preview") or {}).get("can_commit"))
         if resolved_mode == "replace_period"
+        else bool((preview_payload.get("dims_upsert_preview") or {}).get("can_commit"))
+        if resolved_mode == "dims_upsert"
         else len(committable_tables) > 0
     )
     effective_committable_count = (
         len([table_name for table_name in committable_tables if table_name.startswith("fact_")])
         if resolved_mode in {"append", "replace_period"}
+        else len([table_name for table_name in committable_tables if table_name.startswith("dim_")])
+        if resolved_mode == "dims_upsert"
         else len(committable_tables)
     )
 
@@ -1962,6 +1983,8 @@ def build_preview_payload(
     preview_payload["committable_tables"] = (
         sorted(table_name for table_name in committable_tables if table_name.startswith("fact_"))
         if resolved_mode in {"append", "replace_period"}
+        else sorted(table_name for table_name in committable_tables if table_name.startswith("dim_"))
+        if resolved_mode == "dims_upsert"
         else sorted(committable_tables)
     )
     preview_payload["skipped_tables"] = effective_skipped_tables
@@ -2146,6 +2169,39 @@ def commit_with_mapping(
         if block_issues:
             raise ValueError(json.dumps({"mapping_errors": block_issues}, ensure_ascii=False))
         result = commit_replace_period_import(
+            source_files=[
+                SourceFileProfile(
+                    file_name=source.file_name,
+                    file_sha256=source.sha256,
+                    file_size_bytes=source.file_size_bytes,
+                    path=str(source.path),
+                )
+                for source in sources
+            ],
+            tables=tables,
+            template=template,
+            org_id=org_id,
+            sqlite_db_path=sqlite_db_path,
+            database_url=database_url,
+            committable_tables=committable_tables,
+            skipped_tables=skipped_tables,
+        )
+        if plan_payload.get("plan_id"):
+            update_mapping_plan(
+                str(plan_payload["plan_id"]),
+                org_id=org_id,
+                plan_json=plan_payload,
+                status="applied",
+                applied=True,
+            )
+        plan_payload["imported_tables"] = sorted((result.tables or {}).keys())
+        plan_payload["skipped_tables"] = result.skipped_tables
+        return result, plan_payload
+    if resolved_mode == "dims_upsert":
+        tables, block_issues, committable_tables, skipped_tables = _canonical_tables_from_plan(plan_payload, sources, template)
+        if block_issues:
+            raise ValueError(json.dumps({"mapping_errors": block_issues}, ensure_ascii=False))
+        result = commit_dims_upsert(
             source_files=[
                 SourceFileProfile(
                     file_name=source.file_name,

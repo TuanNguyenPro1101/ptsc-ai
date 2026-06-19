@@ -135,6 +135,7 @@ def test_append_preview_and_commit_are_idempotent(monkeypatch, tmp_path) -> None
     )
 
     assert result.tables["fact_sales_order"] == 1
+    assert result.row_counts == preview["append_preview"]["row_counts"]
     assert "fact_sales_order" in applied_plan["imported_tables"]
 
     conn = sqlite3.connect(workspace_db)
