@@ -1105,6 +1105,38 @@ class DataImportRollbackResponse(BaseModel):
     notes: list[str] = Field(default_factory=list)
 
 
+class DataIssueRecord(BaseModel):
+    id: str
+    title: str
+    severity: Literal["critical", "high", "medium", "low"]
+    scope: dict[str, Any] = Field(default_factory=dict)
+    impacted: dict[str, Any] = Field(default_factory=dict)
+    sample_values: list[str] = Field(default_factory=list)
+    affected_kpis: list[str] = Field(default_factory=list)
+    business_impact: Optional[str] = None
+    likely_cause: str = ""
+    remediation_steps: list[str] = Field(default_factory=list)
+    actions: list[dict[str, Any]] = Field(default_factory=list)
+    owner: Optional[str] = None
+    status: Literal["open", "resolved", "accepted"] = "open"
+    source_batch_id: Optional[str] = None
+    created_at: str
+    resolved_at: Optional[str] = None
+    evidence: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class DataIssueRecheckRequest(BaseModel):
+    issue_id: Optional[str] = None
+
+
+class OrgDataIssuesResponse(BaseModel):
+    issues: list[DataIssueRecord] = Field(default_factory=list)
+    resolved_issues: list[DataIssueRecord] = Field(default_factory=list)
+    artifact_id: Optional[str] = None
+    artifact_status: str = ""
+    checked_at: str = ""
+
+
 class OrgMetricDefinition(BaseModel):
     name: str
     label: str
