@@ -888,8 +888,9 @@ async def current_org_data_import(
             )
             preview_summary = preview.get("summary") if isinstance(preview, dict) else {}
             import_mode = str(mode or "replace").strip().lower() or "replace"
-            if import_mode == "append":
-                # Append gates on the append preview's can_commit signal.
+            if import_mode in {"append", "replace_period"}:
+                # Destructive / dedup-aware modes gate on the specialized preview's
+                # can_commit signal rather than raw committable-table count.
                 preview_blocked = not bool((preview_summary or {}).get("can_commit"))
                 block_code = "preview_blocked_not_committable"
             else:
