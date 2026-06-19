@@ -1092,6 +1092,19 @@ class DataImportCommitResponse(BaseModel):
     data_health_artifact_id: Optional[str] = None
 
 
+class DataImportRollbackRequest(BaseModel):
+    batch_id: Optional[str] = None
+
+
+class DataImportRollbackResponse(BaseModel):
+    org: OrgSummaryResponse
+    batch_id: str
+    rolled_back_batch_id: str
+    template_slug: str
+    restored_tables: dict[str, int] = Field(default_factory=dict)
+    notes: list[str] = Field(default_factory=list)
+
+
 class OrgMetricDefinition(BaseModel):
     name: str
     label: str
