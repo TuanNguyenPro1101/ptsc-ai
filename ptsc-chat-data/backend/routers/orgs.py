@@ -17,7 +17,7 @@ import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
-from artifact_store import create_artifact
+from artifact_store import create_artifact, get_artifact, list_artifacts
 from cache import bump_org_cache_version, cache
 from config import settings
 from definitions_store import get_org_definitions, update_org_definitions
@@ -47,12 +47,13 @@ from org_store import (
 from plan_enforcement import seat_limit_status
 from privacy_ops import delete_org_bundle, export_org_bundle, prune_audit_log
 from request_context import RequestContext, request_context_scope
-from readiness import build_org_readiness
+from readiness import build_org_readiness, build_readiness_data_issues
 from routers._deps import _build_access_context, _ops_store, _raise_plan_limit_http, _require_admin_role
 from activation import TIER_FEATURES, lookup_key, redeem_key, validate_key
 from schemas import (
     DataImportCommitResponse,
     DataImportPreviewResponse,
+    DataIssueRecheckRequest,
     DataImportRollbackRequest,
     DataImportRollbackResponse,
     DefinitionsAutoSuggestRequest,
@@ -66,6 +67,7 @@ from schemas import (
     OrgDocumentFromUrlRequest,
     OrgDocumentRecord,
     OrgDocumentUploadResponse,
+    OrgDataIssuesResponse,
     OrgFeatureSettingState,
     OrgFeatureSettingUpdateRequest,
     OrgFeatureSettingsResponse,
@@ -255,7 +257,14 @@ def _data_health_lineage(template_slug: str) -> dict[str, str]:
     }
 
 
-def _create_pending_data_health_artifact(*, org_id: str, template_slug: str) -> dict[str, Any]:
+def _create_pending_data_health_artifact(
+    *,
+    org_id: str,
+    template_slug: str,
+    batch_id: str | None = None,
+    dropped_rows: list[dict[str, Any]] | None = None,
+    row_counts: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     artifact = create_artifact(
         type="data_health",
         tenant_id=org_id,
@@ -267,6 +276,13 @@ def _create_pending_data_health_artifact(*, org_id: str, template_slug: str) -> 
             "status": "pending",
             "findings": [],
             "detailed_findings": [],
+            "data_issues": [],
+            "resolved_issues": [],
+            "import_context": {
+                "source_batch_id": str(batch_id or "").strip() or None,
+                "dropped_rows": list(dropped_rows or []),
+                "row_counts": dict(row_counts or {}),
+            },
         },
         generated_by_capability="orca.data.quality",
         model="deterministic",
@@ -310,6 +326,70 @@ def _launch_post_import_data_quality(
             logger.exception("Post-import data quality scan failed for org=%s", org_id)
 
     asyncio.create_task(_runner())
+
+
+def _latest_data_health_artifact(org_id: str) -> Any | None:
+    for item in list_artifacts(type="data_health", tenant_id=org_id):
+        artifact_id = str(item.get("id") or "").strip()
+        if not artifact_id:
+            continue
+        artifact = get_artifact(artifact_id, tenant_id=org_id)
+        if artifact is not None:
+            return artifact
+    return None
+
+
+def _coerce_data_issue_records(items: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in items or []:
+        issue_id = str(item.get("id") or "").strip()
+        if not issue_id or issue_id in seen:
+            continue
+        seen.add(issue_id)
+        out.append(dict(item))
+    return out
+
+
+def _build_data_issues_response(
+    *,
+    org: dict[str, Any],
+    artifact: Any | None,
+    issue_id: str | None = None,
+) -> dict[str, Any]:
+    requested_issue_id = str(issue_id or "").strip()
+    artifact_content = dict(getattr(artifact, "content", None) or {})
+    current_issues = _coerce_data_issue_records(list(artifact_content.get("data_issues") or []))
+    resolved_issues = _coerce_data_issue_records(list(artifact_content.get("resolved_issues") or []))
+    readiness_issues = _coerce_data_issue_records(build_readiness_data_issues(org))
+
+    merged_current: dict[str, dict[str, Any]] = {}
+    for item in current_issues + readiness_issues:
+        merged_current.setdefault(str(item.get("id") or ""), item)
+    merged_resolved: dict[str, dict[str, Any]] = {
+        str(item.get("id") or ""): item for item in resolved_issues
+    }
+    for item in readiness_issues:
+        merged_resolved.pop(str(item.get("id") or ""), None)
+
+    issues_out = [item for key, item in merged_current.items() if key]
+    resolved_out = [item for key, item in merged_resolved.items() if key]
+
+    if requested_issue_id:
+        issues_out = [item for item in issues_out if str(item.get("id") or "") == requested_issue_id]
+        resolved_out = [item for item in resolved_out if str(item.get("id") or "") == requested_issue_id]
+
+    severity_rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+    issues_out.sort(key=lambda item: (severity_rank.get(str(item.get("severity") or ""), 99), str(item.get("title") or "")))
+    resolved_out.sort(key=lambda item: (severity_rank.get(str(item.get("severity") or ""), 99), str(item.get("title") or "")))
+
+    return {
+        "issues": issues_out,
+        "resolved_issues": resolved_out,
+        "artifact_id": str(getattr(artifact, "id", "") or "") or None,
+        "artifact_status": str(getattr(artifact, "status", "") or ""),
+        "checked_at": str(artifact_content.get("checked_at") or utcnow_iso()),
+    }
 
 
 def _member_response_payload(member: dict[str, Any]) -> dict[str, Any]:
@@ -544,6 +624,53 @@ async def current_org_readiness(request: Request):
         raise HTTPException(status_code=404, detail="Organization not found")
     payload = await asyncio.to_thread(build_org_readiness, org)
     return OrgReadinessResponse(**payload)
+
+
+@router.get("/api/orgs/current/data-issues", response_model=OrgDataIssuesResponse)
+async def current_org_data_issues(
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
+    org_id = str(access_context.get("org_id") or "default")
+    org = await asyncio.to_thread(get_org, org_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    artifact = await asyncio.to_thread(_latest_data_health_artifact, org_id)
+    payload = await asyncio.to_thread(
+        _build_data_issues_response,
+        org=org,
+        artifact=artifact,
+    )
+    return OrgDataIssuesResponse(**payload)
+
+
+@router.post("/api/orgs/current/data-issues/recheck", response_model=OrgDataIssuesResponse)
+async def current_org_data_issues_recheck(
+    body: DataIssueRecheckRequest,
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
+    org_id = str(access_context.get("org_id") or "default")
+    org = await asyncio.to_thread(get_org, org_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    from agents.data_quality import run_and_create_artifact
+
+    template_slug = str(org.get("industry") or org.get("setup_template") or "heavy_industry").strip() or "heavy_industry"
+    sqlite_db_path = str(org.get("active_sqlite_db_path") or "").strip() or None
+    result = await asyncio.to_thread(
+        run_and_create_artifact,
+        db_path=sqlite_db_path,
+        tenant_id=org_id,
+        template_slug=template_slug,
+    )
+    artifact = await asyncio.to_thread(get_artifact, str(result.get("id") or ""), tenant_id=org_id)
+    payload = await asyncio.to_thread(
+        _build_data_issues_response,
+        org=org,
+        artifact=artifact,
+        issue_id=str(body.issue_id or "").strip() or None,
+    )
+    return OrgDataIssuesResponse(**payload)
 
 
 @router.get("/api/orgs/current/setup", response_model=OrgSetupStateResponse)
@@ -1012,7 +1139,13 @@ async def current_org_data_import(
     )
     if connector == "sqlite":
         await mdm_resolver.load_from_db(result.db_path)
-    pending_data_health = _create_pending_data_health_artifact(org_id=org_id, template_slug=template_slug)
+    pending_data_health = _create_pending_data_health_artifact(
+        org_id=org_id,
+        template_slug=template_slug,
+        batch_id=result.batch_id,
+        dropped_rows=list(result.dropped_rows or []),
+        row_counts=dict(result.tables or {}),
+    )
     _launch_post_import_data_quality(
         org_id=org_id,
         template_slug=template_slug,
