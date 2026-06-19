@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS dim_customer (
 CREATE TABLE IF NOT EXISTS fact_production_run (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     run_id              TEXT NOT NULL UNIQUE,
+    batch_id            TEXT,
     machine_id          INTEGER NOT NULL REFERENCES dim_machine(machine_id),
     -- Nullable FK: partial import inserts runs without product master.
     -- Queries join dim_product only when populated.
@@ -77,6 +78,7 @@ CREATE TABLE IF NOT EXISTS fact_production_run (
 CREATE TABLE IF NOT EXISTS fact_downtime (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     downtime_id         TEXT NOT NULL UNIQUE,
+    batch_id            TEXT,
     machine_id          INTEGER NOT NULL REFERENCES dim_machine(machine_id),
     incident_date       TEXT NOT NULL,   -- ISO 8601 YYYY-MM-DD
     start_time          TEXT,            -- HH:MM
@@ -89,6 +91,7 @@ CREATE TABLE IF NOT EXISTS fact_downtime (
 
 CREATE TABLE IF NOT EXISTS fact_inventory_on_hand (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    batch_id            TEXT,
     product_id          INTEGER NOT NULL REFERENCES dim_product(product_id),
     snapshot_date       TEXT NOT NULL,   -- ISO 8601 YYYY-MM-DD
     qty_on_hand         REAL NOT NULL DEFAULT 0,
@@ -104,6 +107,7 @@ CREATE TABLE IF NOT EXISTS fact_inventory_on_hand (
 
 CREATE TABLE IF NOT EXISTS fact_sales_order (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    batch_id            TEXT,
     order_id            TEXT NOT NULL,
     product_id          INTEGER NOT NULL REFERENCES dim_product(product_id),
     customer_id         INTEGER NOT NULL REFERENCES dim_customer(customer_id),
@@ -122,6 +126,7 @@ CREATE TABLE IF NOT EXISTS fact_sales_order (
 CREATE TABLE IF NOT EXISTS fact_invoice (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     invoice_id          TEXT NOT NULL UNIQUE,
+    batch_id            TEXT,
     order_id            TEXT NOT NULL,
     customer_id         INTEGER NOT NULL REFERENCES dim_customer(customer_id),
     invoice_date        TEXT NOT NULL,
@@ -135,6 +140,7 @@ CREATE TABLE IF NOT EXISTS fact_invoice (
 
 CREATE TABLE IF NOT EXISTS fact_ar_aging (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    batch_id            TEXT,
     customer_id         INTEGER NOT NULL REFERENCES dim_customer(customer_id),
     invoice_id          TEXT NOT NULL REFERENCES fact_invoice(invoice_id),
     snapshot_date       TEXT NOT NULL,

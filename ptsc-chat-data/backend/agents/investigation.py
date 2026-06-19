@@ -11,6 +11,7 @@ Workflow (NO multi-hop/decomposer):
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from datetime import datetime, timezone
 from typing import Any
@@ -19,6 +20,7 @@ from artifact_store import create_artifact
 from cache import CACHE_KEY_VERSION
 from config import settings
 from request_context import get_current_org_id
+from template_profile import profile_for
 
 
 def _connect_tenant_db(db_path: str | None = None) -> sqlite3.Connection:
@@ -61,61 +63,17 @@ def _get_template(conn: sqlite3.Connection) -> str:
 
 
 def _resolve_metric_table(template: str, metric: str) -> tuple[str, str, str]:
-    """Resolve metric to (table, value_column, date_column) based on template.
+    metric_map = profile_for(template).metric_to_table
+    metric_key = re.sub(r"[^a-z0-9]+", "_", str(metric or "").strip().lower()).strip("_")
 
-    Returns best-effort mapping for common KPIs across templates.
-    """
-    # Common mappings per template — table names must match templates/*/schema.sql exactly
-    mappings: dict[str, dict[str, tuple[str, str, str]]] = {
-        "heavy_industry": {
-            "revenue": ("fact_project_finance", "revenue", "period_date"),
-            "cost": ("fact_project_finance", "cost", "period_date"),
-            "profit": ("fact_project_finance", "profit", "period_date"),
-            "contract_value": ("fact_contract_billing", "installment_amount", "due_date"),
-        },
-        "commerce_logistics": {
-            "revenue": ("fact_sales", "total_amount", "order_date"),
-            "cost": ("fact_sales", "cost", "order_date"),
-            "quantity": ("fact_sales", "quantity", "order_date"),
-        },
-        "real_estate_services": {
-            "revenue": ("fact_transactions", "amount", "transaction_date"),
-            "occupancy": ("fact_occupancy", "occupancy_rate", "period_date"),
-        },
-        "mechanical_manufacturing": {
-            # Table names match templates/mechanical_manufacturing/schema.sql
-            "revenue": ("fact_sales_order", "revenue", "order_date"),
-            "sales_revenue": ("fact_sales_order", "revenue", "order_date"),
-            "doanh_thu": ("fact_sales_order", "revenue", "order_date"),
-            "sales_by_customer": ("fact_sales_order", "revenue", "order_date"),
-            "gross_margin_by_sku": ("fact_sales_order", "revenue", "order_date"),
-            "cost": ("fact_production_run", "actual_qty", "run_date"),
-            "production": ("fact_production_run", "actual_qty", "run_date"),
-            "production_yield": ("fact_production_run", "actual_qty", "run_date"),
-            "defect_rate": ("fact_production_run", "defect_qty", "run_date"),
-            "san_luong": ("fact_production_run", "actual_qty", "run_date"),
-            "downtime_hours_by_reason": ("fact_downtime", "duration_minutes", "incident_date"),
-            "inventory": ("fact_inventory_on_hand", "qty_on_hand", "snapshot_date"),
-            "inventory_on_hand_days": ("fact_inventory_on_hand", "qty_on_hand", "snapshot_date"),
-            "wip_value": ("fact_inventory_on_hand", "qty_wip", "snapshot_date"),
-            "ar_days_outstanding": ("fact_ar_aging", "outstanding_amount", "snapshot_date"),
-        },
-    }
+    if metric_key in metric_map:
+        return metric_map[metric_key]
 
-    template_map = mappings.get(template, mappings["heavy_industry"])
-    metric_lower = metric.lower().replace(" ", "_")
+    for key, spec in metric_map.items():
+        if key in metric_key or metric_key in key:
+            return spec
 
-    if metric_lower in template_map:
-        return template_map[metric_lower]
-
-    # Fallback: try matching partial
-    for key, val in template_map.items():
-        if key in metric_lower or metric_lower in key:
-            return val
-
-    # Default fallback
-    first = next(iter(template_map.values()), ("fact_project_finance", "revenue", "period_date"))
-    return first
+    raise ValueError(f"Unsupported metric '{metric}' for template '{template}'")
 
 
 def _parse_period(period: str) -> tuple[str, str, str, str]:
@@ -246,9 +204,27 @@ def _top_contributors(conn: sqlite3.Connection, table: str, value_col: str, date
     except Exception:
         return []
 
-    dim_candidates = [c for c in cols if any(
-        dim in c.lower() for dim in ("project", "customer", "product", "category", "channel", "region", "department")
-    ) and c.lower() != date_col.lower() and c.lower() != value_col.lower()]
+    preferred_dimensions = tuple(
+        dim.lower()
+        for dim in profile_for(template).dimensions
+        if dim.lower() != "period"
+    )
+    dim_candidates = [
+        column
+        for column in cols
+        if any(
+            token == column.lower()
+            or column.lower().endswith(f"_{token}")
+            or token in column.lower()
+            for token in preferred_dimensions
+        )
+        and column.lower() != date_col.lower()
+        and column.lower() != value_col.lower()
+    ]
+    if not dim_candidates:
+        dim_candidates = [c for c in cols if any(
+            dim in c.lower() for dim in ("project", "customer", "product", "category", "channel", "region", "department")
+        ) and c.lower() != date_col.lower() and c.lower() != value_col.lower()]
 
     if not dim_candidates:
         return []

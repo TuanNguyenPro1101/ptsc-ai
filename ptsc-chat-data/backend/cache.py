@@ -1,6 +1,7 @@
 import diskcache
 import hashlib
 import json
+import uuid
 from typing import Any, Callable
 
 from config import settings
@@ -49,6 +50,14 @@ def _normalize_cache_meta(cache_meta: dict[str, Any] | None) -> str:
     payload = dict(cache_meta or {})
     payload.setdefault("org_id", _current_org_id())
     payload.setdefault("cv", _current_org_cache_version())
+    try:
+        from data_version import current_org_data_version
+
+        payload.setdefault("dv", current_org_data_version(payload["org_id"]))
+    except Exception:
+        # Fail-safe: a version-read error must never serve a stale cache hit.
+        # Use a one-shot nonce so the caller recomputes instead of reusing cache.
+        payload["dv_cache_miss"] = uuid.uuid4().hex
     try:
         return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     except Exception:

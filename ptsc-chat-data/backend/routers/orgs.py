@@ -711,6 +711,7 @@ async def current_org_data_import_preview(
     description: str = Form(""),
     mapping_plan_id: str = Form(""),
     mapping_plan_json: str = Form(""),
+    mode: str = Form("replace"),
 ):
     org = await asyncio.to_thread(get_org, str(access_context.get("org_id") or "default"))
     if not org:
@@ -735,6 +736,9 @@ async def current_org_data_import_preview(
                 edited_plan=edited_plan,
                 enable_ai_mapping=False,
                 explicit_ai_request=False,
+                mode=str(mode or "replace"),
+                sqlite_db_path=str(org.get("active_sqlite_db_path") or "").strip() or None,
+                database_url=str(settings.DATABASE_URL or ""),
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -763,6 +767,7 @@ async def current_org_data_import_ai_map(
     description: str = Form(""),
     mapping_plan_id: str = Form(""),
     mapping_plan_json: str = Form(""),
+    mode: str = Form("replace"),
 ):
     org_id = str(access_context.get("org_id") or "default")
     org = await asyncio.to_thread(get_org, org_id)
@@ -828,6 +833,9 @@ async def current_org_data_import_ai_map(
                 enable_ai_mapping=True,
                 explicit_ai_request=True,
                 markdown_sidecar=xlsx_sidecar,
+                mode=str(mode or "replace"),
+                sqlite_db_path=str(org.get("active_sqlite_db_path") or "").strip() or None,
+                database_url=str(settings.DATABASE_URL or ""),
             )
             payload["ai_mapping_available"] = ai_mapping_available
             payload["ai_mapping_locked_reason"] = ai_mapping_locked_reason
@@ -844,6 +852,7 @@ async def current_org_data_import(
     access_context: dict[str, Any] = Depends(_require_admin_role),
     mapping_plan_id: str = Form(""),
     mapping_plan_json: str = Form(""),
+    mode: str = Form("replace"),
 ):
     org_id = str(access_context.get("org_id") or "default")
     org = await asyncio.to_thread(get_org, org_id)
@@ -873,25 +882,39 @@ async def current_org_data_import(
                 edited_plan=parsed_mapping_plan,
                 enable_ai_mapping=False,
                 explicit_ai_request=False,
+                mode=str(mode or "replace"),
+                sqlite_db_path=str(org.get("active_sqlite_db_path") or "").strip() or None,
+                database_url=str(settings.DATABASE_URL or ""),
             )
             preview_summary = preview.get("summary") if isinstance(preview, dict) else {}
-            # Partial import: allow commit when ≥1 table is committable, even if others are blocked.
-            # Only gate on zero-committable (nobody can proceed) — not on individual table blocks.
-            committable_count = int((preview_summary or {}).get("committable_tables_count") or 0)
-            if committable_count == 0:
+            import_mode = str(mode or "replace").strip().lower() or "replace"
+            if import_mode == "append":
+                # Append gates on the append preview's can_commit signal.
+                preview_blocked = not bool((preview_summary or {}).get("can_commit"))
+                block_code = "preview_blocked_not_committable"
+            else:
+                # Replace mode keeps the existing partial-import philosophy: block ONLY
+                # when zero tables are committable; individual table blocks still allow a
+                # partial commit. (Restores the pre-append contract + error code.)
+                committable_count = int((preview_summary or {}).get("committable_tables_count") or 0)
+                preview_blocked = committable_count == 0
+                block_code = "preview_blocked_zero_committable"
+            if preview_blocked:
                 _capture_import_warning(
                     org_id=org_id,
                     template_slug=template_slug,
                     status_code=422,
-                    code="preview_blocked_zero_committable",
+                    code=block_code,
                     detail=preview,
                 )
                 raise HTTPException(status_code=422, detail=preview)
-            dataset_db_path = (
-                build_dataset_db_path(org_id, template_slug, utcnow().strftime("%Y%m%d%H%M%S"))
-                if connector == "sqlite"
-                else None
-            )
+            dataset_db_path = None
+            if connector == "sqlite":
+                dataset_db_path = (
+                    str(org.get("active_sqlite_db_path") or "").strip() or None
+                    if import_mode == "append"
+                    else build_dataset_db_path(org_id, template_slug, utcnow().strftime("%Y%m%d%H%M%S"))
+                )
             result, applied_plan = await asyncio.to_thread(
                 commit_with_mapping,
                 file_entries=file_entries,
@@ -903,6 +926,7 @@ async def current_org_data_import(
                 mapping_plan_json=parsed_mapping_plan,
                 database_url=str(settings.DATABASE_URL or ""),
                 sqlite_db_path=dataset_db_path,
+                mode=import_mode,
             )
         except ValueError as exc:
             detail = str(exc)

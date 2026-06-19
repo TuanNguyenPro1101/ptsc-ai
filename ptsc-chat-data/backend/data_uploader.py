@@ -522,6 +522,7 @@ def import_excel_to_postgres(
     template: str = "heavy_industry",
     replace: bool = True,
     tables_to_replace: set[str] | None = None,
+    batch_id_override: str | None = None,
 ) -> ImportResult:
     """Import to Postgres via SQLite staging.
 
@@ -544,6 +545,7 @@ def import_excel_to_postgres(
             replace=True,
             backup=False,
             tables_to_replace=tables_to_replace,
+            batch_id_override=batch_id_override,
         )
         sqlite_conn = sqlite3.connect(staging_db)
         sqlite_conn.row_factory = sqlite3.Row
@@ -1350,12 +1352,13 @@ def _import_mechanical_mfg_tables(
         conn.execute(
             """
             INSERT INTO fact_production_run (
-                run_id, machine_id, product_id, run_date, shift,
+                run_id, batch_id, machine_id, product_id, run_date, shift,
                 planned_qty, actual_qty, defect_qty, defect_reason, downtime_minutes, setup_minutes, run_time_minutes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 str(_require(row, "run_id", "fact_production_run")),
+                _text(row, "batch_id") or None,
                 machine_id,
                 product_id,
                 _date(row, "run_date"),
@@ -1381,11 +1384,12 @@ def _import_mechanical_mfg_tables(
         conn.execute(
             """
             INSERT INTO fact_downtime (
-                downtime_id, machine_id, incident_date, duration_minutes, reason_code, reason_desc, shift
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                downtime_id, batch_id, machine_id, incident_date, duration_minutes, reason_code, reason_desc, shift
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 str(_require(row, "downtime_id", "fact_downtime")),
+                _text(row, "batch_id") or None,
                 machine_id,
                 _date(row, "incident_date"),
                 _number(row, "duration_minutes", 0.0),
@@ -1405,10 +1409,11 @@ def _import_mechanical_mfg_tables(
         conn.execute(
             """
             INSERT OR REPLACE INTO fact_inventory_on_hand (
-                product_id, snapshot_date, qty_on_hand, qty_wip, qty_reserved, unit_cost
-            ) VALUES (?, ?, ?, ?, ?, ?)
+                batch_id, product_id, snapshot_date, qty_on_hand, qty_wip, qty_reserved, unit_cost
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
+                _text(row, "batch_id") or None,
                 product_id,
                 _date(row, "snapshot_date"),
                 _number(row, "qty_on_hand", 0.0),
@@ -1440,11 +1445,12 @@ def _import_mechanical_mfg_tables(
         conn.execute(
             """
             INSERT INTO fact_sales_order (
-                order_id, product_id, customer_id, order_date, promised_date, actual_ship_date,
+                batch_id, order_id, product_id, customer_id, order_date, promised_date, actual_ship_date,
                 qty, unit_price, discount_pct, revenue, cogs, channel, status
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
+                _text(row, "batch_id") or None,
                 str(_require(row, "order_id", "fact_sales_order")),
                 product_id,
                 customer_id,
@@ -1471,12 +1477,13 @@ def _import_mechanical_mfg_tables(
         conn.execute(
             """
             INSERT OR REPLACE INTO fact_invoice (
-                invoice_id, order_id, customer_id, invoice_date, due_date,
+                invoice_id, batch_id, order_id, customer_id, invoice_date, due_date,
                 gross_amount, vat_amount, net_amount, paid_amount, status
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 str(_require(row, "invoice_id", "fact_invoice")),
+                _text(row, "batch_id") or None,
                 str(_require(row, "order_id", "fact_invoice")),
                 customer_id,
                 _date(row, "invoice_date"),
@@ -1499,10 +1506,11 @@ def _import_mechanical_mfg_tables(
         conn.execute(
             """
             INSERT OR REPLACE INTO fact_ar_aging (
-                customer_id, invoice_id, snapshot_date, days_outstanding, outstanding_amount, bucket
-            ) VALUES (?, ?, ?, ?, ?, ?)
+                batch_id, customer_id, invoice_id, snapshot_date, days_outstanding, outstanding_amount, bucket
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
+                _text(row, "batch_id") or None,
                 customer_id,
                 str(_require(row, "invoice_id", "fact_ar_aging")),
                 _date(row, "snapshot_date"),
@@ -1525,6 +1533,7 @@ def import_excel(
     replace: bool = True,
     backup: bool = True,
     tables_to_replace: set[str] | None = None,
+    batch_id_override: str | None = None,
 ) -> ImportResult:
     """Import Excel/CSV data into SQLite.
 
@@ -1563,7 +1572,7 @@ def import_excel(
         )
         shutil.copy2(destination, backup_path)
 
-    batch_id = utcnow().strftime(f"{template}-%Y%m%d%H%M%S")
+    batch_id = str(batch_id_override or "").strip() or utcnow().strftime(f"{template}-%Y%m%d%H%M%S")
     loaded: dict[str, int] = {}
     warnings: list[str] = []
     raw_dropped: list[dict] = []

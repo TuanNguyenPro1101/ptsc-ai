@@ -320,8 +320,10 @@ async def request_context_middleware(request: Request, call_next):
     token = set_request_context(ctx)
     # Per-request org cache: collapses the 4-5 get_org() reads in one request to a
     # single DB hit. Scoped to this request only (no cross-request staleness).
+    from data_version import begin_request_data_version_cache, end_request_data_version_cache
     from org_store import begin_request_org_cache, end_request_org_cache
     org_cache_token = begin_request_org_cache()
+    data_version_cache_token = begin_request_data_version_cache()
     if settings.SENTRY_DSN:
         import sentry_sdk as _sentry
         _sentry.set_tag("org_id", ctx.org_id)
@@ -329,6 +331,7 @@ async def request_context_middleware(request: Request, call_next):
     try:
         return await call_next(request)
     finally:
+        end_request_data_version_cache(data_version_cache_token)
         end_request_org_cache(org_cache_token)
         reset_request_context(token)
 

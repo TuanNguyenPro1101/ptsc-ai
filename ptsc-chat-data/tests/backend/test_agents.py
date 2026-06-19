@@ -40,29 +40,29 @@ def _seed_heavy_industry_db(db_path: str):
         CREATE TABLE IF NOT EXISTS fact_project_finance (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             project_id TEXT,
-            period_date TEXT,
+            date TEXT,
             revenue REAL,
             cost REAL,
             profit REAL
         );
         -- Q1 2024 data
-        INSERT INTO fact_project_finance (project_id, period_date, revenue, cost, profit)
+        INSERT INTO fact_project_finance (project_id, date, revenue, cost, profit)
         VALUES ('P001', '2024-01-15', 1000000, 700000, 300000);
-        INSERT INTO fact_project_finance (project_id, period_date, revenue, cost, profit)
+        INSERT INTO fact_project_finance (project_id, date, revenue, cost, profit)
         VALUES ('P001', '2024-02-15', 1200000, 800000, 400000);
-        INSERT INTO fact_project_finance (project_id, period_date, revenue, cost, profit)
+        INSERT INTO fact_project_finance (project_id, date, revenue, cost, profit)
         VALUES ('P002', '2024-03-15', 500000, 400000, 100000);
         -- Q4 2023 data (previous period)
-        INSERT INTO fact_project_finance (project_id, period_date, revenue, cost, profit)
+        INSERT INTO fact_project_finance (project_id, date, revenue, cost, profit)
         VALUES ('P001', '2023-10-15', 1500000, 900000, 600000);
-        INSERT INTO fact_project_finance (project_id, period_date, revenue, cost, profit)
+        INSERT INTO fact_project_finance (project_id, date, revenue, cost, profit)
         VALUES ('P001', '2023-11-15', 1400000, 850000, 550000);
-        INSERT INTO fact_project_finance (project_id, period_date, revenue, cost, profit)
+        INSERT INTO fact_project_finance (project_id, date, revenue, cost, profit)
         VALUES ('P002', '2023-12-15', 800000, 500000, 300000);
         -- Bad data for quality checks
-        INSERT INTO fact_project_finance (project_id, period_date, revenue, cost, profit)
+        INSERT INTO fact_project_finance (project_id, date, revenue, cost, profit)
         VALUES ('P_ORPHAN', '2024-01-01', -50000, 100000, -150000);
-        INSERT INTO fact_project_finance (project_id, period_date, revenue, cost, profit)
+        INSERT INTO fact_project_finance (project_id, date, revenue, cost, profit)
         VALUES ('P001', '2030-01-01', 100, 50, 50);
     """)
     conn.commit()
@@ -171,11 +171,11 @@ class TestInvestigationAgent:
         # But our agent also picks up the bad data row (-50000) + future row (100) in Q1
         # Q1 2024 actual: 1000000 + 1200000 + 500000 + (-50000) = 2650000
         row = conn.execute(
-            "SELECT SUM(revenue) FROM fact_project_finance WHERE period_date BETWEEN '2024-01-01' AND '2024-03-31'"
+            "SELECT SUM(revenue) FROM fact_project_finance WHERE date BETWEEN '2024-01-01' AND '2024-03-31'"
         ).fetchone()
         q1_actual = row[0]
         row = conn.execute(
-            "SELECT SUM(revenue) FROM fact_project_finance WHERE period_date BETWEEN '2023-10-01' AND '2023-12-31'"
+            "SELECT SUM(revenue) FROM fact_project_finance WHERE date BETWEEN '2023-10-01' AND '2023-12-31'"
         ).fetchone()
         q4_actual = row[0]
         conn.close()
