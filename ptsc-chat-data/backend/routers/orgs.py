@@ -887,16 +887,27 @@ async def current_org_data_import(
                 database_url=str(settings.DATABASE_URL or ""),
             )
             preview_summary = preview.get("summary") if isinstance(preview, dict) else {}
-            if not bool((preview_summary or {}).get("can_commit")):
+            import_mode = str(mode or "replace").strip().lower() or "replace"
+            if import_mode == "append":
+                # Append gates on the append preview's can_commit signal.
+                preview_blocked = not bool((preview_summary or {}).get("can_commit"))
+                block_code = "preview_blocked_not_committable"
+            else:
+                # Replace mode keeps the existing partial-import philosophy: block ONLY
+                # when zero tables are committable; individual table blocks still allow a
+                # partial commit. (Restores the pre-append contract + error code.)
+                committable_count = int((preview_summary or {}).get("committable_tables_count") or 0)
+                preview_blocked = committable_count == 0
+                block_code = "preview_blocked_zero_committable"
+            if preview_blocked:
                 _capture_import_warning(
                     org_id=org_id,
                     template_slug=template_slug,
                     status_code=422,
-                    code="preview_blocked_not_committable",
+                    code=block_code,
                     detail=preview,
                 )
                 raise HTTPException(status_code=422, detail=preview)
-            import_mode = str(mode or "replace").strip().lower() or "replace"
             dataset_db_path = None
             if connector == "sqlite":
                 dataset_db_path = (
