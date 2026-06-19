@@ -276,6 +276,110 @@ def _row_to_batch_payload(row: Any) -> dict[str, Any] | None:
     return payload
 
 
+def _row_to_snapshot_payload(row: Any) -> dict[str, Any] | None:
+    if not row:
+        return None
+    payload = dict(row) if not isinstance(row, sqlite3.Row) else {key: row[key] for key in row.keys()}
+    payload["payload"] = _decode_json(payload.get("payload")) or []
+    return payload
+
+
+def write_batch_snapshot(
+    batch_id: str,
+    org_id: str,
+    table_name: str,
+    scope_key: str,
+    rows: list[dict[str, Any]],
+) -> str:
+    ensure_data_batch_tables()
+    resolved_batch_id = str(batch_id or "").strip()
+    resolved_org_id = _resolved_org_id(org_id)
+    resolved_table_name = str(table_name or "").strip()
+    resolved_scope_key = str(scope_key or "").strip() or None
+    if not resolved_batch_id:
+        raise ValueError("batch_id is required")
+    if not resolved_table_name:
+        raise ValueError("table_name is required")
+    snapshot_id = generate_snapshot_id()
+    payload_json = json.dumps(list(rows or []), ensure_ascii=False)
+
+    if _is_postgres():
+        with _connect_postgres() as conn:
+            conn.execute(
+                """
+                INSERT INTO data_batch_snapshots (
+                    snapshot_id, batch_id, org_id, table_name, scope_key, payload
+                ) VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    snapshot_id,
+                    resolved_batch_id,
+                    resolved_org_id,
+                    resolved_table_name,
+                    resolved_scope_key,
+                    payload_json,
+                ),
+            )
+    else:
+        conn = _connect_sqlite()
+        try:
+            _ensure_sqlite_tables(conn)
+            conn.execute(
+                """
+                INSERT INTO data_batch_snapshots (
+                    snapshot_id, batch_id, org_id, table_name, scope_key, payload
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    snapshot_id,
+                    resolved_batch_id,
+                    resolved_org_id,
+                    resolved_table_name,
+                    resolved_scope_key,
+                    payload_json,
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    return snapshot_id
+
+
+def read_batch_snapshots(batch_id: str) -> list[dict[str, Any]]:
+    ensure_data_batch_tables()
+    resolved_batch_id = str(batch_id or "").strip()
+    if not resolved_batch_id:
+        return []
+
+    if _is_postgres():
+        with _connect_postgres() as conn:
+            rows = conn.execute(
+                """
+                SELECT snapshot_id, batch_id, org_id, table_name, scope_key, payload, created_at
+                FROM data_batch_snapshots
+                WHERE batch_id = %s
+                ORDER BY created_at ASC, snapshot_id ASC
+                """,
+                (resolved_batch_id,),
+            ).fetchall()
+    else:
+        conn = _connect_sqlite()
+        try:
+            _ensure_sqlite_tables(conn)
+            rows = conn.execute(
+                """
+                SELECT snapshot_id, batch_id, org_id, table_name, scope_key, payload, created_at
+                FROM data_batch_snapshots
+                WHERE batch_id = ?
+                ORDER BY created_at ASC, snapshot_id ASC
+                """,
+                (resolved_batch_id,),
+            ).fetchall()
+        finally:
+            conn.close()
+    return [item for item in (_row_to_snapshot_payload(row) for row in rows) if item is not None]
+
+
 def get_data_batch(batch_id: str, *, org_id: str | None = None) -> dict[str, Any] | None:
     ensure_data_batch_tables()
     resolved_batch_id = str(batch_id or "").strip()
@@ -312,7 +416,7 @@ def get_data_batch(batch_id: str, *, org_id: str | None = None) -> dict[str, Any
     return _row_to_batch_payload(row)
 
 
-def update_data_batch_status(
+def update_batch_status(
     batch_id: str,
     *,
     status: str,
@@ -360,13 +464,30 @@ def update_data_batch_status(
     return get_data_batch(resolved_batch_id, org_id=resolved_org_id)
 
 
+def update_data_batch_status(
+    batch_id: str,
+    *,
+    status: str,
+    org_id: str | None = None,
+    row_counts: dict[str, Any] | None = None,
+    committed_at: str | None = None,
+) -> dict[str, Any] | None:
+    return update_batch_status(
+        batch_id,
+        status=status,
+        org_id=org_id,
+        row_counts=row_counts,
+        committed_at=committed_at,
+    )
+
+
 def mark_data_batch_committed(
     batch_id: str,
     *,
     org_id: str | None = None,
     row_counts: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
-    return update_data_batch_status(
+    return update_batch_status(
         batch_id,
         status="committed",
         org_id=org_id,
@@ -410,6 +531,42 @@ def find_committed_batch_by_file_hash(org_id: str, file_hash: str, *, mode: str)
                 LIMIT 1
                 """,
                 (resolved_org_id, resolved_file_hash, resolved_mode),
+            ).fetchone()
+        finally:
+            conn.close()
+    return _row_to_batch_payload(row)
+
+
+def get_latest_committed_batch(org_id: str) -> dict[str, Any] | None:
+    ensure_data_batch_tables()
+    resolved_org_id = _resolved_org_id(org_id)
+    if _is_postgres():
+        with _connect_postgres() as conn:
+            row = conn.execute(
+                """
+                SELECT batch_id, org_id, template, mode, target_tables, period_scope, status,
+                       row_counts, file_hash, parent_batch_id, created_by, created_at, committed_at
+                FROM data_batches
+                WHERE org_id = %s AND status = 'committed'
+                ORDER BY committed_at DESC NULLS LAST, created_at DESC
+                LIMIT 1
+                """,
+                (resolved_org_id,),
+            ).fetchone()
+    else:
+        conn = _connect_sqlite()
+        try:
+            _ensure_sqlite_tables(conn)
+            row = conn.execute(
+                """
+                SELECT batch_id, org_id, template, mode, target_tables, period_scope, status,
+                       row_counts, file_hash, parent_batch_id, created_by, created_at, committed_at
+                FROM data_batches
+                WHERE org_id = ? AND status = 'committed'
+                ORDER BY COALESCE(committed_at, created_at) DESC, created_at DESC
+                LIMIT 1
+                """,
+                (resolved_org_id,),
             ).fetchone()
         finally:
             conn.close()
