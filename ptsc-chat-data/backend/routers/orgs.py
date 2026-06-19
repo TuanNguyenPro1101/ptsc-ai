@@ -255,7 +255,14 @@ def _data_health_lineage(template_slug: str) -> dict[str, str]:
     }
 
 
-def _create_pending_data_health_artifact(*, org_id: str, template_slug: str) -> dict[str, Any]:
+def _create_pending_data_health_artifact(
+    *,
+    org_id: str,
+    template_slug: str,
+    batch_id: str | None = None,
+    dropped_rows: list[dict[str, Any]] | None = None,
+    row_counts: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     artifact = create_artifact(
         type="data_health",
         tenant_id=org_id,
@@ -267,6 +274,13 @@ def _create_pending_data_health_artifact(*, org_id: str, template_slug: str) -> 
             "status": "pending",
             "findings": [],
             "detailed_findings": [],
+            "data_issues": [],
+            "resolved_issues": [],
+            "import_context": {
+                "source_batch_id": str(batch_id or "").strip() or None,
+                "dropped_rows": list(dropped_rows or []),
+                "row_counts": dict(row_counts or {}),
+            },
         },
         generated_by_capability="orca.data.quality",
         model="deterministic",
@@ -1012,7 +1026,13 @@ async def current_org_data_import(
     )
     if connector == "sqlite":
         await mdm_resolver.load_from_db(result.db_path)
-    pending_data_health = _create_pending_data_health_artifact(org_id=org_id, template_slug=template_slug)
+    pending_data_health = _create_pending_data_health_artifact(
+        org_id=org_id,
+        template_slug=template_slug,
+        batch_id=result.batch_id,
+        dropped_rows=list(result.dropped_rows or []),
+        row_counts=dict(result.tables or {}),
+    )
     _launch_post_import_data_quality(
         org_id=org_id,
         template_slug=template_slug,

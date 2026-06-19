@@ -12,10 +12,13 @@ import sqlite3
 from datetime import date, datetime, timezone
 from typing import Any
 
-from artifact_store import create_artifact, update_artifact
+from artifact_store import create_artifact, get_artifact, list_artifacts, update_artifact
 from cache import CACHE_KEY_VERSION
 from config import settings
+from data_batch_store import get_latest_committed_batch
+from data_issue import DataIssue, mask_sample_values, severity_for, stable_issue_id
 from import_specs import ImportTableSpec, build_import_table_specs
+from metric_registry import load_effective_metric_records
 from org_store import get_org
 from request_context import get_current_org_id
 from workspace_dataset import resolve_workspace_db_path
@@ -220,6 +223,354 @@ def _evidence(sql: str, description: str) -> dict[str, Any]:
     return {"sql": sql, "description": description}
 
 
+def _metric_context_for_tables(template_slug: str, tables: list[str] | tuple[str, ...]) -> tuple[tuple[str, ...], str | None]:
+    resolved_tables = {str(table or "").strip() for table in tables if str(table or "").strip()}
+    if not resolved_tables:
+        return (), None
+
+    metric_ids: list[str] = []
+    owners: list[str] = []
+    for record in load_effective_metric_records(template_name=template_slug):
+        source_tables = {
+            str(item).strip()
+            for item in (record.get("source_tables") or [])
+            if str(item).strip()
+        }
+        if not (source_tables & resolved_tables):
+            continue
+        metric_id = str(record.get("name") or "").strip()
+        if metric_id:
+            metric_ids.append(metric_id)
+        owner = str(record.get("owner") or "").strip()
+        if owner:
+            owners.append(owner)
+
+    unique_metric_ids = tuple(sorted(set(metric_ids)))
+    unique_owners = sorted(set(owners))
+    return unique_metric_ids, unique_owners[0] if len(unique_owners) == 1 else None
+
+
+def _issue_evidence_for_finding(
+    finding: dict[str, Any],
+    evidence: list[dict[str, Any]],
+) -> tuple[dict[str, Any], ...]:
+    table = str(finding.get("table") or "").strip()
+    column = str(finding.get("column") or "").strip()
+    matches: list[dict[str, Any]] = []
+    for item in evidence:
+        description = str(item.get("description") or "")
+        if table and table not in description:
+            continue
+        if column and f".{column}" not in description and column not in description:
+            continue
+        matches.append(
+            {
+                "sql": str(item.get("sql") or ""),
+                "description": description,
+            }
+        )
+        if len(matches) >= 3:
+            break
+    if matches:
+        return tuple(matches)
+    return (
+        {
+            "sql": "",
+            "description": str(finding.get("message_vi") or finding.get("message") or ""),
+        },
+    )
+
+
+def _finding_impacted_payload(
+    finding: dict[str, Any],
+    table_row_counts: dict[str, int],
+) -> tuple[int, float]:
+    table = str(finding.get("table") or "").strip()
+    total_rows = max(int(table_row_counts.get(table) or 0), 0)
+    issue_count = int(finding.get("count") or finding.get("issue_count") or 0)
+    check = str(finding.get("check") or "").strip()
+
+    if issue_count <= 0 and check == "null_rate":
+        issue_count = int(round(total_rows * (float(finding.get("null_rate") or 0.0) / 100.0)))
+
+    if check == "row_count" and total_rows == 0:
+        return 0, 100.0
+    if check == "null_rate":
+        return issue_count, round(float(finding.get("null_rate") or 0.0), 2)
+    if total_rows > 0 and issue_count > 0:
+        return issue_count, round((issue_count / total_rows) * 100.0, 2)
+    return issue_count, 0.0
+
+
+def _likely_cause_for_finding(finding: dict[str, Any]) -> str:
+    check = str(finding.get("check") or "").strip()
+    column = str(finding.get("column") or "").strip()
+    table = str(finding.get("table") or "").strip()
+    if check == "row_count":
+        return f"Bảng {table} chưa được nạp dữ liệu hoặc batch gần nhất không chứa phần dữ liệu này."
+    if check == "null_rate":
+        return f"Cột {table}.{column} đang thiếu dữ liệu từ file nguồn hoặc mapping import chưa đúng."
+    if check == "fk_orphan":
+        parent = str(finding.get("parent_table") or "").strip()
+        return f"Mã tham chiếu ở {table}.{column} chưa có bản ghi tương ứng trong {parent}."
+    if check == "duplicate_business_key":
+        return "Nguồn dữ liệu đang có bản ghi trùng khóa nghiệp vụ hoặc batch nạp bị lặp."
+    if check == "future_date":
+        return f"Cột ngày {table}.{column} có thể bị sai định dạng hoặc sai kỳ báo cáo."
+    if check == "negative_revenue":
+        return "Dữ liệu đang chứa doanh thu âm, thường do hoàn trả, bút toán điều chỉnh hoặc map nhầm cột tiền."
+    if check == "cogs_gt_revenue":
+        return "Giá vốn đang lớn hơn doanh thu trên cùng dòng, cần rà soát đơn giá, chiết khấu hoặc nghiệp vụ bán lỗ."
+    if check == "non_positive_quantity":
+        return f"Cột {table}.{column} có số lượng bất thường do trả hàng, hủy đơn hoặc lỗi nhập liệu."
+    if check == "missing_downtime_reason":
+        return "Batch downtime thiếu mã/lý do dừng máy nên ORCA không thể phân nhóm nguyên nhân đầy đủ."
+    if check == "defect_exceeds_output":
+        return "Số lỗi lớn hơn sản lượng thực tế, thường do nhầm cột actual_qty/defect_qty hoặc đơn vị đo."
+    if check == "negative_inventory":
+        return "Snapshot tồn kho/WIP đang âm, thường do điều chỉnh kho hoặc map nhầm dấu giá trị."
+    if check == "paid_exceeds_gross":
+        return "Số tiền đã thu lớn hơn gross_amount, cần đối chiếu VAT, chiết khấu và trạng thái hóa đơn."
+    return "Batch dữ liệu hiện tại có bất thường cần được rà soát lại tại file nguồn hoặc mapping import."
+
+
+def _remediation_steps_for_finding(finding: dict[str, Any]) -> tuple[str, ...]:
+    fix = str(finding.get("suggested_fix_vi") or "").strip()
+    steps = [step.strip(" .") for step in fix.split(" hoặc ") if step.strip()]
+    if steps:
+        return tuple(step if step.endswith(".") else f"{step}." for step in steps[:3])
+    return (
+        "Rà soát file nguồn cho khu vực dữ liệu bị lỗi.",
+        "Sửa master data hoặc mapping import tương ứng.",
+        "Upload batch sửa và chạy lại kiểm tra.",
+    )
+
+
+def _finding_to_issue(
+    *,
+    finding: dict[str, Any],
+    results: dict[str, Any],
+    source_batch_id: str | None,
+    checked_at: str,
+) -> DataIssue:
+    table = str(finding.get("table") or "").strip()
+    column = str(finding.get("column") or "").strip() or None
+    check = str(finding.get("check") or "").strip()
+    impacted_count, impacted_pct = _finding_impacted_payload(
+        finding,
+        results.get("table_row_counts") or {},
+    )
+    scope_kind = "fact" if table.startswith("fact_") else "dimension"
+    affected_kpis, owner = _metric_context_for_tables(str(results.get("template") or ""), [table])
+    issue_id = stable_issue_id("data_quality", results.get("template"), table, column or "", check, finding.get("parent_table") or "")
+    actions = (
+        {"type": "download_rows", "table": table, "check": check},
+        {"type": "recheck", "issue_id": issue_id},
+    )
+    return DataIssue(
+        id=issue_id,
+        title=str(finding.get("message_vi") or finding.get("message") or "Phát hiện bất thường dữ liệu."),
+        severity=severity_for(impacted_pct, scope_kind),
+        scope={
+            "table": table or None,
+            "field": column,
+            "period": None,
+            "entity": None,
+        },
+        impacted={"count": impacted_count, "pct": impacted_pct},
+        sample_values=(),
+        affected_kpis=affected_kpis,
+        business_impact=None,
+        likely_cause=_likely_cause_for_finding(finding),
+        remediation_steps=_remediation_steps_for_finding(finding),
+        actions=actions,
+        owner=owner,
+        status="open",
+        source_batch_id=source_batch_id,
+        created_at=checked_at,
+        resolved_at=None,
+        evidence=_issue_evidence_for_finding(finding, list(results.get("evidence") or [])),
+    )
+
+
+def _table_row_label(table_name: str) -> str:
+    mapping = {
+        "fact_sales_order": "đơn hàng",
+        "fact_invoice": "hóa đơn",
+        "fact_ar_aging": "dòng công nợ",
+        "fact_production_run": "lệnh sản xuất",
+        "fact_downtime": "sự cố dừng máy",
+        "fact_inventory_on_hand": "snapshot tồn kho",
+        "fact_project_finance": "dòng tài chính dự án",
+    }
+    return mapping.get(table_name, "dòng dữ liệu")
+
+
+def _master_label(table_name: str) -> str:
+    mapping = {
+        "dim_product": "product master",
+        "dim_customer": "customer master",
+        "dim_machine": "machine master",
+        "dim_project": "project master",
+        "dim_warehouse": "warehouse master",
+        "dim_property": "property master",
+    }
+    return mapping.get(table_name, table_name)
+
+
+def _import_drop_issue(
+    *,
+    drop_item: dict[str, Any],
+    template_slug: str,
+    source_batch_id: str | None,
+    row_counts: dict[str, Any],
+    checked_at: str,
+) -> DataIssue:
+    table = str(drop_item.get("sheet") or "").strip()
+    fk_column = str(drop_item.get("fk_column") or "").strip()
+    target_table = str(drop_item.get("target_table") or "").strip()
+    dropped_count = int(drop_item.get("count") or 0)
+    imported_rows = int((row_counts or {}).get(table) or 0)
+    denominator = max(imported_rows + dropped_count, 1)
+    impacted_pct = round((dropped_count / denominator) * 100.0, 2)
+    affected_kpis, owner = _metric_context_for_tables(template_slug, [table, target_table])
+    issue_id = stable_issue_id("import_drop", template_slug, table, fk_column, target_table)
+    row_label = _table_row_label(table)
+    master_label = _master_label(target_table)
+    sample_values = mask_sample_values(list(drop_item.get("sample_values") or []))
+    sample_hint = f" ({', '.join(sample_values[:3])})" if sample_values else ""
+    return DataIssue(
+        id=issue_id,
+        title=(
+            f"{dropped_count} {row_label} chưa vào được báo cáo vì thiếu mã tham chiếu trong "
+            f"{master_label}{sample_hint}."
+        ),
+        severity=severity_for(impacted_pct, "fact" if table.startswith("fact_") else "dimension"),
+        scope={
+            "table": table or None,
+            "field": fk_column or None,
+            "period": None,
+            "entity": None,
+        },
+        impacted={"count": dropped_count, "pct": impacted_pct},
+        sample_values=sample_values,
+        affected_kpis=affected_kpis,
+        business_impact=None,
+        likely_cause=(
+            f"Mã ở cột {fk_column} chưa có bản ghi tương ứng trong {master_label} "
+            "hoặc file nguồn đang dùng mã không khớp với master data."
+        ),
+        remediation_steps=(
+            "Tải danh sách mã đang bị loại khỏi batch.",
+            f"Bổ sung hoặc chuẩn hóa {master_label}.",
+            "Upload batch sửa rồi chạy lại kiểm tra.",
+        ),
+        actions=(
+            {"type": "download_rows", "table": table, "fk_column": fk_column},
+            {"type": "open_mapping", "table": target_table},
+            {"type": "recheck", "issue_id": issue_id},
+        ),
+        owner=owner,
+        status="open",
+        source_batch_id=source_batch_id,
+        created_at=checked_at,
+        resolved_at=None,
+        evidence=(
+            {
+                "sql": "",
+                "description": (
+                    f"Batch {source_batch_id or '-'} đã loại {dropped_count} dòng ở {table} vì "
+                    f"{fk_column} không khớp {target_table}."
+                ),
+            },
+        ),
+    )
+
+
+def _latest_saved_data_health_artifact(
+    tenant_id: str,
+    *,
+    exclude_artifact_id: str | None = None,
+) -> Any | None:
+    for item in list_artifacts(type="data_health", tenant_id=tenant_id):
+        artifact_id = str(item.get("id") or "").strip()
+        if not artifact_id or artifact_id == str(exclude_artifact_id or "").strip():
+            continue
+        artifact = get_artifact(artifact_id, tenant_id=tenant_id)
+        if artifact is None:
+            continue
+        if str(artifact.status or "").strip() not in {"saved", "pending"}:
+            continue
+        return artifact
+    return None
+
+
+def _compose_data_issues(
+    *,
+    results: dict[str, Any],
+    import_context: dict[str, Any] | None,
+    previous_artifact: Any | None,
+    checked_at: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str | None]:
+    latest_batch = get_latest_committed_batch(str(results.get("tenant_id") or ""))
+    source_batch_id = str(
+        (import_context or {}).get("source_batch_id")
+        or (latest_batch or {}).get("batch_id")
+        or ""
+    ).strip() or None
+    row_counts = dict((import_context or {}).get("row_counts") or (latest_batch or {}).get("row_counts") or {})
+
+    current_issue_models = [
+        _finding_to_issue(
+            finding=finding,
+            results=results,
+            source_batch_id=source_batch_id,
+            checked_at=checked_at,
+        )
+        for finding in (results.get("findings") or [])
+    ]
+    for item in list((import_context or {}).get("dropped_rows") or []):
+        current_issue_models.append(
+            _import_drop_issue(
+                drop_item=item,
+                template_slug=str(results.get("template") or ""),
+                source_batch_id=source_batch_id,
+                row_counts=row_counts,
+                checked_at=checked_at,
+            )
+        )
+
+    previous_current = {
+        str(item.get("id") or ""): dict(item)
+        for item in list((getattr(previous_artifact, "content", None) or {}).get("data_issues") or [])
+        if str(item.get("id") or "").strip()
+    }
+
+    current_issues: list[dict[str, Any]] = []
+    current_ids: set[str] = set()
+    for issue in current_issue_models:
+        payload = issue.to_dict()
+        previous = previous_current.get(issue.id)
+        if previous:
+            payload["created_at"] = str(previous.get("created_at") or checked_at)
+        current_issues.append(payload)
+        current_ids.add(issue.id)
+
+    resolved_issues: list[dict[str, Any]] = []
+    for issue_id, previous in previous_current.items():
+        if issue_id in current_ids:
+            continue
+        resolved = dict(previous)
+        resolved["status"] = "resolved"
+        resolved["resolved_at"] = checked_at
+        resolved_issues.append(resolved)
+
+    severity_rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+    current_issues.sort(key=lambda item: (severity_rank.get(str(item.get("severity") or ""), 99), str(item.get("title") or "")))
+    resolved_issues.sort(key=lambda item: (severity_rank.get(str(item.get("severity") or ""), 99), str(item.get("title") or "")))
+    return current_issues, resolved_issues, source_batch_id
+
+
 def _make_finding(
     *,
     check: str,
@@ -347,6 +698,7 @@ def _localize_finding(finding: dict[str, Any]) -> dict[str, Any]:
 def _check_row_counts(conn: Any, specs: tuple[ImportTableSpec, ...], *, connector: str) -> dict[str, Any]:
     findings: list[dict[str, Any]] = []
     evidence: list[dict[str, Any]] = []
+    table_row_counts: dict[str, int] = {}
     checks = 0
 
     for spec in specs:
@@ -356,6 +708,7 @@ def _check_row_counts(conn: Any, specs: tuple[ImportTableSpec, ...], *, connecto
         sql = f"SELECT COUNT(*) AS cnt FROM {_quote_ident(spec.table_name)}"
         row = conn.execute(sql).fetchone()
         count = int(_row_to_value(row, "cnt") or 0)
+        table_row_counts[spec.table_name] = count
         if count == 0:
             findings.append(
                 {
@@ -367,7 +720,7 @@ def _check_row_counts(conn: Any, specs: tuple[ImportTableSpec, ...], *, connecto
             )
         evidence.append(_evidence(sql, f"{spec.table_name}: {count} rows"))
 
-    return {"findings": findings, "evidence": evidence, "checks": checks}
+    return {"findings": findings, "evidence": evidence, "checks": checks, "table_row_counts": table_row_counts}
 
 
 def _check_null_rates(conn: Any, specs: tuple[ImportTableSpec, ...], *, connector: str) -> dict[str, Any]:
@@ -805,6 +1158,7 @@ def run_data_quality_checks(
 
     findings: list[dict[str, Any]] = []
     evidence: list[dict[str, Any]] = []
+    table_row_counts: dict[str, int] = {}
     checks_run = 0
 
     if connector == "postgres":
@@ -821,6 +1175,7 @@ def run_data_quality_checks(
                 payload = runner(conn, specs, connector=connector)
                 findings.extend(payload["findings"])
                 evidence.extend(payload["evidence"])
+                table_row_counts.update(payload.get("table_row_counts") or {})
                 checks_run += int(payload["checks"] or 0)
     else:
         conn = context_manager
@@ -837,6 +1192,7 @@ def run_data_quality_checks(
                 payload = runner(conn, specs, connector=connector)
                 findings.extend(payload["findings"])
                 evidence.extend(payload["evidence"])
+                table_row_counts.update(payload.get("table_row_counts") or {})
                 checks_run += int(payload["checks"] or 0)
         finally:
             conn.close()
@@ -870,10 +1226,19 @@ def run_data_quality_checks(
         "template": resolved_template,
         "tenant_id": resolved_tenant,
         "connector": connector,
+        "table_row_counts": table_row_counts,
     }
 
 
-def _artifact_payload(results: dict[str, Any]) -> dict[str, Any]:
+def _artifact_payload(
+    results: dict[str, Any],
+    *,
+    current_issues: list[dict[str, Any]],
+    resolved_issues: list[dict[str, Any]],
+    checked_at: str,
+    source_batch_id: str | None,
+    import_context: dict[str, Any] | None,
+) -> dict[str, Any]:
     artifact_evidence = [
         {
             "source_type": "sql",
@@ -903,6 +1268,11 @@ def _artifact_payload(results: dict[str, Any]) -> dict[str, Any]:
         "impacted_questions": results.get("impacted_questions", []),
         "template": results.get("template", ""),
         "connector": results.get("connector", ""),
+        "data_issues": current_issues,
+        "resolved_issues": resolved_issues,
+        "checked_at": checked_at,
+        "source_batch_id": source_batch_id,
+        "import_context": import_context or {},
     }
     return {
         "title": f"Data Health Report — {results.get('template', 'workspace')}",
@@ -927,12 +1297,40 @@ def run_and_create_artifact(
 
     resolved_tenant = _resolved_tenant_id(tenant_id)
     try:
+        previous_artifact = _latest_saved_data_health_artifact(resolved_tenant, exclude_artifact_id=artifact_id)
+        pending_artifact = get_artifact(str(artifact_id or "").strip(), tenant_id=resolved_tenant) if artifact_id else None
+        checked_at = datetime.now(timezone.utc).isoformat()
+        latest_batch = get_latest_committed_batch(resolved_tenant)
+        import_context = {}
+        if pending_artifact and isinstance(pending_artifact.content, dict):
+            import_context = dict(pending_artifact.content.get("import_context") or {})
+        elif previous_artifact and isinstance(previous_artifact.content, dict):
+            previous_content = dict(previous_artifact.content or {})
+            if str(previous_content.get("source_batch_id") or "").strip() == str((latest_batch or {}).get("batch_id") or "").strip():
+                import_context = dict(previous_content.get("import_context") or {})
+        if latest_batch:
+            import_context.setdefault("source_batch_id", latest_batch.get("batch_id"))
+            import_context.setdefault("row_counts", latest_batch.get("row_counts") or {})
+
         results = run_data_quality_checks(
             db_path=db_path,
             tenant_id=resolved_tenant,
             template_slug=template_slug,
         )
-        payload = _artifact_payload(results)
+        current_issues, resolved_issues, source_batch_id = _compose_data_issues(
+            results=results,
+            import_context=import_context,
+            previous_artifact=previous_artifact,
+            checked_at=checked_at,
+        )
+        payload = _artifact_payload(
+            results,
+            current_issues=current_issues,
+            resolved_issues=resolved_issues,
+            checked_at=checked_at,
+            source_batch_id=source_batch_id,
+            import_context=import_context,
+        )
 
         if artifact_id:
             artifact = update_artifact(

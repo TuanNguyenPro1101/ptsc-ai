@@ -6,6 +6,9 @@ from pathlib import Path
 from typing import Any
 
 from config import settings
+from data_batch_store import get_latest_committed_batch
+from data_issue import DataIssue, severity_for, stable_issue_id
+from metric_registry import load_effective_metric_records
 from observability import utcnow_iso
 from postgres_pool import acquire
 
@@ -18,6 +21,82 @@ _PRIMARY_FACT_TABLE_CANDIDATES: dict[str, tuple[str, ...]] = {
     "real_estate_services": ("fact_revenue", "fact_sales"),
     "mechanical_manufacturing": ("fact_production_run", "fact_sales_order"),
 }
+
+
+def build_readiness_data_issues(org: dict[str, Any] | None, *, public_demo_mode: bool | None = None) -> list[dict[str, Any]]:
+    payload = build_org_readiness(org, public_demo_mode=public_demo_mode)
+    if payload.get("is_ready"):
+        return []
+
+    org_payload = dict(org or {})
+    template_slug = str(org_payload.get("industry") or "").strip()
+    checked_at = str(payload.get("checked_at") or utcnow_iso())
+    latest_batch = get_latest_committed_batch(str(org_payload.get("org_id") or "default"))
+    source_batch_id = str((latest_batch or {}).get("batch_id") or "").strip() or None
+    candidate_tables = _PRIMARY_FACT_TABLE_CANDIDATES.get(template_slug, ())
+    metric_records = load_effective_metric_records(template_name=template_slug) if template_slug else []
+    metric_ids = tuple(
+        str(record.get("name") or "").strip()
+        for record in metric_records
+        if str(record.get("name") or "").strip()
+    )
+
+    issues: list[DataIssue] = []
+    if not bool(payload.get("template_applied")):
+        issues.append(
+            DataIssue(
+                id=stable_issue_id("readiness", "template_missing", org_payload.get("org_id") or ""),
+                title="Workspace chưa chọn template dữ liệu nên ORCA chưa thể xác định bộ KPI áp dụng.",
+                severity=severity_for(100.0, "workspace"),
+                scope={"table": None, "field": None, "period": None, "entity": None},
+                impacted={"count": 1, "pct": 100.0},
+                sample_values=(),
+                affected_kpis=(),
+                business_impact=None,
+                likely_cause="Org chưa hoàn tất bước chọn template/ngành dữ liệu trong Setup.",
+                remediation_steps=(
+                    "Vào Setup để chọn đúng template ngành.",
+                    "Upload batch dữ liệu đầu tiên cho template đã chọn.",
+                    "Chạy lại kiểm tra readiness.",
+                ),
+                actions=({"type": "recheck"},),
+                owner=None,
+                status="open",
+                source_batch_id=source_batch_id,
+                created_at=checked_at,
+                resolved_at=None,
+                evidence=(),
+            )
+        )
+
+    if not bool(payload.get("has_data")):
+        issues.append(
+            DataIssue(
+                id=stable_issue_id("readiness", "data_missing", org_payload.get("org_id") or "", template_slug),
+                title="Workspace chưa có dữ liệu đủ để ORCA trả lời các câu hỏi vận hành hiện tại.",
+                severity=severity_for(100.0, "readiness"),
+                scope={"table": candidate_tables[0] if candidate_tables else None, "field": None, "period": None, "entity": None},
+                impacted={"count": len(candidate_tables) or 1, "pct": 100.0},
+                sample_values=(),
+                affected_kpis=metric_ids,
+                business_impact=None,
+                likely_cause="Batch gần nhất chưa nạp dữ liệu fact chính hoặc workspace chưa import dữ liệu riêng.",
+                remediation_steps=(
+                    "Kiểm tra file import đã chứa bảng fact chính của template.",
+                    "Upload lại batch dữ liệu hoặc chạy batch sửa.",
+                    "Chạy lại kiểm tra readiness sau khi import xong.",
+                ),
+                actions=({"type": "recheck"},),
+                owner=None,
+                status="open",
+                source_batch_id=source_batch_id,
+                created_at=checked_at,
+                resolved_at=None,
+                evidence=(),
+            )
+        )
+
+    return [issue.to_dict() for issue in issues]
 
 
 def build_org_readiness(org: dict[str, Any] | None, *, public_demo_mode: bool | None = None) -> dict[str, Any]:

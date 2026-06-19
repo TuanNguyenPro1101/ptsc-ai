@@ -11,7 +11,7 @@ if str(BACKEND_DIR) not in sys.path:
 import main
 from cache import cache
 from org_store import update_org_dataset_state
-from readiness import build_org_readiness
+from readiness import build_org_readiness, build_readiness_data_issues
 
 
 def _create_org(client: TestClient, *, org_id: str, industry: str = "heavy_industry") -> None:
@@ -238,3 +238,21 @@ def test_readiness_public_demo_short_circuits_to_ready(tmp_path) -> None:
     finally:
         main.settings.PUBLIC_DEMO_MODE = original_public_demo
         main.settings.OPENAI_API_KEY = original_api_key
+
+
+def test_build_readiness_data_issues_maps_missing_data(monkeypatch) -> None:
+    monkeypatch.setattr(main.settings, "PUBLIC_DEMO_MODE", False)
+    monkeypatch.setattr(main.settings, "DATA_CONNECTOR", "sqlite")
+    issues = build_readiness_data_issues(
+        {
+            "org_id": "omega",
+            "industry": "mechanical_manufacturing",
+            "plan": "growth",
+            "active_sqlite_db_path": "",
+            "updated_at": "2026-06-19T10:00:00Z",
+        }
+    )
+
+    assert issues
+    assert any(item["severity"] == "critical" for item in issues)
+    assert any(item["status"] == "open" for item in issues)
