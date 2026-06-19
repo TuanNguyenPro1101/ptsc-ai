@@ -239,3 +239,38 @@ class TestPostgresProvisioning:
             assert row is not None
         finally:
             tenant_provisioner.drop_tenant(org_id, database_url=_postgres_url())
+
+    def test_mechanical_provision_includes_batch_id_columns(self):
+        import tenant_provisioner
+        from postgres_pool import get_pool
+
+        org_id = "test_mechanical_batch_id"
+        try:
+            tenant_provisioner.provision_tenant(
+                org_id,
+                industry="mechanical_manufacturing",
+                database_url=_postgres_url(),
+            )
+            pool = get_pool(_postgres_url())
+            with pool.connection() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT table_name, column_name
+                    FROM information_schema.columns
+                    WHERE table_schema = %s
+                      AND table_name IN (
+                          'fact_production_run',
+                          'fact_downtime',
+                          'fact_inventory_on_hand',
+                          'fact_sales_order',
+                          'fact_invoice',
+                          'fact_ar_aging'
+                      )
+                      AND column_name = 'batch_id'
+                    ORDER BY table_name
+                    """,
+                    (f"org_{org_id}",),
+                ).fetchall()
+            assert len(rows) == 6
+        finally:
+            tenant_provisioner.drop_tenant(org_id, database_url=_postgres_url())

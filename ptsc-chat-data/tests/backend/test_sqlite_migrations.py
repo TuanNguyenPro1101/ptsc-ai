@@ -25,6 +25,15 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         conn.execute("CREATE TABLE document_chunks (chunk_id TEXT PRIMARY KEY)")
         conn.execute("CREATE TABLE few_shot_examples (id INTEGER PRIMARY KEY AUTOINCREMENT)")
         conn.execute("CREATE TABLE semantic_sql_cache (id INTEGER PRIMARY KEY AUTOINCREMENT)")
+        for table_name in (
+            "fact_production_run",
+            "fact_downtime",
+            "fact_inventory_on_hand",
+            "fact_sales_order",
+            "fact_invoice",
+            "fact_ar_aging",
+        ):
+            conn.execute(f"CREATE TABLE {table_name} (id INTEGER PRIMARY KEY AUTOINCREMENT)")
         conn.commit()
     finally:
         conn.close()
@@ -64,6 +73,8 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         "032_org_memory_seed_state",
         # Phase 1 M1 — per-user private memory (capture-only)
         "033_user_memory",
+        # Operating-loop provenance
+        "034_mechanical_fact_batch_id",
     ]
     assert run_migrations(db_path) == _ALL
     assert run_migrations(db_path) == []
@@ -135,6 +146,15 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         assert _columns(conn, "org_memory_seed_state") >= {
             "tenant_id", "template_slug", "seed_version", "seeded_at",
         }
+        for table_name in (
+            "fact_production_run",
+            "fact_downtime",
+            "fact_inventory_on_hand",
+            "fact_sales_order",
+            "fact_invoice",
+            "fact_ar_aging",
+        ):
+            assert "batch_id" in _columns(conn, table_name)
 
         # 018 — activation_keys table
         assert "key" in _columns(conn, "activation_keys")
