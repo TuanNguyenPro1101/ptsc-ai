@@ -1,170 +1,167 @@
-# 16 · CTO Phase 0 Technical Design — Operating-Loop Program
+# 16 · CTO Phase 0 Technical Design — Operating-Loop Program (v2, build-ready)
 
 **Date:** 2026-06-18
 **Author:** CTO
-**In response to:** [15 · PM Product Upgrade Request](15-pm-product-upgrade-request-to-cto-2026-06-18.md)
-**Status:** Decision-ready plan (NOT code). Framework locked with Founder 2026-06-18; awaiting approval to execute.
+**In response to:** [15 · PM Product Upgrade Request](15-pm-product-upgrade-request-to-cto-2026-06-18.md) + PM review of v1
+**Status:** v2 — PM's 3 conditions folded in. **For Founder/PM final review.** No code starts until approved.
 
-> This is a plan. No production code changes. `v7-fast-track` stays prod-only; all work lands on isolated `sprint/*`/`feature/*` branches behind flags, on synthetic/throwaway tenants, gated independently. The cold-start dry-run + pilot stability remain **P0 and pre-empt this program** the moment the partner's Excel arrives.
+> **Execution model:** CTO authors the design + per-bucket dev-briefs; **coding agents execute** on isolated branches; CTO **reviews & accepts (nghiệm thu)** each bucket independently against its DoD. CTO does not hand-merge code without independent gate re-runs.
+> **Production safety:** `v7-fast-track` is prod-only and auto-deploys; nothing here pushes to it. All work is on `sprint/*`/`feature/*` branches, behind flags, on synthetic/throwaway tenants. **Cold-start dry-run + pilot stability stay P0 and pre-empt this program.**
 
----
-
-## 0. Locked decisions (Founder, 2026-06-18)
-
-| # | Decision | Choice |
-|---|---|---|
-| Priority | Program vs pilot | **Full-speed parallel** (CTO note: B-foundation still sequenced first; cold-start is a hard interrupt) |
-| Heavy-first | Tier-2 `profile_for(template)` | **Scoped Tier-2 IN Phase 0** |
-| B scope | Incremental modes (MVP) | **append + replace-period; upsert dims only** (fact-upsert deferred) |
-| A persona | First Mechanical dashboard | **Combined exec, COO/ops-leaning** |
-| Defaults | #1 mechanical-first ✓ · #4 retention 30d/N-batches · #5 actions internal-first · #6 connector deferred · #7 auto-suggest low-risk-only | accepted |
+### What changed v1 → v2 (from PM review, all accepted)
+1. **Durable cache version** = Postgres source of truth; Redis = fast distribution; **explicit Redis-outage behavior (correct-but-slower, never stale).**
+2. **Tenant-scoped endpoints** — `/api/orgs/current/*`, backend resolves template from tenant; never trust a client-supplied template. (Generalized to all new endpoints.)
+3. **B split into independently-accepted buckets B0–B3** (each green on its own; no merge-all-then-test).
+4. Estimate reframed: internal target 3–4 sprints, **external capacity envelope 4–6**.
+5. Governance gate: `enforce_admins`/require-PR (or CI-gated deploy) **must be closed before the program's first prod merge.**
 
 ---
 
-## 1. Reuse map (CODE-VERIFIED 2026-06-18)
+## 0. Locked decisions
 
-The program is **less greenfield than it reads**. Verified against HEAD `78e12f0`:
+**Founder (2026-06-18):** full-speed parallel · scoped Tier-2 in Phase 0 · B conservative (append + replace-period + dims-upsert; **no fact-upsert**) · dashboard combined-exec/COO-lean · mechanical-first · retention 30d/N-batches · actions internal-first · connector deferred · auto-suggest low-risk-only.
 
-| Initiative | Already exists (reuse) | Net-new | Effort |
+**PM conditions (2026-06-18, accepted as binding):** durable-cache-version-in-Postgres + Redis-outage behavior · tenant-scoped dashboard/endpoints · B0–B3 bucket gating · 4–6 sprint external envelope · governance gate before first prod merge.
+
+---
+
+## 1. Reuse map (CODE-VERIFIED at HEAD `78e12f0`)
+
+| Initiative | Reuse (exists) | Net-new | Effort |
 |---|---|---|---|
-| **D · Investigation** | `backend/agents/investigation.py` — period-over-period variance, deterministic SQL, per-template metric maps, emits artifacts (`artifact_store.py`, control-plane v9 live) | single-hop dimension decomposition, driver ranking, evidence classes, RAG-evidence, 6-part output | **~50% built** |
-| **C · Data Health** | `backend/agents/data_quality.py` (Postgres-aware profiling), `readiness.py` (Workspace Readiness), T0-3 named FK-drops in `data_uploader.py` | **one unified issue model**, business-language framing, recheck loop | **~40–50% built** |
-| **A · Dashboard** | `metric_registry.py` + `semantic.py` + `build_nonheavy_deterministic_sql` (planner_sql_nonheavy.py:1620) = canonical "one truth" | dashboard contract API + FE cards/charts/freshness | metric layer done; **UI net-new (medium)** |
-| **B · Data Ops** | import stack (`import_*.py`), org-scoped staging w/ status (`import_mapping_plans`), `fna_import_batches` table (batch concept) | **append / replace-period / dims-upsert + snapshot rollback + idempotency-by-business-key** | **net-new, long pole** |
+| **D · Investigation** | `agents/investigation.py` (period variance, deterministic SQL, per-template metric maps, emits artifacts via `artifact_store.py`) | single-hop decomposition, driver ranking, evidence classes, RAG-evidence, 6-part output | ~50% built |
+| **C · Data Health** | `agents/data_quality.py` (PG-aware profiling), `readiness.py`, T0-3 named FK-drops in `data_uploader.py` | one `DataIssue` model, business framing, recheck loop | ~40–50% built |
+| **A · Dashboard** | `metric_registry.py` + `semantic.py` + `build_nonheavy_deterministic_sql` (planner_sql_nonheavy.py:1620) | tenant dashboard API + FE cards/charts/freshness | metric layer done; UI net-new |
+| **B · Data Ops** | import stack (`import_*.py`), org-scoped staging+status (`import_mapping_plans`), `fna_import_batches` | append/replace-period/dims-upsert + snapshot rollback + idempotency + **durable cache version** | net-new long pole |
 
-**Cache invalidation is also half-built:** `bump_org_cache_version(org_id)` (cache.py:24) increments a per-org cache version folded into the key via `_normalize_cache_meta`/`get_cache_key`. B's "invalidate on commit" = call it post-commit. **Caveat:** the counter is **in-process** (`_org_cache_versions` dict) — with ≥2 Railway instances (observed during deploys) the bump only clears the local instance. **Phase-0 design item: move the org cache version to a shared store (Redis) or make the bump propagate.** Do NOT ship B without closing this — stale dashboards across instances would silently show pre-update numbers.
-
----
-
-## 2. Scoped Tier-2 — `profile_for(template)` (now in Phase 0)
-
-**Why now:** Dashboard + Investigation resolve metrics/dimensions per template at scale. The heavy-first pattern lives in the exact code D extends — `investigation.py:117` defaults to `("fact_project_finance", …)`, a **heavy** table. Building A/D on the heavy-globals reproduces the #1 incident class per feature.
-
-**Design (bounded — NOT a planner rewrite):**
-- New `backend/template_profile.py`: `profile_for(template) -> TemplateProfile` (frozen dataclass): `dimensions`, `metric_to_table` (metric → (fact_table, value_col, date_col)), `fact_tables`, `kpi_keywords`, `default_grain`. Source of truth = each `templates/<t>/schema.sql` + `metrics.yml` + `TEMPLATE_KPI_KEYWORDS`.
-- **In-scope surfaces (only what A/D touch):** `investigation.py::_resolve_metric_table` (drop the heavy default), the dashboard metric resolver (§4), and any new decomposition dimension lookup. Heavy stays one profile among four — no implicit fallback.
-- **Out of scope:** the full planner `REGISTRY`/`QUERY_COMPILER`/`ENTITY_TYPE_TO_DIMENSION` consolidation (that's the larger deferred Tier-2; touch only if a surface here needs it, with owner sign-off).
-- **Gate:** `profile_for` for all 4 templates verified against `check_schema_sync.py`; a guard test that each template's profile resolves with **zero heavy-table leakage** (reuse `detect_heavy_leak`); demo 9/9 + 4 template-evals unchanged (heavy is a fixture — update it if the refactor legitimately changes it).
+**Cache today:** `bump_org_cache_version(org_id)` (cache.py:24) folds a per-org version into the key (`get_cache_key`/`_normalize_cache_meta`) — but the counter is **in-process** (`_org_cache_versions` dict) → multi-instance gap. See §3 B0 for the durable redesign.
 
 ---
 
-## 3. Workstream B — Incremental Data Operations (long pole, foundation-first)
+## 2. Scoped Tier-2 — `profile_for(template)`
 
-B gates the trustworthiness of A/C/D (a dashboard on double-counted data is worse than none), so its data contract is designed and built **first**.
+**Why in Phase 0:** A/D resolve metrics+dimensions per template at scale; the heavy-first pattern is in the exact code (`investigation.py:117` defaults to heavy `fact_project_finance`). Building on heavy-globals reproduces the #1 incident class per feature.
 
-### 3.1 Data model (control-plane, tenant-scoped; Postgres `public.*` + SQLite mirror, auto-`CREATE TABLE IF NOT EXISTS`)
-- `data_batches(batch_id, org_id, template, mode, target_tables[], period_scope, status[staged|committed|rolled_back], row_counts{insert,update,unchanged,reject,dup}, file_hash, parent_batch_id, created_by, created_at, committed_at)`.
-- Fact rows carry `batch_id` (provenance + partitioned rollback). Dimension rows carry `batch_id` of last write.
-- `data_batch_snapshots` (or snapshot-by-tag): pre-commit snapshot of rows a batch will replace/update, for rollback. Retention: last N batches / 30 days (locked).
-
-### 3.2 Business keys
-- Per-table `business_key` registry (config in each template, validated against `schema.sql`). E.g. `fact_sales_order` → `order_id`; `dim_product` → `sku`.
-- **Idempotency:** `file_hash` (reject exact replay) **+** business-key dedup (replaying overlapping content does not double-count).
-
-### 3.3 Modes (locked scope)
-- **append** (facts): insert rows whose business key isn't present; report would-be-duplicates as skipped.
-- **replace-period** (facts): within a declared partition (`period_scope`), snapshot → delete partition → insert; untouched history preserved.
-- **upsert dims only:** insert/update dimension rows by business key. **Fact-upsert is explicitly deferred** (highest corruption risk). The UI must not offer fact-upsert.
-
-### 3.4 Commit / rollback / safety
-- Transactional commit per batch (Postgres `BEGIN…COMMIT`; partial-failure → full rollback, never partial state). **Per-tenant advisory lock** to serialize concurrent batches.
-- Rollback = restore the previous committed batch's snapshot for the affected scope + mark batch `rolled_back`. No silent cascade delete of facts (CLAUDE.md rule).
-- **On successful commit:** `bump_org_cache_version(org_id)` (+ the shared-store fix from §1) → dashboards/chat/readiness/investigations see the new batch immediately.
-- Existing-tenant schema convergence before copy/upsert (reuse `import_inspector`).
-
-### 3.5 Preview contract (pre-commit)
-Tables/periods affected · rows to insert/update/unchanged/reject/dup · unresolved business keys with sample values (reuse T0-3 named-drops) · schema/mapping delta vs last successful batch · deterministic KPI/dashboard impact where computable · rollback-ability. **Preview counts MUST equal committed counts** (acceptance gate).
-
-### 3.6 Postgres reality
-All B SQL (partition delete, upsert, snapshot) **must pass the PG lane on a fresh volume** — transactional + upsert + advisory-lock semantics differ SQLite↔Postgres. This is a hard gate (B is where SQLite-suite-blindness causes data loss).
+**Design (bounded — NOT a planner rewrite):** new `backend/template_profile.py`, `profile_for(template) -> TemplateProfile` (frozen dataclass: `dimensions`, `metric_to_table`, `fact_tables`, `kpi_keywords`, `default_grain`), sourced from `templates/<t>/schema.sql` + `metrics.yml` + `TEMPLATE_KPI_KEYWORDS`. In-scope callers: `investigation._resolve_metric_table` (drop heavy default), the dashboard metric resolver (§4), decomposition dimension lookup. **Out of scope:** full `REGISTRY`/`QUERY_COMPILER` consolidation (owner sign-off if a surface needs it). **Gate:** all 4 templates resolve with zero heavy leakage (`detect_heavy_leak` guard) + demo 9/9 + 4 evals unchanged.
 
 ---
 
-## 4. Workstream A — Curated dashboard per template
+## 3. Workstream B — Incremental Data Operations (foundation, bucketed)
 
-- **Equivalence by construction:** dashboard cards resolve through `metric_registry` and execute via **the same `build_nonheavy_deterministic_sql` path as chat** — no parallel SQL. This is a hard constraint; a second SQL path will drift (we've seen chat↔drill divergence).
-- `GET /api/dashboard/{template}` → card specs `{metric_id, value, comparison_period, change_abs, change_pct, unit_metadata, freshness_ts, drill_context, state}`. `state ∈ {ok, partial, locked}` — missing data renders an **honest locked/partial** state, never zero-as-fact (reuse the render-boundary validator from T1-1).
-- Freshness from `data_batches.committed_at`. "Ask ORCA" / "Investigate" entry points pass `{metric, filters, period, entity}` verbatim into chat/investigation.
-- Mechanical first (combined exec, COO/ops lean): OEE, production output, downtime, defect rate, on-time delivery, revenue/margin, AR/inventory risk — KPI list verified against `templates/mechanical_manufacturing/metrics.yml` + partner priority before build.
-- **Out of MVP:** drag-drop builder, browser formulas, cross-template, per-persona layouts.
+B gates the trustworthiness of A/C/D, so it ships first as four independently-accepted buckets.
+
+### B0 — contracts, batch lineage, durable cache version *(gate everything else waits on)*
+- **Tables** (control-plane, tenant-scoped, PG `public.*` + SQLite mirror, runtime `CREATE TABLE IF NOT EXISTS`):
+  `data_batches(batch_id, org_id, template, mode, target_tables[], period_scope, status[staged|committed|rolled_back], row_counts{insert,update,unchanged,reject,dup}, file_hash, parent_batch_id, created_by, created_at, committed_at, seq BIGSERIAL)`; `data_batch_snapshots(...)` for rollback. Fact rows gain `batch_id` (provenance + partitioned rollback).
+- **Durable cache version (PM condition #1):** the org's data-version = `MAX(seq)` of its `committed` rows in `data_batches` (Postgres = source of truth). The cache key folds `org_data_version`.
+  - **Write:** on commit, the new `seq` is durable in Postgres; then best-effort write to Redis.
+  - **Read:** prefer Redis; **on Redis miss/outage, read `MAX(seq)` from Postgres** (one indexed lookup) — slower but correct. **Never serve a cached answer under a stale version.** Redis is a speed layer, not the truth.
+  - Replaces the in-process counter for cross-instance correctness.
+- **DoD:** tables created on both connectors; version read/write path with a test that **Redis-down still returns the correct (current) version, not stale**; tenant isolation verified.
+
+### B1 — append + idempotency
+- Insert fact rows whose business key is absent; report would-be-dups as skipped. `file_hash` rejects exact replay; business-key dedup prevents double-count on overlapping content.
+- **Business-key registry** per table (config validated vs `schema.sql`; e.g. `fact_sales_order→order_id`).
+- **DoD:** replay identical file → zero duplicate facts; preview insert/skip counts == committed counts; PG lane green.
+
+### B2 — replace-period + snapshot rollback
+- Within a declared `period_scope`: snapshot → delete partition → insert; untouched history preserved. Rollback = restore previous committed snapshot for the scope + mark `rolled_back`. No silent fact cascade-delete.
+- Transactional commit (PG `BEGIN…COMMIT`, partial-failure → full rollback); **per-tenant advisory lock** serializes batches.
+- **DoD:** replace-period touches only the declared partition; failed commit leaves dataset unchanged; rollback restores prior batch exactly; PG lane green.
+
+### B3 — dims-upsert + preview parity + cache-bump wiring
+- Insert/update **dimension** rows by business key (**fact-upsert remains out of scope** — UI must not offer it).
+- On any successful commit → bump `org_data_version` (B0). Existing-tenant schema convergence (reuse `import_inspector`).
+- **DoD:** dim upsert changes the intended row only; **preview counts == committed counts** across all modes; dashboards/chat/readiness/investigations reflect the new batch immediately after commit (cache busts).
+
+---
+
+## 4. Workstream A — Curated dashboard (tenant-scoped)
+
+- **Endpoint (PM condition #2):** `GET /api/orgs/current/dashboard` — backend resolves template from the authenticated tenant. **No client-supplied template** (if a param is ever added it must be validated == the tenant's active template). Same rule for all new endpoints below.
+- **Equivalence by construction:** cards resolve via `metric_registry` + execute the **same `build_nonheavy_deterministic_sql` path as chat** — no parallel SQL.
+- Card: `{metric_id, value, comparison_period, change_abs, change_pct, unit_metadata, freshness_ts, drill_context, state ∈ {ok,partial,locked}}`. Missing data → honest locked/partial (reuse the T1-1 render-boundary validator), never zero-as-fact. Freshness from `data_batches.committed_at`.
+- Mechanical first (combined exec / COO-lean): OEE, output, downtime, defect rate, on-time delivery, revenue/margin, AR/inventory risk — final list confirmed vs `metrics.yml` + partner priority on real data.
 
 ## 5. Workstream C — Actionable Data Health (one issue model)
 
-- One `DataIssue` contract: `{id, title, severity, scope{table,field,period,entity}, impacted{count,pct}, sample_values(masked), affected_kpis[], business_impact|unknown, likely_cause, remediation_steps[], owner, status, created/resolved, audit, actions[]}`.
-- `data_quality.py`, `readiness.py`, and import-drop records **all emit this shape** — one model, not diverging copies (PM correctly flagged the current divergence).
-- Severity = f(business impact, coverage) — not raw error count. **Monetary impact only when deterministic + traceable**, else "unknown."
-- Business framing (report's example): "18 sales orders can't contribute to revenue because 7 SKUs are missing from the product master → download list → add → re-upload → recheck."
-- **Recheck loop:** re-run the exact deterministic check after a correction batch (ties to B's batch lineage). Resolved issues retain audit.
+- `GET/POST /api/orgs/current/data-issues` (tenant-scoped). One `DataIssue` contract: `{id, title, severity, scope{table,field,period,entity}, impacted{count,pct}, sample_values(masked), affected_kpis[], business_impact|unknown, likely_cause, remediation_steps[], owner, status, created/resolved, audit, actions[]}`.
+- `data_quality.py` + `readiness.py` + import-drops all **emit this one shape**. Severity = f(impact, coverage), not raw count. Monetary impact only when deterministic+traceable, else "unknown". Recheck = re-run the deterministic check after a B correction batch.
 
-## 6. Workstream D — Post-answer Investigation v1
+## 6. Workstream D — Investigation v1
 
-- Extend the existing agent: keep the period-variance core; add **single-hop decomposition** across 2–3 `profile_for(template).dimensions`, rank contributors by magnitude + share, run **C's data-health checks to exclude data defects**, retrieve RAG evidence (reuse SQL+RAG fusion / `document_store`).
-- Output (artifact): **Observed · Drivers(≤3, with % share) · Evidence(SQL lineage + docs + missing) · Confidence(H/M/L + reason) · Actions(≤3: priority, owner-role, next step, success measure) · Unknowns.**
-- **Causality guardrail:** three evidence classes — Observed / Inferred / Unknown. Language: "contributed to" / "associated with" / "hypothesis to verify." Never correlation-as-root-cause.
-- **Bounds:** ≤3 drivers/hypotheses/actions, query-count cap, wall-clock timeout, token budget; on failure **degrade to the original answer** without corrupting it. All headline numbers from guarded SQL.
-- **Postgres-readiness:** `investigation.py` is SQLite-shaped today (`import sqlite3`) — every new decomposition query goes through `data_connector`/`_adapt_sql` + the PG lane.
-- Entry point "Điều tra nguyên nhân" shows only with a valid baseline (period-change / vs-plan / entity-comparison / anomaly); ambiguous → ask the user to pick.
+- `POST /api/orgs/current/investigations` (tenant-scoped). Extend the existing agent: keep period-variance; add **single-hop decomposition** over 2–3 `profile_for(template).dimensions`, rank by contribution share, run **C's checks to exclude defects**, retrieve RAG evidence (reuse SQL+RAG fusion).
+- Output artifact: **Observed · Drivers(≤3, %share) · Evidence(SQL lineage + docs + missing) · Confidence(H/M/L+reason) · Actions(≤3: priority, owner-role, next step, success measure) · Unknowns.** Three evidence classes (Observed/Inferred/Unknown); "contributed to/associated with", never correlation-as-cause.
+- **Bounds:** ≤3 drivers/hypotheses/actions, query-count cap, timeout, token budget; failure **degrades to the original answer** uncorrupted. All numbers from guarded SQL. **PG-readiness:** `investigation.py` is SQLite-shaped today → new queries go through `_adapt_sql` + the PG lane.
 
 ## 7. The loop (anti-"4 islands")
-
-Shared contracts are what make it one workflow, not four features:
-1. **Metric contract** (metric_registry + profile_for) — used by A, D, and chat → equivalence.
-2. **Batch lineage** (B's `data_batches`) — A's freshness, C's recheck, D's exclude-defects, all key off it.
-3. **DataIssue contract** (C) — surfaced in the dashboard, raised by investigation, resolved by a B correction batch.
-4. **Artifact store** (existing) — investigations + data-health findings persist + re-run.
-
-Dashboard flags a drop → Investigate (context preserved) → finds a data defect (C issue) → user uploads correction (B) → recheck passes + dashboard refreshes (cache bump) → re-run investigation + record action. **Reject any implementation that doesn't share these 4 contracts.**
+Four shared contracts: **metric** (registry+profile_for) · **batch lineage** (`data_batches`) · **DataIssue** (C) · **artifact** (existing). Dashboard flags drop → Investigate (context preserved) → finds a data defect (C) → user uploads correction (B) → recheck passes + dashboard refreshes (cache bump) → re-run investigation + record action. **Reject any implementation not sharing these four.**
 
 ---
 
 ## 8. Dependency & risk matrix
 
-| Item | Depends on | Risk | Severity | Mitigation |
+| Item | Depends on | Risk | Sev | Mitigation |
 |---|---|---|---|---|
-| B foundation | profile_for, schema | data corruption / double-count / bad rollback | **HIGH** | conservative scope (no fact-upsert), snapshot rollback, PG-lane fresh-volume gate, advisory locks, idempotency tests |
-| Tier-2 profile_for | schema sync | regression in existing planner/eval | MED | scope to A/D surfaces only; demo 9/9 + 4 evals + heavy_leak guard |
-| Cache bump multi-instance | Redis | stale dashboards across instances | MED | shared-store org version (§1) — blocker for B ship |
-| A dashboard | metric contract, B freshness | numeric drift vs chat | MED | reuse `build_nonheavy_deterministic_sql` (no parallel SQL) |
-| D investigation | profile_for, C checks, RAG | hallucinated driver / cost blowup | MED | evidence-only, 3-class guardrail, ≤3 bounds, timeout, degrade-to-original |
-| C issue model | B lineage | divergent issue copies | LOW-MED | single `DataIssue` contract, all emitters conform |
+| B0 durable cache | Postgres, Redis | stale-across-instances | **HIGH** | Postgres source of truth; Redis-down → PG read, never stale (B0 DoD test) |
+| B1–B3 | B0, profile_for | data corruption / double-count / bad rollback | **HIGH** | no fact-upsert; snapshot rollback; advisory locks; idempotency; **PG-lane fresh-volume per bucket** |
+| Tier-2 profile_for | schema sync | planner/eval regression | MED | scope to A/D surfaces; demo 9/9 + 4 evals + heavy_leak guard |
+| A dashboard | metric contract, B freshness | numeric drift vs chat | MED | reuse `build_nonheavy_deterministic_sql` |
+| D investigation | profile_for, C, RAG | hallucinated driver / cost | MED | evidence-only, 3-class, ≤3 bounds, timeout, degrade-to-original |
+| C issue model | B lineage | divergent copies | LOW-MED | single `DataIssue` contract |
 
-## 9. Danger-zone files + required owner approval
+## 9. Danger-zone files + owner approval (BEFORE coding)
+Migrations (PG init + `sqlite_migrations.py`) · `cache.py` (durable version) · `semantic.py` `SCHEMA_DDL`/`ALLOWED_TABLES` (new tables) · `data_uploader.py` + import stack (commit/rollback) · `planner_sql_nonheavy.py` + new `template_profile.py`. **Never:** Stripe, `MCP_GATEWAY_ENABLED`, `CACHE_KEY_VERSION` unless planner/SQL/KPI/prompt semantics change.
+**Governance gate (PM):** before the **first prod merge** of any program bucket, the owner must close mục B (`enforce_admins=true`/require-PR) or mục C (CI-gated deploy) — a migration-touching program must not pass the current "admin bypass + auto-deploy" gap.
 
-Touching these needs explicit owner sign-off **before coding**:
-- **Migrations** (Postgres init + `sqlite_migrations.py`) — every new table/column.
-- `backend/cache.py` — org cache-version semantics (the multi-instance change).
-- `backend/semantic.py` `SCHEMA_DDL` / `ALLOWED_TABLES` — if B adds tables the validator must know.
-- `backend/data_uploader.py` + import stack — the commit/rollback path (where the 5 prior import incidents live).
-- `backend/planner_sql_nonheavy.py` / new `template_profile.py` — metric resolution used by chat + dashboard.
-- **Never:** Stripe files, `MCP_GATEWAY_ENABLED`, `CACHE_KEY_VERSION` bump unless planner/SQL/KPI/prompt semantics actually change.
+## 10. End-to-end test (real workflow altitude, synthetic Mechanical tenant, SQLite + PG lane)
+initial import → append delta → dashboard reflects → inject defect → C issue w/ business impact → replace-period correction → recheck passes + cache busts + dashboard refreshes → investigation ranks a driver w/ SQL+doc evidence → save artifact + create action → re-run after new data. Reuse the T1-8 cold-start harness pattern.
 
-## 10. End-to-end test (real workflow altitude)
-
-One gate, not four: **initial import → incremental delta (append) → dashboard reflects it → inject a defect → C issue with business impact → correction batch (replace-period) → recheck passes + cache busts + dashboard refreshes → investigation ranks a driver with SQL+doc evidence → save artifact + create action → re-run after new data.** On a synthetic Mechanical tenant, SQLite **and** the Postgres lane. Reuse the cold-start harness pattern (T1-8).
-
-## 11. Mandatory gates (every branch, independently — merge-all-green is insufficient)
-ruff E,F,W 0 · backend suite (via `scripts/test-backend.sh`) · **PG lane fresh-volume** (`docker compose down -v` first) · `check_schema_sync.py --all` · demo 9/9 · 4 template-evals · FE test+build · `gitleaks` (now a required check) · `detect_heavy_leak` guard green for non-heavy.
-
-## 12. Branch / sprint breakdown (full-speed parallel)
-
-| Order | Branch | Scope | Gate-critical |
-|---|---|---|---|
-| **1 (first)** | `sprint/incremental-data-ops-2026-06` | B foundation: `data_batches` model + business-key registry + migration + preview + append/replace-period/dims-upsert + snapshot rollback + cache-bump(shared) | PG lane, idempotency, rollback, preview==commit |
-| **1 (parallel)** | `feature/template-profile-tier2-2026-06` | `profile_for(template)` + migrate investigation/dashboard resolution | demo+evals+heavy_leak guard |
-| 2 | `feature/template-dashboards-2026-06` | Mechanical dashboard on the metric contract (can start UI on read-only data, prod-accept depends on B) | equivalence test |
-| 2 | `feature/actionable-intelligence-2026-06` | `DataIssue` model (C) + Investigation v1 (D) | issue recheck, investigation bounds, PG lane |
-| 3 | integration | Mechanical vertical slice E2E (§10) → design-partner validation | full E2E gate |
-
-**Sequencing rationale:** B-foundation + Tier-2 are the shared substrate (cache, lineage, metric resolution) every other workstream consumes, so they start first even under "full-speed." Dashboard UI may progress in parallel on read-only data. CTO integrates + runs full gates + recommends the merge per workstream; **no auto-deploy, owner decides each merge.**
-
-## 13. Estimate (rough, single small team, parallel-to-pilot)
-B foundation ~2 sprints (the long pole) · Tier-2 ~0.5 sprint · A Mechanical ~1 sprint · C issue model ~0.5 sprint · D v1 ~1 sprint · integration+E2E ~0.5 sprint. **Phase 1 (Mechanical vertical slice) ≈ 3–4 sprints** with parallelism, **assuming pilot does not pre-empt.** Cold-start/pilot interrupts extend this — that's the accepted cost of "full-speed parallel."
-
-## 14. Residual founder decisions
-All program-shaping decisions are locked (§0). Two will surface during Phase-1 build and should be confirmed when concrete, not in code:
-- **Business-key definitions per Mechanical table** (B) — CTO proposes from `schema.sql`; owner confirms against the partner's real keys.
-- **The exact 6–10 Mechanical KPI cards** (A) — CTO proposes from `metrics.yml`; owner confirms against partner priority once a real dataset exists.
+## 11. Mandatory gates (per bucket, independently)
+ruff E,F,W 0 · backend via `scripts/test-backend.sh` · **PG lane fresh-volume** (`docker compose down -v` first) · `check_schema_sync.py --all` · demo 9/9 · 4 template-evals · FE test+build (A) · `gitleaks` (required) · `detect_heavy_leak` guard.
 
 ---
 
-**Requested approval:** the architecture (shared 4 contracts), the scoped Tier-2, B's conservative scope + the multi-instance cache fix as a B blocker, and the branch/sequencing. On approval, execution begins on the branches above — isolated, flagged, gated, pilot-preemptable.
+## 12. AGENT EXECUTION — operating rules + per-bucket briefs
+
+### 12.1 Standing rules for every coding agent (apply to all briefs)
+- **Work dir:** `/Users/zik/ORCA` (NOT iCloud). **Tests:** `bash scripts/test-backend.sh -q` (never raw pytest — the 40-min `.env` trap). Lint: the exact CI command (§11).
+- **Branch:** the brief's named `sprint/*`/`feature/*` off **current v7 HEAD**; **never push to `v7-fast-track`**. CTO re-runs gates + decides the merge.
+- **Before coding:** any schema/migration/cache/prompt/`CACHE_KEY_VERSION` change → **surface to CTO/owner for approval first** (§9). Do not touch Stripe / `MCP_GATEWAY_ENABLED`.
+- **No cache bump** unless the change alters planner/SQL/KPI/prompt semantics (these features are additive; B's data-version is a *separate* mechanism from `CACHE_KEY_VERSION`).
+- **Tenant-scoped** every new endpoint (`/api/orgs/current/*`); never trust a client-supplied template/org.
+- **Postgres is prod:** any new SQL must pass the PG lane on a fresh volume.
+- **Commit discipline:** logical commits, co-author trailer `Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>`, no `--no-verify`/amend/force-push.
+- **Handback (DoD) to CTO per bucket:** branch + per-commit SHAs · exact gate output (ruff/backend/PG/schema/demo/evals/FE) · what changed per file · deviations/uncertainties · any owner-approval items hit. CTO then independently re-gates and accepts.
+
+### 12.2 Bucket order & dependencies
+**Wave 1 (start on approval):** `B0` and `Tier-2` in parallel (shared substrate). Dashboard UI may scaffold on read-only data.
+**Wave 2 (after B0 accepted):** `B1` → `B2` → `B3` (sequential, each gated); `C` (DataIssue) and `A` (dashboard data-binding) in parallel once their contract dep is in.
+**Wave 3:** `D` investigation v1; integration vertical-slice E2E (§10).
+Full dev-briefs for B1–B3 / A / C / D are issued **per-bucket at execution time** (each builds on the contracts B0 establishes — writing them all up front would bind to unverified assumptions). B0 + Tier-2 briefs are execution-ready below.
+
+### 12.3 Brief — B0 *(branch `sprint/incremental-data-ops-2026-06`)*
+**Goal:** the data-batch + durable-cache substrate everything else consumes.
+**Build:** the `data_batches` + `data_batch_snapshots` tables (PG + SQLite, runtime create) per §3-B0; a `data_version` module exposing `current_org_data_version(org_id)` (Redis→Postgres fallback) + `record_committed_batch(...)`; wire `get_cache_key` to fold `org_data_version`.
+**Owner-approval-first:** the two new tables + the cache.py version-source change (§9) — surface the exact DDL + the cache-key diff to CTO before coding.
+**Acceptance:** tables on both connectors; `current_org_data_version` returns the correct MAX(seq) with Redis up; **with Redis forced-down, returns the same correct value from Postgres (test), never a stale one**; tenant A's version never reflects tenant B's commit.
+**Gates:** §11 + a specific Redis-outage correctness test + a tenant-isolation test (PG lane).
+
+### 12.4 Brief — Tier-2 `profile_for` *(branch `feature/template-profile-tier2-2026-06`)*
+**Goal:** one template-profile resolver for the A/D surfaces; remove heavy fallback there.
+**Build:** `backend/template_profile.py` `profile_for(template)` per §2; migrate `investigation._resolve_metric_table` to use it (drop the `fact_project_finance` default at :117); expose the dimension/metric maps the dashboard + decomposition will call.
+**Owner-approval-first:** none expected (no schema/migration) — but if it requires touching `planner_sql_nonheavy.py`/`semantic.py` beyond reads, surface first.
+**Acceptance:** all 4 templates resolve metric→table + dimensions correctly; investigation on a non-heavy synthetic tenant shows **zero heavy-table leakage** (`detect_heavy_leak`); demo 9/9 + 4 template-evals unchanged (update the heavy fixture only if the refactor legitimately changes it, with a note).
+**Gates:** §11 (no FE).
+
+---
+
+## 13. Estimate
+Internal target **3–4 sprints** for the Mechanical vertical slice (uninterrupted). **External commitment: 4–6 sprint capacity envelope** — B touches migration + prod-shaped data, and full-speed-parallel raises pilot-interrupt probability. B0 ~0.5–1 · Tier-2 ~0.5 · B1 ~0.5 · B2 ~1 · B3 ~0.5 · A ~1 · C ~0.5 · D ~1 · integration ~0.5.
+
+## 14. Residual founder decisions (confirm during build, not now)
+Mechanical **business keys** per table (CTO proposes from `schema.sql`; owner confirms vs partner's real keys) · the final **6–10 KPI cards** (CTO proposes from `metrics.yml`; owner confirms on real data).
+
+---
+
+**Requested:** Founder/PM approve v2 (architecture + the 3 folded conditions + bucket gating + governance gate). On approval, CTO issues the B0 + Tier-2 briefs to the coding agents (already drafted in §12.3–12.4), reviews each bucket's handback, and accepts independently before any prod-merge proposal.
