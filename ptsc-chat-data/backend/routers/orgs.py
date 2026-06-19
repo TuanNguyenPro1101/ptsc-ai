@@ -53,6 +53,8 @@ from activation import TIER_FEATURES, lookup_key, redeem_key, validate_key
 from schemas import (
     DataImportCommitResponse,
     DataImportPreviewResponse,
+    DataImportRollbackRequest,
+    DataImportRollbackResponse,
     DefinitionsAutoSuggestRequest,
     DefinitionsAutoSuggestResponse,
     OrgActivationRequest,
@@ -87,6 +89,7 @@ from template_catalog import apply_template_to_org
 from usage_metrics import org_usage_summary
 from workspace_dataset import build_dataset_db_path
 from agents.excel_schema_import import build_preview_payload, commit_with_mapping
+from replace_period_import import RollbackBlockedError, rollback_replace_period_batch
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -1058,6 +1061,52 @@ async def current_org_data_import(
         mapping_plan_id=str(applied_plan.get("plan_id") or "") or None,
         data_health_status="pending",
         data_health_artifact_id=str(pending_data_health.get("id") or "") or None,
+    )
+
+
+@router.post("/api/orgs/current/data/rollback", response_model=DataImportRollbackResponse)
+async def current_org_data_rollback(
+    rollback_request: DataImportRollbackRequest,
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
+    org_id = str(access_context.get("org_id") or "default")
+    org = await asyncio.to_thread(get_org, org_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    connector = str(settings.DATA_CONNECTOR or "").strip().lower()
+    if connector not in {"sqlite", "postgres"}:
+        raise HTTPException(status_code=501, detail="Workspace rollback is currently implemented for SQLite and Postgres only.")
+
+    template_slug = str(org.get("industry") or "heavy_industry")
+    try:
+        result = await asyncio.to_thread(
+            rollback_replace_period_batch,
+            org_id=org_id,
+            template=template_slug,
+            sqlite_db_path=str(org.get("active_sqlite_db_path") or "").strip() or None,
+            database_url=str(settings.DATABASE_URL or ""),
+            batch_id=str(rollback_request.batch_id or "").strip() or None,
+        )
+    except RollbackBlockedError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+    updated_org = await asyncio.to_thread(
+        update_org_dataset_state,
+        org_id=org_id,
+        active_import_batch_id=result.batch_id,
+        active_sqlite_db_path=result.db_path if connector == "sqlite" else None,
+        active_import_source_path=f"rollback:{result.rolled_back_batch_id}",
+        active_imported_at=utcnow_iso(),
+    )
+    bump_org_cache_version(org_id)
+    return DataImportRollbackResponse(
+        org=OrgSummaryResponse(**(updated_org or org)),
+        batch_id=result.batch_id,
+        rolled_back_batch_id=result.rolled_back_batch_id,
+        template_slug=template_slug,
+        restored_tables=result.restored_tables,
+        notes=result.notes,
     )
 
 

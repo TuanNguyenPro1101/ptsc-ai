@@ -19,7 +19,15 @@ from append_import import (
     build_append_file_hash,
 )
 from business_keys import append_fact_key_registry
-from data_batch_store import create_data_batch, mark_data_batch_committed, update_batch_status, write_batch_snapshot
+from data_batch_store import (
+    create_data_batch,
+    get_data_batch,
+    get_latest_committed_batch,
+    mark_data_batch_committed,
+    read_batch_snapshots,
+    update_batch_status,
+    write_batch_snapshot,
+)
 from data_version import record_version_event
 
 
@@ -37,6 +45,23 @@ class ReplacePeriodImportResult:
     delete_counts: dict[str, int]
     skipped_tables: list[dict[str, Any]]
     period_scope: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class RollbackBatchResult:
+    db_path: str
+    batch_id: str
+    rolled_back_batch_id: str
+    restored_tables: dict[str, int]
+    template: str
+    notes: list[str]
+
+
+class RollbackBlockedError(ValueError):
+    def __init__(self, status_code: int, detail: dict[str, Any]) -> None:
+        super().__init__(json.dumps(detail, ensure_ascii=False))
+        self.status_code = int(status_code)
+        self.detail = detail
 
 
 _MECHANICAL_REPLACE_PERIOD_INSERT_ORDER = (
@@ -217,6 +242,26 @@ def _resolved_rows_with_batch_id(rows_by_table: dict[str, list[dict[str, Any]]],
         table_name: [{**row, "batch_id": batch_id} for row in rows]
         for table_name, rows in rows_by_table.items()
     }
+
+
+def _group_snapshot_rows(snapshots: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for snapshot in snapshots:
+        table_name = str(snapshot.get("table_name") or "").strip()
+        if not table_name:
+            continue
+        grouped.setdefault(table_name, []).extend(list(snapshot.get("payload") or []))
+    return grouped
+
+
+def _batch_period_scope(batch: dict[str, Any]) -> dict[str, Any]:
+    period_scope = batch.get("period_scope")
+    if isinstance(period_scope, dict) and period_scope:
+        return period_scope
+    row_counts = batch.get("row_counts") or {}
+    if isinstance(row_counts, dict) and isinstance(row_counts.get("period_scope"), dict):
+        return dict(row_counts.get("period_scope") or {})
+    return {}
 
 
 def _evaluate_replace_period_tables(
@@ -648,4 +693,144 @@ def commit_replace_period_import(
         delete_counts=evaluated["delete_counts"],
         skipped_tables=evaluated["skipped_tables"],
         period_scope=evaluated["period_scope"],
+    )
+
+
+def rollback_replace_period_batch(
+    *,
+    org_id: str,
+    template: str,
+    sqlite_db_path: str | Path | None,
+    database_url: str = "",
+    batch_id: str | None = None,
+) -> RollbackBatchResult:
+    latest = get_latest_committed_batch(org_id)
+    if latest is None:
+        raise RollbackBlockedError(
+            404,
+            {"code": "rollback_no_committed_batch", "message": "Workspace chưa có committed batch nào để rollback."},
+        )
+
+    requested_batch_id = str(batch_id or "").strip()
+    target_batch_id = requested_batch_id or str(latest.get("batch_id") or "")
+    target_batch = get_data_batch(target_batch_id, org_id=org_id)
+    if target_batch is None:
+        raise RollbackBlockedError(
+            404,
+            {"code": "rollback_batch_not_found", "message": f"Batch '{target_batch_id}' không tồn tại trong workspace này."},
+        )
+    if str(latest.get("batch_id") or "") != target_batch_id:
+        raise RollbackBlockedError(
+            409,
+            {
+                "code": "rollback_only_latest_batch",
+                "message": "Rollback chỉ cho phép trên committed batch gần nhất để tránh clobber dữ liệu mới hơn.",
+                "latest_batch_id": str(latest.get("batch_id") or ""),
+                "requested_batch_id": target_batch_id,
+            },
+        )
+    if str(target_batch.get("mode") or "") != "replace_period":
+        raise RollbackBlockedError(
+            409,
+            {
+                "code": "rollback_batch_not_supported",
+                "message": "Batch gần nhất không phải replace_period nên không có destructive snapshot để rollback an toàn.",
+                "batch_id": target_batch_id,
+                "mode": str(target_batch.get("mode") or ""),
+            },
+        )
+
+    period_scope = _batch_period_scope(target_batch)
+    if not period_scope:
+        raise RollbackBlockedError(
+            409,
+            {
+                "code": "rollback_scope_missing",
+                "message": "Batch này thiếu period_scope nên không thể rollback an toàn.",
+                "batch_id": target_batch_id,
+            },
+        )
+
+    snapshots = read_batch_snapshots(target_batch_id)
+    snapshot_rows = _group_snapshot_rows(snapshots)
+    rollback_batch = create_data_batch(
+        org_id=org_id,
+        template=template,
+        mode="rollback",
+        target_tables=list(target_batch.get("target_tables") or []),
+        period_scope=period_scope,
+        parent_batch_id=target_batch_id,
+        row_counts={},
+        status="staged",
+    )
+    rollback_batch_id = str(rollback_batch["batch_id"])
+
+    try:
+        with _workspace_connection(sqlite_db_path=sqlite_db_path, database_url=database_url, org_id=org_id) as (conn, is_postgres):
+            try:
+                if is_postgres:
+                    conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (str(org_id),))
+                else:
+                    conn.execute("PRAGMA foreign_keys = ON")
+
+                for table_name in _MECHANICAL_REPLACE_PERIOD_DELETE_ORDER:
+                    scope = period_scope.get(table_name)
+                    if not isinstance(scope, dict):
+                        continue
+                    _delete_scope_rows(
+                        conn,
+                        table_name=table_name,
+                        period_column=str(scope.get("partition_column") or ""),
+                        scope_values=_scope_values(scope),
+                        is_postgres=is_postgres,
+                    )
+
+                restored_tables: dict[str, int] = {}
+                for table_name in _MECHANICAL_REPLACE_PERIOD_INSERT_ORDER:
+                    restored = _insert_rows_for_table(
+                        conn,
+                        table_name,
+                        snapshot_rows.get(table_name, []),
+                        is_postgres=is_postgres,
+                    )
+                    if restored:
+                        restored_tables[table_name] = restored
+
+                conn.commit()
+            except Exception:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                raise
+    except Exception:
+        update_batch_status(
+            rollback_batch_id,
+            org_id=org_id,
+            status="rolled_back",
+            row_counts={"rolled_back_batch_id": target_batch_id, "period_scope": period_scope},
+        )
+        raise
+
+    mark_data_batch_committed(
+        rollback_batch_id,
+        org_id=org_id,
+        row_counts={
+            "rolled_back_batch_id": target_batch_id,
+            "restored_tables": restored_tables,
+            "period_scope": period_scope,
+        },
+    )
+    update_batch_status(target_batch_id, org_id=org_id, status="rolled_back")
+    record_version_event(org_id, "rollback", rollback_batch_id)
+    return RollbackBatchResult(
+        db_path=str(sqlite_db_path or f"postgresql://tenant-schema/org_{org_id}"),
+        batch_id=rollback_batch_id,
+        rolled_back_batch_id=target_batch_id,
+        restored_tables=restored_tables,
+        template=template,
+        notes=[
+            f"Đã rollback batch {target_batch_id} bằng snapshot replace_period.",
+            "Version event được ghi theo hướng tiến tới (rollback là mutation mới, không rewind counter).",
+        ],
     )

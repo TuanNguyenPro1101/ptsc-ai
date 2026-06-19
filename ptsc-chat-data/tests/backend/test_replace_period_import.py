@@ -14,7 +14,9 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from agents.excel_schema_import import build_preview_payload, commit_with_mapping
-from data_batch_store import read_batch_snapshots
+from data_batch_store import get_data_batch, read_batch_snapshots
+from data_version import current_org_data_version
+from replace_period_import import RollbackBlockedError, rollback_replace_period_batch
 from semantic import load_template_schema_ddl
 
 
@@ -332,3 +334,149 @@ def test_replace_period_preview_blocks_invoice_delete_when_ar_aging_exists_outsi
     assert preview["summary"]["can_commit"] is False
     assert preview["replace_period_preview"]["delete_counts"]["fact_invoice"] == 1
     assert any(str(item.get("code") or "") == "replace_period_fk_conflict" for item in preview["errors"])
+
+
+def test_replace_period_rollback_restores_snapshot_and_records_forward_version(monkeypatch, tmp_path) -> None:
+    control_db = tmp_path / "control-plane.sqlite"
+    workspace_db = tmp_path / "workspace.sqlite"
+    workbook_path = tmp_path / "replace-sales-rollback.xlsx"
+    workbook_path.write_bytes(_sales_replace_workbook_bytes())
+    _seed_workspace_for_sales(workspace_db)
+
+    monkeypatch.setattr("config.settings.DB_PATH", str(control_db))
+    monkeypatch.setattr("config.settings.DATA_CONNECTOR", "sqlite")
+    monkeypatch.setattr("config.settings.DATABASE_URL", "")
+
+    org_id = "replace-period-rollback-org"
+    file_entries = [{"file_name": workbook_path.name, "file_size_bytes": workbook_path.stat().st_size, "path": str(workbook_path)}]
+    preview = build_preview_payload(
+        file_entries=file_entries,
+        template="mechanical_manufacturing",
+        org_id=org_id,
+        plan="growth",
+        mode="replace_period",
+        sqlite_db_path=str(workspace_db),
+    )
+    commit_result, _applied_plan = commit_with_mapping(
+        file_entries=file_entries,
+        template="mechanical_manufacturing",
+        org_id=org_id,
+        plan="growth",
+        connector="sqlite",
+        mapping_plan_id=str(preview.get("mapping_plan_id") or ""),
+        sqlite_db_path=str(workspace_db),
+        mode="replace_period",
+    )
+    version_after_commit = current_org_data_version(org_id)
+
+    rollback_result = rollback_replace_period_batch(
+        org_id=org_id,
+        template="mechanical_manufacturing",
+        sqlite_db_path=str(workspace_db),
+        batch_id=commit_result.batch_id,
+    )
+
+    assert rollback_result.rolled_back_batch_id == commit_result.batch_id
+    assert current_org_data_version(org_id) > version_after_commit
+
+    conn = sqlite3.connect(workspace_db)
+    try:
+        rows = conn.execute(
+            "SELECT order_id, order_date, qty, batch_id FROM fact_sales_order ORDER BY order_date, order_id"
+        ).fetchall()
+        assert rows == [
+            ("SO-MAY-OLD", "2026-05-01", 100.0, "seed-batch"),
+            ("SO-JUN-KEEP", "2026-06-01", 80.0, "seed-batch"),
+        ]
+    finally:
+        conn.close()
+
+    original_batch = get_data_batch(commit_result.batch_id, org_id=org_id)
+    rollback_batch = get_data_batch(rollback_result.batch_id, org_id=org_id)
+    assert original_batch is not None
+    assert original_batch["status"] == "rolled_back"
+    assert rollback_batch is not None
+    assert rollback_batch["mode"] == "rollback"
+    assert rollback_batch["status"] == "committed"
+    assert rollback_batch["parent_batch_id"] == commit_result.batch_id
+
+
+def test_replace_period_rollback_only_allows_latest_committed_batch(monkeypatch, tmp_path) -> None:
+    control_db = tmp_path / "control-plane.sqlite"
+    workspace_db = tmp_path / "workspace.sqlite"
+    workbook_path = tmp_path / "replace-sales-latest-only.xlsx"
+    workbook_path.write_bytes(_sales_replace_workbook_bytes())
+    _seed_workspace_for_sales(workspace_db)
+
+    monkeypatch.setattr("config.settings.DB_PATH", str(control_db))
+    monkeypatch.setattr("config.settings.DATA_CONNECTOR", "sqlite")
+    monkeypatch.setattr("config.settings.DATABASE_URL", "")
+
+    org_id = "replace-period-latest-only-org"
+    file_entries = [{"file_name": workbook_path.name, "file_size_bytes": workbook_path.stat().st_size, "path": str(workbook_path)}]
+
+    first_preview = build_preview_payload(
+        file_entries=file_entries,
+        template="mechanical_manufacturing",
+        org_id=org_id,
+        plan="growth",
+        mode="replace_period",
+        sqlite_db_path=str(workspace_db),
+    )
+    first_result, _ = commit_with_mapping(
+        file_entries=file_entries,
+        template="mechanical_manufacturing",
+        org_id=org_id,
+        plan="growth",
+        connector="sqlite",
+        mapping_plan_id=str(first_preview.get("mapping_plan_id") or ""),
+        sqlite_db_path=str(workspace_db),
+        mode="replace_period",
+    )
+
+    # Re-seed a current-row change in the same partition, then commit a second batch so
+    # the first one is no longer the latest committed rollback target.
+    conn = sqlite3.connect(workspace_db)
+    try:
+        conn.execute(
+            """
+            UPDATE fact_sales_order
+            SET qty = ?, batch_id = ?
+            WHERE order_id = 'SO-MAY-OLD' AND order_date = '2026-05-01'
+            """,
+            (90, "manual-adjust"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    second_preview = build_preview_payload(
+        file_entries=file_entries,
+        template="mechanical_manufacturing",
+        org_id=org_id,
+        plan="growth",
+        mode="replace_period",
+        sqlite_db_path=str(workspace_db),
+    )
+    second_result, _ = commit_with_mapping(
+        file_entries=file_entries,
+        template="mechanical_manufacturing",
+        org_id=org_id,
+        plan="growth",
+        connector="sqlite",
+        mapping_plan_id=str(second_preview.get("mapping_plan_id") or ""),
+        sqlite_db_path=str(workspace_db),
+        mode="replace_period",
+    )
+
+    assert second_result.batch_id != first_result.batch_id
+    with pytest.raises(RollbackBlockedError) as excinfo:
+        rollback_replace_period_batch(
+            org_id=org_id,
+            template="mechanical_manufacturing",
+            sqlite_db_path=str(workspace_db),
+            batch_id=first_result.batch_id,
+        )
+
+    assert excinfo.value.status_code == 409
+    assert excinfo.value.detail["code"] == "rollback_only_latest_batch"
