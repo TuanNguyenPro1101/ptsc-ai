@@ -7,7 +7,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from data_issue import DataIssue, mask_sample_values, severity_for, stable_issue_id
+from data_issue import DataIssue, mask_sample_values, severity_for, stable_issue_id  # noqa: E402
 
 
 def test_severity_for_uses_coverage_bands():

@@ -10,10 +10,10 @@ BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-import main
-from agents.data_quality import run_and_create_artifact
-from artifact_store import create_artifact
-from org_store import update_org_dataset_state
+import main  # noqa: E402
+from agents.data_quality import run_and_create_artifact  # noqa: E402
+from artifact_store import create_artifact  # noqa: E402
+from org_store import update_org_dataset_state  # noqa: E402
 
 
 def _create_org(client: TestClient, *, org_id: str, industry: str = "heavy_industry") -> None:

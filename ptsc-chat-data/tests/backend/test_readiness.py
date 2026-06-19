@@ -8,10 +8,10 @@ BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-import main
-from cache import cache
-from org_store import update_org_dataset_state
-from readiness import build_org_readiness, build_readiness_data_issues
+import main  # noqa: E402
+from cache import cache  # noqa: E402
+from org_store import update_org_dataset_state  # noqa: E402
+from readiness import build_org_readiness, build_readiness_data_issues  # noqa: E402
 
 
 def _create_org(client: TestClient, *, org_id: str, industry: str = "heavy_industry") -> None:
