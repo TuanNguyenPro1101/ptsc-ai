@@ -18,6 +18,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
+from append_import import SourceFileProfile, build_append_preview, commit_append_import
 from config import settings
 from data_uploader import _resolve_mechanical_reason_code, import_excel, import_excel_to_postgres
 from import_mapping_store import (
@@ -1715,6 +1716,13 @@ def _merge_preview_errors(*, mapping_issues: list[dict[str, Any]], preview_paylo
     return errors
 
 
+def _normalize_import_mode(mode: str) -> str:
+    resolved = str(mode or "replace").strip().lower() or "replace"
+    if resolved not in {"replace", "append"}:
+        raise ValueError(f"Unsupported import mode: {mode}")
+    return resolved
+
+
 def build_preview_payload(
     *,
     file_entries: list[dict[str, Any]],
@@ -1727,7 +1735,11 @@ def build_preview_payload(
     enable_ai_mapping: bool = False,
     explicit_ai_request: bool = False,
     markdown_sidecar: str = "",
+    mode: str = "replace",
+    sqlite_db_path: str | Path | None = None,
+    database_url: str = "",
 ) -> dict[str, Any]:
+    resolved_mode = _normalize_import_mode(mode)
     sources = _load_sources(file_entries)
     profiles = _profile_sources(sources, template)
     source_signature = _source_signature(profiles)
@@ -1800,17 +1812,40 @@ def build_preview_payload(
             )
 
     tables, block_issues, committable_tables, skipped_tables = _canonical_tables_from_plan(plan_payload, sources, template)
-    # Preview always writes all tables (for visual inspection); commit writes only committable ones
-    preview_dir = _write_canonical_dir(Path(file_entries[0]["path"]).parent / "canonical_preview", tables, template)
     display_name = sources[0].file_name if len(sources) == 1 else f"{len(sources)} files"
-    preview_payload = preview_import_source(
-        source_path=preview_dir,
-        template=template,
-        file_name=display_name,
-        file_size_bytes=sum(source.file_size_bytes for source in sources),
-        plan=plan,
-        existing_reference_values=_workspace_reference_values(org_id=org_id, template=template),
-    )
+    if resolved_mode == "append":
+        preview_payload = build_append_preview(
+            source_files=[
+                SourceFileProfile(
+                    file_name=source.file_name,
+                    file_sha256=source.sha256,
+                    file_size_bytes=source.file_size_bytes,
+                    path=str(source.path),
+                )
+                for source in sources
+            ],
+            tables=tables,
+            template=template,
+            org_id=org_id,
+            plan=plan,
+            file_name=display_name,
+            file_size_bytes=sum(source.file_size_bytes for source in sources),
+            committable_tables=committable_tables,
+            skipped_tables=skipped_tables,
+            sqlite_db_path=sqlite_db_path,
+            database_url=database_url,
+        )
+    else:
+        # Preview always writes all tables (for visual inspection); commit writes only committable ones
+        preview_dir = _write_canonical_dir(Path(file_entries[0]["path"]).parent / "canonical_preview", tables, template)
+        preview_payload = preview_import_source(
+            source_path=preview_dir,
+            template=template,
+            file_name=display_name,
+            file_size_bytes=sum(source.file_size_bytes for source in sources),
+            plan=plan,
+            existing_reference_values=_workspace_reference_values(org_id=org_id, template=template),
+        )
 
     file_hashes = [
         {"file_name": source.file_name, "file_sha256": source.sha256, "file_size_bytes": source.file_size_bytes}
@@ -1848,9 +1883,11 @@ def build_preview_payload(
         status="draft",
     )
 
+    effective_skipped_tables = list(preview_payload.get("append_skipped_tables") or skipped_tables)
+
     # Merge all issues (block_issues + skipped-table messages) into the error list
     all_mapping_issues = list(block_issues)
-    for skipped in skipped_tables:
+    for skipped in effective_skipped_tables:
         reason = str(skipped.get("reason") or "")
         tbl = str(skipped.get("table") or "")
         missing = ", ".join(skipped.get("missing_columns") or [])
@@ -1860,6 +1897,8 @@ def build_preview_payload(
             all_mapping_issues.append(_mapping_issue(sheet=tbl, code="target_table_invalid", severity="block", message=f"Bảng đích '{tbl}' không hợp lệ cho template này.", fix="Chọn lại bảng đích hợp lệ."))
         elif reason == "missing_required_columns":
             all_mapping_issues.append(_mapping_issue(sheet=tbl, code="required_column_missing", severity="block", message=f"Bảng '{tbl}' thiếu cột bắt buộc: {missing}. Sẽ được bỏ qua khi import.", fix="Bổ sung cột còn thiếu để import đầy đủ."))
+        elif reason == "append_facts_only":
+            all_mapping_issues.append(_mapping_issue(sheet=tbl, code="append_facts_only", severity="warn", message=f"Bảng '{tbl}' là dimension/master table nên append mode sẽ bỏ qua.", fix="Dùng replace mode nếu cần nạp lại master data."))
 
     preview_payload["errors"] = _merge_preview_errors(
         mapping_issues=all_mapping_issues,
@@ -1869,18 +1908,32 @@ def build_preview_payload(
     block_count = sum(1 for item in preview_payload["errors"] if str(item.get("severity") or "") == "block")
     warn_count = sum(1 for item in preview_payload["errors"] if str(item.get("severity") or "") != "block")
 
-    # can_commit: ≥1 committable table (partial import philosophy — block entry without any committable = stuck)
-    can_commit = len(committable_tables) > 0
+    # can_commit: replace mode follows the existing partial-import rule; append mode
+    # requires at least one truly insertable row after dedup/FK checks.
+    can_commit = (
+        bool((preview_payload.get("append_preview") or {}).get("can_commit"))
+        if resolved_mode == "append"
+        else len(committable_tables) > 0
+    )
+    effective_committable_count = (
+        len([table_name for table_name in committable_tables if table_name.startswith("fact_")])
+        if resolved_mode == "append"
+        else len(committable_tables)
+    )
 
     preview_payload["summary"] = {
         "block_count": block_count,
         "warn_count": warn_count,
         "can_commit": can_commit,
-        "committable_tables_count": len(committable_tables),
-        "skipped_tables_count": len(skipped_tables),
+        "committable_tables_count": effective_committable_count,
+        "skipped_tables_count": len(effective_skipped_tables),
     }
-    preview_payload["committable_tables"] = sorted(committable_tables)
-    preview_payload["skipped_tables"] = skipped_tables
+    preview_payload["committable_tables"] = (
+        sorted(table_name for table_name in committable_tables if table_name.startswith("fact_"))
+        if resolved_mode == "append"
+        else sorted(committable_tables)
+    )
+    preview_payload["skipped_tables"] = effective_skipped_tables
     preview_payload["mapping_plan_id"] = stored["id"]
     preview_payload["mapping_plan"] = plan_payload
     preview_payload["requires_mapping_confirmation"] = requires_confirmation
@@ -1893,16 +1946,17 @@ def build_preview_payload(
         requires_confirmation=requires_confirmation,
         can_commit=can_commit,
     )
+    preview_payload["import_mode"] = resolved_mode
     preview_payload["notes"] = [
         *list(preview_payload.get("notes") or []),
         "Mapping plan được lưu theo checksum file để chống stale preview.",
     ]
     if reused_plan:
         preview_payload["notes"].append("Đã tái sử dụng mapping plan theo chữ ký header/sheet, không cần gọi lại AI mapping.")
-    if skipped_tables:
-        skipped_names = ", ".join(str(s.get("table") or "") for s in skipped_tables if s.get("table"))
+    if effective_skipped_tables:
+        skipped_names = ", ".join(str(s.get("table") or "") for s in effective_skipped_tables if s.get("table"))
         preview_payload["notes"].append(
-            f"Import một phần: {len(committable_tables)} bảng đủ điều kiện, {len(skipped_tables)} bảng bị bỏ qua ({skipped_names})."
+            f"Import một phần: {effective_committable_count} bảng đủ điều kiện, {len(effective_skipped_tables)} bảng bị bỏ qua ({skipped_names})."
         )
     return preview_payload
 
@@ -1915,6 +1969,9 @@ def load_commit_plan(
     plan: str,
     mapping_plan_id: str | None = None,
     mapping_plan_json: dict[str, Any] | None = None,
+    mode: str = "replace",
+    sqlite_db_path: str | Path | None = None,
+    database_url: str = "",
 ) -> tuple[dict[str, Any], list[SourceFile]]:
     sources = _load_sources(file_entries)
     file_hashes = [
@@ -1940,6 +1997,9 @@ def load_commit_plan(
             org_id=org_id,
             plan=plan,
             description="",
+            mode=mode,
+            sqlite_db_path=sqlite_db_path,
+            database_url=database_url,
         )
         plan_payload = dict(preview_payload.get("mapping_plan") or {})
         mapping_plan_id = str(preview_payload.get("mapping_plan_id") or "")
@@ -1997,6 +2057,7 @@ def commit_with_mapping(
     database_url: str = "",
     sqlite_db_path: str | Path | None = None,
     allow_partial: bool = True,
+    mode: str = "replace",
 ) -> tuple[Any, dict[str, Any]]:
     """Commit mapped data to the database.
 
@@ -2004,6 +2065,7 @@ def commit_with_mapping(
     columns mapped); skip tables with missing required/key columns without raising.
     allow_partial=False (legacy): raise ValueError on any mapping issue.
     """
+    resolved_mode = _normalize_import_mode(mode)
     plan_payload, sources = load_commit_plan(
         file_entries=file_entries,
         template=template,
@@ -2011,7 +2073,44 @@ def commit_with_mapping(
         plan=plan,
         mapping_plan_id=mapping_plan_id,
         mapping_plan_json=mapping_plan_json,
+        mode=resolved_mode,
+        sqlite_db_path=sqlite_db_path,
+        database_url=database_url,
     )
+    if resolved_mode == "append":
+        tables, block_issues, committable_tables, skipped_tables = _canonical_tables_from_plan(plan_payload, sources, template)
+        if block_issues:
+            raise ValueError(json.dumps({"mapping_errors": block_issues}, ensure_ascii=False))
+        result = commit_append_import(
+            source_files=[
+                SourceFileProfile(
+                    file_name=source.file_name,
+                    file_sha256=source.sha256,
+                    file_size_bytes=source.file_size_bytes,
+                    path=str(source.path),
+                )
+                for source in sources
+            ],
+            tables=tables,
+            template=template,
+            org_id=org_id,
+            sqlite_db_path=sqlite_db_path,
+            database_url=database_url,
+            committable_tables=committable_tables,
+            skipped_tables=skipped_tables,
+        )
+        if plan_payload.get("plan_id"):
+            update_mapping_plan(
+                str(plan_payload["plan_id"]),
+                org_id=org_id,
+                plan_json=plan_payload,
+                status="applied",
+                applied=True,
+            )
+        plan_payload["imported_tables"] = sorted((result.tables or {}).keys())
+        plan_payload["skipped_tables"] = result.skipped_tables
+        return result, plan_payload
+
     staging_dir = Path(file_entries[0]["path"]).parent / "canonical_commit"
     canonical_dir, block_issues, committable_tables, skipped_tables = materialize_canonical_dir(
         plan_payload, sources, template, staging_dir, allow_partial=allow_partial
