@@ -1000,7 +1000,14 @@ def _evaluate_partner_hybrid_smoke(
         ),
         "hybrid_sql_loaded_tables": loaded_tables,
     }
-    coverage = {"sql_rag_fusion": successes == len(HYBRID_SMOKE_SCENARIOS)}
+    # sql_rag_fusion is only CERTIFIED when the fusion answer actually surfaces RAG
+    # evidence — routing to hybrid + returning SQL rows is NOT enough. Requiring
+    # rag_hit_count>0 per scenario closes a false-pass where fusion delivered zero
+    # document context (the user-facing RAG side of the fusion was empty).
+    fusion_surfaces_rag = all(int(item.get("rag_hit_count") or 0) > 0 for item in reports)
+    coverage = {
+        "sql_rag_fusion": successes == len(HYBRID_SMOKE_SCENARIOS) and fusion_surfaces_rag
+    }
     return metrics, coverage, reports
 
 
