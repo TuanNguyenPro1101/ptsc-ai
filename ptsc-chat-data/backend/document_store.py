@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import csv
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -68,13 +69,29 @@ def rag_database_url() -> str:
     return str(settings.RAG_DATABASE_URL or settings.LEARNING_DATABASE_URL or settings.DATABASE_URL or "").strip()
 
 
-def _connect():
-    """Yield a pooled Postgres connection for the RAG document store."""
+@contextmanager
+def _connect(tenant_id: str | None = None):
+    """Yield a pooled Postgres connection pinned to the public schema.
+
+    The RAG document store (``documents`` / ``document_chunks``) is control-plane
+    and lives ONLY in ``public``. A pooled connection acquired inside a tenant
+    request resolves to ``search_path = 'org_<tenant>', public``; since the tenant
+    schema carries EMPTY ``documents`` / ``document_chunks`` shadow tables (created
+    at provisioning), an unqualified RAG query resolves to those empty tables and
+    silently returns/writes nothing. Forcing ``search_path = public`` makes every
+    RAG read/write hit the real rows regardless of the caller's tenant context.
+    Tenant isolation is enforced by the explicit ``tenant_id`` filter in each query.
+    """
     from postgres_pool import acquire
     database_url = rag_database_url()
     if not database_url:
         raise RuntimeError("RAG requires RAG_DATABASE_URL, LEARNING_DATABASE_URL, or DATABASE_URL")
-    return acquire(database_url)
+    with acquire(database_url) as conn:
+        try:
+            conn.execute("SET search_path TO public")
+        except Exception:
+            pass  # SQLite has no schemas/search_path; unqualified names are correct there.
+        yield conn
 
 
 def _current_tenant_id(tenant_id: str | None = None) -> str:
