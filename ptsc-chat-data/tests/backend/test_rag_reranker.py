@@ -58,6 +58,9 @@ def test_rerank_reorders_hits_by_llm_response():
     assert result[0]["chunk_id"] == "chunk_2"
     assert result[1]["chunk_id"] == "chunk_3"
     assert result[2]["chunk_id"] == "chunk_0"
+    assert all(item["rerank_mode"] == "llm" for item in result)
+    assert all(item["reranker_applied"] is True for item in result)
+    assert result[0]["reranker_score"] == 1.0
 
 
 def test_rerank_returns_original_when_disabled():
@@ -69,7 +72,10 @@ def test_rerank_returns_original_when_disabled():
 
         result = rag_reranker.rerank("câu hỏi", hits)
 
-    assert result == hits
+    assert [item["chunk_id"] for item in result] == [item["chunk_id"] for item in hits]
+    assert all(item["rerank_mode"] == "disabled" for item in result)
+    assert all(item["reranker_applied"] is False for item in result)
+    assert all(item["reranker_score"] is None for item in result)
 
 
 def test_rerank_returns_original_on_llm_failure():
@@ -86,6 +92,8 @@ def test_rerank_returns_original_on_llm_failure():
         result = rag_reranker.rerank("câu hỏi", hits)
 
     assert [h["chunk_id"] for h in result] == ["chunk_0", "chunk_1", "chunk_2"]
+    assert all(item["rerank_mode"] == "slice" for item in result)
+    assert all(item["reranker_applied"] is False for item in result)
 
 
 def test_rerank_handles_markdown_codeblock_response():
@@ -105,6 +113,7 @@ def test_rerank_handles_markdown_codeblock_response():
     assert result[0]["chunk_id"] == "chunk_1"
     assert result[1]["chunk_id"] == "chunk_0"
     assert result[2]["chunk_id"] == "chunk_2"
+    assert all(item["rerank_mode"] == "llm" for item in result)
 
 
 def test_rerank_appends_omitted_indices():
@@ -124,6 +133,7 @@ def test_rerank_appends_omitted_indices():
     assert chunk_ids[0] == "chunk_3"
     assert chunk_ids[1] == "chunk_1"
     assert set(chunk_ids) == {"chunk_0", "chunk_1", "chunk_2", "chunk_3"}
+    assert all(item["rerank_mode"] == "llm" for item in result)
 
 
 def test_rerank_single_hit_skips_llm():
@@ -136,7 +146,9 @@ def test_rerank_single_hit_skips_llm():
         result = rag_reranker.rerank("câu hỏi", hits)
 
     mock_cls.assert_not_called()
-    assert result == hits
+    assert [item["chunk_id"] for item in result] == ["chunk_0"]
+    assert result[0]["rerank_mode"] == "single"
+    assert result[0]["reranker_applied"] is False
 
 
 def test_rerank_prompt_includes_doc_type_and_system_role():
@@ -178,6 +190,8 @@ def test_cross_encoder_reranker_is_opt_in():
     mock_llm.assert_not_called()
     # With both disabled, deterministic sort returns top N in original order
     assert [h["chunk_id"] for h in result] == ["chunk_0", "chunk_1", "chunk_2"]
+    assert all(item["rerank_mode"] == "slice" for item in result)
+    assert all(item["reranker_applied"] is False for item in result)
 
 
 def test_cross_encoder_reranker_used_when_enabled():
@@ -198,6 +212,10 @@ def test_cross_encoder_reranker_used_when_enabled():
 
     mock_llm.assert_not_called()
     assert [h["chunk_id"] for h in result] == ["chunk_1", "chunk_2"]
+    assert all(item["rerank_mode"] == "cross_encoder" for item in result)
+    assert all(item["reranker_applied"] is True for item in result)
+    assert result[0]["reranker_score"] == 0.9
+    assert result[1]["reranker_score"] == 0.2
 
 
 def test_rerank_format_chunk_content_length():

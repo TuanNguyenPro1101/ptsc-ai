@@ -129,6 +129,8 @@ def test_reranker_deterministic_when_llm_disabled():
     assert result[0]["chunk_id"] == "c0"
     assert result[1]["chunk_id"] == "c1"
     assert result[2]["chunk_id"] == "c2"
+    assert all(item["rerank_mode"] == "slice" for item in result)
+    assert all(item["reranker_applied"] is False for item in result)
 
 
 def test_fusion_degradation_sql_only():

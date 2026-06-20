@@ -777,25 +777,21 @@ def search_documents(
     projects = project_ids or []
     types = [item for item in (doc_types or []) if item]
     resolved_tenant_id = _current_tenant_id(tenant_id)
-    where_params: list[Any] = []
-    filters = [
-        "(1 - (c.embedding <=> %s::vector)) >= %s",
+    shared_filters = [
         "c.tenant_id = %s",
         "d.tenant_id = %s",
     ]
-    where_params.extend([query_vector, min_score, resolved_tenant_id, resolved_tenant_id])
+    shared_params: list[Any] = [resolved_tenant_id, resolved_tenant_id]
 
     if types:
-        filters.append("d.doc_type = ANY(%s)")
-        where_params.append(types)
+        shared_filters.append("d.doc_type = ANY(%s)")
+        shared_params.append(types)
     if department:
-        filters.append("(d.allowed_departments = '[]'::jsonb OR d.allowed_departments ? %s)")
-        where_params.append(department)
+        shared_filters.append("(d.allowed_departments = '[]'::jsonb OR d.allowed_departments ? %s)")
+        shared_params.append(department)
     if projects:
-        filters.append("(d.project_ids = '[]'::jsonb OR d.project_ids ?| %s)")
-        where_params.append(projects)
-
-    where_clause = " AND ".join(filters)
+        shared_filters.append("(d.project_ids = '[]'::jsonb OR d.project_ids ?| %s)")
+        shared_params.append(projects)
 
     # R3: Reciprocal Rank Fusion (RRF, k=60) replaces linear 70/30 weighted scoring.
     # RRF is rank-based (not score-based) so it's robust to scale differences between
@@ -804,6 +800,16 @@ def search_documents(
     # k=60 is the standard value from the original RRF paper (Cormack et al. 2009).
     _RRF_K = 60
     if tsquery_or:
+        vector_filters = [
+            "(1 - (c.embedding <=> %s::vector)) >= %s",
+            *shared_filters,
+        ]
+        lexical_filters = [
+            *shared_filters,
+            "c.content_tsv @@ to_tsquery('simple', %s)",
+        ]
+        vector_where_clause = " AND ".join(vector_filters)
+        lexical_where_clause = " AND ".join(lexical_filters)
         sql = f"""
             WITH vector_ranked AS (
                 SELECT
@@ -812,7 +818,7 @@ def search_documents(
                     (1 - (c.embedding <=> %s::vector)) AS vector_score
                 FROM document_chunks c
                 JOIN documents d ON d.doc_id = c.doc_id
-                WHERE {where_clause}
+                WHERE {vector_where_clause}
             ),
             bm25_ranked AS (
                 SELECT
@@ -821,7 +827,7 @@ def search_documents(
                     ts_rank_cd(c.content_tsv, to_tsquery('simple', %s), 1) AS text_score
                 FROM document_chunks c
                 JOIN documents d ON d.doc_id = c.doc_id
-                WHERE {where_clause}
+                WHERE {lexical_where_clause}
             ),
             rrf AS (
                 SELECT
@@ -843,10 +849,26 @@ def search_documents(
             ORDER BY rrf.hybrid_score DESC
             LIMIT %s
         """
-        # where_params used twice (once per subquery)
-        params: list[Any] = [query_vector, query_vector, *where_params, tsquery_or, tsquery_or, *where_params, limit]
+        params: list[Any] = [
+            query_vector,
+            query_vector,
+            query_vector,
+            min_score,
+            *shared_params,
+            tsquery_or,
+            tsquery_or,
+            *shared_params,
+            tsquery_or,
+            limit,
+        ]
     else:
         # Pure vector search when query has no meaningful BM25 tokens
+        vector_where_clause = " AND ".join(
+            [
+                "(1 - (c.embedding <=> %s::vector)) >= %s",
+                *shared_filters,
+            ]
+        )
         sql = f"""
             SELECT
                 d.doc_id, d.title, d.doc_type, d.source_path, d.doc_date,
@@ -856,11 +878,11 @@ def search_documents(
                 (1 - (c.embedding <=> %s::vector)) AS hybrid_score
             FROM document_chunks c
             JOIN documents d ON d.doc_id = c.doc_id
-            WHERE {where_clause}
+            WHERE {vector_where_clause}
             ORDER BY hybrid_score DESC
             LIMIT %s
         """
-        params = [query_vector, query_vector, *where_params, limit]
+        params = [query_vector, query_vector, query_vector, min_score, *shared_params, limit]
 
     with _connect() as conn:
         rows = conn.execute(sql, params).fetchall()
@@ -885,9 +907,10 @@ def search_documents(
                 "page": page,
                 "section": row.get("section") or "",
                 "content": row["content"],
-                "score": round(float(row.get("hybrid_score") or 0.0), 4),
                 "vector_score": round(float(row.get("vector_score") or 0.0), 4),
                 "text_score": round(float(row.get("text_score") or 0.0), 4),
+                "fusion_score": round(float(row.get("hybrid_score") or 0.0), 4),
+                "score": round(float(row.get("hybrid_score") or 0.0), 4),
                 "citation": citation,
             }
         )

@@ -219,3 +219,32 @@ def test_rag_search_cannot_widen_scope_and_matches_query_pipeline_scope(
     finally:
         _cleanup_public_rows(rag_pg_config, tenant_ids=[tenant_id], user_ids=[user_id])
 
+
+def test_postgres_lexical_leg_survives_vector_threshold_gate(
+    tmp_path: Path,
+    rag_pg_config: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from document_store import ingest_document, search_documents
+    from rag_embeddings import embed_one
+
+    tenant_id = f"raglex_{uuid.uuid4().hex[:8]}"
+    source = tmp_path / "lexical_only.md"
+    query = "lexicalrescuetoken2026"
+    source.write_text(
+        "Điều khoản thanh toán tham chiếu lexicalrescuetoken2026 trong phụ lục hợp đồng.",
+        encoding="utf-8",
+    )
+
+    try:
+        doc = ingest_document(source, tenant_id=tenant_id)
+        monkeypatch.setattr("document_store.embed_query", lambda _text: embed_one("orthogonalvectortoken9999"))
+
+        hits = search_documents(query, top_k=5, tenant_id=tenant_id)
+
+        assert [item["doc_id"] for item in hits] == [doc.doc_id]
+        assert hits[0]["vector_score"] < settings.RAG_SIMILARITY_THRESHOLD
+        assert hits[0]["text_score"] > 0.0
+        assert hits[0]["fusion_score"] > 0.0
+    finally:
+        _cleanup_public_rows(rag_pg_config, tenant_ids=[tenant_id], user_ids=[])

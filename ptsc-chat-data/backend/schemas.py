@@ -155,7 +155,12 @@ class RagSearchHit(BaseModel):
     section: str = ""
     content: str
     score: float
+    vector_score: float = 0.0
     text_score: float = 0.0
+    fusion_score: float = 0.0
+    reranker_score: Optional[float] = None
+    reranker_applied: bool = False
+    rerank_mode: str = ""
     citation: str
 
 
@@ -464,6 +469,12 @@ class PublicRagSearchHit(BaseModel):
     section: str = ""
     content: str
     score: float
+    vector_score: float = 0.0
+    text_score: float = 0.0
+    fusion_score: float = 0.0
+    reranker_score: Optional[float] = None
+    reranker_applied: bool = False
+    rerank_mode: str = ""
     citation: str
 
 
