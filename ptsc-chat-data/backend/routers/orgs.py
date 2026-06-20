@@ -20,6 +20,7 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 from artifact_store import create_artifact, get_artifact, list_artifacts
 from cache import bump_org_cache_version, cache
 from config import settings
+from dashboard import build_dashboard
 from definitions_store import get_org_definitions, update_org_definitions
 from feature_settings_store import (
     FEATURE_KEY_AI_EXCEL_IMPORT,
@@ -48,7 +49,13 @@ from plan_enforcement import seat_limit_status
 from privacy_ops import delete_org_bundle, export_org_bundle, prune_audit_log
 from request_context import RequestContext, request_context_scope
 from readiness import build_org_readiness, build_readiness_data_issues
-from routers._deps import _build_access_context, _ops_store, _raise_plan_limit_http, _require_admin_role
+from routers._deps import (
+    _build_access_context,
+    _ops_store,
+    _raise_plan_limit_http,
+    _require_admin_role,
+    _require_authenticated_access,
+)
 from activation import TIER_FEATURES, lookup_key, redeem_key, validate_key
 from schemas import (
     DataImportCommitResponse,
@@ -61,6 +68,7 @@ from schemas import (
     OrgActivationRequest,
     OrgActivationResponse,
     OrgDataExportResponse,
+    OrgDashboardResponse,
     OrgDefinitionsResponse,
     OrgDefinitionsUpdateRequest,
     OrgDeleteResponse,
@@ -624,6 +632,33 @@ async def current_org_readiness(request: Request):
         raise HTTPException(status_code=404, detail="Organization not found")
     payload = await asyncio.to_thread(build_org_readiness, org)
     return OrgReadinessResponse(**payload)
+
+
+@router.get("/api/orgs/current/dashboard", response_model=OrgDashboardResponse)
+async def current_org_dashboard(
+    access_context: dict[str, Any] = Depends(_require_authenticated_access),
+):
+    role = str(access_context.get("role") or "").strip().lower()
+    if role == "trial":
+        raise HTTPException(status_code=402, detail="Activation required")
+    org_id = str(access_context.get("org_id") or "default")
+    org = await asyncio.to_thread(get_org, org_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    def _build() -> dict[str, Any]:
+        with request_context_scope(
+            RequestContext(
+                org_id=org_id,
+                user_id=str(access_context.get("user_id") or "anonymous"),
+                role=str(access_context.get("role") or ""),
+                department=str(access_context.get("department") or ""),
+            )
+        ):
+            return build_dashboard(org, access_context)
+
+    payload = await asyncio.to_thread(_build)
+    return OrgDashboardResponse(**payload)
 
 
 @router.get("/api/orgs/current/data-issues", response_model=OrgDataIssuesResponse)
