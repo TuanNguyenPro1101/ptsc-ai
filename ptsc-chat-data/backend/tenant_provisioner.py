@@ -46,6 +46,13 @@ def _quote_ident(identifier: str) -> str:
     return '"' + str(identifier).replace('"', '""') + '"'
 
 
+def _sqlite_mode_enabled(data_connector: str | None, database_url: str | None) -> bool:
+    explicit_url = str(database_url or "").strip().lower()
+    if explicit_url.startswith("postgres"):
+        return False
+    return str(data_connector or "").strip().lower() == "sqlite"
+
+
 _COLUMN_CONSTRAINT_KEYWORDS = {
     "PRIMARY", "NOT", "NULL", "REFERENCES", "UNIQUE", "CHECK", "DEFAULT",
     "CONSTRAINT", "COLLATE", "GENERATED",
@@ -179,7 +186,7 @@ def provision_tenant(org_id: str, industry: str = "heavy_industry", database_url
 
     _safe_org_id(org_id)  # validate even in SQLite mode
 
-    if str(getattr(settings, "DATA_CONNECTOR", "") or "").strip().lower() == "sqlite":
+    if _sqlite_mode_enabled(getattr(settings, "DATA_CONNECTOR", ""), database_url):
         logging.getLogger(__name__).warning(
             "provision_tenant('%s') skipped — SQLite mode does not support per-tenant schemas.",
             org_id,
@@ -253,7 +260,7 @@ def drop_tenant(org_id: str, database_url: str | None = None) -> None:
 
     _safe_org_id(org_id)
 
-    if str(getattr(settings, "DATA_CONNECTOR", "") or "").strip().lower() == "sqlite":
+    if _sqlite_mode_enabled(getattr(settings, "DATA_CONNECTOR", ""), database_url):
         logging.getLogger(__name__).warning(
             "drop_tenant('%s') skipped — SQLite mode does not support per-tenant schemas.",
             org_id,
@@ -288,7 +295,7 @@ def reset_tenant_schema(org_id: str, industry: str = "heavy_industry", database_
 
     _safe_org_id(org_id)
 
-    if str(getattr(settings, "DATA_CONNECTOR", "") or "").strip().lower() == "sqlite":
+    if _sqlite_mode_enabled(getattr(settings, "DATA_CONNECTOR", ""), database_url):
         logging.getLogger(__name__).warning(
             "reset_tenant_schema('%s') skipped — SQLite mode does not support per-tenant schemas.",
             org_id,
@@ -320,7 +327,7 @@ def tenant_exists(org_id: str, database_url: str | None = None) -> bool:
 
     _safe_org_id(org_id)
 
-    if str(getattr(settings, "DATA_CONNECTOR", "") or "").strip().lower() == "sqlite":
+    if _sqlite_mode_enabled(getattr(settings, "DATA_CONNECTOR", ""), database_url):
         return False
 
     from postgres_pool import get_pool
@@ -353,7 +360,7 @@ def apply_postgres_tenant_patches(database_url: str | None = None) -> None:
     import logging
     from config import settings
 
-    if str(getattr(settings, "DATA_CONNECTOR", "") or "").strip().lower() == "sqlite":
+    if _sqlite_mode_enabled(getattr(settings, "DATA_CONNECTOR", ""), database_url):
         return
 
     from postgres_pool import get_pool
