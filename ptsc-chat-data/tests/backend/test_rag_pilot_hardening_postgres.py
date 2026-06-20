@@ -1,3 +1,4 @@
+# ruff: noqa: E402
 """RAG pilot hardening regressions on the real Postgres document store."""
 
 from __future__ import annotations
@@ -273,6 +274,39 @@ def test_postgres_ingest_document_is_idempotent_by_checksum_across_paths(
         assert len(list_documents(tenant_id)) == 1
     finally:
         _cleanup_public_rows(rag_pg_config, tenant_ids=[tenant_id], user_ids=[])
+
+
+def test_postgres_pool_resets_public_search_path_after_tenant_only_checkout(
+    rag_pg_config: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from postgres_pool import acquire, close_all_pools
+    from tenant_provisioner import drop_tenant, provision_tenant
+
+    org_id = f"ragpool_{uuid.uuid4().hex[:8]}"
+    monkeypatch.setattr(settings, "POSTGRES_POOL_MIN", 1)
+    monkeypatch.setattr(settings, "POSTGRES_POOL_MAX", 1)
+    close_all_pools()
+
+    try:
+        provision_tenant(org_id, industry="heavy_industry", database_url=rag_pg_config)
+
+        with acquire(rag_pg_config, org_id=org_id, include_public=False) as conn:
+            row = conn.execute("SHOW search_path").fetchone()
+            search_path = str((row or {}).get("search_path") or "")
+            assert search_path == f"org_{org_id}"
+            assert "public" not in search_path
+
+        with acquire(rag_pg_config) as conn:
+            row = conn.execute("SHOW search_path").fetchone()
+            search_path = str((row or {}).get("search_path") or "")
+            assert search_path == "public"
+    finally:
+        close_all_pools()
+        try:
+            drop_tenant(org_id, database_url=rag_pg_config)
+        except Exception:
+            pass
 
 
 def test_query_pipeline_abstains_on_identifier_query_without_grounded_match(
