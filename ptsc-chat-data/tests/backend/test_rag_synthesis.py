@@ -1,3 +1,4 @@
+# ruff: noqa: E402
 """Tests for RAG answer synthesis wrapper."""
 
 import sys

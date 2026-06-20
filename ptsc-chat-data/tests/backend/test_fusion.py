@@ -1,3 +1,4 @@
+# ruff: noqa: E402
 """Tests for backend/fusion.py (C5 hybrid SQL+RAG).
 
 Pure-logic tests only — no LLM calls, no external deps.

@@ -1,3 +1,4 @@
+# ruff: noqa: E402
 """#2b — RAG document endpoints: upload / list / delete.
 
 Tests cover:

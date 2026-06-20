@@ -10,8 +10,6 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-_log = logging.getLogger(__name__)
-
 from config import settings
 from rag_embeddings import (
     embed_query,
@@ -21,6 +19,8 @@ from rag_embeddings import (
     to_pgvector,
 )
 from request_context import get_current_org_id
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)

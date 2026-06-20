@@ -1,3 +1,4 @@
+# ruff: noqa: E402
 """Tests for rag_reranker.py — all using mocked OpenAI, no real API key needed."""
 import json
 import sys

@@ -20,6 +20,11 @@ import threading
 
 from config import settings
 from llm import generate_text_sync
+from prompts.rag import (  # noqa: F401
+    RAG_RERANK_PROMPT_VERSION,
+    RAG_RERANK_SYSTEM_PROMPT as _SYSTEM_PROMPT,
+    RAG_RERANK_USER_PROMPT as _RERANK_PROMPT,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -31,12 +36,6 @@ _DOC_TYPE_VI = {
     "audit": "Báo cáo kiểm toán",
     "document": "Tài liệu",
 }
-
-from prompts.rag import (  # noqa: F401
-    RAG_RERANK_PROMPT_VERSION,
-    RAG_RERANK_SYSTEM_PROMPT as _SYSTEM_PROMPT,
-    RAG_RERANK_USER_PROMPT as _RERANK_PROMPT,
-)
 
 
 def _format_chunks(hits: list[dict]) -> str:

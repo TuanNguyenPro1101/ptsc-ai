@@ -1,3 +1,4 @@
+# ruff: noqa: E402
 """Tests for backend/document_markdown.py — security, fallback, and integration paths.
 
 Gate requirements per brief:
