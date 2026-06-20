@@ -5,8 +5,9 @@ const { mockUseChat } = vi.hoisted(() => ({
   mockUseChat: vi.fn(),
 }));
 
-const { mockGetCurrentOrg, mockGetCurrentOrgFeatures, mockUpdateCurrentOrgWebSearchFeature, mockGetCurrentOrgUsage, mockGetCurrentOrgReadiness, mockGetPendingInvites, mockGetStoredWorkspaceOrgId, mockListTemplates } = vi.hoisted(() => ({
+const { mockGetCurrentOrg, mockGetCurrentOrgDashboard, mockGetCurrentOrgFeatures, mockUpdateCurrentOrgWebSearchFeature, mockGetCurrentOrgUsage, mockGetCurrentOrgReadiness, mockGetPendingInvites, mockGetStoredWorkspaceOrgId, mockListTemplates } = vi.hoisted(() => ({
   mockGetCurrentOrg: vi.fn(),
+  mockGetCurrentOrgDashboard: vi.fn(),
   mockGetCurrentOrgFeatures: vi.fn(),
   mockUpdateCurrentOrgWebSearchFeature: vi.fn(),
   mockGetCurrentOrgUsage: vi.fn(),
@@ -22,6 +23,7 @@ vi.mock('./hooks/useChat', () => ({
 
 vi.mock('./api', () => ({
   getCurrentOrg: mockGetCurrentOrg,
+  getCurrentOrgDashboard: mockGetCurrentOrgDashboard,
   getCurrentOrgFeatures: mockGetCurrentOrgFeatures,
   updateCurrentOrgWebSearchFeature: mockUpdateCurrentOrgWebSearchFeature,
   getCurrentOrgUsage: mockGetCurrentOrgUsage,
@@ -65,6 +67,10 @@ vi.mock('./components/PersonaSelector', () => ({
 
 vi.mock('./components/ResultPanel', () => ({
   ResultPanel: () => <div data-testid="result-panel">result panel</div>,
+}));
+
+vi.mock('./components/DashboardView', () => ({
+  DashboardView: () => <div data-testid="dashboard-view">dashboard view</div>,
 }));
 
 vi.mock('./lib/supabase', () => ({
@@ -132,6 +138,19 @@ const FEATURE_FIXTURE = {
   },
 };
 
+const DASHBOARD_FIXTURE = {
+  org_id: 'org_alpha',
+  template: 'mechanical_manufacturing',
+  supported: true,
+  checked_at: '2026-05-19T08:05:00Z',
+  freshness_ts: '2026-05-19T08:04:00Z',
+  data_issue_count: 0,
+  issues: [],
+  cards: [],
+  charts: [],
+  note: null,
+};
+
 describe('AppShell setup and readiness gating', () => {
   beforeEach(() => {
     mockUseChat.mockReturnValue({
@@ -157,6 +176,7 @@ describe('AppShell setup and readiness gating', () => {
     mockGetCurrentOrgReadiness.mockResolvedValue(READINESS_FIXTURE);
     mockGetPendingInvites.mockResolvedValue([]);
     mockListTemplates.mockResolvedValue([]);
+    mockGetCurrentOrgDashboard.mockResolvedValue(DASHBOARD_FIXTURE);
   });
 
   afterEach(() => {
@@ -235,6 +255,23 @@ describe('AppShell setup and readiness gating', () => {
 
     await screen.findByTestId('chat-panel');
     expect(screen.queryByText('Workspace chưa setup xong')).not.toBeInTheDocument();
+    expect(screen.queryByText('Workspace chưa có dữ liệu')).not.toBeInTheDocument();
+  });
+
+  it('shows the curated dashboard for ready mechanical workspaces before chat results exist', async () => {
+    window.history.pushState({}, '', '/dashboard');
+    mockGetCurrentOrg.mockResolvedValue({ ...ORG_FIXTURE, role: 'viewer', industry: 'mechanical_manufacturing' });
+    mockGetCurrentOrgReadiness.mockResolvedValue({
+      ...READINESS_FIXTURE,
+      is_ready: true,
+      template_applied: true,
+      has_data: true,
+      missing_steps: [],
+    });
+
+    render(<AppShell />);
+
+    expect(await screen.findByTestId('dashboard-view')).toBeInTheDocument();
     expect(screen.queryByText('Workspace chưa có dữ liệu')).not.toBeInTheDocument();
   });
 });

@@ -5,18 +5,29 @@ import { SetupWizard } from './components/SetupWizard';
 import { WorkspaceReadinessBanner } from './components/WorkspaceReadinessBanner';
 import { WorkspaceStatusCard } from './components/WorkspaceStatusCard';
 import { WorkspaceHub } from './components/WorkspaceHub';
+import { DashboardView } from './components/DashboardView';
 import { StatusBar } from './components/StatusBar';
 import { ActivateKeyModal } from './components/ActivateKeyModal';
 import { InviteAcceptModal } from './components/InviteAcceptModal';
 import { DrillResultModal } from './components/DrillResultModal';
 import { Sheet, SheetContent } from './components/ui/sheet';
 import {
-  getCurrentOrg, getCurrentOrgFeatures, getCurrentOrgReadiness, getCurrentOrgUsage,
+  getCurrentOrg, getCurrentOrgDashboard, getCurrentOrgFeatures, getCurrentOrgReadiness, getCurrentOrgUsage,
   getPendingInvites, getStoredWorkspaceOrgId, listTemplates, updateCurrentOrgAiExcelImportFeature,
   updateCurrentOrgWebSearchFeature, drillChart,
 } from './api';
 import { supabase } from './lib/supabase';
-import type { ChartDrillResponse, OrgFeatureSettingsResponse, OrgReadinessResponse, OrgSummaryResponse, OrgUsageResponse, PendingInviteDetail, WebSearchMode } from './types';
+import type {
+  ChartDrillResponse,
+  DashboardDrillContext,
+  OrgDashboardResponse,
+  OrgFeatureSettingsResponse,
+  OrgReadinessResponse,
+  OrgSummaryResponse,
+  OrgUsageResponse,
+  PendingInviteDetail,
+  WebSearchMode,
+} from './types';
 import {
   Activity, Database, Loader2, MessageSquare, X,
   PanelLeftClose, PanelLeftOpen, Settings, Sparkles,
@@ -107,6 +118,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const [workspaceOrg, setWorkspaceOrg] = useState<OrgSummaryResponse | null>(null);
   const [workspaceUsage, setWorkspaceUsage] = useState<OrgUsageResponse | null>(null);
   const [workspaceReadiness, setWorkspaceReadiness] = useState<OrgReadinessResponse | null>(null);
+  const [workspaceDashboard, setWorkspaceDashboard] = useState<OrgDashboardResponse | null>(null);
   const [workspaceFeatures, setWorkspaceFeatures] = useState<OrgFeatureSettingsResponse | null>(null);
   const [showHub, setShowHub] = useState(false);
   const [drillResponse, setDrillResponse] = useState<ChartDrillResponse | null>(null);
@@ -243,10 +255,34 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
       setWorkspaceUsage(usage);
       setWorkspaceReadiness(readiness);
       setWorkspaceFeatures(features);
+      if (readiness.is_ready && org.industry === 'mechanical_manufacturing' && String(org.role || '').trim().toLowerCase() !== 'trial') {
+        try {
+          setWorkspaceDashboard(await getCurrentOrgDashboard());
+        } catch {
+          setWorkspaceDashboard(null);
+        }
+      } else {
+        setWorkspaceDashboard(null);
+      }
     } catch (error) {
+      setWorkspaceDashboard(null);
       setWorkspaceError(error instanceof Error ? error.message : 'Không thể tải trạng thái workspace.');
     } finally {
       setWorkspaceLoading(false);
+    }
+  }
+
+  function handlePrepareInvestigation(context: DashboardDrillContext) {
+    try {
+      sessionStorage.setItem(
+        'orca:investigation-draft',
+        JSON.stringify({
+          saved_at: new Date().toISOString(),
+          context,
+        }),
+      );
+    } catch {
+      // Fail-open: dashboard remains usable even when storage is unavailable.
     }
   }
 
@@ -605,18 +641,27 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
                 </Suspense>
               </div>
             ) : !isSetupRoute && !effectiveLatestData ? (
-              <EmptyState
-                workspaceReadiness={workspaceReadiness}
-                isAdminRole={isAdminRole}
-                isOffline={isOffline}
-                starterCards={starterCards}
-                selectedSampleIdx={selectedSampleIdx}
-                onSelectCard={(idx, text) => {
-                  if (isOffline || selectedSampleIdx !== null) return;
-                  setSelectedSampleIdx(idx);
-                  handleSendMessage(text);
-                }}
-              />
+              workspaceDashboard?.supported && workspaceReadiness?.is_ready && workspaceOrg?.industry === 'mechanical_manufacturing' ? (
+                <DashboardView
+                  data={workspaceDashboard}
+                  onAskOrca={handleSendMessage}
+                  onPrepareInvestigation={handlePrepareInvestigation}
+                  investigationEnabled={false}
+                />
+              ) : (
+                <EmptyState
+                  workspaceReadiness={workspaceReadiness}
+                  isAdminRole={isAdminRole}
+                  isOffline={isOffline}
+                  starterCards={starterCards}
+                  selectedSampleIdx={selectedSampleIdx}
+                  onSelectCard={(idx, text) => {
+                    if (isOffline || selectedSampleIdx !== null) return;
+                    setSelectedSampleIdx(idx);
+                    handleSendMessage(text);
+                  }}
+                />
+              )
             ) : null}
           </div>
         </main>
