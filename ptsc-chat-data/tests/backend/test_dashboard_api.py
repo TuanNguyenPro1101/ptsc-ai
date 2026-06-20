@@ -12,6 +12,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import main  # noqa: E402
+from artifact_store import create_artifact  # noqa: E402
 from data_batch_store import create_data_batch, mark_data_batch_committed  # noqa: E402
 from data_connector import build_data_connector  # noqa: E402
 from org_store import update_org_dataset_state  # noqa: E402
@@ -288,6 +289,78 @@ def test_dashboard_honest_state_when_metric_has_no_resolvable_data(tmp_path) -> 
         assert downtime_card["value"] is None
         assert downtime_card["change_abs"] is None
         assert downtime_card["change_pct"] is None
+    finally:
+        main.DB_PATH = original_db_path
+        main.settings.DB_PATH = original_settings_db_path
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.APP_API_KEY = original_app_key
+        main.settings.DATA_CONNECTOR = original_connector
+
+
+def test_dashboard_marks_card_partial_when_metric_has_open_data_issue(tmp_path) -> None:
+    original_db_path = main.DB_PATH
+    original_settings_db_path = main.settings.DB_PATH
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_app_key = main.settings.APP_API_KEY
+    original_connector = main.settings.DATA_CONNECTOR
+
+    main.DB_PATH = str(tmp_path / "dashboard-issues.db")
+    main.settings.DB_PATH = main.DB_PATH
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.APP_API_KEY = "local-secret"
+    main.settings.DATA_CONNECTOR = "sqlite"
+
+    try:
+        with TestClient(main.app) as client:
+            _create_org(client, org_id="dash-issues")
+            _set_org_plan(main.DB_PATH, "dash-issues", "growth")
+            workspace_db = _seed_mechanical_workspace_db(tmp_path / "dash-issues-workspace.db")
+            _activate_workspace(org_id="dash-issues", workspace_db=workspace_db, batch_id="batch-dash-issues")
+
+            create_artifact(
+                type="data_health",
+                tenant_id="dash-issues",
+                created_by="agent:dq",
+                title="Data Health Report — mechanical_manufacturing",
+                content_json={
+                    "checked_at": "2026-06-19T10:00:00Z",
+                    "data_issues": [
+                        {
+                            "id": "issue_sales_revenue",
+                            "title": "Một phần doanh thu tháng gần nhất có thể thiếu vì dòng import bị drop.",
+                            "severity": "high",
+                            "scope": {"table": "fact_sales_order", "field": "revenue", "period": "2026-05", "entity": None},
+                            "impacted": {"count": 2, "pct": 25.0},
+                            "sample_values": ["SO-MAY-2"],
+                            "affected_kpis": ["sales_revenue"],
+                            "business_impact": None,
+                            "likely_cause": "Thiếu product master khi import.",
+                            "remediation_steps": ["Sửa product master", "Upload batch sửa", "Chạy recheck"],
+                            "actions": [{"type": "recheck"}],
+                            "owner": None,
+                            "status": "open",
+                            "source_batch_id": "batch-dash-issues",
+                            "created_at": "2026-06-19T10:00:00Z",
+                            "resolved_at": None,
+                            "evidence": [],
+                        }
+                    ],
+                    "resolved_issues": [],
+                },
+                generated_by_capability="orca.data.quality",
+                model="deterministic",
+                prompt_version="deterministic-v2",
+            )
+
+            res = client.get("/api/orgs/current/dashboard", headers=_dashboard_headers("dash-issues"))
+
+        assert res.status_code == 200, res.text
+        payload = res.json()
+        revenue_card = _card(payload, "sales_revenue")
+        assert payload["data_issue_count"] == 1
+        assert payload["issues"][0]["id"] == "issue_sales_revenue"
+        assert revenue_card["state"] == "partial"
+        assert "doanh thu" in (revenue_card["state_note"] or "").lower()
     finally:
         main.DB_PATH = original_db_path
         main.settings.DB_PATH = original_settings_db_path

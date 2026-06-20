@@ -245,6 +245,20 @@ def _metric_records_by_name(template_slug: str) -> dict[str, dict[str, Any]]:
     }
 
 
+def _validate_metric_catalog(metric_catalog: dict[str, dict[str, Any]]) -> None:
+    required_metric_ids = {
+        str(spec.get("metric_id") or "").strip()
+        for spec in _CARD_SPECS
+        if str(spec.get("metric_id") or "").strip()
+    }
+    missing = sorted(metric_id for metric_id in required_metric_ids if metric_id not in metric_catalog)
+    if missing:
+        raise ValueError(
+            "Dashboard metric config references unknown template metrics: "
+            + ", ".join(missing)
+        )
+
+
 def _build_plan(spec: dict[str, Any]) -> QueryPlan:
     plan_kwargs = dict(spec.get("plan") or {})
     return QueryPlan(
@@ -516,6 +530,7 @@ def build_dashboard(org: dict[str, Any], access_context: dict[str, Any]) -> dict
         }
 
     metric_catalog = _metric_records_by_name(template)
+    _validate_metric_catalog(metric_catalog)
     cards = [
         _build_card(
             org=org,
