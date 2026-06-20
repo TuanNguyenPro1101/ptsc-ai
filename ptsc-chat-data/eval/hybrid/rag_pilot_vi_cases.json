@@ -1,0 +1,63 @@
+[
+  {
+    "id": "semantic_contract_honda",
+    "class": "semantic_lookup",
+    "question": "hợp đồng Honda giá trị và điều khoản thanh toán",
+    "relevant_doc_ids": ["contract_honda"]
+  },
+  {
+    "id": "exact_quote_code",
+    "class": "exact_keyword",
+    "question": "báo giá số BG-2026-MZK-001 đơn giá máy tiện CNC",
+    "relevant_doc_ids": ["quote_mazak"]
+  },
+  {
+    "id": "table_lookup_predictive_maintenance",
+    "class": "table_lookup",
+    "question": "thay vòng bi MC_CNC_TIEN_01 dự kiến chi phí bao nhiêu",
+    "relevant_doc_ids": ["maintenance_predictive"]
+  },
+  {
+    "id": "semantic_spc_quality",
+    "class": "semantic_lookup",
+    "question": "biểu đồ kiểm soát SPC Cpk dung sai kích thước xu hướng drift",
+    "relevant_doc_ids": ["quality_spc"]
+  },
+  {
+    "id": "semantic_inventory_slow_moving",
+    "class": "semantic_lookup",
+    "question": "tồn kho chậm luân chuyển slow-moving obsolete phụ tùng thay thế lỗi thời",
+    "relevant_doc_ids": ["inventory_slow_moving"]
+  },
+  {
+    "id": "followup_contract_honda",
+    "class": "follow_up",
+    "seed_question": "hợp đồng Honda giá trị và điều khoản thanh toán",
+    "question": "còn điều khoản bảo hành thì sao?",
+    "relevant_doc_ids": ["contract_honda"]
+  },
+  {
+    "id": "versioned_maintenance_2025",
+    "class": "stale_version",
+    "question": "kế hoạch bảo trì quý 3 năm 2025 thay trục vít me",
+    "relevant_doc_ids": ["maintenance_q3q4_2025"]
+  },
+  {
+    "id": "versioned_maintenance_2026",
+    "class": "stale_version",
+    "question": "kế hoạch bảo trì phòng ngừa LINE-A LINE-B downtime kế hoạch 2026",
+    "relevant_doc_ids": ["maintenance_q1q2_2026"]
+  },
+  {
+    "id": "unanswerable_contract_code",
+    "class": "unanswerable",
+    "question": "mã hợp đồng ZXQ-998877 có điều khoản đặc biệt nào",
+    "relevant_doc_ids": []
+  },
+  {
+    "id": "unanswerable_machine_model",
+    "class": "unanswerable",
+    "question": "máy ABC-VOID-404 có bảo hành bao lâu",
+    "relevant_doc_ids": []
+  }
+]

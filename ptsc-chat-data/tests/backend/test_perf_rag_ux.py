@@ -82,9 +82,49 @@ def test_select_rag_hits_soft_gate_preserves_minimum_sources():
         mock_settings.RAG_CONFIDENCE_GATE = 0.0
         mock_settings.RAG_DISPLAY_SCORE_GATE = 0.25
         mock_settings.RAG_MAX_DISPLAY_SOURCES = 3
-        result = _select_rag_hits_for_answer(hits)
+        result = _select_rag_hits_for_answer("điều khoản hợp đồng thanh toán", hits)
 
     assert [h["title"] for h in result] == ["Weak A", "Weak B", "Weak C"]
+
+
+def test_select_rag_hits_abstains_when_identifier_is_not_grounded():
+    from routers._query_pipeline import _select_rag_hits_for_answer
+
+    hits = [
+        {
+            "score": 0.9,
+            "title": "Hợp đồng Honda",
+            "content": "Điều khoản thanh toán Net 45 ngày.",
+            "citation": "Hợp đồng Honda, Điều 3",
+        }
+    ]
+    with patch("routers._query_pipeline.settings") as mock_settings:
+        mock_settings.RAG_CONFIDENCE_GATE = 0.0
+        mock_settings.RAG_DISPLAY_SCORE_GATE = 0.0
+        mock_settings.RAG_MAX_DISPLAY_SOURCES = 3
+        result = _select_rag_hits_for_answer("mã hợp đồng ZXQ-998877 có điều khoản gì", hits)
+
+    assert result == []
+
+
+def test_select_rag_hits_keeps_grounded_identifier_match():
+    from routers._query_pipeline import _select_rag_hits_for_answer
+
+    hits = [
+        {
+            "score": 0.2,
+            "title": "Báo giá BG-2026-MZK-001",
+            "content": "Đơn giá máy tiện CNC là 680 triệu đồng.",
+            "citation": "Báo giá BG-2026-MZK-001",
+        }
+    ]
+    with patch("routers._query_pipeline.settings") as mock_settings:
+        mock_settings.RAG_CONFIDENCE_GATE = 0.0
+        mock_settings.RAG_DISPLAY_SCORE_GATE = 0.25
+        mock_settings.RAG_MAX_DISPLAY_SOURCES = 3
+        result = _select_rag_hits_for_answer("báo giá BG-2026-MZK-001 đơn giá bao nhiêu", hits)
+
+    assert [h["title"] for h in result] == ["Báo giá BG-2026-MZK-001"]
 
 
 def test_strip_markdown_artifacts_preserves_answer_highlights():

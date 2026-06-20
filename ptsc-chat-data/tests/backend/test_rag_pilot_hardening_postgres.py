@@ -273,3 +273,49 @@ def test_postgres_ingest_document_is_idempotent_by_checksum_across_paths(
         assert len(list_documents(tenant_id)) == 1
     finally:
         _cleanup_public_rows(rag_pg_config, tenant_ids=[tenant_id], user_ids=[])
+
+
+def test_query_pipeline_abstains_on_identifier_query_without_grounded_match(
+    tmp_path: Path,
+    rag_pg_config: str,
+) -> None:
+    from document_store import ingest_document
+    from routers import _query_pipeline
+
+    class _SessionStore:
+        def get_last_rag_doc_ids(self, _session_id: str) -> list[str]:
+            return []
+
+    tenant_id = f"ragabstain_{uuid.uuid4().hex[:8]}"
+    source = tmp_path / "contract.md"
+    source.write_text(
+        "Hợp đồng Honda quy định thanh toán Net 45 ngày và bảo hành 12 tháng.",
+        encoding="utf-8",
+    )
+
+    try:
+        ingest_document(source, tenant_id=tenant_id)
+        access_context = {
+            "org_id": tenant_id,
+            "user_id": "viewer",
+            "role": "viewer",
+            "department": "ops",
+            "policy": {},
+        }
+        query_req = QueryRequest(
+            question="mã hợp đồng ZXQ-998877 có điều khoản đặc biệt nào",
+            session_id="rag_identifier_abstain",
+        )
+        with request_context_scope(
+            RequestContext(org_id=tenant_id, user_id="viewer", role="viewer", department="ops")
+        ):
+            hits = asyncio.run(
+                _query_pipeline._search_rag_hits(
+                    req=query_req,
+                    access_context=access_context,
+                    session_context_store=_SessionStore(),
+                )
+            )
+        assert hits == []
+    finally:
+        _cleanup_public_rows(rag_pg_config, tenant_ids=[tenant_id], user_ids=[])

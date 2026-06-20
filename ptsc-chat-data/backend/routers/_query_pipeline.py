@@ -49,6 +49,8 @@ from schemas import (
 
 logger = logging.getLogger(__name__)
 
+_RAG_IDENTIFIER_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{3,}")
+
 
 async def _maybe_empty_table_insight(
     tables_used: list[str],
@@ -569,7 +571,7 @@ def _build_rag_query_response(
     synthesized_answer: str | None = None,
 ) -> QueryResponse:
     """Build a `document_lookup` response with optional precomputed synthesis."""
-    hits = _filter_rag_hits_by_confidence(hits)
+    hits = _filter_rag_hits_by_confidence(req.question, hits)
 
     if hits:
         if synthesized_answer:
@@ -647,9 +649,41 @@ def _build_rag_query_response(
     )
 
 
-def _filter_rag_hits_by_confidence(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _extract_query_identifier_tokens(question: str) -> list[str]:
+    identifiers: list[str] = []
+    for raw in _RAG_IDENTIFIER_TOKEN_PATTERN.findall(str(question or "").upper()):
+        has_alpha = any(ch.isalpha() for ch in raw)
+        has_digit = any(ch.isdigit() for ch in raw)
+        has_delimiter = "-" in raw or "_" in raw
+        if (has_delimiter and len(raw) >= 6) or (has_alpha and has_digit and len(raw) >= 5):
+            identifiers.append(raw)
+    return list(dict.fromkeys(identifiers))
+
+
+def _rag_hits_cover_query_identifiers(question: str, hits: list[dict[str, Any]]) -> bool:
+    identifiers = _extract_query_identifier_tokens(question)
+    if not identifiers:
+        return True
+    haystacks = [
+        " ".join(
+            [
+                str(hit.get("title") or ""),
+                str(hit.get("content") or ""),
+                str(hit.get("citation") or ""),
+                str(hit.get("section") or ""),
+                str(hit.get("source_path") or ""),
+            ]
+        ).upper()
+        for hit in hits
+    ]
+    return all(any(identifier in haystack for haystack in haystacks) for identifier in identifiers)
+
+
+def _filter_rag_hits_by_confidence(question: str, hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Suppress low-confidence RAG hits after retrieval/rerank calibration gate."""
     if not hits:
+        return []
+    if not _rag_hits_cover_query_identifiers(question, hits):
         return []
     if all(float(h.get("score") or 0.0) < settings.RAG_CONFIDENCE_GATE for h in hits):
         return []
@@ -687,9 +721,9 @@ def _apply_display_score_gate(hits: list[dict[str, Any]]) -> list[dict[str, Any]
     return [h for h in hits if float(h.get("score") or 0.0) >= gate]
 
 
-def _select_rag_hits_for_answer(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _select_rag_hits_for_answer(question: str, hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Soft-gate sources while keeping synthesis and citations aligned."""
-    confident_hits = _filter_rag_hits_by_confidence(_deduplicate_rag_hits(hits))
+    confident_hits = _filter_rag_hits_by_confidence(question, _deduplicate_rag_hits(hits))
     if not confident_hits:
         return []
 
@@ -945,7 +979,7 @@ async def _search_rag_hits(
         hits = await asyncio.to_thread(rag_rerank, req.question, hits)
     record_stage_latency("rag_rerank", int((time.perf_counter() - rerank_started) * 1000))
 
-    return _select_rag_hits_for_answer(hits)
+    return _select_rag_hits_for_answer(req.question, hits)
 
 
 async def _finalize_document_lookup_from_hits(
@@ -1134,7 +1168,7 @@ async def _handle_hybrid_query(
     # Degrade: SQL failed → RAG-only
     if not fusion.sql_answer:
         rag_hits_raw = (fusion.rag_answer or {}).get("hits", [])
-        rag_hits_raw = _select_rag_hits_for_answer(rag_hits_raw)
+        rag_hits_raw = _select_rag_hits_for_answer(req.question, rag_hits_raw)
         synthesized_answer = await asyncio.to_thread(_synthesize_rag_answer, req.question, rag_hits_raw)
         latency = int((time.time() - start) * 1000)
         record_stage_latency("time_to_final_answer", latency)
