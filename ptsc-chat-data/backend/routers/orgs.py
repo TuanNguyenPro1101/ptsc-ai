@@ -69,6 +69,7 @@ from schemas import (
     OrgActivationResponse,
     OrgDataExportResponse,
     OrgDashboardResponse,
+    OrgInvestigationRequest,
     OrgDefinitionsResponse,
     OrgDefinitionsUpdateRequest,
     OrgDeleteResponse,
@@ -659,6 +660,45 @@ async def current_org_dashboard(
 
     payload = await asyncio.to_thread(_build)
     return OrgDashboardResponse(**payload)
+
+
+@router.post("/api/orgs/current/investigations")
+async def current_org_investigations(
+    body: OrgInvestigationRequest,
+    access_context: dict[str, Any] = Depends(_require_authenticated_access),
+):
+    role = str(access_context.get("role") or "").strip().lower()
+    if role == "trial":
+        raise HTTPException(status_code=402, detail="Activation required")
+    if not body.metric or not body.period:
+        raise HTTPException(status_code=400, detail="metric and period are required")
+    org_id = str(access_context.get("org_id") or "default")
+    org = await asyncio.to_thread(get_org, org_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    from agents.investigation import run_and_create_artifact
+    from workspace_dataset import resolve_workspace_db_path
+
+    db_path = resolve_workspace_db_path(str(settings.DB_PATH or ""), org_id)
+
+    def _run() -> dict[str, Any]:
+        with request_context_scope(
+            RequestContext(
+                org_id=org_id,
+                user_id=str(access_context.get("user_id") or "anonymous"),
+                role=str(access_context.get("role") or ""),
+                department=str(access_context.get("department") or ""),
+            )
+        ):
+            return run_and_create_artifact(
+                metric=body.metric, period=body.period, db_path=db_path, tenant_id=org_id
+            )
+
+    result = await asyncio.to_thread(_run)
+    if "error" in result:
+        raise HTTPException(status_code=404, detail=result["error"])
+    return result
 
 
 @router.get("/api/orgs/current/data-issues", response_model=OrgDataIssuesResponse)

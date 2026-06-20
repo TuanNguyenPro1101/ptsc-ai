@@ -1137,6 +1137,11 @@ class OrgDataIssuesResponse(BaseModel):
     checked_at: str = ""
 
 
+class OrgInvestigationRequest(BaseModel):
+    metric: str
+    period: str
+
+
 class DashboardDrillContext(BaseModel):
     metric: str
     filters: dict[str, Any] = Field(default_factory=dict)
