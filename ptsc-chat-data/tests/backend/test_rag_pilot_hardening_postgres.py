@@ -248,3 +248,28 @@ def test_postgres_lexical_leg_survives_vector_threshold_gate(
         assert hits[0]["fusion_score"] > 0.0
     finally:
         _cleanup_public_rows(rag_pg_config, tenant_ids=[tenant_id], user_ids=[])
+
+
+def test_postgres_ingest_document_is_idempotent_by_checksum_across_paths(
+    tmp_path: Path,
+    rag_pg_config: str,
+) -> None:
+    from document_store import ingest_document, list_documents
+
+    tenant_id = f"ragdup_{uuid.uuid4().hex[:8]}"
+    first = tmp_path / "first_copy.md"
+    second = tmp_path / "second_copy.md"
+    payload = "duplicate checksum content for partner upload"
+    first.write_text(payload, encoding="utf-8")
+    second.write_text(payload, encoding="utf-8")
+
+    try:
+        doc_a = ingest_document(first, tenant_id=tenant_id)
+        doc_b = ingest_document(second, tenant_id=tenant_id)
+
+        assert doc_a.doc_id == doc_b.doc_id
+        assert doc_b.telemetry["idempotent"] is True
+        assert doc_b.telemetry["duplicate_of_doc_id"] == doc_a.doc_id
+        assert len(list_documents(tenant_id)) == 1
+    finally:
+        _cleanup_public_rows(rag_pg_config, tenant_ids=[tenant_id], user_ids=[])

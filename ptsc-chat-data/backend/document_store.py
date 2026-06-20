@@ -5,7 +5,7 @@ import json
 import logging
 import re
 import csv
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -37,6 +37,20 @@ class IngestedDocument:
     chunks: int
     source_path: str
     doc_type: str
+    telemetry: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class DocumentReadResult:
+    chunks: list[DocumentChunk]
+    parser_used: str
+    conversion_status: str = ""
+    warnings: list[str] = field(default_factory=list)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+class DocumentExtractionError(ValueError):
+    """Raised when a document cannot be extracted into meaningful RAG chunks."""
 
 
 STRUCTURED_DATA_NUDGE_MESSAGE = (
@@ -188,11 +202,40 @@ def _read_csv(path: Path) -> list[DocumentChunk]:
     return [DocumentChunk(content=text, page=None, section=path.stem)]
 
 
-def _read_pdf(path: Path) -> list[DocumentChunk]:
+def _normalize_tabular_rows(rows: list[list[Any]]) -> list[list[str]]:
+    normalized: list[list[str]] = []
+    max_width = 0
+    for row in rows:
+        values = [str(cell or "").strip() for cell in row]
+        while values and not values[-1]:
+            values.pop()
+        if not values or not any(values):
+            continue
+        normalized.append(values)
+        max_width = max(max_width, len(values))
+    if max_width <= 0:
+        return []
+    return [row + [""] * (max_width - len(row)) for row in normalized]
+
+
+def _render_table_rows(rows: list[list[Any]]) -> str:
+    normalized = _normalize_tabular_rows(rows)
+    return "\n".join(" | ".join(row) for row in normalized)
+
+
+def _count_pdf_pages(path: Path) -> int:
     try:
         from pypdf import PdfReader
     except ImportError as exc:
-        raise RuntimeError("PDF ingestion requires pypdf. Install backend requirements first.") from exc
+        raise DocumentExtractionError("PDF ingestion requires pypdf. Install backend requirements first.") from exc
+    return len(PdfReader(str(path)).pages)
+
+
+def _read_pdf_result(path: Path) -> DocumentReadResult:
+    try:
+        from pypdf import PdfReader
+    except ImportError as exc:
+        raise DocumentExtractionError("PDF ingestion requires pypdf. Install backend requirements first.") from exc
     reader = PdfReader(str(path))
     pdf_tables = _extract_pdf_tables_by_page(path)
     chunks: list[DocumentChunk] = []
@@ -204,16 +247,23 @@ def _read_pdf(path: Path) -> list[DocumentChunk]:
             combined = f"{combined}\n\n[BẢNG DỮ LIỆU]\n{table_text}" if combined else table_text
         if combined:
             chunks.append(DocumentChunk(content=combined, page=index, section=f"p.{index}"))
-    return chunks
+    if not chunks:
+        raise DocumentExtractionError(
+            "PDF không có text layer có thể trích xuất. Vui lòng OCR file trước khi upload."
+        )
+    return DocumentReadResult(
+        chunks=chunks,
+        parser_used="pypdf",
+        metadata={
+            "page_count": len(reader.pages),
+            "table_count": len(pdf_tables),
+            "ocr_required": False,
+        },
+    )
 
 
 def _format_pdf_table(table: list[list[Any]]) -> str:
-    rows = []
-    for row in table:
-        cells = [str(cell or "").strip() for cell in row]
-        if any(cells):
-            rows.append(" | ".join(cells))
-    return "\n".join(rows)
+    return _render_table_rows(table)
 
 
 def _extract_pdf_tables_by_page(path: Path) -> dict[int, str]:
@@ -239,26 +289,158 @@ def _extract_pdf_tables_by_page(path: Path) -> dict[int, str]:
         return {}
 
 
-def _read_docx(path: Path) -> list[DocumentChunk]:
+def _read_docx_result(path: Path) -> DocumentReadResult:
     try:
         from docx import Document
     except ImportError as exc:
-        raise RuntimeError("DOCX ingestion requires python-docx. Install backend requirements first.") from exc
+        raise DocumentExtractionError(
+            "DOCX ingestion requires python-docx. Install backend requirements first."
+        ) from exc
     doc = Document(str(path))
-    paragraphs = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
-    return [DocumentChunk(content="\n\n".join(paragraphs), section=path.stem)]
+    parts = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
+    table_count = 0
+    for index, table in enumerate(doc.tables, start=1):
+        rendered = _render_table_rows([[cell.text for cell in row.cells] for row in table.rows])
+        if not rendered:
+            continue
+        table_count += 1
+        parts.append(f"[BẢNG {index}]\n{rendered}")
+    content = "\n\n".join(part for part in parts if part).strip()
+    if not content:
+        raise DocumentExtractionError("DOCX không có nội dung có thể trích xuất.")
+    return DocumentReadResult(
+        chunks=[DocumentChunk(content=content, section=path.stem)],
+        parser_used="python-docx",
+        metadata={"table_count": table_count},
+    )
 
 
-def read_document(path: str | Path) -> list[DocumentChunk]:
+def _read_pptx_result(path: Path) -> DocumentReadResult:
+    try:
+        from pptx import Presentation
+    except ImportError as exc:
+        raise DocumentExtractionError(
+            "PPTX ingestion requires python-pptx. Install backend requirements first."
+        ) from exc
+
+    presentation = Presentation(str(path))
+    chunks: list[DocumentChunk] = []
+    table_count = 0
+    for slide_index, slide in enumerate(presentation.slides, start=1):
+        parts: list[str] = []
+        for shape in slide.shapes:
+            text = str(getattr(shape, "text", "") or "").strip()
+            if text:
+                parts.append(text)
+            if getattr(shape, "has_table", False):
+                rows = [
+                    [cell.text for cell in row.cells]
+                    for row in shape.table.rows
+                ]
+                rendered = _render_table_rows(rows)
+                if rendered:
+                    table_count += 1
+                    parts.append(f"[BẢNG]\n{rendered}")
+        content = "\n\n".join(part for part in parts if part).strip()
+        if content:
+            chunks.append(DocumentChunk(content=content, page=slide_index, section=f"slide {slide_index}"))
+    if not chunks:
+        raise DocumentExtractionError("PPTX không có nội dung có thể trích xuất.")
+    return DocumentReadResult(
+        chunks=chunks,
+        parser_used="python-pptx",
+        metadata={
+            "slide_count": len(presentation.slides),
+            "table_count": table_count,
+        },
+    )
+
+
+def _read_xlsx_result(path: Path) -> DocumentReadResult:
+    try:
+        from openpyxl import load_workbook
+    except ImportError as exc:
+        raise DocumentExtractionError(
+            "XLSX ingestion requires openpyxl. Install backend requirements first."
+        ) from exc
+
+    workbook = load_workbook(path, read_only=True, data_only=True)
+    chunks: list[DocumentChunk] = []
+    try:
+        for sheet in workbook.worksheets:
+            rows = [
+                list(row)
+                for row in sheet.iter_rows(values_only=True)
+            ]
+            rendered = _render_table_rows(rows)
+            if not rendered:
+                continue
+            content = f"[SHEET] {sheet.title}\n{rendered}"
+            chunks.append(DocumentChunk(content=content, section=sheet.title))
+    finally:
+        workbook.close()
+    if not chunks:
+        raise DocumentExtractionError("XLSX không có ô dữ liệu có thể trích xuất.")
+    return DocumentReadResult(
+        chunks=chunks,
+        parser_used="openpyxl",
+        metadata={"sheet_count": len(chunks)},
+    )
+
+
+def _build_markitdown_result(
+    source: Path,
+    md_result: Any,
+    *,
+    warnings: list[str] | None = None,
+) -> DocumentReadResult | None:
+    if md_result.conversion_status != "converted" or not md_result.markdown.strip():
+        return None
+
+    chunks: list[DocumentChunk] = [
+        DocumentChunk(content=md_result.markdown, page=None, section=source.stem)
+    ]
+    metadata: dict[str, Any] = {
+        "conversion_status": md_result.conversion_status,
+        "parser_used": "markitdown",
+        "source_format": md_result.source_format or source.suffix.lower(),
+    }
+    collected_warnings = list(warnings or []) + list(md_result.warnings or [])
+    if source.suffix.lower() == ".pdf":
+        pdf_tables = _extract_pdf_tables_by_page(source)
+        if pdf_tables:
+            table_text = "\n\n".join(
+                f"[BẢNG DỮ LIỆU - trang {pg}]\n{t}"
+                for pg, t in sorted(pdf_tables.items())
+            )
+            chunks.append(DocumentChunk(content=table_text, section=f"{source.stem}_tables"))
+        try:
+            metadata["page_count"] = _count_pdf_pages(source)
+        except Exception:
+            metadata["page_count"] = 0
+            collected_warnings.append("Không đọc được số trang PDF từ parser phụ trợ.")
+        metadata["table_count"] = len(pdf_tables)
+        metadata["ocr_required"] = False
+    return DocumentReadResult(
+        chunks=chunks,
+        parser_used="markitdown",
+        conversion_status=md_result.conversion_status,
+        warnings=collected_warnings,
+        metadata=metadata,
+    )
+
+
+def extract_document(path: str | Path) -> DocumentReadResult:
     source = Path(path)
     suffix = source.suffix.lower()
+    warnings: list[str] = []
+    conversion_status = ""
 
-    # Attempt MarkItDown normalization first for binary formats (PDF/Office).
-    # Produces cleaner heading/list/table Markdown for semantic chunking.
-    # Falls back silently to existing extractors on any failure.
     if suffix in {".pdf", ".docx", ".pptx", ".xlsx"}:
+        md_result = None
         try:
             from document_markdown import convert_upload_to_markdown
+
             md_result = convert_upload_to_markdown(
                 file_path=source,
                 filename=source.name,
@@ -266,33 +448,66 @@ def read_document(path: str | Path) -> list[DocumentChunk]:
                 org_id=None,
                 purpose="rag",
             )
-            if md_result.conversion_status == "converted" and md_result.markdown.strip():
-                chunks: list[DocumentChunk] = [
-                    DocumentChunk(content=md_result.markdown, page=None, section=source.stem)
-                ]
-                # For PDFs, append pdfplumber table extraction as supplementary evidence;
-                # MarkItDown PDF extraction may miss complex table structures.
-                if suffix == ".pdf":
-                    pdf_tables = _extract_pdf_tables_by_page(source)
-                    if pdf_tables:
-                        table_text = "\n\n".join(
-                            f"[BẢNG DỮ LIỆU - trang {pg}]\n{t}"
-                            for pg, t in sorted(pdf_tables.items())
-                        )
-                        chunks.append(DocumentChunk(content=table_text, section=f"{source.stem}_tables"))
-                return chunks
+            conversion_status = str(md_result.conversion_status or "")
+            result = _build_markitdown_result(source, md_result)
+            if result is not None:
+                return result
         except Exception as exc:
+            conversion_status = conversion_status or "failed"
+            warnings.append(f"MarkItDown fallback: {type(exc).__name__}")
             _log.warning("MarkItDown normalization skipped for %s, using fallback: %s", source.name, exc)
+        if md_result and md_result.conversion_status in {"failed", "skipped"} and md_result.warnings:
+            warnings.extend(str(item) for item in md_result.warnings if str(item).strip())
 
     if suffix in {".txt", ".md"}:
-        return _read_text(source)
+        chunks = _read_text(source)
+        if not any(chunk.content.strip() for chunk in chunks):
+            raise DocumentExtractionError("Tệp văn bản rỗng, không có nội dung để lập chỉ mục.")
+        return DocumentReadResult(
+            chunks=chunks,
+            parser_used="text",
+            conversion_status=conversion_status,
+            warnings=warnings,
+        )
     if suffix == ".csv":
-        return _read_csv(source)
+        chunks = _read_csv(source)
+        if not any(chunk.content.strip() for chunk in chunks):
+            raise DocumentExtractionError("CSV rỗng, không có nội dung để lập chỉ mục.")
+        return DocumentReadResult(
+            chunks=chunks,
+            parser_used="csv",
+            conversion_status=conversion_status,
+            warnings=warnings,
+        )
     if suffix == ".pdf":
-        return _read_pdf(source)
+        result = _read_pdf_result(source)
+        result.warnings.extend(warnings)
+        result.conversion_status = conversion_status
+        result.metadata["conversion_status"] = conversion_status
+        return result
     if suffix == ".docx":
-        return _read_docx(source)
+        result = _read_docx_result(source)
+        result.warnings.extend(warnings)
+        result.conversion_status = conversion_status
+        result.metadata["conversion_status"] = conversion_status
+        return result
+    if suffix == ".pptx":
+        result = _read_pptx_result(source)
+        result.warnings.extend(warnings)
+        result.conversion_status = conversion_status
+        result.metadata["conversion_status"] = conversion_status
+        return result
+    if suffix == ".xlsx":
+        result = _read_xlsx_result(source)
+        result.warnings.extend(warnings)
+        result.conversion_status = conversion_status
+        result.metadata["conversion_status"] = conversion_status
+        return result
     raise ValueError("Supported RAG document formats: .txt, .md, .csv, .pdf, .docx, .pptx, .xlsx")
+
+
+def read_document(path: str | Path) -> list[DocumentChunk]:
+    return extract_document(path).chunks
 
 
 def _is_numeric_cell(value: Any) -> bool:
@@ -495,6 +710,63 @@ class RagDocLimitError(RuntimeError):
     """Raised when indexing a new RAG document would exceed the org's tier limit."""
 
 
+def _file_checksum(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def find_document_by_checksum(
+    tenant_id: str | None,
+    checksum: str,
+) -> dict[str, Any] | None:
+    resolved_tenant_id = _current_tenant_id(tenant_id)
+    resolved_checksum = str(checksum or "").strip().lower()
+    if not resolved_checksum:
+        return None
+    ensure_document_tables()
+    with _connect() as conn:
+        row = conn.execute(
+            """
+            SELECT
+                d.doc_id,
+                d.title,
+                d.doc_type,
+                d.source_path,
+                d.metadata,
+                COUNT(c.chunk_id) AS chunk_count
+            FROM documents d
+            LEFT JOIN document_chunks c
+              ON c.doc_id = d.doc_id
+             AND c.tenant_id = d.tenant_id
+            WHERE d.tenant_id = %s
+              AND LOWER(COALESCE(d.metadata->>'file_checksum', '')) = %s
+            GROUP BY d.doc_id, d.title, d.doc_type, d.source_path, d.metadata
+            ORDER BY d.created_at DESC
+            LIMIT 1
+            """,
+            (resolved_tenant_id, resolved_checksum),
+        ).fetchone()
+    if not row:
+        return None
+    meta = row.get("metadata") or {}
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta)
+        except Exception:
+            meta = {}
+    return {
+        "doc_id": row["doc_id"],
+        "title": row["title"],
+        "doc_type": row["doc_type"],
+        "source_path": row["source_path"],
+        "chunks": int(row.get("chunk_count") or 0),
+        "metadata": meta if isinstance(meta, dict) else {},
+    }
+
+
 def _enforce_rag_doc_limit(tenant_id: str, doc_id: str) -> None:
     """Block NEW RAG docs past the tier limit. Re-indexing an existing doc (replace)
     and unprovisioned/demo orgs are always allowed."""
@@ -536,14 +808,48 @@ def ingest_document(
     ensure_document_tables()
     source = Path(path)
     resolved_tenant_id = _current_tenant_id(tenant_id)
-    raw_chunks = read_document(source)
+    checksum = _file_checksum(source)
+    existing = find_document_by_checksum(resolved_tenant_id, checksum)
+    if existing:
+        existing_meta = existing.get("metadata") or {}
+        return IngestedDocument(
+            doc_id=str(existing["doc_id"]),
+            title=str(existing["title"]),
+            chunks=int(existing.get("chunks") or 0),
+            source_path=str(existing.get("source_path") or source),
+            doc_type=str(existing["doc_type"]),
+            telemetry={
+                "conversion_status": str(existing_meta.get("conversion_status") or ""),
+                "parser_used": str(existing_meta.get("parser_used") or ""),
+                "warnings": list(existing_meta.get("warnings") or []),
+                "page_count": int(existing_meta.get("page_count") or 0),
+                "sheet_count": int(existing_meta.get("sheet_count") or 0),
+                "slide_count": int(existing_meta.get("slide_count") or 0),
+                "table_count": int(existing_meta.get("table_count") or 0),
+                "checksum": checksum,
+                "idempotent": True,
+                "duplicate_of_doc_id": str(existing["doc_id"]),
+            },
+        )
+
+    extracted = extract_document(source)
+    raw_chunks = extracted.chunks
     chunks = split_chunks(raw_chunks)
+    if not chunks:
+        raise DocumentExtractionError("Tài liệu không có đoạn nội dung nào đủ nghĩa để lập chỉ mục.")
     resolved_doc_id = _doc_id_for_path(source, resolved_tenant_id)
     resolved_title = title or source.stem.replace("_", " ").replace("-", " ")
     resolved_type = doc_type or infer_doc_type(source)
     departments = allowed_departments or []
     projects = project_ids or []
-    meta = metadata or {}
+    meta = {
+        **(metadata or {}),
+        **dict(extracted.metadata or {}),
+        "warnings": list(extracted.warnings or []),
+        "parser_used": extracted.parser_used,
+        "conversion_status": extracted.conversion_status or str((extracted.metadata or {}).get("conversion_status") or ""),
+        "file_checksum": checksum,
+    }
     _enforce_rag_doc_limit(resolved_tenant_id, resolved_doc_id)
 
     # Batch-embed chunks once (cheaper than per-chunk for OpenAI/E5).
@@ -611,6 +917,18 @@ def ingest_document(
         chunks=len(chunks),
         source_path=str(source),
         doc_type=resolved_type,
+        telemetry={
+            "conversion_status": str(meta.get("conversion_status") or ""),
+            "parser_used": str(meta.get("parser_used") or ""),
+            "warnings": list(meta.get("warnings") or []),
+            "page_count": int(meta.get("page_count") or 0),
+            "sheet_count": int(meta.get("sheet_count") or 0),
+            "slide_count": int(meta.get("slide_count") or 0),
+            "table_count": int(meta.get("table_count") or 0),
+            "checksum": checksum,
+            "idempotent": False,
+            "duplicate_of_doc_id": "",
+        },
     )
 
 
