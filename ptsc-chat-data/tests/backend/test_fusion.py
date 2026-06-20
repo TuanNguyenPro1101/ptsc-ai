@@ -293,8 +293,8 @@ def test_fusion_strips_markdown_and_does_not_fabricate_lead(monkeypatch) -> None
     result = F.FusionResult(
         sql_answer={
             "rows": [
-                {"machine_name": "Makino V33 CNC Mill", "sales_revenue": 8_070_000_000},
-                {"machine_name": "AIDA NC1 Press 110T", "sales_revenue": 4_000_000_000},
+                {"machine_name": "Makino V33 CNC Mill", "sales_revenue": 8_070_000_000, "downtime_hours": 5.83},
+                {"machine_name": "AIDA NC1 Press 110T", "sales_revenue": 4_000_000_000, "downtime_hours": 19.05},
             ]
         },
         rag_answer={
@@ -389,3 +389,78 @@ def test_sql_authority_headline_surfaces_gross_margin_pct_for_margin_questions()
     rev_q = "Doanh thu theo khách hàng tháng này là bao nhiêu?"
     rev_headline = F._sql_authority_headline(rev_q, sql)
     assert "Khách hàng B" in rev_headline
+
+
+def test_fusion_falls_back_when_narrative_has_fake_citation(monkeypatch) -> None:
+    from config import settings
+
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "sk-test-key")
+    monkeypatch.setattr(
+        F,
+        "generate_text_sync",
+        lambda **_: "Theo dữ liệu SQL, month 2026-03 có revenue = 12345. Điều khoản thanh toán là 30 ngày. [2]",
+    )
+
+    result = F.FusionResult(
+        sql_answer={"rows": [{"month": "2026-03", "revenue": 12345}]},
+        rag_answer={
+            "hits": [
+                {
+                    "citation": "Hợp đồng A, Điều 4",
+                    "content": "Thanh toán trong vòng 30 ngày kể từ ngày nghiệm thu.",
+                    "title": "Hợp đồng A",
+                }
+            ],
+            "passages": [
+                {
+                    "source": "Hợp đồng A, Điều 4",
+                    "content": "Thanh toán trong vòng 30 ngày kể từ ngày nghiệm thu.",
+                }
+            ],
+        },
+        has_result=True,
+    )
+
+    fused = F.fuse_responses("Doanh thu tháng 3 là bao nhiêu?", result)
+
+    assert fused.is_fused is False
+    assert fused.narrative.startswith("Kết luận:")
+    assert "Bằng chứng SQL:" in fused.narrative
+    assert "Nguồn:" in fused.narrative
+
+
+def test_fusion_falls_back_when_narrative_has_unverified_number(monkeypatch) -> None:
+    from config import settings
+
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "sk-test-key")
+    monkeypatch.setattr(
+        F,
+        "generate_text_sync",
+        lambda **_: "Theo dữ liệu SQL, month 2026-03 có revenue = 99999. Điều khoản thanh toán là 30 ngày. [1]",
+    )
+
+    result = F.FusionResult(
+        sql_answer={"rows": [{"month": "2026-03", "revenue": 12345}]},
+        rag_answer={
+            "hits": [
+                {
+                    "citation": "Hợp đồng A, Điều 4",
+                    "content": "Thanh toán trong vòng 30 ngày kể từ ngày nghiệm thu.",
+                    "title": "Hợp đồng A",
+                }
+            ],
+            "passages": [
+                {
+                    "source": "Hợp đồng A, Điều 4",
+                    "content": "Thanh toán trong vòng 30 ngày kể từ ngày nghiệm thu.",
+                }
+            ],
+        },
+        has_result=True,
+    )
+
+    fused = F.fuse_responses("Doanh thu tháng 3 là bao nhiêu?", result)
+
+    assert fused.is_fused is False
+    assert "99999" not in fused.narrative
+    assert "12345" in fused.narrative

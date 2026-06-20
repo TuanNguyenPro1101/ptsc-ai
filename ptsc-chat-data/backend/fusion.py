@@ -17,6 +17,7 @@ from typing import Any
 
 from llm import generate_text_sync
 from pii import mask as _pii_mask
+from rag_grounding import verify_hybrid_answer
 from semantic import field_label
 
 
@@ -222,12 +223,29 @@ def fuse_responses(
             # rewrites entity names without understanding which row/fact they
             # belong to, fabricating false statements. Lead consistency is now
             # steered by the fusion prompt (SQL lead = the authority) only.
-            result.narrative = _strip_fusion_markdown_artifacts(
+            candidate = _strip_fusion_markdown_artifacts(
                 _guard_metric_sql_authority(question, guarded, result.sql_answer)
             )
-            result.is_fused = True
+            rag_hits = list((result.rag_answer or {}).get("hits") or [])
+            grounded = verify_hybrid_answer(
+                candidate,
+                rag_hits=rag_hits,
+                sql_answer=result.sql_answer,
+            )
+            if grounded.ok:
+                result.narrative = candidate
+                result.is_fused = True
+            else:
+                result.narrative = _deterministic_fusion_fallback(
+                    question,
+                    result,
+                    grounded.issues,
+                )
     except Exception:
         pass  # return result without narrative; callers handle degraded mode
+
+    if result.sql_answer is not None and result.rag_answer is not None and not result.narrative:
+        result.narrative = _deterministic_fusion_fallback(question, result, ["fusion_unavailable"])
 
     return result
 
@@ -494,6 +512,36 @@ def _guard_fusion_narrative(question: str, narrative: str, pinned_facts: str) ->
                 "đặt cọc 40% khi xác nhận PO, 60% còn lại trong vòng 15 ngày sau nghiệm thu. [tài liệu]"
             )
     return narrative
+
+
+def _deterministic_fusion_fallback(
+    question: str,
+    result: FusionResult,
+    issues: list[str],
+) -> str:
+    sql_summary = _summarise_sql(result.sql_answer or {})
+    rag_summary = _summarise_rag(result.rag_answer or {})
+    headline = _sql_authority_headline(question, result.sql_answer)
+    rag_hits = list((result.rag_answer or {}).get("hits") or [])
+    citations = [str(hit.get("citation") or hit.get("title") or "").strip() for hit in rag_hits[:3]]
+    source_text = "; ".join(item for item in citations if item) or "Không có nguồn tài liệu đủ mạnh."
+    impact = (
+        "Câu trả lời hợp nhất tự động đã bị hạ cấp vì kiểm tra trust phát hiện citation hoặc số liệu không được grounding chắc chắn."
+        if issues
+        else "Trả lời theo deterministic fallback để giữ SQL là authority cho KPI nội bộ."
+    )
+    actions = (
+        "Ưu tiên xác nhận KPI theo SQL; dùng tài liệu để bổ sung điều khoản/SOP. Nếu tài liệu nêu số khác SQL, coi đó là bối cảnh tham khảo và nêu rõ chênh lệch."
+    )
+    parts = [
+        f"Kết luận: {headline or 'Không đủ số liệu SQL để tạo headline KPI, nên chỉ dùng tài liệu làm tham khảo có kiểm soát.'}",
+        f"Bằng chứng SQL: {sql_summary}",
+        f"Bằng chứng tài liệu: {rag_summary}",
+        f"Tác động: {impact}",
+        f"Hành động đề xuất: {actions}",
+        f"Nguồn: {source_text}",
+    ]
+    return "\n\n".join(parts).strip()
 
 
 def _format_single_pipeline(result: FusionResult) -> str:

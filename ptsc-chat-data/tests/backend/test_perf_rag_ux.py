@@ -221,7 +221,7 @@ def test_fusion_metric_headline_prefers_sql_number(monkeypatch):
 
     fused = fuse_responses("doanh thu tháng 3 là bao nhiêu?", result)
 
-    assert fused.narrative.startswith("Theo dữ liệu SQL")
+    assert "Theo dữ liệu SQL" in fused.narrative
     assert "12345" in fused.narrative.split("\n\n", 1)[0]
     assert "999" in fused.narrative
 
