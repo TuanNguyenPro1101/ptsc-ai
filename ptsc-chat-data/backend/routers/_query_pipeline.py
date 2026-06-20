@@ -29,6 +29,7 @@ from insight import (
 )
 from observability import finalize_trace, record_stage_latency
 from rag_reranker import rerank as rag_rerank
+from rag_scope import resolve_rag_scope
 from request_intent import RequestIntentDecision
 from routers._audit import _append_audit_log, _append_query_log
 from semantic import field_labels
@@ -907,13 +908,9 @@ async def _search_rag_hits(
     access_context: dict[str, Any] | None,
     session_context_store: Any,
 ) -> list[dict[str, Any]]:
-    department = ""
-    scoped_projects: list[str] = []
-    if isinstance(access_context, dict):
-        department = str(access_context.get("department") or "").strip()
-        policy = access_context.get("policy") if isinstance(access_context.get("policy"), dict) else {}
-        if isinstance(policy, dict):
-            scoped_projects = [str(v) for v in (policy.get("project") or [])]
+    scope = resolve_rag_scope(access_context)
+    if scope.blocked:
+        return []
 
     last_rag_ids: list[str] = []
     try:
@@ -927,8 +924,8 @@ async def _search_rag_hits(
         req.question,
         top_k=settings.RAG_TOP_K,
         doc_types=[],
-        department=department,
-        project_ids=scoped_projects,
+        department=scope.department,
+        project_ids=list(scope.project_ids),
     )
     if last_rag_ids and not any(h.get("doc_id") in last_rag_ids for h in hits):
         prior = await asyncio.to_thread(
@@ -936,8 +933,8 @@ async def _search_rag_hits(
             req.question,
             top_k=settings.RAG_TOP_K,
             doc_types=[],
-            department=department,
-            project_ids=scoped_projects,
+            department=scope.department,
+            project_ids=list(scope.project_ids),
             threshold=0.0,
         )
         hits = [h for h in prior if h.get("doc_id") in last_rag_ids][: settings.RAG_TOP_K] or hits

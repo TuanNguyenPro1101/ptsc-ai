@@ -157,8 +157,9 @@ def ensure_document_tables() -> None:
             pass  # table may not exist yet (first run) — CREATE TABLE above handles it
 
 
-def _doc_id_for_path(path: Path) -> str:
-    digest = hashlib.sha256(str(path.resolve()).encode("utf-8")).hexdigest()[:16]
+def _doc_id_for_path(path: Path, tenant_id: str) -> str:
+    identity = f"{tenant_id}:{path.resolve()}"
+    digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
     return f"doc_{digest}"
 
 
@@ -534,15 +535,15 @@ def ingest_document(
 ) -> IngestedDocument:
     ensure_document_tables()
     source = Path(path)
+    resolved_tenant_id = _current_tenant_id(tenant_id)
     raw_chunks = read_document(source)
     chunks = split_chunks(raw_chunks)
-    resolved_doc_id = _doc_id_for_path(source)
+    resolved_doc_id = _doc_id_for_path(source, resolved_tenant_id)
     resolved_title = title or source.stem.replace("_", " ").replace("-", " ")
     resolved_type = doc_type or infer_doc_type(source)
     departments = allowed_departments or []
     projects = project_ids or []
     meta = metadata or {}
-    resolved_tenant_id = _current_tenant_id(tenant_id)
     _enforce_rag_doc_limit(resolved_tenant_id, resolved_doc_id)
 
     # Batch-embed chunks once (cheaper than per-chunk for OpenAI/E5).
@@ -551,7 +552,14 @@ def ingest_document(
     embed_model = embedding_model_name()
 
     with _connect() as conn:
-        conn.execute("DELETE FROM documents WHERE doc_id = %s", (resolved_doc_id,))
+        conn.execute(
+            "DELETE FROM document_chunks WHERE tenant_id = %s AND doc_id = %s",
+            (resolved_tenant_id, resolved_doc_id),
+        )
+        conn.execute(
+            "DELETE FROM documents WHERE tenant_id = %s AND doc_id = %s",
+            (resolved_tenant_id, resolved_doc_id),
+        )
         conn.execute(
             """
             INSERT INTO documents (

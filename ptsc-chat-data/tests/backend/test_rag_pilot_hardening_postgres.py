@@ -1,0 +1,221 @@
+"""RAG pilot hardening regressions on the real Postgres document store."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import sys
+import uuid
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from config import settings
+from request_context import RequestContext, request_context_scope
+from schemas import QueryRequest
+
+pytestmark = pytest.mark.postgres
+
+
+def _database_url() -> str:
+    return (
+        os.environ.get("TEST_DATABASE_URL")
+        or os.environ.get("DATABASE_URL")
+        or "postgresql://ptsc:ptsc@localhost:5432/ptsc_ai"
+    ).strip()
+
+
+@pytest.fixture()
+def pg_url() -> str:
+    url = _database_url()
+    if not url.startswith("postgres"):
+        pytest.skip("no Postgres DATABASE_URL for the postgres lane")
+    try:
+        import psycopg
+
+        with psycopg.connect(url, connect_timeout=3) as conn:
+            conn.execute("SELECT 1")
+    except Exception as exc:  # pragma: no cover - environment dependent
+        pytest.skip(f"Postgres not reachable ({exc}); `docker compose up -d postgres --wait`")
+    return url
+
+
+@pytest.fixture()
+def rag_pg_config(monkeypatch: pytest.MonkeyPatch, pg_url: str):
+    from operational_store import OperationalStore, reset_pg_ops_tables_ensured
+    from postgres_pool import close_all_pools
+
+    monkeypatch.setattr(settings, "ENABLE_RAG", True)
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "sk-test-key")
+    monkeypatch.setattr(settings, "APP_API_KEY", "local-secret")
+    monkeypatch.setattr(settings, "AUTH_ENABLED", False)
+    monkeypatch.setattr(settings, "RBAC_ENABLED", True)
+    monkeypatch.setattr(settings, "DATA_CONNECTOR", "postgres")
+    monkeypatch.setattr(settings, "DATABASE_URL", pg_url)
+    monkeypatch.setattr(settings, "RAG_DATABASE_URL", pg_url)
+    monkeypatch.setattr(settings, "OPERATIONS_STORE", "postgres")
+    monkeypatch.setattr(settings, "OPERATIONS_DATABASE_URL", pg_url)
+    monkeypatch.setattr(settings, "RAG_EMBEDDING_MODEL", "local-hash-v1")
+    monkeypatch.setattr(settings, "RAG_RERANKER_ENABLED", False)
+    monkeypatch.setattr(settings, "RAG_CONFIDENCE_GATE", 0.0)
+    monkeypatch.setattr(settings, "RAG_DISPLAY_SCORE_GATE", 0.0)
+    close_all_pools()
+    reset_pg_ops_tables_ensured()
+    OperationalStore("unused.db").ensure_tables()
+    yield pg_url
+    close_all_pools()
+    reset_pg_ops_tables_ensured()
+
+
+def _cleanup_public_rows(pg_url: str, *, tenant_ids: list[str], user_ids: list[str]) -> None:
+    import psycopg
+
+    with psycopg.connect(pg_url, connect_timeout=10) as conn:
+        conn.execute("DELETE FROM public.document_chunks WHERE tenant_id = ANY(%s)", (tenant_ids,))
+        conn.execute("DELETE FROM public.documents WHERE tenant_id = ANY(%s)", (tenant_ids,))
+        conn.execute("DELETE FROM public.pilot_user_policy WHERE user_id = ANY(%s)", (user_ids,))
+        conn.commit()
+
+
+def _insert_policy(pg_url: str, *, user_id: str, role: str, scope_type: str, scope_value: str) -> None:
+    import psycopg
+
+    with psycopg.connect(pg_url, connect_timeout=10) as conn:
+        conn.execute(
+            """
+            INSERT INTO public.pilot_user_policy (user_id, role, scope_type, scope_value)
+            VALUES (%s, %s, %s, %s)
+            ON CONFLICT (user_id, scope_type, scope_value) DO NOTHING
+            """,
+            (user_id, role, scope_type, scope_value),
+        )
+        conn.commit()
+
+
+def _headers(*, org_id: str, user_id: str, role: str = "viewer", department: str = "ops") -> dict[str, str]:
+    return {
+        "X-App-Key": "local-secret",
+        "X-App-Org-Id": org_id,
+        "X-App-User": user_id,
+        "X-App-Role": role,
+        "X-App-Department": department,
+    }
+
+
+def test_postgres_document_identity_is_tenant_scoped_for_same_source_path(
+    tmp_path: Path,
+    rag_pg_config: str,
+) -> None:
+    from document_store import delete_document, ingest_document, list_documents
+
+    tenant_a = f"ragtenanta_{uuid.uuid4().hex[:8]}"
+    tenant_b = f"ragtenantb_{uuid.uuid4().hex[:8]}"
+    source = tmp_path / "shared_sample.md"
+    source.write_text("same path shared sample corpus content", encoding="utf-8")
+
+    try:
+        doc_a = ingest_document(source, tenant_id=tenant_a, metadata={"bootstrap": "sample_corpus"})
+        doc_b = ingest_document(source, tenant_id=tenant_b, metadata={"bootstrap": "sample_corpus"})
+
+        assert doc_a.doc_id != doc_b.doc_id
+        assert [item["doc_id"] for item in list_documents(tenant_a)] == [doc_a.doc_id]
+        assert [item["doc_id"] for item in list_documents(tenant_b)] == [doc_b.doc_id]
+
+        assert delete_document(tenant_id=tenant_b, doc_id=doc_b.doc_id) is True
+        assert [item["doc_id"] for item in list_documents(tenant_a)] == [doc_a.doc_id]
+        assert list_documents(tenant_b) == []
+    finally:
+        _cleanup_public_rows(rag_pg_config, tenant_ids=[tenant_a, tenant_b], user_ids=[])
+
+
+def test_rag_search_cannot_widen_scope_and_matches_query_pipeline_scope(
+    tmp_path: Path,
+    rag_pg_config: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import main
+    from document_store import ingest_document
+    from routers import _query_pipeline
+
+    class _SessionStore:
+        def get_last_rag_doc_ids(self, _session_id: str) -> list[str]:
+            return []
+
+    tenant_id = f"ragscope_{uuid.uuid4().hex[:8]}"
+    user_id = f"viewer_{uuid.uuid4().hex[:8]}"
+    allowed_path = tmp_path / "allowed.md"
+    forbidden_path = tmp_path / "forbidden.md"
+    allowed_path.write_text("scopeallowedtoken payment terms", encoding="utf-8")
+    forbidden_path.write_text("scopeforbiddentoken hidden terms", encoding="utf-8")
+
+    try:
+        allowed_doc = ingest_document(
+            allowed_path,
+            tenant_id=tenant_id,
+            allowed_departments=["ops"],
+            project_ids=["ALLOWED_PROJECT"],
+        )
+        ingest_document(
+            forbidden_path,
+            tenant_id=tenant_id,
+            allowed_departments=["finance"],
+            project_ids=["FORBIDDEN_PROJECT"],
+        )
+        _insert_policy(
+            rag_pg_config,
+            user_id=user_id,
+            role="viewer",
+            scope_type="project",
+            scope_value="ALLOWED_PROJECT",
+        )
+
+        with TestClient(main.app) as client:
+            safe_response = client.post(
+                "/api/rag/search",
+                headers=_headers(org_id=tenant_id, user_id=user_id, department="ops"),
+                json={"question": "scopeallowedtoken", "top_k": 5},
+            )
+            assert safe_response.status_code == 200, safe_response.text
+            safe_hits = safe_response.json()["hits"]
+            assert [item["doc_id"] for item in safe_hits] == [allowed_doc.doc_id]
+
+            forged_response = client.post(
+                "/api/rag/search",
+                headers=_headers(org_id=tenant_id, user_id=user_id, department="ops"),
+                json={
+                    "question": "scopeforbiddentoken",
+                    "department": "finance",
+                    "project_ids": ["FORBIDDEN_PROJECT"],
+                    "top_k": 5,
+                },
+            )
+            assert forged_response.status_code == 200, forged_response.text
+            assert forged_response.json()["hits"] == []
+
+        access_context = {
+            "org_id": tenant_id,
+            "user_id": user_id,
+            "role": "viewer",
+            "department": "ops",
+            "policy": {"project": ["ALLOWED_PROJECT"]},
+        }
+        query_req = QueryRequest(question="scopeallowedtoken", session_id="rag_scope_sync")
+        with request_context_scope(
+            RequestContext(org_id=tenant_id, user_id=user_id, role="viewer", department="ops")
+        ):
+            pipeline_hits = asyncio.run(
+                _query_pipeline._search_rag_hits(
+                    req=query_req,
+                    access_context=access_context,
+                    session_context_store=_SessionStore(),
+                )
+            )
+        assert [item["doc_id"] for item in pipeline_hits] == [allowed_doc.doc_id]
+    finally:
+        _cleanup_public_rows(rag_pg_config, tenant_ids=[tenant_id], user_ids=[user_id])
+
