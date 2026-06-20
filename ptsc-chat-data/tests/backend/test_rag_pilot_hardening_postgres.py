@@ -353,3 +353,38 @@ def test_query_pipeline_abstains_on_identifier_query_without_grounded_match(
         assert hits == []
     finally:
         _cleanup_public_rows(rag_pg_config, tenant_ids=[tenant_id], user_ids=[])
+
+
+def test_rag_search_ignores_tenant_schema_shadow_tables(tmp_path, rag_pg_config, pg_url):
+    """Regression: RAG reads must hit public.documents even inside a tenant request
+    context whose schema carries EMPTY documents/document_chunks shadow tables.
+
+    A schema-provisioned (paid) tenant's pooled connection resolves to
+    search_path='org_<tenant>', public; without pinning to public the unqualified
+    RAG query resolves to the empty tenant shadow -> 0 hits (this surfaced as SQL+RAG
+    fusion returning zero RAG for paid tenants)."""
+    import psycopg
+
+    from document_store import ensure_document_tables, ingest_document, search_documents
+
+    tenant = f"shadowtest_{uuid.uuid4().hex[:8]}"
+    schema = f"org_{tenant}"
+    ensure_document_tables()
+    with psycopg.connect(pg_url) as conn:
+        conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
+        conn.execute(f'CREATE TABLE IF NOT EXISTS "{schema}".documents (LIKE public.documents INCLUDING ALL)')
+        conn.execute(f'CREATE TABLE IF NOT EXISTS "{schema}".document_chunks (LIKE public.document_chunks INCLUDING ALL)')
+        conn.commit()
+
+    source = tmp_path / "shadow_probe.md"
+    source.write_text("shadowprobetoken huong dan bao tri CNC va nguong downtime", encoding="utf-8")
+    try:
+        ingest_document(source, tenant_id=tenant)
+        with request_context_scope(RequestContext(org_id=tenant, user_id="shadow-user", role="admin")):
+            hits = search_documents("shadowprobetoken", tenant_id=tenant, top_k=5)
+        assert hits, "RAG search returned 0 hits inside a tenant context — empty tenant-schema shadow shadowed public"
+    finally:
+        with psycopg.connect(pg_url) as conn:
+            conn.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+            conn.commit()
+        _cleanup_public_rows(rag_pg_config, tenant_ids=[tenant], user_ids=[])
