@@ -428,3 +428,66 @@ def test_mechanical_manufacturing_data_contract_has_required_attrs() -> None:
     assert "fact_sales_order" in table_names
     # Validator must be the mech_mfg specific function, not FNA fallback.
     assert validator.__name__ == "validate_mechanical_manufacturing_schema"
+
+
+# ── _clear_postgres_runtime_tables FK-child expansion ────────────────────────
+
+def test_clear_postgres_runtime_tables_expands_fk_children() -> None:
+    """Partial import of fact_invoice must also clear fact_ar_aging (FK child).
+
+    Reproduces the prod FK violation:
+      ForeignKeyViolation: delete on "fact_invoice" violates FK constraint
+      "fact_ar_aging_invoice_id_fkey" on "fact_ar_aging"
+    Root cause: only_tables={fact_invoice} skipped fact_ar_aging, but old rows
+    still referenced the invoice IDs being deleted.
+    Fix: _POSTGRES_FK_CHILDREN map expands only_tables before filtering.
+    """
+    from data_uploader import _clear_postgres_runtime_tables
+
+    deleted: list[str] = []
+
+    class FakeConn:
+        def execute(self, sql: str) -> None:
+            # Extract table name from "DELETE FROM "table_name""
+            import re
+            m = re.search(r'DELETE FROM "?(\w+)"?', sql)
+            if m:
+                deleted.append(m.group(1))
+
+    # Simulate partial import: fact_invoice is committable, fact_ar_aging is NOT
+    # (blocked due to missing required columns in the uploaded file).
+    _clear_postgres_runtime_tables(
+        FakeConn(),
+        "mechanical_manufacturing",
+        only_tables={"fact_invoice"},
+    )
+
+    assert "fact_invoice" in deleted, "fact_invoice must be cleared"
+    assert "fact_ar_aging" in deleted, (
+        "fact_ar_aging must be cleared (FK child of fact_invoice) even when "
+        "not in only_tables — otherwise Postgres raises FK violation"
+    )
+    # fact_ar_aging must be deleted BEFORE fact_invoice (FK child before parent)
+    assert deleted.index("fact_ar_aging") < deleted.index("fact_invoice"), (
+        "fact_ar_aging must precede fact_invoice in delete order"
+    )
+
+
+def test_clear_postgres_runtime_tables_full_import_unaffected() -> None:
+    """When only_tables is None (full import), all tables are deleted — no change."""
+    from data_uploader import _clear_postgres_runtime_tables
+
+    deleted: list[str] = []
+
+    class FakeConn:
+        def execute(self, sql: str) -> None:
+            import re
+            m = re.search(r'DELETE FROM "?(\w+)"?', sql)
+            if m:
+                deleted.append(m.group(1))
+
+    _clear_postgres_runtime_tables(FakeConn(), "mechanical_manufacturing", only_tables=None)
+
+    assert "fact_invoice" in deleted
+    assert "fact_ar_aging" in deleted
+    assert deleted.index("fact_ar_aging") < deleted.index("fact_invoice")

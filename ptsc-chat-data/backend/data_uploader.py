@@ -501,15 +501,35 @@ def _reset_postgres_sequences(pg_conn: Any, table_name: str) -> None:
         )
 
 
+# FK parent → runtime FK children that must be cleared first.
+# Prevents FK violations during partial imports where the child table is blocked
+# (not in committable_tables) but the parent table IS being cleared.
+# E.g. fact_ar_aging.invoice_id FK→ fact_invoice: if fact_invoice is cleared but
+# fact_ar_aging is skipped, Postgres raises a FK violation on the DELETE.
+_POSTGRES_FK_CHILDREN: dict[str, frozenset[str]] = {
+    "fact_invoice": frozenset({"fact_ar_aging"}),
+}
+
+
 def _clear_postgres_runtime_tables(
     pg_conn: Any,
     template: str,
     *,
     only_tables: set[str] | None = None,
 ) -> None:
-    """Delete runtime tables in FK-safe order without CASCADE data loss."""
+    """Delete runtime tables in FK-safe order without CASCADE data loss.
+
+    When only_tables is provided (partial import), automatically expands it to
+    include FK children of any table being cleared, to prevent FK violations.
+    """
+    effective: set[str] | None = only_tables
+    if only_tables is not None:
+        expanded = set(only_tables)
+        for tbl in only_tables:
+            expanded.update(_POSTGRES_FK_CHILDREN.get(tbl, frozenset()))
+        effective = expanded
     for table_name in _runtime_delete_tables(template):
-        if only_tables is not None and table_name not in only_tables:
+        if effective is not None and table_name not in effective:
             continue
         pg_conn.execute(f"DELETE FROM {_quote_ident(table_name)}")
 

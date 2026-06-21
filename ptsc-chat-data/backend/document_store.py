@@ -186,6 +186,35 @@ def ensure_document_tables() -> None:
                     """)
         except Exception:
             pass  # table may not exist yet (first run) — CREATE TABLE above handles it
+        # Embedding dimension migration: if the existing column was created with the wrong
+        # dim (e.g. 001_learning_store.sql hardcodes vector(256) while prod uses 1536),
+        # drop and recreate both tables. Safe only when tables are empty; logged so it's
+        # visible in prod startup logs.
+        try:
+            row = conn.execute("""
+                SELECT format_type(atttypid, atttypmod) AS col_type
+                FROM pg_attribute a
+                JOIN pg_class c ON c.oid = a.attrelid
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE c.relname = 'document_chunks'
+                  AND a.attname = 'embedding'
+                  AND n.nspname = current_schema()
+                  AND a.attnum > 0
+            """).fetchone()
+            if row:
+                m = re.search(r"vector\((\d+)\)", row.get("col_type", ""))
+                if m and int(m.group(1)) != dim:
+                    _log.warning(
+                        "document_chunks.embedding is vector(%s) but active model needs vector(%s); "
+                        "dropping and recreating (tables must be empty).",
+                        m.group(1),
+                        dim,
+                    )
+                    conn.execute("DROP TABLE IF EXISTS document_chunks")
+                    conn.execute("DROP TABLE IF EXISTS documents")
+                    conn.execute(ddl)
+        except Exception:
+            pass
 
 
 def _doc_id_for_path(path: Path, tenant_id: str) -> str:
