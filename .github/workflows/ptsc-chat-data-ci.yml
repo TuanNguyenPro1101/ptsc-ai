@@ -6,17 +6,19 @@ on:
       - 'ptsc-chat-data/**'
       - '.github/workflows/ptsc-chat-data-ci.yml'
   pull_request:
-    # Explicit: gate every PR that targets v7-fast-track (prod auto-deploy branch).
+    # Gate EVERY PR that targets v7-fast-track/main (prod auto-deploy branches),
+    # regardless of which paths changed. NO `paths:` filter here ON PURPOSE:
+    # the branch-protection required checks are these jobs, so a docs-only / config
+    # PR that path-filtered them OUT would be permanently BLOCKED (required checks
+    # never report → mergeStateStatus=BLOCKED, and `enforce_admins` removes the
+    # override). Running the full suite on every PR keeps docs/config PRs mergeable;
+    # they pass because they don't touch code. The `push` trigger above keeps its
+    # paths filter so unrelated branch pushes don't spend CI.
     # Branch protection on v7-fast-track MUST require `backend-tests-postgres`
-    # and `secret-scan` as status checks — otherwise a red CI can still be
-    # merged. Configure in:
-    # Settings → Branches → Branch protection rules → Require status checks.
+    # and `secret-scan` as status checks — otherwise a red CI can still be merged.
     branches:
       - v7-fast-track
       - main
-    paths:
-      - 'ptsc-chat-data/**'
-      - '.github/workflows/ptsc-chat-data-ci.yml'
 
 jobs:
   lint:
