@@ -9,6 +9,7 @@ import re
 import sys
 import tempfile
 import time
+import unicodedata
 import uuid
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
@@ -33,7 +34,7 @@ from postgres_pool import acquire, close_all_pools
 from pypdf import PdfWriter
 from rag_scope import resolve_rag_scope
 from request_context import RequestContext, request_context_scope, reset_request_context, set_request_context
-from routers._query_pipeline import _search_rag_hits
+from routers._query_pipeline import _search_rag_hits, _select_rag_hits_for_answer
 from schemas import QueryRequest
 
 STRUCTURAL_CASES_PATH = ROOT / "eval" / "hybrid" / "rag_pilot_vi_cases.json"
@@ -48,6 +49,10 @@ PARTNER_DOC_FILES = {
     "control_plan": "09_rag_quality_control_plan.xlsx",
     "quote_072": "15_rag_bao_gia_cap_nhat_ACME_Q072.txt",
 }
+PARTNER_REAL_FORMAT_FILES = {
+    "md": "16_rag_huong_dan_giao_nhan_linh_kien.md",
+    "csv": "17_rag_danh_muc_spare_parts.csv",
+}
 PARTNER_SCANNED_PDF = "14_rag_scanned_qc_inspection_OCR.pdf"
 PARTNER_SQL_IMPORTS = (
     "01_excel_sach_mechanical_master_data.xlsx",
@@ -56,14 +61,35 @@ PARTNER_SQL_IMPORTS = (
 )
 HYBRID_SMOKE_SCENARIOS = (
     {
-        "id": "hybrid_sql_rag_1",
-        "question": "Top 3 máy có downtime cao nhất trong tháng 5/2026, đối chiếu SOP để nêu hành động ưu tiên",
+        "id": "hybrid_sql_rag_sop_red_response",
+        "question": (
+            "Máy nào có downtime cao nhất trong tháng 5/2026, đối chiếu SOP-CNC-PM-2026-05 "
+            "để nêu bước xử lý downtime đỏ đầu tiên?"
+        ),
         "rag_probe": "SOP-CNC-PM-2026-05",
+        "doc_fact_groups": (
+            ("15 phut",),
+            ("reason_code",),
+            ("tooling",),
+            ("sensor",),
+            ("spindle",),
+            ("24 gio",),
+        ),
     },
     {
-        "id": "hybrid_sql_rag_2",
-        "question": "Top khách hàng theo doanh thu tháng 5/2026 và đối chiếu điều khoản thanh toán trong báo giá để nêu rủi ro",
+        "id": "hybrid_sql_rag_quote_terms",
+        "question": (
+            "Khách hàng nào doanh thu cao nhất tháng 5/2026, và báo giá ACME-Q-2026-058 "
+            "quy định VAT cùng điều khoản đặt cọc/thanh toán ra sao?"
+        ),
         "rag_probe": "ACME-Q-2026-058",
+        "doc_fact_groups": (
+            ("vat", "8%"),
+            ("40%",),
+            ("60%",),
+            ("15 ngay",),
+            ("1800000",),
+        ),
     },
 )
 
@@ -333,6 +359,7 @@ def _ingest_benchmark_corpus(tenant_id: str) -> dict[str, str]:
 def _resolve_partner_paths(docs_dir: Path) -> dict[str, Path]:
     resolved_dir = docs_dir.expanduser().resolve()
     required = {**PARTNER_DOC_FILES, "pdf_scan": PARTNER_SCANNED_PDF}
+    required.update(PARTNER_REAL_FORMAT_FILES)
     required.update({name: name for name in PARTNER_SQL_IMPORTS})
     missing = [filename for filename in required.values() if not (resolved_dir / filename).exists()]
     if missing:
@@ -593,6 +620,8 @@ def _evaluate_partner_format_gate(partner_paths: dict[str, Path]) -> tuple[dict[
 
     format_map = {
         "txt": partner_paths["quote_072"],
+        "md": partner_paths["md"],
+        "csv": partner_paths["csv"],
         "docx": partner_paths["sop_cnc"],
         "xlsx": partner_paths["control_plan"],
         "pptx": partner_paths["pitch_deck"],
@@ -866,6 +895,123 @@ def _evaluate_trust_metrics() -> tuple[dict[str, Any], dict[str, bool]]:
     }, coverage
 
 
+def _normalize_eval_text(text: Any) -> str:
+    raw = str(text or "").strip().lower()
+    if not raw:
+        return ""
+    decomposed = unicodedata.normalize("NFKD", raw)
+    stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch)).replace("đ", "d")
+    return re.sub(r"\s+", " ", stripped)
+
+
+def _extract_citation_refs(text: str) -> list[str]:
+    return re.findall(r"\[(\d+)\]", str(text or ""))
+
+
+def _narrative_includes_doc_fact(narrative: str, groups: tuple[tuple[str, ...], ...]) -> tuple[bool, list[str]]:
+    normalized = _normalize_eval_text(narrative)
+    matched: list[str] = []
+    for group in groups:
+        normalized_group = tuple(_normalize_eval_text(token) for token in group if token)
+        if normalized_group and all(token in normalized for token in normalized_group):
+            matched.append(" + ".join(normalized_group))
+    return bool(matched), matched
+
+
+def _classify_hybrid_answer_state(
+    *,
+    payload: dict[str, Any],
+    narrative: str,
+    rag_hits: list[dict[str, Any]],
+    citation_count: int,
+    doc_fact_included: bool,
+) -> str:
+    if str(payload.get("query_mode") or "") != "hybrid_sql_rag":
+        return "route_miss"
+    if str(payload.get("response_type") or "") != "analytics":
+        return "response_miss"
+    if len(payload.get("rows") or []) == 0:
+        return "sql_empty"
+
+    normalized = _normalize_eval_text(narrative)
+    degraded_markers = (
+        "da bi ha cap",
+        "deterministic fallback",
+        "khong tim thay tai lieu lien quan du manh",
+        "du lieu bang tinh chua du de phan tich dinh luong",
+        "chi dung tai lieu lam tham khao co kiem soat",
+    )
+    if any(marker in normalized for marker in degraded_markers):
+        return "degraded_labeled"
+    if rag_hits and citation_count > 0 and doc_fact_included:
+        return "fused"
+    return "silent_fallback"
+
+
+def _evaluate_display_gate_boundary() -> tuple[dict[str, Any], dict[str, bool], list[dict[str, Any]]]:
+    vector_hits = [
+        {"score": 0.031, "vector_score": 0.31, "title": "Strong vector", "content": "tooling escalation"},
+        {"score": 0.030, "vector_score": 0.24, "title": "Near miss vector", "content": "sensor note"},
+        {"score": 0.029, "vector_score": 0.18, "title": "Weak vector", "content": "generic context"},
+    ]
+    rerank_hits = [
+        {
+            "score": 0.030,
+            "vector_score": 0.91,
+            "reranker_score": 0.20,
+            "reranker_applied": True,
+            "title": "Weak rerank",
+            "content": "generic context",
+        },
+        {
+            "score": 0.010,
+            "vector_score": 0.19,
+            "reranker_score": 0.41,
+            "reranker_applied": True,
+            "title": "Strong rerank",
+            "content": "payment clause with exact quote id",
+        },
+    ]
+    soft_floor_hits = [
+        {"score": 0.030, "vector_score": 0.24, "title": "Near threshold", "content": "payment clause"},
+        {"score": 0.029, "vector_score": 0.18, "title": "Weak floor", "content": "generic context"},
+    ]
+
+    vector_selected = _select_rag_hits_for_answer("downtime do may CNC", vector_hits)
+    rerank_selected = _select_rag_hits_for_answer("dieu khoan bao gia ACME", rerank_hits)
+    soft_floor_selected = _select_rag_hits_for_answer("dieu khoan thanh toan", soft_floor_hits)
+
+    cases = [
+        {
+            "id": "display_gate_vector_boundary",
+            "selected_titles": [item.get("title") for item in vector_selected],
+            "ok": [item.get("title") for item in vector_selected] == ["Strong vector"],
+            "score_basis": "vector_score",
+        },
+        {
+            "id": "display_gate_reranker_boundary",
+            "selected_titles": [item.get("title") for item in rerank_selected],
+            "ok": [item.get("title") for item in rerank_selected] == ["Strong rerank"],
+            "score_basis": "reranker_score",
+        },
+        {
+            "id": "display_gate_safety_floor",
+            "selected_titles": [item.get("title") for item in soft_floor_selected],
+            "ok": [item.get("title") for item in soft_floor_selected] == ["Near threshold"],
+            "score_basis": "single_near_threshold_only",
+        },
+    ]
+    ok_cases = sum(1 for case in cases if case["ok"])
+    metrics = {
+        "display_gate_case_count": len(cases),
+        "display_gate_pass_rate": round(ok_cases / len(cases), 4),
+        "display_gate_threshold": float(getattr(settings, "RAG_DISPLAY_SCORE_GATE", 0.25) or 0.25),
+        "display_gate_score_basis": "reranker_score_else_vector_score",
+    }
+    coverage = {"display_gate_boundary": ok_cases == len(cases)}
+    return metrics, coverage, cases
+
+
 def _evaluate_partner_hybrid_smoke(
     partner_paths: dict[str, Path],
 ) -> tuple[dict[str, Any], dict[str, bool], list[dict[str, Any]]]:
@@ -881,11 +1027,15 @@ def _evaluate_partner_hybrid_smoke(
         read_import_source,
     )
     from org_store import create_org_with_admin
+    from rag_grounding import verify_hybrid_answer
 
     org_id = f"pilot_hybrid_{uuid.uuid4().hex[:8]}"
     user_id = f"pilot_hybrid_user_{uuid.uuid4().hex[:8]}"
     reports: list[dict[str, Any]] = []
     successes = 0
+    grounded_cases = 0
+    total_citation_refs = 0
+    valid_citation_refs = 0
     loaded_tables: dict[str, int] = {}
     try:
         create_org_with_admin(
@@ -947,6 +1097,9 @@ def _evaluate_partner_hybrid_smoke(
                     },
                 )
                 payload = response.json() if response.headers.get("content-type", "").startswith("application/json") else {}
+                narrative = str(((payload.get("insight") or {}).get("summary")) or "").strip()
+                rag_hits = list(payload.get("rag_hits") or [])
+                sql_rows = list(payload.get("rows") or [])
                 probe_hits, _ = _search_case_hits(
                     org_id,
                     question=str(scenario["rag_probe"]),
@@ -958,14 +1111,41 @@ def _evaluate_partner_hybrid_smoke(
                         "policy": {},
                     },
                 )
-                ok = (
+                routing_ok = (
                     response.status_code == 200
                     and payload.get("query_mode") == "hybrid_sql_rag"
                     and payload.get("response_type") == "analytics"
-                    and len(payload.get("rows") or []) > 0
+                    and len(sql_rows) > 0
                 )
-                if ok:
+                if routing_ok:
                     successes += 1
+                grounding = verify_hybrid_answer(
+                    narrative,
+                    rag_hits=rag_hits,
+                    sql_answer={"rows": sql_rows},
+                )
+                citation_refs = _extract_citation_refs(narrative)
+                valid_refs = [ref for ref in citation_refs if ref not in set(grounding.invalid_citations)]
+                total_citation_refs += len(citation_refs)
+                valid_citation_refs += len(valid_refs)
+                citation_ok = bool(citation_refs) and not grounding.invalid_citations
+                number_ok = not grounding.unknown_numbers
+                doc_fact_ok, matched_doc_facts = _narrative_includes_doc_fact(
+                    narrative,
+                    tuple(scenario.get("doc_fact_groups") or ()),
+                )
+                state = _classify_hybrid_answer_state(
+                    payload=payload,
+                    narrative=narrative,
+                    rag_hits=rag_hits,
+                    citation_count=len(citation_refs),
+                    doc_fact_included=doc_fact_ok,
+                )
+                state_ok = state in {"fused", "degraded_labeled"}
+                grounded_ok = routing_ok and number_ok and doc_fact_ok and state_ok
+                if grounded_ok:
+                    grounded_cases += 1
+                ok = grounded_ok and citation_ok
                 reports.append(
                     {
                         "id": str(scenario["id"]),
@@ -974,12 +1154,26 @@ def _evaluate_partner_hybrid_smoke(
                         "rag_probe": str(scenario["rag_probe"]),
                         "status_code": response.status_code,
                         "ok": ok,
+                        "routing_ok": routing_ok,
                         "query_mode": payload.get("query_mode"),
                         "response_type": payload.get("response_type"),
-                        "row_count": len(payload.get("rows") or []),
-                        "rag_hit_count": len(payload.get("rag_hits") or []),
+                        "row_count": len(sql_rows),
+                        "rag_hit_count": len(rag_hits),
                         "paired_rag_hit_count": len(probe_hits),
                         "paired_rag_titles": [item.get("title") for item in probe_hits[:3]],
+                        "narrative": narrative,
+                        "citation_refs": citation_refs,
+                        "citation_count": len(citation_refs),
+                        "valid_citation_refs": len(valid_refs),
+                        "invalid_citations": list(grounding.invalid_citations),
+                        "citation_ok": citation_ok,
+                        "unknown_numbers": list(grounding.unknown_numbers),
+                        "number_invariance_ok": number_ok,
+                        "doc_fact_included": doc_fact_ok,
+                        "doc_fact_matches": matched_doc_facts,
+                        "state": state,
+                        "state_ok": state_ok,
+                        "rag_citations": [item.get("citation") for item in rag_hits[:3]],
                         "sql": payload.get("sql", ""),
                     }
                 )
@@ -991,13 +1185,20 @@ def _evaluate_partner_hybrid_smoke(
         _cleanup_tenant_schema(org_id)
         _delete_public_rows(org_ids=[org_id], user_ids=[user_id])
 
+    scenario_count = len(HYBRID_SMOKE_SCENARIOS)
     metrics = {
-        "hybrid_case_count": len(HYBRID_SMOKE_SCENARIOS),
-        "hybrid_success_rate": round(successes / len(HYBRID_SMOKE_SCENARIOS), 4),
+        "hybrid_case_count": scenario_count,
+        "hybrid_success_rate": round(successes / scenario_count, 4),
         "hybrid_payload_rag_hit_rate": round(
-            sum(1 for item in reports if int(item.get("rag_hit_count") or 0) > 0) / len(HYBRID_SMOKE_SCENARIOS),
+            sum(1 for item in reports if int(item.get("rag_hit_count") or 0) > 0) / scenario_count,
             4,
         ),
+        "citation_precision": round(valid_citation_refs / total_citation_refs, 4) if total_citation_refs else 0.0,
+        "groundedness": round(grounded_cases / scenario_count, 4),
+        "trust_case_count": scenario_count,
+        "live_narrative_case_pass_rate": round(sum(1 for item in reports if item.get("ok")) / scenario_count, 4),
+        "live_narrative_total_citations": total_citation_refs,
+        "live_narrative_valid_citations": valid_citation_refs,
         "hybrid_sql_loaded_tables": loaded_tables,
     }
     # sql_rag_fusion is only CERTIFIED when the fusion answer actually surfaces RAG
@@ -1006,7 +1207,10 @@ def _evaluate_partner_hybrid_smoke(
     # document context (the user-facing RAG side of the fusion was empty).
     fusion_surfaces_rag = all(int(item.get("rag_hit_count") or 0) > 0 for item in reports)
     coverage = {
-        "sql_rag_fusion": successes == len(HYBRID_SMOKE_SCENARIOS) and fusion_surfaces_rag
+        "sql_rag_fusion": successes == scenario_count and fusion_surfaces_rag,
+        "zero_fake_citation": all(bool(item.get("citation_ok")) for item in reports),
+        "number_invariance": all(bool(item.get("number_invariance_ok")) for item in reports),
+        "live_narrative_grounding": all(bool(item.get("ok")) for item in reports),
     }
     return metrics, coverage, reports
 
@@ -1050,7 +1254,7 @@ def run_gate(*, mode: str = "structural", docs_dir: Path | None = None) -> GateR
                         doc_id_map,
                         cases_path=PARTNER_CASES_PATH,
                     )
-                trust_metrics, trust_coverage = _evaluate_trust_metrics()
+                display_gate_metrics, display_gate_coverage, display_gate_reports = _evaluate_display_gate_boundary()
                 with _track_embedding_usage(enabled=True) as permission_usage:
                     permission_metrics, permission_coverage, permission_reports = _evaluate_partner_permission_and_tenant_isolation(
                         partner_paths
@@ -1064,6 +1268,7 @@ def run_gate(*, mode: str = "structural", docs_dir: Path | None = None) -> GateR
                 except Exception:
                     pass
 
+            case_reports.extend(display_gate_reports)
             case_reports.extend(permission_reports)
             case_reports.extend(hybrid_reports)
             total_embedding_cost = (
@@ -1074,7 +1279,7 @@ def run_gate(*, mode: str = "structural", docs_dir: Path | None = None) -> GateR
             )
             metrics = {
                 **retrieval_metrics,
-                **trust_metrics,
+                **display_gate_metrics,
                 **permission_metrics,
                 **hybrid_metrics,
                 "ingest_embedding_requests": ingest_usage.requests,
@@ -1097,7 +1302,7 @@ def run_gate(*, mode: str = "structural", docs_dir: Path | None = None) -> GateR
             }
             coverage = {
                 **retrieval_coverage,
-                **trust_coverage,
+                **display_gate_coverage,
                 **permission_coverage,
                 **hybrid_coverage,
                 **format_coverage,

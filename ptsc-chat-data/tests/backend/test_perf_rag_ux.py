@@ -325,6 +325,28 @@ def test_fusion_degradation_rag_only():
     assert "bảng tính" in narrative.lower() or "định lượng" in narrative.lower()
 
 
+def test_deterministic_fusion_fallback_emits_numeric_citations():
+    from fusion import FusionResult, _deterministic_fusion_fallback
+
+    result = FusionResult(
+        sql_answer={"rows": [{"machine_name": "MC-01", "downtime_hours": 2.17}]},
+        rag_answer={
+            "hits": [
+                {
+                    "citation": "SOP-CNC-PM-2026-05",
+                    "content": "Nếu downtime > 60 phút, quản lý sản xuất phải phê duyệt kế hoạch bù sản lượng trong 24 giờ.",
+                }
+            ]
+        },
+        has_result=True,
+    )
+
+    narrative = _deterministic_fusion_fallback("Downtime đỏ thì làm gì?", result, ["invalid_citations"])
+
+    assert "[1]" in narrative
+    assert "SOP-CNC-PM-2026-05" in narrative
+
+
 def test_rag_search_hit_defaults_to_document_source_kind():
     from schemas import RagSearchHit
 

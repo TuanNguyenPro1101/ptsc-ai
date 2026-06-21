@@ -520,11 +520,15 @@ def _deterministic_fusion_fallback(
     issues: list[str],
 ) -> str:
     sql_summary = _summarise_sql(result.sql_answer or {})
-    rag_summary = _summarise_rag(result.rag_answer or {})
     headline = _sql_authority_headline(question, result.sql_answer)
     rag_hits = list((result.rag_answer or {}).get("hits") or [])
-    citations = [str(hit.get("citation") or hit.get("title") or "").strip() for hit in rag_hits[:3]]
-    source_text = "; ".join(item for item in citations if item) or "Không có nguồn tài liệu đủ mạnh."
+    rag_summary = _summarise_rag_fallback_evidence(rag_hits, result.rag_answer or {})
+    source_lines = [
+        f"[{index}] {str(hit.get('citation') or hit.get('title') or f'Nguồn {index}').strip()}"
+        for index, hit in enumerate(rag_hits[:3], start=1)
+        if str(hit.get("citation") or hit.get("title") or "").strip()
+    ]
+    source_text = "; ".join(source_lines) or "Không có nguồn tài liệu đủ mạnh."
     impact = (
         "Câu trả lời hợp nhất tự động đã bị hạ cấp vì kiểm tra trust phát hiện citation hoặc số liệu không được grounding chắc chắn."
         if issues
@@ -542,6 +546,17 @@ def _deterministic_fusion_fallback(
         f"Nguồn: {source_text}",
     ]
     return "\n\n".join(parts).strip()
+
+
+def _summarise_rag_fallback_evidence(rag_hits: list[dict[str, Any]], rag_answer: dict[str, Any]) -> str:
+    if rag_hits:
+        lines: list[str] = []
+        for index, hit in enumerate(rag_hits[:3], start=1):
+            citation = str(hit.get("citation") or hit.get("title") or f"Nguồn {index}").strip()
+            content = re.sub(r"\s+", " ", str(hit.get("content") or "").strip())[:700]
+            lines.append(f"[{index}] {citation}: {content}".strip())
+        return "\n".join(lines)
+    return _summarise_rag(rag_answer)
 
 
 def _format_single_pipeline(result: FusionResult) -> str:
