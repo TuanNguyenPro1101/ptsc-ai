@@ -31,7 +31,7 @@ def _database_url() -> str:
 
 
 @pytest.fixture()
-def pg_url() -> str:
+def pg_url(monkeypatch) -> str:
     url = _database_url()
     if not url.startswith("postgres"):
         pytest.skip("no Postgres DATABASE_URL for the postgres lane")
@@ -42,6 +42,10 @@ def pg_url() -> str:
             conn.execute("SELECT 1")
     except Exception as exc:  # pragma: no cover - environment dependent
         pytest.skip(f"Postgres not reachable ({exc}); `docker compose up -d postgres`")
+    from config import settings
+
+    monkeypatch.setattr(settings, "DATA_CONNECTOR", "postgres")
+    monkeypatch.setattr(settings, "DATABASE_URL", url)
     return url
 
 
