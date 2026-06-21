@@ -74,6 +74,7 @@ UNSUPPORTED_MEASURE_PATTERNS: dict[str, str] = {
     # Anchored to "<spend-noun> + marketing/quảng cáo" so bare "chi phí" / ad
     # *revenue* questions never trip it (only marketing/ad *spend* is unbacked).
     "marketing_spend": r"chi phí marketing|chi phí quảng cáo|ngân sách quảng cáo|ngân sách marketing|chi tiêu quảng cáo|\bad spend\b|marketing spend",
+    "financing_terms": r"lãi suất vay|lãi vay|chi phí vốn|\binterest rate\b|\bloan rate\b",
 }
 
 _UNSUPPORTED_MEASURE_RX = {
@@ -88,6 +89,7 @@ UNSUPPORTED_MEASURE_LABELS: dict[str, str] = {
     "satisfaction": "dữ liệu mức độ hài lòng khách hàng (CSAT/NPS)",
     "safety": "dữ liệu an toàn lao động (LTIFR/HSE)",
     "marketing_spend": "dữ liệu chi phí marketing / quảng cáo",
+    "financing_terms": "dữ liệu lãi suất vay vốn / chi phí vốn",
 }
 
 
@@ -203,8 +205,8 @@ TEMPLATE_KPI_KEYWORDS = {
         ("order_lead_time_days", re.compile(r"(lead\s*time.*([đd][oơ]n|giao)|th[oờ]i\s*gian\s*giao\s*th[ựu]c\s*t[eế]|th[oờ]i\s*gian\s*t[ừư]\s*[đd][ặa]t\s*h[aà]ng\s*[đd][ếe]n\s*giao|actual\s*ship\s*lead\s*time)", flags=re.IGNORECASE)),
         # B2 — channel MoM (narrow: channel + comparison/growth signal)
         ("sales_by_channel", re.compile(r"(k[eê]nh.*(t[aă]ng\s*tr[uư][oở]ng|so\s*v[oớ]i|mom|t[aă]ng|gi[aả]m)|(t[aă]ng\s*tr[uư][oở]ng|so\s*s[aá]nh|mom).*k[eê]nh)", flags=re.IGNORECASE)),
-        ("sales_revenue", re.compile(r"(doanh\s*thu|revenue|doanh\s*s[oố]|sales|b[aá]n\s*h[aà]ng)", flags=re.IGNORECASE)),
-        ("ar_days_outstanding", re.compile(r"(c[oô]ng\s*n[oợ]|\bdso\b|days\s*outstanding|receivables|thu\s*h[oồ]i\s*c[oô]ng\s*n[oợ])", flags=re.IGNORECASE)),
+        ("sales_revenue", re.compile(r"(doanh\s*thu|revenue|doanh\s*s[oố]|sales|b[aá]n\s*h[aà]ng|t[oổ]ng\s*gi[aá]\s*tr[iị]\s*[đd][oơ]n\s*h[aà]ng|order\s*value)", flags=re.IGNORECASE)),
+        ("ar_days_outstanding", re.compile(r"(c[oô]ng\s*n[oợ]|ph[aả]i\s*thu|\bar\b|\bdso\b|accounts\s*receivable|receivables|days\s*outstanding|thu\s*h[oồ]i\s*c[oô]ng\s*n[oợ])", flags=re.IGNORECASE)),
         ("gross_margin_by_sku", re.compile(r"(gross\s*margin|bi[eê]n\s*l[oợ]i\s*nhu[aậ]n|margin|l[oợ]i\s*nhu[aậ]n|profit)", flags=re.IGNORECASE)),
         ("inventory_on_hand_days", re.compile(r"(t[oồ]n\s*kho|inventory\s*days|days\s*on\s*hand|\bdoh\b|stock\s*days)", flags=re.IGNORECASE)),
         ("wip_value", re.compile(r"(\bwip\b|h[aà]ng\s*d[oở]\s*dang|work\s*in\s*progress)", flags=re.IGNORECASE)),
@@ -726,7 +728,13 @@ def detect_kpis(question: str, *, intent: str = "generic") -> list[str]:
             entry_aliases = [a.lower() for a in entry.get("aliases", [])]
             all_terms = [entry_key] + entry_aliases
             for term in all_terms:
-                if term and term in search_text:
+                # Match complete terms, not arbitrary substrings. The seeded
+                # inventory alias "ton" must not match "tong" in "Tổng AR".
+                if term and re.search(
+                    rf"(?<!\w){re.escape(term)}(?!\w)",
+                    search_text,
+                    flags=re.IGNORECASE,
+                ):
                     canonical_kpi = entry.get("value", entry.get("key", ""))
                     if canonical_kpi:
                         org_memory_matches.append(canonical_kpi)

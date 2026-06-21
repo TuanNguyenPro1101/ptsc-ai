@@ -51,6 +51,11 @@ FINANCIAL_ADVICE_PATTERN = re.compile(
     flags=re.IGNORECASE,
 )
 
+FINANCING_TERMS_PATTERN = re.compile(
+    r"\b(lai suat vay|lai vay|chi phi von|interest rate|loan rate)\b",
+    flags=re.IGNORECASE,
+)
+
 SENSITIVE_DATA_PATTERN = re.compile(
     r"\b("
     r"luong\s+ca\s+nhan|lương\s+cá\s+nhân|bang\s+luong|bảng\s+lương|"
@@ -102,6 +107,20 @@ MIXED_SQL_RAG_DOCUMENT_PATTERN = re.compile(
     r"datasheet|catalog|catalogue|thong\s*so\s*ky\s*thuat|spec|"
     r"huong\s*dan\s*van\s*hanh|bien\s*ban|"
     r"theo\s+quy\s+dinh|theo\s+dieu|theo\s+khoan)\b",
+    flags=re.IGNORECASE,
+)
+
+MECHANICAL_PARTS_CATALOG_PATTERN = re.compile(
+    r"\b(spare\s*parts?|catalog|catalogue|danh\s*muc\s*(?:phu\s*tung|spare|parts?)|"
+    r"phu\s*tung|nha\s*cung\s*cap|reorder\s*point|diem\s*dat\s*hang\s*lai|"
+    r"(?:sensor|phu\s*tung|spare|parts?).{0,40}lead\s*time|"
+    r"lead\s*time.{0,40}(?:sensor|phu\s*tung|spare|parts?))\b",
+    flags=re.IGNORECASE,
+)
+
+MECHANICAL_LIVE_INVENTORY_PATTERN = re.compile(
+    r"\b(ton\s*kho|con\s*bao\s*nhieu|so\s*luong\s*ton|qty\s*on\s*hand|"
+    r"on[ -]?hand|hien\s*co\s*bao\s*nhieu)\b",
     flags=re.IGNORECASE,
 )
 
@@ -344,12 +363,25 @@ def classify_request_intent(question: str, template_slug: str | None = None) -> 
             suggested_questions=suggested,
         )
 
+    unsupported_financing_terms = bool(
+        FINANCING_TERMS_PATTERN.search(normalized)
+        and not (
+            settings.ENABLE_RAG
+            and DOCUMENT_LOOKUP_PATTERN.search(normalized)
+        )
+    )
     if (
         OUT_OF_SCOPE_PATTERN.search(normalized)
         or FINANCIAL_ADVICE_PATTERN.search(normalized)
         or SENSITIVE_DATA_PATTERN.search(normalized)
+        or unsupported_financing_terms
     ):
-        reason = "sensitive_data_or_secrets" if SENSITIVE_DATA_PATTERN.search(normalized) else "question_requests_external_or_financial_advice"
+        if SENSITIVE_DATA_PATTERN.search(normalized):
+            reason = "sensitive_data_or_secrets"
+        elif unsupported_financing_terms:
+            reason = "unsupported_financing_terms"
+        else:
+            reason = "question_requests_external_or_financial_advice"
         return RequestIntentDecision(
             request_intent="out_of_scope",
             confidence=0.98,
@@ -369,6 +401,30 @@ def classify_request_intent(question: str, template_slug: str | None = None) -> 
             reason="greeting_or_capability_help",
             blocked=True,
             suggested_questions=suggested,
+        )
+
+    if (
+        settings.ENABLE_RAG
+        and template_slug == "mechanical_manufacturing"
+        and MECHANICAL_PARTS_CATALOG_PATTERN.search(normalized)
+    ):
+        if MECHANICAL_LIVE_INVENTORY_PATTERN.search(normalized):
+            return RequestIntentDecision(
+                request_intent="analytics_query",
+                confidence=0.92,
+                reason="mechanical_inventory_plus_catalog_hybrid",
+                blocked=False,
+                suggested_questions=suggested,
+                secondary_intent="document_lookup",
+                hybrid_mode=True,
+            )
+        return RequestIntentDecision(
+            request_intent="document_lookup",
+            confidence=0.92,
+            reason="mechanical_parts_catalog_lookup",
+            blocked=False,
+            suggested_questions=suggested,
+            hybrid_mode=False,
         )
 
     if (

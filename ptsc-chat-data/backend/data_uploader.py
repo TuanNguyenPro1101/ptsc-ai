@@ -87,6 +87,35 @@ class ImportResult:
             object.__setattr__(self, "dropped_rows", [])
 
 
+class ImportDependencyConflict(RuntimeError):
+    """A partial Postgres replace would orphan rows in a non-imported table."""
+
+    code = "import_fk_dependency_conflict"
+
+    def __init__(self, *, parent_table: str, child_table: str, constraint_name: str) -> None:
+        self.parent_table = parent_table
+        self.child_table = child_table
+        self.constraint_name = constraint_name
+        super().__init__(
+            f"Cannot replace {parent_table}: {child_table} still references it "
+            f"through {constraint_name} and is not included in the import."
+        )
+
+    def detail(self, *, template_slug: str) -> dict[str, str]:
+        return {
+            "code": self.code,
+            "message": (
+                f"Không thể thay thế `{self.parent_table}` vì `{self.child_table}` đang "
+                f"tham chiếu dữ liệu và không có trong file import. Hãy import kèm "
+                f"`{self.child_table}`, hoặc xoá dữ liệu liên quan trước."
+            ),
+            "template_slug": template_slug,
+            "parent_table": self.parent_table,
+            "child_table": self.child_table,
+            "constraint_name": self.constraint_name,
+        }
+
+
 def _normalize_column(value: Any) -> str:
     return str(value or "").strip().lower().replace(" ", "_")
 
@@ -514,6 +543,80 @@ def _clear_postgres_runtime_tables(
         pg_conn.execute(f"DELETE FROM {_quote_ident(table_name)}")
 
 
+def _reject_postgres_fk_dependency_conflicts(
+    pg_conn: Any,
+    *,
+    tables_to_replace: set[str],
+) -> None:
+    """Reject a partial replace that would orphan a non-imported FK child.
+
+    FK metadata is read from the active tenant schema so the guard covers every
+    provisioned template without duplicating its schema contract in Python.
+    """
+    fk_rows = pg_conn.execute(
+        """
+        SELECT
+            con.conname AS constraint_name,
+            parent.relname AS parent_table,
+            child.relname AS child_table,
+            parent_col.attname AS parent_column,
+            child_col.attname AS child_column,
+            child_key.ordinality AS column_position
+        FROM pg_constraint con
+        JOIN pg_class child ON child.oid = con.conrelid
+        JOIN pg_namespace child_ns ON child_ns.oid = child.relnamespace
+        JOIN pg_class parent ON parent.oid = con.confrelid
+        JOIN pg_namespace parent_ns ON parent_ns.oid = parent.relnamespace
+        JOIN LATERAL unnest(con.conkey) WITH ORDINALITY
+            AS child_key(attnum, ordinality) ON TRUE
+        JOIN LATERAL unnest(con.confkey) WITH ORDINALITY
+            AS parent_key(attnum, ordinality)
+            ON parent_key.ordinality = child_key.ordinality
+        JOIN pg_attribute child_col
+            ON child_col.attrelid = child.oid AND child_col.attnum = child_key.attnum
+        JOIN pg_attribute parent_col
+            ON parent_col.attrelid = parent.oid AND parent_col.attnum = parent_key.attnum
+        WHERE con.contype = 'f'
+          AND child_ns.nspname = current_schema()
+          AND parent_ns.nspname = current_schema()
+        ORDER BY con.conname, child_key.ordinality
+        """
+    ).fetchall()
+
+    constraints: dict[tuple[str, str, str], list[tuple[str, str]]] = {}
+    for row in fk_rows:
+        parent_table = str(row["parent_table"])
+        child_table = str(row["child_table"])
+        if parent_table not in tables_to_replace or child_table in tables_to_replace:
+            continue
+        key = (str(row["constraint_name"]), parent_table, child_table)
+        constraints.setdefault(key, []).append(
+            (str(row["parent_column"]), str(row["child_column"]))
+        )
+
+    for (constraint_name, parent_table, child_table), columns in constraints.items():
+        join_sql = " AND ".join(
+            f"child.{_quote_ident(child_column)} = parent.{_quote_ident(parent_column)}"
+            for parent_column, child_column in columns
+        )
+        row = pg_conn.execute(
+            f"""
+            SELECT EXISTS (
+                SELECT 1
+                FROM {_quote_ident(child_table)} AS child
+                JOIN {_quote_ident(parent_table)} AS parent ON {join_sql}
+                LIMIT 1
+            ) AS has_references
+            """
+        ).fetchone()
+        if row and bool(row["has_references"]):
+            raise ImportDependencyConflict(
+                parent_table=parent_table,
+                child_table=child_table,
+                constraint_name=constraint_name,
+            )
+
+
 def import_excel_to_postgres(
     source_path: str | Path,
     *,
@@ -556,6 +659,10 @@ def import_excel_to_postgres(
         try:
             with acquire(database_url, org_id=org_id, include_public=False) as pg_conn:
                 if replace and tables_to_copy:
+                    _reject_postgres_fk_dependency_conflicts(
+                        pg_conn,
+                        tables_to_replace=set(tables_to_copy),
+                    )
                     _clear_postgres_runtime_tables(pg_conn, template, only_tables=set(tables_to_copy))
 
                 for table_name in tables_to_copy:

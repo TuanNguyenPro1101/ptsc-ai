@@ -28,6 +28,45 @@ def _connect_tenant_db(db_path: str | None = None) -> sqlite3.Connection:
     return conn
 
 
+def _is_postgres() -> bool:
+    return str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres"
+
+
+def _connect_postgres(tenant_id: str):
+    from postgres_pool import acquire
+
+    database_url = str(settings.DATABASE_URL or "").strip()
+    if not database_url:
+        raise RuntimeError("Investigation requires DATABASE_URL when DATA_CONNECTOR=postgres")
+    return acquire(database_url, org_id=tenant_id, include_public=False)
+
+
+def _quote_ident(identifier: str) -> str:
+    return '"' + str(identifier or "").replace('"', '""') + '"'
+
+
+def _table_exists(conn: Any, table: str, *, connector: str) -> bool:
+    if connector == "postgres":
+        row = conn.execute(
+            """
+            SELECT EXISTS (
+                SELECT 1
+                FROM information_schema.tables
+                WHERE table_schema = current_schema()
+                  AND table_name = %s
+            ) AS present
+            """,
+            (table,),
+        ).fetchone()
+        return bool(row and row["present"])
+    return bool(
+        conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+            (table,),
+        ).fetchone()
+    )
+
+
 def _get_template(conn: sqlite3.Connection) -> str:
     # Use request context first (most reliable — set by middleware per-request)
     try:
@@ -209,20 +248,23 @@ def _parse_period(period: str) -> tuple[str, str, str, str]:
     )
 
 
-def _compute_variance(conn: sqlite3.Connection, table: str, value_col: str, date_col: str,
+def _compute_variance(conn: Any, table: str, value_col: str, date_col: str,
                        curr_start: str, curr_end: str, prev_start: str, prev_end: str) -> dict[str, Any]:
     """Compute period-over-period variance using deterministic SQL."""
+    quoted_table = _quote_ident(table)
+    quoted_date = _quote_ident(date_col)
+    quoted_value = _quote_ident(value_col)
     sql = f"""
         SELECT
-            COALESCE(SUM(CASE WHEN [{date_col}] BETWEEN '{curr_start}' AND '{curr_end}' THEN [{value_col}] ELSE 0 END), 0) as current_value,
-            COALESCE(SUM(CASE WHEN [{date_col}] BETWEEN '{prev_start}' AND '{prev_end}' THEN [{value_col}] ELSE 0 END), 0) as previous_value
-        FROM [{table}]
-        WHERE [{date_col}] BETWEEN '{prev_start}' AND '{curr_end}'
+            COALESCE(SUM(CASE WHEN {quoted_date} BETWEEN '{curr_start}' AND '{curr_end}' THEN {quoted_value} ELSE 0 END), 0) AS current_value,
+            COALESCE(SUM(CASE WHEN {quoted_date} BETWEEN '{prev_start}' AND '{prev_end}' THEN {quoted_value} ELSE 0 END), 0) AS previous_value
+        FROM {quoted_table}
+        WHERE {quoted_date} BETWEEN '{prev_start}' AND '{curr_end}'
     """
     try:
         row = conn.execute(sql).fetchone()
-        current = float(row[0] or 0)
-        previous = float(row[1] or 0)
+        current = float(row["current_value"] or 0)
+        previous = float(row["previous_value"] or 0)
         abs_change = current - previous
         pct_change = ((abs_change / previous) * 100) if previous != 0 else 0.0
         return {
@@ -236,36 +278,59 @@ def _compute_variance(conn: sqlite3.Connection, table: str, value_col: str, date
         return {"current_value": 0, "previous_value": 0, "absolute_change": 0, "percent_change": 0, "sql": sql, "error": str(e)}
 
 
-def _top_contributors(conn: sqlite3.Connection, table: str, value_col: str, date_col: str,
+def _top_contributors(conn: Any, table: str, value_col: str, date_col: str,
                        curr_start: str, curr_end: str, prev_start: str, prev_end: str,
-                       template: str) -> list[dict[str, Any]]:
+                       template: str, *, connector: str = "sqlite") -> list[dict[str, Any]]:
     """Find top contributors to the variance by dimension."""
     # Try to find a dimension column (project, customer, product, etc.)
     try:
-        cols = [r[1] for r in conn.execute(f"PRAGMA table_info([{table}])").fetchall()]
+        if connector == "postgres":
+            rows = conn.execute(
+                """
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = current_schema()
+                  AND table_name = %s
+                ORDER BY ordinal_position
+                """,
+                (table,),
+            ).fetchall()
+            cols = [str(row["column_name"]) for row in rows]
+        else:
+            cols = [r[1] for r in conn.execute(f"PRAGMA table_info({_quote_ident(table)})").fetchall()]
     except Exception:
         return []
 
     dim_candidates = [c for c in cols if any(
-        dim in c.lower() for dim in ("project", "customer", "product", "category", "channel", "region", "department")
+        dim in c.lower()
+        for dim in (
+            "project", "customer", "product", "machine", "reason", "shift",
+            "category", "channel", "region", "department",
+        )
     ) and c.lower() != date_col.lower() and c.lower() != value_col.lower()]
 
     if not dim_candidates:
         return []
 
     dim_col = dim_candidates[0]
+    quoted_table = _quote_ident(table)
+    quoted_date = _quote_ident(date_col)
+    quoted_value = _quote_ident(value_col)
+    quoted_dimension = _quote_ident(dim_col)
+    current_expr = f"SUM(CASE WHEN {quoted_date} BETWEEN '{curr_start}' AND '{curr_end}' THEN {quoted_value} ELSE 0 END)"
+    previous_expr = f"SUM(CASE WHEN {quoted_date} BETWEEN '{prev_start}' AND '{prev_end}' THEN {quoted_value} ELSE 0 END)"
+    change_expr = f"{current_expr} - {previous_expr}"
 
     sql = f"""
         SELECT
-            [{dim_col}],
-            SUM(CASE WHEN [{date_col}] BETWEEN '{curr_start}' AND '{curr_end}' THEN [{value_col}] ELSE 0 END) as current_val,
-            SUM(CASE WHEN [{date_col}] BETWEEN '{prev_start}' AND '{prev_end}' THEN [{value_col}] ELSE 0 END) as previous_val,
-            SUM(CASE WHEN [{date_col}] BETWEEN '{curr_start}' AND '{curr_end}' THEN [{value_col}] ELSE 0 END)
-            - SUM(CASE WHEN [{date_col}] BETWEEN '{prev_start}' AND '{prev_end}' THEN [{value_col}] ELSE 0 END) as change
-        FROM [{table}]
-        WHERE [{date_col}] BETWEEN '{prev_start}' AND '{curr_end}'
-        GROUP BY [{dim_col}]
-        ORDER BY ABS(change) DESC
+            {quoted_dimension} AS dimension_value,
+            {current_expr} AS current_val,
+            {previous_expr} AS previous_val,
+            {change_expr} AS change
+        FROM {quoted_table}
+        WHERE {quoted_date} BETWEEN '{prev_start}' AND '{curr_end}'
+        GROUP BY {quoted_dimension}
+        ORDER BY ABS({change_expr}) DESC
         LIMIT 5
     """
     try:
@@ -273,10 +338,10 @@ def _top_contributors(conn: sqlite3.Connection, table: str, value_col: str, date
         return [
             {
                 "dimension": dim_col,
-                "value": row[0],
-                "current": float(row[1] or 0),
-                "previous": float(row[2] or 0),
-                "change": float(row[3] or 0),
+                "value": row["dimension_value"],
+                "current": float(row["current_val"] or 0),
+                "previous": float(row["previous_val"] or 0),
+                "change": float(row["change"] or 0),
             }
             for row in rows
         ]
@@ -307,32 +372,47 @@ def run_investigation(
     period: str,
     db_path: str | None = None,
     tenant_id: str | None = None,
+    template_slug: str | None = None,
 ) -> dict[str, Any]:
     """Run a constrained investigation and return structured findings."""
     resolved_tenant = tenant_id or get_current_org_id("default")
-    conn = _connect_tenant_db(db_path)
-    try:
-        template = _get_template(conn)
+    connector = "postgres" if _is_postgres() else "sqlite"
+
+    def _run(conn: Any) -> tuple[str, dict[str, Any], list[dict[str, Any]], str, str]:
+        template = str(template_slug or "").strip() or _get_template(conn)
         table, value_col, date_col = _resolve_metric_table(template, metric)
 
-        # Check table exists
-        row = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
-        ).fetchone()
-        if not row:
-            return {"error": f"Table '{table}' not found for metric '{metric}' in template '{template}'"}
+        if not _table_exists(conn, table, connector=connector):
+            return template, {"error": f"Table '{table}' not found for metric '{metric}' in template '{template}'"}, [], "", ""
 
-        # Parse period
         curr_start, curr_end, prev_start, prev_end = _parse_period(period)
-
-        # 1. Compute variance
         variance = _compute_variance(conn, table, value_col, date_col, curr_start, curr_end, prev_start, prev_end)
+        contributors = _top_contributors(
+            conn,
+            table,
+            value_col,
+            date_col,
+            curr_start,
+            curr_end,
+            prev_start,
+            prev_end,
+            template,
+            connector=connector,
+        )
+        return template, variance, contributors, prev_start, prev_end
 
-        # 2. Top contributors
-        contributors = _top_contributors(conn, table, value_col, date_col, curr_start, curr_end, prev_start, prev_end, template)
+    if connector == "postgres":
+        with _connect_postgres(resolved_tenant) as conn:
+            template, variance, contributors, prev_start, prev_end = _run(conn)
+    else:
+        conn = _connect_tenant_db(db_path)
+        try:
+            template, variance, contributors, prev_start, prev_end = _run(conn)
+        finally:
+            conn.close()
 
-    finally:
-        conn.close()
+    if "error" in variance:
+        return variance
 
     # 3. RAG evidence
     rag_evidence = _fetch_rag_evidence(metric, period)
@@ -367,6 +447,7 @@ def run_investigation(
         "narrative": narrative,
         "recommendations": recommendations,
         "tenant_id": resolved_tenant,
+        "connector": connector,
     }
 
 
@@ -376,9 +457,16 @@ def run_and_create_artifact(
     period: str,
     db_path: str | None = None,
     tenant_id: str | None = None,
+    template_slug: str | None = None,
 ) -> dict[str, Any]:
     """Run investigation and persist as an artifact."""
-    results = run_investigation(metric=metric, period=period, db_path=db_path, tenant_id=tenant_id)
+    results = run_investigation(
+        metric=metric,
+        period=period,
+        db_path=db_path,
+        tenant_id=tenant_id,
+        template_slug=template_slug,
+    )
 
     if "error" in results:
         return results
@@ -427,7 +515,7 @@ def run_and_create_artifact(
         prompt_version="investigation-v1",
         evidence=evidence,
         lineage=lineage,
-        tenant_id=tenant_id,
+        tenant_id=str(results["tenant_id"]),
         created_by="agent:investigation",
     )
 

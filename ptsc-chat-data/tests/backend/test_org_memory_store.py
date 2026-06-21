@@ -242,6 +242,7 @@ def test_seeded_metric_definition_flows_into_detect_kpis(tmp_db):
     ):
         ensure_template_seed(tenant_id="tenant_mech", template_slug="mechanical_manufacturing")
         assert detect_kpis("Tỷ lệ đúng hạn giao hàng tuần này là bao nhiêu") == ["otd_pct"]
+        assert detect_kpis("Tổng AR phải thu") == ["ar_days_outstanding"]
 
 
 def test_org_memory_entries_flow_into_mdm_and_insight_payload(tmp_db):

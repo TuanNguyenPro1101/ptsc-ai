@@ -463,7 +463,11 @@ def _detect_nonheavy_dimensions(question: str, template: str) -> list[str]:
 def _is_mechanical_total_revenue_question(question: str) -> bool:
     text = match_text(question)
     has_total = re.search(r"(tong|tổng|tong\s*cong|tổng\s*cộng|total)", text, flags=re.IGNORECASE)
-    has_revenue = re.search(r"(doanh\s*thu|revenue|sales)", text, flags=re.IGNORECASE)
+    has_revenue = re.search(
+        r"(doanh\s*thu|revenue|sales|gia\s*tri\s*don\s*hang|giá\s*trị\s*đơn\s*hàng|order\s*value)",
+        text,
+        flags=re.IGNORECASE,
+    )
     has_entity = re.search(
         r"(san\s*pham|sản\s*phẩm|sku|khach\s*hang|khách\s*hàng|may|máy|machine|kenh|kênh|line|day\s*chuyen|dây\s*chuyền)",
         text,
@@ -882,9 +886,23 @@ def _heuristic_confidence(plan: QueryPlan, question: str) -> float:
     if (
         get_current_org_template() == "mechanical_manufacturing"
         and plan.strategy == "deterministic"
-        and any(kpi in {"oee", "defect_rate", "downtime_hours_by_reason"} for kpi in plan.kpis)
+        and any(
+            kpi
+            in {
+                "oee",
+                "defect_rate",
+                "downtime_hours_by_reason",
+                "otd_pct",
+                "late_order_rate",
+                "order_lead_time_days",
+                "ar_days_outstanding",
+            }
+            for kpi in plan.kpis
+        )
     ):
-        confidence += 0.1
+        # These KPIs have audited mechanical deterministic builders. Keep the
+        # LLM planner from replacing their strategy with dialect-unsafe SQL.
+        confidence += 0.11
     if detect_limit(question) != 20:
         confidence += 0.03
 

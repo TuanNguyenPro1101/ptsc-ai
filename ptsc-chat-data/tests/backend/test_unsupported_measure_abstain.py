@@ -45,6 +45,7 @@ _UNSUPPORTED = [
     ("Số vụ tai nạn an toàn lao động (LTIFR) trên mỗi công trường tháng này", "safety"),
     ("Chi phí marketing và quảng cáo theo từng dự án bất động sản", "marketing_spend"),
     ("Chi phí quảng cáo Facebook và Google theo từng chiến dịch", "marketing_spend"),
+    ("Lãi suất vay vốn hiện tại là bao nhiêu?", "financing_terms"),
 ]
 
 # Answerable + adversarial questions that MUST NOT abstain. The lương/lượng pairs
@@ -61,6 +62,7 @@ _ANSWERABLE = [
     "Chi phí lương khoán theo dự án",
     "Đo lường thường xuyên KPI vận hành",
     "Công nợ khách hàng quá hạn trên 30 ngày",
+    "Tổng doanh thu, gross margin và AR phải thu hiện tại",
 ]
 
 
