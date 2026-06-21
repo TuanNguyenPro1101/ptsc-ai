@@ -882,9 +882,22 @@ def _heuristic_confidence(plan: QueryPlan, question: str) -> float:
     if (
         get_current_org_template() == "mechanical_manufacturing"
         and plan.strategy == "deterministic"
-        and any(kpi in {"oee", "defect_rate", "downtime_hours_by_reason"} for kpi in plan.kpis)
+        and any(
+            kpi
+            in {
+                "oee",
+                "defect_rate",
+                "downtime_hours_by_reason",
+                "otd_pct",
+                "late_order_rate",
+                "order_lead_time_days",
+            }
+            for kpi in plan.kpis
+        )
     ):
-        confidence += 0.1
+        # These KPIs have audited mechanical deterministic builders. Keep the
+        # LLM planner from replacing their strategy with dialect-unsafe SQL.
+        confidence += 0.11
     if detect_limit(question) != 20:
         confidence += 0.03
 

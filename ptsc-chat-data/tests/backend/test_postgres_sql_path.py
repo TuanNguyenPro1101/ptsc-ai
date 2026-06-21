@@ -563,6 +563,60 @@ def test_mechanical_otd_aggregate_runs_on_postgres(pg_mode, tenants):
     assert isinstance(rows, list)
 
 
+def test_mechanical_otd_acceptance_value_is_40_pct_on_postgres(pg_mode, tenants):
+    """Prod SQL-07 source truth: two of five shipped orders are on time."""
+    import psycopg
+    from data_connector import PostgreSQLConnector
+    from planner_sql_nonheavy import _mechanical_otd
+
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    plan = _mech_plan(kpis=["otd_pct"], dimensions=[])
+    sql = _mechanical_otd(plan, None, 10)
+    assert sql
+
+    with psycopg.connect(pg_mode, connect_timeout=10) as conn:
+        with conn.cursor() as cur:
+            cur.execute(f'SET search_path TO "{schema}", public')
+            cur.execute(
+                """
+                INSERT INTO dim_product (sku, product_name, category, unit_cost, unit_price)
+                VALUES ('SKU-OTD', 'OTD fixture', 'finished_good', 1, 2)
+                RETURNING product_id
+                """
+            )
+            product_id = cur.fetchone()[0]
+            cur.execute(
+                """
+                INSERT INTO dim_customer (customer_code, customer_name)
+                VALUES ('CUS-OTD', 'OTD customer')
+                RETURNING customer_id
+                """
+            )
+            customer_id = cur.fetchone()[0]
+            rows = [
+                ("SO-OTD-1", "2026-05-05", "2026-05-05"),
+                ("SO-OTD-2", "2026-05-06", "2026-05-05"),
+                ("SO-OTD-3", "2026-05-07", "2026-05-07"),
+                ("SO-OTD-4", "2026-05-09", "2026-05-08"),
+                ("SO-OTD-5", "2026-05-11", "2026-05-10"),
+            ]
+            cur.executemany(
+                """
+                INSERT INTO fact_sales_order (
+                    order_id, product_id, customer_id, order_date,
+                    promised_date, actual_ship_date, status
+                ) VALUES (%s, %s, %s, '2026-05-01', %s, %s, 'shipped')
+                """,
+                [(order_id, product_id, customer_id, promised, actual) for order_id, actual, promised in rows],
+            )
+            cur.execute(PostgreSQLConnector._adapt_sql(sql))
+            result = cur.fetchone()
+            assert result[0] == 5
+            assert result[1] == 2
+            assert float(result[2]) == pytest.approx(40.0)
+        conn.rollback()
+
+
 def test_mechanical_mtbf_mttr_runs_on_postgres(pg_mode, tenants):
     """P1b: reliability builder must run on a real Postgres tenant."""
     from planner_sql_nonheavy import _mechanical_mtbf_mttr

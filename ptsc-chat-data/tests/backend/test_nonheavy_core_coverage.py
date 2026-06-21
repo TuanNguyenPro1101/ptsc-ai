@@ -17,6 +17,7 @@ Excluded on purpose:
 
 from __future__ import annotations
 
+import asyncio
 import sys
 from pathlib import Path
 
@@ -25,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
 import pytest
 
 from request_context import RequestContext, request_context_scope
-from planner import heuristic_plan
+from planner import build_query_plan, heuristic_plan
 from planner_sql import build_deterministic_sql
 from sql_engine import validate_sql_or_raise
 
@@ -195,3 +196,21 @@ def test_mechanical_downtime_entity_ranking_keeps_machine_dimension_and_filters_
     assert "2026-05-01" in sql
     assert "2026-06-01" in sql
     assert "period" not in lowered
+
+
+def test_mechanical_otd_aggregate_skips_llm_planner(monkeypatch) -> None:
+    """Prod SQL-07: OTD must keep the audited date-safe deterministic builder."""
+    question = "Tỷ lệ OTD tháng 5"
+
+    async def _unexpected_llm(**_kwargs):
+        raise AssertionError("OTD should not call the LLM planner")
+
+    monkeypatch.setattr("planner.generate_structured_output", _unexpected_llm)
+    with request_context_scope(RequestContext(org_id="mechanical_manufacturing")):
+        plan = asyncio.run(build_query_plan(question, None, None))
+        sql = build_deterministic_sql(plan, None)
+
+    assert plan.strategy == "deterministic"
+    assert plan.kpis[:1] == ["otd_pct"]
+    assert sql is not None
+    assert "date(so.actual_ship_date) <= date(so.promised_date)" in sql
