@@ -214,3 +214,65 @@ def test_mechanical_otd_aggregate_skips_llm_planner(monkeypatch) -> None:
     assert plan.kpis[:1] == ["otd_pct"]
     assert sql is not None
     assert "date(so.actual_ship_date) <= date(so.promised_date)" in sql
+
+
+def test_mechanical_total_ar_routes_to_aggregate_fact_ar_aging(monkeypatch) -> None:
+    """Prod SQL-09: 'phải thu / AR' must not be hijacked by sales revenue."""
+    import sqlite3
+    from semantic import load_template_schema_ddl
+
+    question = "Tổng AR phải thu"
+
+    async def _unexpected_llm(**_kwargs):
+        raise AssertionError("Mechanical AR should not call the LLM planner")
+
+    monkeypatch.setattr("planner.generate_structured_output", _unexpected_llm)
+    with request_context_scope(RequestContext(org_id="mechanical_manufacturing")):
+        plan = asyncio.run(build_query_plan(question, None, None))
+        sql = build_deterministic_sql(plan, None)
+
+    assert plan.strategy == "deterministic"
+    assert plan.kpis[:1] == ["ar_days_outstanding"]
+    assert sql is not None
+    lowered = sql.lower()
+    assert "from fact_ar_aging" in lowered
+    assert "fact_sales_order" not in lowered
+    assert " group by " not in lowered
+
+    conn = sqlite3.connect(":memory:")
+    try:
+        conn.executescript(load_template_schema_ddl("mechanical_manufacturing"))
+        conn.executemany(
+            """
+            INSERT INTO fact_ar_aging (
+                customer_id, invoice_id, snapshot_date, days_outstanding,
+                outstanding_amount, bucket
+            ) VALUES (?, ?, '2026-05-31', ?, ?, ?)
+            """,
+            [
+                (1, "INV-001", 29, 70_000_000, "1-30"),
+                (2, "INV-002", 61, 70_873_940, "61-90"),
+            ],
+        )
+        row = conn.execute(sql).fetchone()
+    finally:
+        conn.close()
+
+    assert row == (140_873_940.0, 61, 2)
+
+
+@pytest.mark.parametrize(
+    "question,expected_table",
+    [
+        ("Tồn kho hiện tại còn bao nhiêu", "fact_inventory_on_hand"),
+        ("Giá trị WIP hiện tại", "fact_inventory_on_hand"),
+        ("Tổng doanh thu hiện tại", "fact_sales_order"),
+    ],
+)
+def test_mechanical_ar_routing_does_not_hijack_sibling_kpis(question: str, expected_table: str) -> None:
+    with request_context_scope(RequestContext(org_id="mechanical_manufacturing")):
+        plan = heuristic_plan(question)
+        sql = build_deterministic_sql(plan, None)
+
+    assert sql is not None
+    assert expected_table in sql

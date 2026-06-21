@@ -745,6 +745,14 @@ def _mechanical_customer_ar_defect(
 
     # AR aging by customer
     if metric == "ar_days_outstanding":
+        if dimension not in ("customer_name", "customer"):
+            return (
+                "SELECT ROUND(SUM(ar.outstanding_amount), 0) AS outstanding_amount, "
+                "MAX(ar.days_outstanding) AS max_days_outstanding, "
+                "COUNT(DISTINCT ar.invoice_id) AS invoice_count "
+                "FROM fact_ar_aging ar "
+                "WHERE ar.snapshot_date = (SELECT MAX(snapshot_date) FROM fact_ar_aging)"
+            )
         sql = (
             "SELECT c.customer_name AS customer_name, "
             "ROUND(SUM(ar.outstanding_amount), 0) AS outstanding_amount, "

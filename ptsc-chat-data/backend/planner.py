@@ -891,6 +891,7 @@ def _heuristic_confidence(plan: QueryPlan, question: str) -> float:
                 "otd_pct",
                 "late_order_rate",
                 "order_lead_time_days",
+                "ar_days_outstanding",
             }
             for kpi in plan.kpis
         )
