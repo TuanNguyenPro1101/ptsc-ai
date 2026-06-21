@@ -346,6 +346,11 @@ async function parseErrorMessage(res: Response): Promise<string> {
         : '';
       return labels ? `${body.detail.detail}: ${labels}` : String(body.detail.detail);
     }
+    // Structured backend error objects (e.g. the import FK-dependency 409) carry a
+    // human-readable `message`; render that instead of String(object) → "[object Object]".
+    if (typeof body.detail === 'object' && body.detail?.message) {
+      return String(body.detail.message);
+    }
     return String(body.detail);
   }
   return `Lỗi máy chủ (${res.status})`;
