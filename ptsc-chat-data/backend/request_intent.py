@@ -110,6 +110,19 @@ MIXED_SQL_RAG_DOCUMENT_PATTERN = re.compile(
     flags=re.IGNORECASE,
 )
 
+MECHANICAL_PARTS_CATALOG_PATTERN = re.compile(
+    r"\b(spare\s*parts?|catalog|catalogue|danh\s*muc\s*(?:phu\s*tung)?|"
+    r"phu\s*tung.*(?:nha\s*cung\s*cap|lead\s*time|reorder\s*point)|"
+    r"nha\s*cung\s*cap|lead\s*time|reorder\s*point|diem\s*dat\s*hang\s*lai)\b",
+    flags=re.IGNORECASE,
+)
+
+MECHANICAL_LIVE_INVENTORY_PATTERN = re.compile(
+    r"\b(ton\s*kho|con\s*bao\s*nhieu|so\s*luong\s*ton|qty\s*on\s*hand|"
+    r"on[ -]?hand|hien\s*co\s*bao\s*nhieu)\b",
+    flags=re.IGNORECASE,
+)
+
 STRONG_ANALYTICS_SIGNAL_PATTERN = re.compile(
     r"\b(top|tong|sum|trung\s*binh|avg|so\s*sanh|xu\s*huong|trend|"
     r"doanh\s*thu|loi\s*nhuan|chi\s*phi|margin|billing\s*gap|cong\s*no|"
@@ -387,6 +400,30 @@ def classify_request_intent(question: str, template_slug: str | None = None) -> 
             reason="greeting_or_capability_help",
             blocked=True,
             suggested_questions=suggested,
+        )
+
+    if (
+        settings.ENABLE_RAG
+        and template_slug == "mechanical_manufacturing"
+        and MECHANICAL_PARTS_CATALOG_PATTERN.search(normalized)
+    ):
+        if MECHANICAL_LIVE_INVENTORY_PATTERN.search(normalized):
+            return RequestIntentDecision(
+                request_intent="analytics_query",
+                confidence=0.92,
+                reason="mechanical_inventory_plus_catalog_hybrid",
+                blocked=False,
+                suggested_questions=suggested,
+                secondary_intent="document_lookup",
+                hybrid_mode=True,
+            )
+        return RequestIntentDecision(
+            request_intent="document_lookup",
+            confidence=0.92,
+            reason="mechanical_parts_catalog_lookup",
+            blocked=False,
+            suggested_questions=suggested,
+            hybrid_mode=False,
         )
 
     if (
