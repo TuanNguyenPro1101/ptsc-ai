@@ -617,6 +617,59 @@ def test_mechanical_otd_acceptance_value_is_40_pct_on_postgres(pg_mode, tenants)
         conn.rollback()
 
 
+def test_mechanical_investigation_uses_tenant_postgres_and_creates_artifact(
+    pg_mode,
+    tenants,
+    monkeypatch,
+):
+    """Prod CTRL-02: investigation must read mechanical tenant data, not DB_PATH."""
+    import psycopg
+    from agents.investigation import run_and_create_artifact
+    from config import settings
+
+    org_id = tenants["mechanical_manufacturing"]
+    schema = f"org_{org_id}"
+    monkeypatch.setattr(settings, "ENABLE_RAG", False)
+
+    with psycopg.connect(pg_mode, connect_timeout=10) as conn:
+        with conn.cursor() as cur:
+            cur.execute(f'SET search_path TO "{schema}", public')
+            cur.execute(
+                """
+                INSERT INTO dim_machine (machine_code, machine_name, production_line)
+                VALUES ('MC-INV', 'Investigation fixture', 'LINE-A')
+                RETURNING machine_id
+                """
+            )
+            machine_id = cur.fetchone()[0]
+            cur.executemany(
+                """
+                INSERT INTO fact_downtime (
+                    downtime_id, machine_id, incident_date,
+                    duration_minutes, reason_code
+                ) VALUES (%s, %s, %s, %s, 'tooling')
+                """,
+                [
+                    ("DT-INV-APR", machine_id, "2026-04-15", 60),
+                    ("DT-INV-MAY", machine_id, "2026-05-15", 120),
+                ],
+            )
+        conn.commit()
+
+    artifact = run_and_create_artifact(
+        metric="downtime_hours_by_reason",
+        period="05/2026",
+        tenant_id=org_id,
+        template_slug="mechanical_manufacturing",
+    )
+
+    assert artifact["type"] == "investigation"
+    assert artifact["tenant_id"] == org_id
+    assert artifact["content"]["variance"]["current_value"] == pytest.approx(120.0)
+    assert artifact["content"]["variance"]["previous_value"] == pytest.approx(60.0)
+    assert artifact["content"]["contributors"]
+
+
 def test_mechanical_mtbf_mttr_runs_on_postgres(pg_mode, tenants):
     """P1b: reliability builder must run on a real Postgres tenant."""
     from planner_sql_nonheavy import _mechanical_mtbf_mttr

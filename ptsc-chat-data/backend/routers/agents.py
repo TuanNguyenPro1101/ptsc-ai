@@ -45,11 +45,23 @@ async def run_investigation(body: InvestigationRequest, request: Request):
 
     Body: { "metric": "revenue", "period": "Q1 2024" }
     """
-    await _require_member(request)
+    access_context = await _require_member(request)
     if not body.metric or not body.period:
         raise HTTPException(status_code=400, detail="metric and period are required")
     from agents.investigation import run_and_create_artifact
-    result = run_and_create_artifact(metric=body.metric, period=body.period)
+    org_id = str(access_context.get("org_id") or "default")
+    org = await asyncio.to_thread(get_org, org_id)
+    template_slug = str(
+        (org or {}).get("industry")
+        or (org or {}).get("setup_template")
+        or "heavy_industry"
+    )
+    result = run_and_create_artifact(
+        metric=body.metric,
+        period=body.period,
+        tenant_id=org_id,
+        template_slug=template_slug,
+    )
     if "error" in result:
         raise HTTPException(status_code=404, detail=result["error"])
     return result
