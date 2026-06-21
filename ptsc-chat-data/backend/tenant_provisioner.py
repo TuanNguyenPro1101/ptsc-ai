@@ -411,9 +411,28 @@ def apply_postgres_tenant_patches(database_url: str | None = None) -> None:
                               AND table_name   = 'fact_sales_order'
                         ) THEN
                             EXECUTE format(
-                                'ALTER TABLE %I.fact_sales_order ADD COLUMN IF NOT EXISTS actual_ship_date DATE',
+                                'ALTER TABLE %I.fact_sales_order ADD COLUMN IF NOT EXISTS actual_ship_date TEXT',
                                 r.schema_name
                             );
+                            -- Normalize a drifted actual_ship_date: this patch historically
+                            -- added it as DATE, but schema.sql defines it TEXT (ISO 8601 string,
+                            -- like promised_date/order_date). The type mismatch breaks OTD
+                            -- comparisons on Postgres ("operator does not exist: date <= text")
+                            -- whenever an uncast `actual_ship_date <= promised_date` is emitted.
+                            -- Convert back to TEXT so both date columns share a type. Idempotent:
+                            -- only fires while the column is still DATE.
+                            IF EXISTS (
+                                SELECT 1 FROM information_schema.columns
+                                WHERE table_schema = r.schema_name
+                                  AND table_name   = 'fact_sales_order'
+                                  AND column_name  = 'actual_ship_date'
+                                  AND data_type    = 'date'
+                            ) THEN
+                                EXECUTE format(
+                                    'ALTER TABLE %I.fact_sales_order ALTER COLUMN actual_ship_date TYPE TEXT USING actual_ship_date::text',
+                                    r.schema_name
+                                );
+                            END IF;
                         END IF;
 
                         IF EXISTS (
