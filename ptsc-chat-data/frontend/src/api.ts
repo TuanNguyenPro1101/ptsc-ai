@@ -14,6 +14,7 @@ import {
   OrgFeatureSettingsResponse,
   OrgSummaryResponse,
   OrgReadinessResponse,
+  OrgDashboardResponse,
   OrgMemberInviteResponse,
   OrgUsageResponse,
   OrgTemplateApplyResponse,
@@ -794,6 +795,12 @@ export async function getCurrentOrgUsage(): Promise<OrgUsageResponse> {
 
 export async function getCurrentOrgReadiness(): Promise<OrgReadinessResponse> {
   const res = await apiFetch('/orgs/current/readiness', { headers: pilotHeaders() });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function getCurrentOrgDashboard(): Promise<OrgDashboardResponse> {
+  const res = await apiFetch('/orgs/current/dashboard', { headers: pilotHeaders() });
   if (!res.ok) throw new Error(await parseErrorMessage(res));
   return normalizeApiPayload(await res.json());
 }

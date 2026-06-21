@@ -49,7 +49,9 @@ async def run_investigation(body: InvestigationRequest, request: Request):
     if not body.metric or not body.period:
         raise HTTPException(status_code=400, detail="metric and period are required")
     from agents.investigation import run_and_create_artifact
-    result = run_and_create_artifact(metric=body.metric, period=body.period)
+    # to_thread: run_and_create_artifact is sync and uses asyncio.run internally
+    # (PG-safe data_connector path) — calling it inline would clash with this loop.
+    result = await asyncio.to_thread(run_and_create_artifact, metric=body.metric, period=body.period)
     if "error" in result:
         raise HTTPException(status_code=404, detail=result["error"])
     return result

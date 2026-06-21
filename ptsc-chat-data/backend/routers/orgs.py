@@ -17,9 +17,10 @@ import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
-from artifact_store import create_artifact
+from artifact_store import create_artifact, get_artifact, list_artifacts
 from cache import bump_org_cache_version, cache
 from config import settings
+from dashboard import build_dashboard
 from definitions_store import get_org_definitions, update_org_definitions
 from feature_settings_store import (
     FEATURE_KEY_AI_EXCEL_IMPORT,
@@ -47,23 +48,35 @@ from org_store import (
 from plan_enforcement import seat_limit_status
 from privacy_ops import delete_org_bundle, export_org_bundle, prune_audit_log
 from request_context import RequestContext, request_context_scope
-from readiness import build_org_readiness
-from routers._deps import _build_access_context, _ops_store, _raise_plan_limit_http, _require_admin_role
+from readiness import build_org_readiness, build_readiness_data_issues
+from routers._deps import (
+    _build_access_context,
+    _ops_store,
+    _raise_plan_limit_http,
+    _require_admin_role,
+    _require_authenticated_access,
+)
 from activation import TIER_FEATURES, lookup_key, redeem_key, validate_key
 from schemas import (
     DataImportCommitResponse,
     DataImportPreviewResponse,
+    DataIssueRecheckRequest,
+    DataImportRollbackRequest,
+    DataImportRollbackResponse,
     DefinitionsAutoSuggestRequest,
     DefinitionsAutoSuggestResponse,
     OrgActivationRequest,
     OrgActivationResponse,
     OrgDataExportResponse,
+    OrgDashboardResponse,
+    OrgInvestigationRequest,
     OrgDefinitionsResponse,
     OrgDefinitionsUpdateRequest,
     OrgDeleteResponse,
     OrgDocumentFromUrlRequest,
     OrgDocumentRecord,
     OrgDocumentUploadResponse,
+    OrgDataIssuesResponse,
     OrgFeatureSettingState,
     OrgFeatureSettingUpdateRequest,
     OrgFeatureSettingsResponse,
@@ -87,6 +100,7 @@ from template_catalog import apply_template_to_org
 from usage_metrics import org_usage_summary
 from workspace_dataset import build_dataset_db_path
 from agents.excel_schema_import import build_preview_payload, commit_with_mapping
+from replace_period_import import RollbackBlockedError, rollback_replace_period_batch
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -252,7 +266,14 @@ def _data_health_lineage(template_slug: str) -> dict[str, str]:
     }
 
 
-def _create_pending_data_health_artifact(*, org_id: str, template_slug: str) -> dict[str, Any]:
+def _create_pending_data_health_artifact(
+    *,
+    org_id: str,
+    template_slug: str,
+    batch_id: str | None = None,
+    dropped_rows: list[dict[str, Any]] | None = None,
+    row_counts: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     artifact = create_artifact(
         type="data_health",
         tenant_id=org_id,
@@ -264,6 +285,13 @@ def _create_pending_data_health_artifact(*, org_id: str, template_slug: str) -> 
             "status": "pending",
             "findings": [],
             "detailed_findings": [],
+            "data_issues": [],
+            "resolved_issues": [],
+            "import_context": {
+                "source_batch_id": str(batch_id or "").strip() or None,
+                "dropped_rows": list(dropped_rows or []),
+                "row_counts": dict(row_counts or {}),
+            },
         },
         generated_by_capability="orca.data.quality",
         model="deterministic",
@@ -307,6 +335,70 @@ def _launch_post_import_data_quality(
             logger.exception("Post-import data quality scan failed for org=%s", org_id)
 
     asyncio.create_task(_runner())
+
+
+def _latest_data_health_artifact(org_id: str) -> Any | None:
+    for item in list_artifacts(type="data_health", tenant_id=org_id):
+        artifact_id = str(item.get("id") or "").strip()
+        if not artifact_id:
+            continue
+        artifact = get_artifact(artifact_id, tenant_id=org_id)
+        if artifact is not None:
+            return artifact
+    return None
+
+
+def _coerce_data_issue_records(items: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in items or []:
+        issue_id = str(item.get("id") or "").strip()
+        if not issue_id or issue_id in seen:
+            continue
+        seen.add(issue_id)
+        out.append(dict(item))
+    return out
+
+
+def _build_data_issues_response(
+    *,
+    org: dict[str, Any],
+    artifact: Any | None,
+    issue_id: str | None = None,
+) -> dict[str, Any]:
+    requested_issue_id = str(issue_id or "").strip()
+    artifact_content = dict(getattr(artifact, "content", None) or {})
+    current_issues = _coerce_data_issue_records(list(artifact_content.get("data_issues") or []))
+    resolved_issues = _coerce_data_issue_records(list(artifact_content.get("resolved_issues") or []))
+    readiness_issues = _coerce_data_issue_records(build_readiness_data_issues(org))
+
+    merged_current: dict[str, dict[str, Any]] = {}
+    for item in current_issues + readiness_issues:
+        merged_current.setdefault(str(item.get("id") or ""), item)
+    merged_resolved: dict[str, dict[str, Any]] = {
+        str(item.get("id") or ""): item for item in resolved_issues
+    }
+    for item in readiness_issues:
+        merged_resolved.pop(str(item.get("id") or ""), None)
+
+    issues_out = [item for key, item in merged_current.items() if key]
+    resolved_out = [item for key, item in merged_resolved.items() if key]
+
+    if requested_issue_id:
+        issues_out = [item for item in issues_out if str(item.get("id") or "") == requested_issue_id]
+        resolved_out = [item for item in resolved_out if str(item.get("id") or "") == requested_issue_id]
+
+    severity_rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+    issues_out.sort(key=lambda item: (severity_rank.get(str(item.get("severity") or ""), 99), str(item.get("title") or "")))
+    resolved_out.sort(key=lambda item: (severity_rank.get(str(item.get("severity") or ""), 99), str(item.get("title") or "")))
+
+    return {
+        "issues": issues_out,
+        "resolved_issues": resolved_out,
+        "artifact_id": str(getattr(artifact, "id", "") or "") or None,
+        "artifact_status": str(getattr(artifact, "status", "") or ""),
+        "checked_at": str(artifact_content.get("checked_at") or utcnow_iso()),
+    }
 
 
 def _member_response_payload(member: dict[str, Any]) -> dict[str, Any]:
@@ -543,6 +635,119 @@ async def current_org_readiness(request: Request):
     return OrgReadinessResponse(**payload)
 
 
+@router.get("/api/orgs/current/dashboard", response_model=OrgDashboardResponse)
+async def current_org_dashboard(
+    access_context: dict[str, Any] = Depends(_require_authenticated_access),
+):
+    role = str(access_context.get("role") or "").strip().lower()
+    if role == "trial":
+        raise HTTPException(status_code=402, detail="Activation required")
+    org_id = str(access_context.get("org_id") or "default")
+    org = await asyncio.to_thread(get_org, org_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    def _build() -> dict[str, Any]:
+        with request_context_scope(
+            RequestContext(
+                org_id=org_id,
+                user_id=str(access_context.get("user_id") or "anonymous"),
+                role=str(access_context.get("role") or ""),
+                department=str(access_context.get("department") or ""),
+            )
+        ):
+            return build_dashboard(org, access_context)
+
+    payload = await asyncio.to_thread(_build)
+    return OrgDashboardResponse(**payload)
+
+
+@router.post("/api/orgs/current/investigations")
+async def current_org_investigations(
+    body: OrgInvestigationRequest,
+    access_context: dict[str, Any] = Depends(_require_authenticated_access),
+):
+    role = str(access_context.get("role") or "").strip().lower()
+    if role == "trial":
+        raise HTTPException(status_code=402, detail="Activation required")
+    if not body.metric or not body.period:
+        raise HTTPException(status_code=400, detail="metric and period are required")
+    org_id = str(access_context.get("org_id") or "default")
+    org = await asyncio.to_thread(get_org, org_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    from agents.investigation import run_and_create_artifact
+    from workspace_dataset import resolve_workspace_db_path
+
+    db_path = resolve_workspace_db_path(str(settings.DB_PATH or ""), org_id)
+
+    def _run() -> dict[str, Any]:
+        with request_context_scope(
+            RequestContext(
+                org_id=org_id,
+                user_id=str(access_context.get("user_id") or "anonymous"),
+                role=str(access_context.get("role") or ""),
+                department=str(access_context.get("department") or ""),
+            )
+        ):
+            return run_and_create_artifact(
+                metric=body.metric, period=body.period, db_path=db_path, tenant_id=org_id
+            )
+
+    result = await asyncio.to_thread(_run)
+    if "error" in result:
+        raise HTTPException(status_code=404, detail=result["error"])
+    return result
+
+
+@router.get("/api/orgs/current/data-issues", response_model=OrgDataIssuesResponse)
+async def current_org_data_issues(
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
+    org_id = str(access_context.get("org_id") or "default")
+    org = await asyncio.to_thread(get_org, org_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    artifact = await asyncio.to_thread(_latest_data_health_artifact, org_id)
+    payload = await asyncio.to_thread(
+        _build_data_issues_response,
+        org=org,
+        artifact=artifact,
+    )
+    return OrgDataIssuesResponse(**payload)
+
+
+@router.post("/api/orgs/current/data-issues/recheck", response_model=OrgDataIssuesResponse)
+async def current_org_data_issues_recheck(
+    body: DataIssueRecheckRequest,
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
+    org_id = str(access_context.get("org_id") or "default")
+    org = await asyncio.to_thread(get_org, org_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    from agents.data_quality import run_and_create_artifact
+
+    template_slug = str(org.get("industry") or org.get("setup_template") or "heavy_industry").strip() or "heavy_industry"
+    sqlite_db_path = str(org.get("active_sqlite_db_path") or "").strip() or None
+    result = await asyncio.to_thread(
+        run_and_create_artifact,
+        db_path=sqlite_db_path,
+        tenant_id=org_id,
+        template_slug=template_slug,
+    )
+    artifact = await asyncio.to_thread(get_artifact, str(result.get("id") or ""), tenant_id=org_id)
+    payload = await asyncio.to_thread(
+        _build_data_issues_response,
+        org=org,
+        artifact=artifact,
+        issue_id=str(body.issue_id or "").strip() or None,
+    )
+    return OrgDataIssuesResponse(**payload)
+
+
 @router.get("/api/orgs/current/setup", response_model=OrgSetupStateResponse)
 async def current_org_setup_state(
     access_context: dict[str, Any] = Depends(_require_admin_role),
@@ -711,6 +916,7 @@ async def current_org_data_import_preview(
     description: str = Form(""),
     mapping_plan_id: str = Form(""),
     mapping_plan_json: str = Form(""),
+    mode: str = Form("replace"),
 ):
     org = await asyncio.to_thread(get_org, str(access_context.get("org_id") or "default"))
     if not org:
@@ -735,6 +941,9 @@ async def current_org_data_import_preview(
                 edited_plan=edited_plan,
                 enable_ai_mapping=False,
                 explicit_ai_request=False,
+                mode=str(mode or "replace"),
+                sqlite_db_path=str(org.get("active_sqlite_db_path") or "").strip() or None,
+                database_url=str(settings.DATABASE_URL or ""),
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -763,6 +972,7 @@ async def current_org_data_import_ai_map(
     description: str = Form(""),
     mapping_plan_id: str = Form(""),
     mapping_plan_json: str = Form(""),
+    mode: str = Form("replace"),
 ):
     org_id = str(access_context.get("org_id") or "default")
     org = await asyncio.to_thread(get_org, org_id)
@@ -828,6 +1038,9 @@ async def current_org_data_import_ai_map(
                 enable_ai_mapping=True,
                 explicit_ai_request=True,
                 markdown_sidecar=xlsx_sidecar,
+                mode=str(mode or "replace"),
+                sqlite_db_path=str(org.get("active_sqlite_db_path") or "").strip() or None,
+                database_url=str(settings.DATABASE_URL or ""),
             )
             payload["ai_mapping_available"] = ai_mapping_available
             payload["ai_mapping_locked_reason"] = ai_mapping_locked_reason
@@ -844,6 +1057,7 @@ async def current_org_data_import(
     access_context: dict[str, Any] = Depends(_require_admin_role),
     mapping_plan_id: str = Form(""),
     mapping_plan_json: str = Form(""),
+    mode: str = Form("replace"),
 ):
     org_id = str(access_context.get("org_id") or "default")
     org = await asyncio.to_thread(get_org, org_id)
@@ -873,25 +1087,40 @@ async def current_org_data_import(
                 edited_plan=parsed_mapping_plan,
                 enable_ai_mapping=False,
                 explicit_ai_request=False,
+                mode=str(mode or "replace"),
+                sqlite_db_path=str(org.get("active_sqlite_db_path") or "").strip() or None,
+                database_url=str(settings.DATABASE_URL or ""),
             )
             preview_summary = preview.get("summary") if isinstance(preview, dict) else {}
-            # Partial import: allow commit when ≥1 table is committable, even if others are blocked.
-            # Only gate on zero-committable (nobody can proceed) — not on individual table blocks.
-            committable_count = int((preview_summary or {}).get("committable_tables_count") or 0)
-            if committable_count == 0:
+            import_mode = str(mode or "replace").strip().lower() or "replace"
+            if import_mode in {"append", "replace_period", "dims_upsert"}:
+                # Destructive / dedup-aware modes gate on the specialized preview's
+                # can_commit signal rather than raw committable-table count.
+                preview_blocked = not bool((preview_summary or {}).get("can_commit"))
+                block_code = "preview_blocked_not_committable"
+            else:
+                # Replace mode keeps the existing partial-import philosophy: block ONLY
+                # when zero tables are committable; individual table blocks still allow a
+                # partial commit. (Restores the pre-append contract + error code.)
+                committable_count = int((preview_summary or {}).get("committable_tables_count") or 0)
+                preview_blocked = committable_count == 0
+                block_code = "preview_blocked_zero_committable"
+            if preview_blocked:
                 _capture_import_warning(
                     org_id=org_id,
                     template_slug=template_slug,
                     status_code=422,
-                    code="preview_blocked_zero_committable",
+                    code=block_code,
                     detail=preview,
                 )
                 raise HTTPException(status_code=422, detail=preview)
-            dataset_db_path = (
-                build_dataset_db_path(org_id, template_slug, utcnow().strftime("%Y%m%d%H%M%S"))
-                if connector == "sqlite"
-                else None
-            )
+            dataset_db_path = None
+            if connector == "sqlite":
+                dataset_db_path = (
+                    str(org.get("active_sqlite_db_path") or "").strip() or None
+                    if import_mode == "append"
+                    else build_dataset_db_path(org_id, template_slug, utcnow().strftime("%Y%m%d%H%M%S"))
+                )
             result, applied_plan = await asyncio.to_thread(
                 commit_with_mapping,
                 file_entries=file_entries,
@@ -903,6 +1132,7 @@ async def current_org_data_import(
                 mapping_plan_json=parsed_mapping_plan,
                 database_url=str(settings.DATABASE_URL or ""),
                 sqlite_db_path=dataset_db_path,
+                mode=import_mode,
             )
         except ValueError as exc:
             detail = str(exc)
@@ -984,7 +1214,13 @@ async def current_org_data_import(
     )
     if connector == "sqlite":
         await mdm_resolver.load_from_db(result.db_path)
-    pending_data_health = _create_pending_data_health_artifact(org_id=org_id, template_slug=template_slug)
+    pending_data_health = _create_pending_data_health_artifact(
+        org_id=org_id,
+        template_slug=template_slug,
+        batch_id=result.batch_id,
+        dropped_rows=list(result.dropped_rows or []),
+        row_counts=dict(result.tables or {}),
+    )
     _launch_post_import_data_quality(
         org_id=org_id,
         template_slug=template_slug,
@@ -1033,6 +1269,52 @@ async def current_org_data_import(
         mapping_plan_id=str(applied_plan.get("plan_id") or "") or None,
         data_health_status="pending",
         data_health_artifact_id=str(pending_data_health.get("id") or "") or None,
+    )
+
+
+@router.post("/api/orgs/current/data/rollback", response_model=DataImportRollbackResponse)
+async def current_org_data_rollback(
+    rollback_request: DataImportRollbackRequest,
+    access_context: dict[str, Any] = Depends(_require_admin_role),
+):
+    org_id = str(access_context.get("org_id") or "default")
+    org = await asyncio.to_thread(get_org, org_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    connector = str(settings.DATA_CONNECTOR or "").strip().lower()
+    if connector not in {"sqlite", "postgres"}:
+        raise HTTPException(status_code=501, detail="Workspace rollback is currently implemented for SQLite and Postgres only.")
+
+    template_slug = str(org.get("industry") or "heavy_industry")
+    try:
+        result = await asyncio.to_thread(
+            rollback_replace_period_batch,
+            org_id=org_id,
+            template=template_slug,
+            sqlite_db_path=str(org.get("active_sqlite_db_path") or "").strip() or None,
+            database_url=str(settings.DATABASE_URL or ""),
+            batch_id=str(rollback_request.batch_id or "").strip() or None,
+        )
+    except RollbackBlockedError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+    updated_org = await asyncio.to_thread(
+        update_org_dataset_state,
+        org_id=org_id,
+        active_import_batch_id=result.batch_id,
+        active_sqlite_db_path=result.db_path if connector == "sqlite" else None,
+        active_import_source_path=f"rollback:{result.rolled_back_batch_id}",
+        active_imported_at=utcnow_iso(),
+    )
+    bump_org_cache_version(org_id)
+    return DataImportRollbackResponse(
+        org=OrgSummaryResponse(**(updated_org or org)),
+        batch_id=result.batch_id,
+        rolled_back_batch_id=result.rolled_back_batch_id,
+        template_slug=template_slug,
+        restored_tables=result.restored_tables,
+        notes=result.notes,
     )
 
 

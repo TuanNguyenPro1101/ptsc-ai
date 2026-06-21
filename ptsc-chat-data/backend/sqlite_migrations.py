@@ -824,6 +824,19 @@ def _m033_user_memory(conn: sqlite3.Connection) -> None:
     )
 
 
+def _m034_mechanical_fact_batch_id(conn: sqlite3.Connection) -> None:
+    """Mechanical fact provenance marker for operating-loop append/idempotency."""
+    for table_name in (
+        "fact_production_run",
+        "fact_downtime",
+        "fact_inventory_on_hand",
+        "fact_sales_order",
+        "fact_invoice",
+        "fact_ar_aging",
+    ):
+        _add_column_if_missing(conn, table_name, "batch_id", "TEXT")
+
+
 _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_tenant_id", _m001_tenant_id),
     ("002_org_identity", _m002_org_identity),
@@ -858,6 +871,7 @@ _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("031_import_mapping_plan_source_signature", _m031_import_mapping_plan_source_signature),
     ("032_org_memory_seed_state", _m032_org_memory_seed_state),
     ("033_user_memory", _m033_user_memory),
+    ("034_mechanical_fact_batch_id", _m034_mechanical_fact_batch_id),
 ]
 
 
