@@ -162,6 +162,16 @@ export function MessageBubble({
     return new Date(ts).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
   }, [message.createdAt]);
 
+  // Out-of-scope / capability-gap answers render their full menu (scope + suggested
+  // questions) in the analysis panel; keep the chat bubble concise so the long text
+  // isn't duplicated on both sides.
+  const displayContent = useMemo(() => {
+    if (!isUser && !message.isLoading && message.data?.query_mode === 'capability_gap') {
+      return 'Câu hỏi này nằm ngoài phạm vi dữ liệu hiện tại. Xem gợi ý câu hỏi phù hợp ở phần phân tích bên cạnh.';
+    }
+    return message.content;
+  }, [isUser, message.isLoading, message.data?.query_mode, message.content]);
+
   const submitRating = async (rating: FeedbackRating, reason?: string) => {
     const queryId = message.data?.query_id;
     if (!queryId || submittingFeedback) return;
@@ -240,7 +250,7 @@ export function MessageBubble({
             </div>
           ) : (
             <div>
-              {message.content}
+              {displayContent}
               {entitiesToShow.length > 0 && (
                 <div className="mt-2 flex flex-wrap gap-1">
                   {entitiesToShow.map((e, idx) => (
