@@ -111,9 +111,10 @@ MIXED_SQL_RAG_DOCUMENT_PATTERN = re.compile(
 )
 
 MECHANICAL_PARTS_CATALOG_PATTERN = re.compile(
-    r"\b(spare\s*parts?|catalog|catalogue|danh\s*muc\s*(?:phu\s*tung)?|"
-    r"phu\s*tung.*(?:nha\s*cung\s*cap|lead\s*time|reorder\s*point)|"
-    r"nha\s*cung\s*cap|lead\s*time|reorder\s*point|diem\s*dat\s*hang\s*lai)\b",
+    r"\b(spare\s*parts?|catalog|catalogue|danh\s*muc\s*(?:phu\s*tung|spare|parts?)|"
+    r"phu\s*tung|nha\s*cung\s*cap|reorder\s*point|diem\s*dat\s*hang\s*lai|"
+    r"(?:sensor|phu\s*tung|spare|parts?).{0,40}lead\s*time|"
+    r"lead\s*time.{0,40}(?:sensor|phu\s*tung|spare|parts?))\b",
     flags=re.IGNORECASE,
 )
 

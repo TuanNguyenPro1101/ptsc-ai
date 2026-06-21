@@ -221,6 +221,16 @@ def test_mechanical_live_inventory_without_catalog_stays_sql() -> None:
     assert decision.hybrid_mode is False
 
 
+def test_mechanical_order_lead_time_stays_sql() -> None:
+    decision = classify_request_intent(
+        "Lead time đơn hàng thực tế hiện tại là bao nhiêu?",
+        template_slug="mechanical_manufacturing",
+    )
+
+    assert decision.request_intent == "analytics_query"
+    assert decision.hybrid_mode is False
+
+
 def test_mechanical_sql_plus_sop_question_routes_to_hybrid() -> None:
     decision = classify_request_intent(
         "Dựa trên dữ liệu doanh thu SKU và SOP bảo trì CNC, ORCA nên ưu tiên kiểm soát "
