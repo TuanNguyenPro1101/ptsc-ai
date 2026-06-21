@@ -110,14 +110,7 @@ jobs:
           TEMP: ${{ github.workspace }}/ptsc-chat-data/.tmp
         run: |
           mkdir -p .tmp
-          # This test provisions a mechanical tenant whose FK-safe delete touches
-          # fact_ar_aging; it passes on a fresh local `docker compose` DB but is
-          # CI-environment-fragile ('relation fact_ar_aging does not exist' — the
-          # tenant is not provisioned the same way on the GH runner). Keep it
-          # deselected in CI; it still runs in the local PG lane. The compose
-          # bootstrap + the 005 fresh-init guard are the real T1-4 wins.
-          pytest tests/backend -m postgres -q \
-            --deselect 'tests/backend/test_postgres_import_safety.py::test_postgres_partial_dim_reimport_does_not_cascade_delete_mechanical_facts'
+          pytest tests/backend -m postgres -q
 
       - name: Stop Postgres
         if: always()

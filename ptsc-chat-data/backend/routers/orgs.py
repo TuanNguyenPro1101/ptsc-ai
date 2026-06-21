@@ -20,6 +20,7 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 from artifact_store import create_artifact
 from cache import bump_org_cache_version, cache
 from config import settings
+from data_uploader import ImportDependencyConflict
 from definitions_store import get_org_definitions, update_org_definitions
 from feature_settings_store import (
     FEATURE_KEY_AI_EXCEL_IMPORT,
@@ -904,6 +905,16 @@ async def current_org_data_import(
                 database_url=str(settings.DATABASE_URL or ""),
                 sqlite_db_path=dataset_db_path,
             )
+        except ImportDependencyConflict as exc:
+            conflict_detail = exc.detail(template_slug=template_slug)
+            _capture_import_warning(
+                org_id=org_id,
+                template_slug=template_slug,
+                status_code=409,
+                code=exc.code,
+                detail=conflict_detail,
+            )
+            raise HTTPException(status_code=409, detail=conflict_detail) from exc
         except ValueError as exc:
             detail = str(exc)
             if detail.startswith("{"):
