@@ -176,6 +176,23 @@ def test_mechanical_total_revenue_routes_to_aggregate_not_product_ranking() -> N
     assert "product_name" not in lowered
 
 
+def test_mechanical_total_order_value_routes_to_sales_aggregate() -> None:
+    """Q7 must map order value to sales without relying on an inventory alias."""
+    question = "Tổng giá trị đơn hàng đã nhận trong tháng này là bao nhiêu?"
+    with request_context_scope(RequestContext(org_id="mechanical_manufacturing")):
+        plan = heuristic_plan(question)
+        sql = build_deterministic_sql(plan, None)
+
+    assert plan.kpis[:1] == ["sales_revenue"]
+    assert plan.dimensions == []
+    assert "total_aggregate" in plan.rationale
+    assert sql is not None
+    lowered = sql.lower()
+    assert "sum(so.revenue)" in lowered
+    assert "from fact_sales_order" in lowered
+    assert " group by " not in lowered
+
+
 def test_mechanical_downtime_entity_ranking_keeps_machine_dimension_and_filters_month() -> None:
     question = "Máy nào có downtime nhiều nhất trong tháng 5/2026?"
     with request_context_scope(RequestContext(org_id="mechanical_manufacturing")):
