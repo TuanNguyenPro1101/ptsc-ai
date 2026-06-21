@@ -74,6 +74,7 @@ UNSUPPORTED_MEASURE_PATTERNS: dict[str, str] = {
     # Anchored to "<spend-noun> + marketing/quảng cáo" so bare "chi phí" / ad
     # *revenue* questions never trip it (only marketing/ad *spend* is unbacked).
     "marketing_spend": r"chi phí marketing|chi phí quảng cáo|ngân sách quảng cáo|ngân sách marketing|chi tiêu quảng cáo|\bad spend\b|marketing spend",
+    "financing_terms": r"lãi suất vay|lãi vay|chi phí vốn|\binterest rate\b|\bloan rate\b",
 }
 
 _UNSUPPORTED_MEASURE_RX = {
@@ -88,6 +89,7 @@ UNSUPPORTED_MEASURE_LABELS: dict[str, str] = {
     "satisfaction": "dữ liệu mức độ hài lòng khách hàng (CSAT/NPS)",
     "safety": "dữ liệu an toàn lao động (LTIFR/HSE)",
     "marketing_spend": "dữ liệu chi phí marketing / quảng cáo",
+    "financing_terms": "dữ liệu lãi suất vay vốn / chi phí vốn",
 }
 
 

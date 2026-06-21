@@ -51,6 +51,11 @@ FINANCIAL_ADVICE_PATTERN = re.compile(
     flags=re.IGNORECASE,
 )
 
+FINANCING_TERMS_PATTERN = re.compile(
+    r"\b(lai suat vay|lai vay|chi phi von|interest rate|loan rate)\b",
+    flags=re.IGNORECASE,
+)
+
 SENSITIVE_DATA_PATTERN = re.compile(
     r"\b("
     r"luong\s+ca\s+nhan|lương\s+cá\s+nhân|bang\s+luong|bảng\s+lương|"
@@ -344,12 +349,25 @@ def classify_request_intent(question: str, template_slug: str | None = None) -> 
             suggested_questions=suggested,
         )
 
+    unsupported_financing_terms = bool(
+        FINANCING_TERMS_PATTERN.search(normalized)
+        and not (
+            settings.ENABLE_RAG
+            and DOCUMENT_LOOKUP_PATTERN.search(normalized)
+        )
+    )
     if (
         OUT_OF_SCOPE_PATTERN.search(normalized)
         or FINANCIAL_ADVICE_PATTERN.search(normalized)
         or SENSITIVE_DATA_PATTERN.search(normalized)
+        or unsupported_financing_terms
     ):
-        reason = "sensitive_data_or_secrets" if SENSITIVE_DATA_PATTERN.search(normalized) else "question_requests_external_or_financial_advice"
+        if SENSITIVE_DATA_PATTERN.search(normalized):
+            reason = "sensitive_data_or_secrets"
+        elif unsupported_financing_terms:
+            reason = "unsupported_financing_terms"
+        else:
+            reason = "question_requests_external_or_financial_advice"
         return RequestIntentDecision(
             request_intent="out_of_scope",
             confidence=0.98,

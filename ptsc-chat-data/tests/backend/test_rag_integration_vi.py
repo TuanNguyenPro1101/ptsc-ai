@@ -167,6 +167,27 @@ def test_mechanical_sop_pure_document_question_routes_to_rag() -> None:
     assert decision.hybrid_mode is False
 
 
+def test_financing_rate_without_document_signal_abstains_gracefully() -> None:
+    decision = classify_request_intent(
+        "Lãi suất vay vốn hiện tại là bao nhiêu?",
+        template_slug="mechanical_manufacturing",
+    )
+
+    assert decision.request_intent == "out_of_scope"
+    assert decision.reason == "unsupported_financing_terms"
+    assert decision.blocked is True
+
+
+def test_financing_policy_document_signal_still_routes_to_rag() -> None:
+    decision = classify_request_intent(
+        "Theo chính sách vay vốn nội bộ, lãi suất áp dụng là bao nhiêu?",
+        template_slug="mechanical_manufacturing",
+    )
+
+    assert decision.request_intent == "document_lookup"
+    assert decision.blocked is False
+
+
 def test_mechanical_sql_plus_sop_question_routes_to_hybrid() -> None:
     decision = classify_request_intent(
         "Dựa trên dữ liệu doanh thu SKU và SOP bảo trì CNC, ORCA nên ưu tiên kiểm soát "
