@@ -536,3 +536,64 @@ def test_import_route_returns_409_for_fk_dependency_without_mutation(
             drop_tenant(org_id, database_url=pg_url)
         except Exception:
             pass
+
+
+def _column_type(database_url: str, org_id: str, table_name: str, column_name: str) -> str | None:
+    import psycopg
+
+    schema = f"org_{org_id}"
+    with psycopg.connect(database_url, connect_timeout=10) as conn:
+        row = conn.execute(
+            """
+            SELECT data_type
+            FROM information_schema.columns
+            WHERE table_schema = %s AND table_name = %s AND column_name = %s
+            """,
+            (schema, table_name, column_name),
+        ).fetchone()
+    return row[0] if row else None
+
+
+def test_postgres_actual_ship_date_drift_is_normalized_to_text(pg_url: str, monkeypatch) -> None:
+    """Prod SQL-07 root cause: a tenant whose actual_ship_date was added as DATE by
+    the historical patch drifts from promised_date (TEXT) → an uncast OTD comparison
+    `actual_ship_date <= promised_date` raises 'operator does not exist: date <= text'
+    on Postgres. apply_postgres_tenant_patches must normalize the column back to TEXT
+    (matching schema.sql) so the comparison is text<=text again."""
+    import uuid as _uuid
+
+    import psycopg
+    from config import settings
+    from tenant_provisioner import apply_postgres_tenant_patches, drop_tenant, provision_tenant
+
+    monkeypatch.setattr(settings, "DATABASE_URL", pg_url)
+    org_id = f"otddrift_{_uuid.uuid4().hex[:8]}"
+    schema = f"org_{org_id}"
+    try:
+        provision_tenant(org_id, industry="mechanical_manufacturing", database_url=pg_url)
+        # Reproduce the drift the historical DATE patch produced.
+        with psycopg.connect(pg_url, connect_timeout=10) as conn:
+            conn.execute(
+                f'ALTER TABLE "{schema}".fact_sales_order '
+                "ALTER COLUMN actual_ship_date TYPE DATE USING actual_ship_date::date"
+            )
+            conn.commit()
+        assert _column_type(pg_url, org_id, "fact_sales_order", "actual_ship_date") == "date"
+
+        # The fix: patches normalize it back to TEXT (idempotent).
+        apply_postgres_tenant_patches(database_url=pg_url)
+        assert _column_type(pg_url, org_id, "fact_sales_order", "actual_ship_date") == "text"
+        assert _column_type(pg_url, org_id, "fact_sales_order", "promised_date") == "text"
+
+        # The exact prod OTD comparison must now run without a type error.
+        with psycopg.connect(pg_url, connect_timeout=10) as conn:
+            conn.execute(f'SET search_path TO "{schema}", public')
+            conn.execute(
+                "SELECT SUM(CASE WHEN o.actual_ship_date <= o.promised_date THEN 1 ELSE 0 END) "
+                "FROM fact_sales_order o"
+            ).fetchone()
+    finally:
+        try:
+            drop_tenant(org_id, database_url=pg_url)
+        except Exception:
+            pass

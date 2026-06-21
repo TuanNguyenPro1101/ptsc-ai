@@ -77,4 +77,40 @@ describe('MessageBubble', () => {
       answerPreview: 'Đã tìm thấy 3 nguồn tài liệu liên quan.',
     });
   });
+
+  it('renders a concise bubble for a capability_gap answer (full menu stays in the panel)', () => {
+    render(
+      <MessageBubble
+        message={{
+          id: 'm-gap',
+          role: 'assistant',
+          content:
+            'Tôi không thể trả lời yêu cầu này bằng dữ liệu hiện có. Phạm vi hiện tại là phân tích dữ liệu cho Mechanical Manufacturing... Bạn có thể chuyển sang một câu hỏi hợp lệ, ví dụ: ...',
+          createdAt: new Date().toISOString(),
+          data: {
+            query_id: 'q-gap',
+            question: 'lãi suất vay vốn thị trường hiện tại',
+            columns: [],
+            rows: [],
+            charts: [],
+            insight: {
+              summary: '',
+              trends: [],
+              anomalies: [],
+              causes: [],
+              actions: [],
+              confidence: 1,
+              data_sources: [],
+            },
+            cached: false,
+            latency_ms: 50,
+            query_mode: 'capability_gap',
+          },
+        }}
+      />
+    );
+
+    expect(screen.getByText(/ngoài phạm vi dữ liệu hiện tại/)).toBeInTheDocument();
+    expect(screen.queryByText(/Tôi không thể trả lời yêu cầu này/)).not.toBeInTheDocument();
+  });
 });
