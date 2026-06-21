@@ -54,13 +54,13 @@ def test_deduplicate_keeps_same_content_from_distinct_documents():
     assert len(result) == 2
 
 
-def test_apply_display_score_gate_filters_low_scores():
+def test_apply_display_score_gate_filters_low_scores_by_vector_score():
     from routers._query_pipeline import _apply_display_score_gate
 
     hits = [
-        {"score": 0.8, "title": "High"},
-        {"score": 0.3, "title": "Medium"},
-        {"score": 0.1, "title": "Low"},
+        {"score": 0.03, "vector_score": 0.8, "title": "High"},
+        {"score": 0.99, "vector_score": 0.3, "title": "Medium"},
+        {"score": 0.99, "vector_score": 0.1, "title": "Low"},
     ]
     with patch("routers._query_pipeline.settings") as mock_settings:
         mock_settings.RAG_DISPLAY_SCORE_GATE = 0.25
@@ -70,13 +70,39 @@ def test_apply_display_score_gate_filters_low_scores():
     assert result[1]["title"] == "Medium"
 
 
-def test_select_rag_hits_soft_gate_preserves_minimum_sources():
+def test_apply_display_score_gate_prefers_reranker_score_when_available():
+    from routers._query_pipeline import _apply_display_score_gate
+
+    hits = [
+        {
+            "score": 0.03,
+            "vector_score": 0.9,
+            "reranker_score": 0.2,
+            "reranker_applied": True,
+            "title": "Weak rerank",
+        },
+        {
+            "score": 0.01,
+            "vector_score": 0.1,
+            "reranker_score": 0.4,
+            "reranker_applied": True,
+            "title": "Strong rerank",
+        },
+    ]
+    with patch("routers._query_pipeline.settings") as mock_settings:
+        mock_settings.RAG_DISPLAY_SCORE_GATE = 0.25
+        result = _apply_display_score_gate(hits)
+
+    assert [item["title"] for item in result] == ["Strong rerank"]
+
+
+def test_select_rag_hits_safety_floor_keeps_single_near_threshold_source():
     from routers._query_pipeline import _select_rag_hits_for_answer
 
     hits = [
-        {"score": 0.21, "title": "Weak A", "content": "A"},
-        {"score": 0.20, "title": "Weak B", "content": "B"},
-        {"score": 0.19, "title": "Weak C", "content": "C"},
+        {"score": 0.03, "vector_score": 0.24, "title": "Near threshold", "content": "A"},
+        {"score": 0.03, "vector_score": 0.20, "title": "Weak B", "content": "B"},
+        {"score": 0.03, "vector_score": 0.18, "title": "Weak C", "content": "C"},
     ]
     with patch("routers._query_pipeline.settings") as mock_settings:
         mock_settings.RAG_CONFIDENCE_GATE = 0.0
@@ -84,7 +110,105 @@ def test_select_rag_hits_soft_gate_preserves_minimum_sources():
         mock_settings.RAG_MAX_DISPLAY_SOURCES = 3
         result = _select_rag_hits_for_answer("điều khoản hợp đồng thanh toán", hits)
 
-    assert [h["title"] for h in result] == ["Weak A", "Weak B", "Weak C"]
+    assert [h["title"] for h in result] == ["Near threshold"]
+
+
+def test_select_rag_hits_preserves_top_hybrid_hit_when_it_is_near_threshold():
+    from routers._query_pipeline import _select_rag_hits_for_answer
+
+    hits = [
+        {"score": 0.04, "vector_score": 0.24, "title": "Top hybrid", "content": "A"},
+        {"score": 0.03, "vector_score": 0.31, "title": "Strong vector", "content": "B"},
+        {"score": 0.02, "vector_score": 0.18, "title": "Weak", "content": "C"},
+    ]
+    with patch("routers._query_pipeline.settings") as mock_settings:
+        mock_settings.RAG_CONFIDENCE_GATE = 0.0
+        mock_settings.RAG_DISPLAY_SCORE_GATE = 0.25
+        mock_settings.RAG_MAX_DISPLAY_SOURCES = 3
+        result = _select_rag_hits_for_answer("điều khoản hợp đồng thanh toán", hits)
+
+    assert [h["title"] for h in result] == ["Top hybrid", "Strong vector"]
+
+
+def test_stabilize_rag_hit_order_prefers_question_overlap_for_near_ties():
+    from routers._query_pipeline import _stabilize_rag_hit_order
+
+    hits = [
+        {
+            "doc_id": "doc_latest",
+            "score": 0.0323,
+            "vector_score": 0.58,
+            "text_score": 0.40,
+            "title": "15 rag bao gia cap nhat ACME Q072",
+            "content": "Bao gia moi tham chieu ban 058 va cap nhat VAT 10%.",
+            "citation": "ACME-Q-2026-072",
+        },
+        {
+            "doc_id": "doc_058",
+            "score": 0.0323,
+            "vector_score": 0.64,
+            "text_score": 0.18,
+            "title": "07 rag bao gia gia cong co khi",
+            "content": "Quotation ACME-Q-2026-058 cho Gear housing aluminum co lead time 12-15 ngay.",
+            "citation": "ACME-Q-2026-058",
+        },
+    ]
+
+    result = _stabilize_rag_hit_order(
+        "Báo giá ACME-Q-2026-058 quy định VAT bao nhiêu và lead time của Gear housing aluminum là gì?",
+        hits,
+    )
+
+    assert [item["doc_id"] for item in result] == ["doc_058", "doc_latest"]
+
+
+def test_stabilize_rag_hit_order_prefers_prior_doc_on_follow_up():
+    from routers._query_pipeline import _stabilize_rag_hit_order
+
+    hits = [
+        {
+            "doc_id": "doc_pitch",
+            "score": 0.0323,
+            "vector_score": 0.53,
+            "text_score": 0.06,
+            "title": "08 rag pitch deck nang luc san xuat",
+            "content": "Deck nang luc tong quan.",
+            "citation": "Pitch deck",
+        },
+        {
+            "doc_id": "doc_sop",
+            "score": 0.0320,
+            "vector_score": 0.43,
+            "text_score": 0.09,
+            "title": "06 rag sop bao tri cnc",
+            "content": "Bang nguong OEE va downtime do.",
+            "citation": "SOP-CNC-PM-2026-05",
+        },
+    ]
+
+    result = _stabilize_rag_hit_order(
+        "Còn ngưỡng OEE đỏ thì sao?",
+        hits,
+        prior_doc_ids=["doc_sop"],
+    )
+
+    assert [item["doc_id"] for item in result] == ["doc_sop", "doc_pitch"]
+
+
+def test_select_rag_hits_drops_all_when_hits_are_well_below_gate():
+    from routers._query_pipeline import _select_rag_hits_for_answer
+
+    hits = [
+        {"score": 0.03, "vector_score": 0.19, "title": "Weak A", "content": "A"},
+        {"score": 0.03, "vector_score": 0.18, "title": "Weak B", "content": "B"},
+    ]
+    with patch("routers._query_pipeline.settings") as mock_settings:
+        mock_settings.RAG_CONFIDENCE_GATE = 0.0
+        mock_settings.RAG_DISPLAY_SCORE_GATE = 0.25
+        mock_settings.RAG_MAX_DISPLAY_SOURCES = 3
+        result = _select_rag_hits_for_answer("điều khoản hợp đồng thanh toán", hits)
+
+    assert result == []
 
 
 def test_select_rag_hits_abstains_when_identifier_is_not_grounded():
@@ -93,6 +217,7 @@ def test_select_rag_hits_abstains_when_identifier_is_not_grounded():
     hits = [
         {
             "score": 0.9,
+            "vector_score": 0.9,
             "title": "Hợp đồng Honda",
             "content": "Điều khoản thanh toán Net 45 ngày.",
             "citation": "Hợp đồng Honda, Điều 3",
@@ -113,6 +238,7 @@ def test_select_rag_hits_keeps_grounded_identifier_match():
     hits = [
         {
             "score": 0.2,
+            "vector_score": 0.3,
             "title": "Báo giá BG-2026-MZK-001",
             "content": "Đơn giá máy tiện CNC là 680 triệu đồng.",
             "citation": "Báo giá BG-2026-MZK-001",

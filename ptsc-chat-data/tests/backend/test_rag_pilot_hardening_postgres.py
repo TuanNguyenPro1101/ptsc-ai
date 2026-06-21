@@ -309,6 +309,27 @@ def test_postgres_pool_resets_public_search_path_after_tenant_only_checkout(
             pass
 
 
+def test_display_gate_filters_weak_sources_at_production_threshold(
+    rag_pg_config: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from routers._query_pipeline import _select_rag_hits_for_answer
+
+    monkeypatch.setattr(settings, "RAG_CONFIDENCE_GATE", 0.0)
+    monkeypatch.setattr(settings, "RAG_DISPLAY_SCORE_GATE", 0.25)
+    monkeypatch.setattr(settings, "RAG_MAX_DISPLAY_SOURCES", 3)
+
+    hits = [
+        {"score": 0.031, "vector_score": 0.31, "title": "Strong source", "content": "tooling inspection"},
+        {"score": 0.030, "vector_score": 0.24, "title": "Near miss", "content": "sensor check"},
+        {"score": 0.029, "vector_score": 0.18, "title": "Weak source", "content": "generic note"},
+    ]
+
+    result = _select_rag_hits_for_answer("downtime do may CNC", hits)
+
+    assert [item["title"] for item in result] == ["Strong source"]
+
+
 def test_query_pipeline_abstains_on_identifier_query_without_grounded_match(
     tmp_path: Path,
     rag_pg_config: str,
