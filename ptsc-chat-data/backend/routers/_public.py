@@ -136,6 +136,16 @@ def _sanitize_public_rag_hits(hits: list[Any] | None) -> list[PublicRagSearchHit
                 section=str(payload.get("section") or ""),
                 content=str(payload.get("content") or ""),
                 score=float(payload.get("score") or 0.0),
+                vector_score=float(payload.get("vector_score") or 0.0),
+                text_score=float(payload.get("text_score") or 0.0),
+                fusion_score=float(payload.get("fusion_score") or payload.get("score") or 0.0),
+                reranker_score=(
+                    float(payload.get("reranker_score"))
+                    if payload.get("reranker_score") is not None
+                    else None
+                ),
+                reranker_applied=bool(payload.get("reranker_applied")),
+                rerank_mode=str(payload.get("rerank_mode") or ""),
                 citation=str(payload.get("citation") or ""),
             )
         )

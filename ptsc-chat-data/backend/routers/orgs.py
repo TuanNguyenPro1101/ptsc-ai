@@ -1364,30 +1364,16 @@ async def upload_current_org_document(
 
     structured_nudge = await asyncio.to_thread(detect_structured_data_nudge, tmp_path, filename)
 
-    # Probe MarkItDown status before ingestion (tmp file is present at this point).
-    # When MARKITDOWN_ENABLED=False this is instant (skipped). When enabled, this and
-    # read_document both run MarkItDown on the same local file — acceptable for upload.
-    md_status = ""
-    md_warning = ""
-    if settings.MARKITDOWN_ENABLED and suffix in {".pdf", ".docx", ".pptx", ".xlsx"}:
-        from document_markdown import convert_upload_to_markdown as _md_convert
-        _probe = await asyncio.to_thread(
-            _md_convert,
-            file_path=Path(tmp_path),
-            filename=filename,
-            mime_type=None,
-            org_id=org_id,
-            purpose="rag",
-        )
-        md_status = _probe.conversion_status
-        md_warning = _probe.warnings[0] if _probe.warnings else ""
-
     try:
         result = await asyncio.to_thread(
             ingest_document,
             tmp_path,
             title=title,
-            metadata={"source": "user_upload", "file_size_bytes": len(raw)},
+            metadata={
+                "source": "user_upload",
+                "file_size_bytes": len(raw),
+                "original_filename": filename,
+            },
             tenant_id=org_id,
         )
     except RagDocLimitError as exc:
@@ -1397,13 +1383,29 @@ async def upload_current_org_document(
     finally:
         Path(tmp_path).unlink(missing_ok=True)
 
+    telemetry = getattr(result, "telemetry", {}) or {}
+    warnings = [
+        str(item).strip()
+        for item in (telemetry.get("warnings") or [])
+        if str(item).strip()
+    ]
+
     return OrgDocumentUploadResponse(
         doc_id=result.doc_id,
         title=result.title,
         doc_type=result.doc_type,
         chunks=result.chunks,
-        conversion_status=md_status,
-        conversion_warning=md_warning,
+        conversion_status=str(telemetry.get("conversion_status") or ""),
+        conversion_warning=warnings[0] if warnings else "",
+        parser_used=str(telemetry.get("parser_used") or ""),
+        page_count=int(telemetry.get("page_count") or 0),
+        sheet_count=int(telemetry.get("sheet_count") or 0),
+        slide_count=int(telemetry.get("slide_count") or 0),
+        table_count=int(telemetry.get("table_count") or 0),
+        checksum=str(telemetry.get("checksum") or ""),
+        idempotent=bool(telemetry.get("idempotent")),
+        duplicate_of_doc_id=str(telemetry.get("duplicate_of_doc_id") or ""),
+        warnings=warnings,
         upload_hints=[structured_nudge] if structured_nudge else [],
     )
 
@@ -1453,11 +1455,29 @@ async def add_current_org_document_from_url(
     finally:
         Path(tmp_path).unlink(missing_ok=True)
 
+    telemetry = getattr(result, "telemetry", {}) or {}
+    warnings = [
+        str(item).strip()
+        for item in (telemetry.get("warnings") or [])
+        if str(item).strip()
+    ]
+
     return OrgDocumentUploadResponse(
         doc_id=result.doc_id,
         title=result.title,
         doc_type=result.doc_type,
         chunks=result.chunks,
+        conversion_status=str(telemetry.get("conversion_status") or ""),
+        conversion_warning=warnings[0] if warnings else "",
+        parser_used=str(telemetry.get("parser_used") or ""),
+        page_count=int(telemetry.get("page_count") or 0),
+        sheet_count=int(telemetry.get("sheet_count") or 0),
+        slide_count=int(telemetry.get("slide_count") or 0),
+        table_count=int(telemetry.get("table_count") or 0),
+        checksum=str(telemetry.get("checksum") or ""),
+        idempotent=bool(telemetry.get("idempotent")),
+        duplicate_of_doc_id=str(telemetry.get("duplicate_of_doc_id") or ""),
+        warnings=warnings,
     )
 
 

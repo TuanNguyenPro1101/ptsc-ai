@@ -20,6 +20,11 @@ import threading
 
 from config import settings
 from llm import generate_text_sync
+from prompts.rag import (  # noqa: F401
+    RAG_RERANK_PROMPT_VERSION,
+    RAG_RERANK_SYSTEM_PROMPT as _SYSTEM_PROMPT,
+    RAG_RERANK_USER_PROMPT as _RERANK_PROMPT,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -31,12 +36,6 @@ _DOC_TYPE_VI = {
     "audit": "Báo cáo kiểm toán",
     "document": "Tài liệu",
 }
-
-from prompts.rag import (  # noqa: F401
-    RAG_RERANK_PROMPT_VERSION,
-    RAG_RERANK_SYSTEM_PROMPT as _SYSTEM_PROMPT,
-    RAG_RERANK_USER_PROMPT as _RERANK_PROMPT,
-)
 
 
 def _format_chunks(hits: list[dict]) -> str:
@@ -54,6 +53,30 @@ def _format_chunks(hits: list[dict]) -> str:
     return "\n\n---\n\n".join(parts)
 
 
+def _annotate_hits(
+    hits: list[dict],
+    *,
+    rerank_mode: str,
+    reranker_applied: bool,
+    reranker_scores: list[float | None] | None = None,
+) -> list[dict]:
+    annotated: list[dict] = []
+    ordered_scores = list(reranker_scores or [])
+    for index, hit in enumerate(hits):
+        payload = dict(hit)
+        payload["rerank_mode"] = rerank_mode
+        payload["reranker_applied"] = reranker_applied
+        score = ordered_scores[index] if index < len(ordered_scores) else None
+        payload["reranker_score"] = round(float(score), 6) if score is not None else None
+        annotated.append(payload)
+    return annotated
+
+
+def _slice_hits(hits: list[dict], top_n: int) -> list[dict]:
+    trimmed = hits[:top_n] if top_n < len(hits) else list(hits)
+    return _annotate_hits(trimmed, rerank_mode="slice", reranker_applied=False)
+
+
 def rerank(question: str, hits: list[dict], top_n: int | None = None) -> list[dict]:
     """Return hits reranked by relevance score.
 
@@ -62,12 +85,12 @@ def rerank(question: str, hits: list[dict], top_n: int | None = None) -> list[di
     2. Try LLM reranking if RAG_LLM_RERANKER_ENABLED=true
     3. Fall back to deterministic score-based sort (no extra LLM call)
     """
-    if not settings.RAG_RERANKER_ENABLED or len(hits) <= 1:
-        return hits
+    if not settings.RAG_RERANKER_ENABLED:
+        return _annotate_hits(list(hits), rerank_mode="disabled", reranker_applied=False)
 
     n = top_n if top_n is not None else settings.RAG_RERANKER_TOP_N
-    if len(hits) <= n and len(hits) == 1:
-        return hits
+    if len(hits) <= 1:
+        return _annotate_hits(list(hits), rerank_mode="single", reranker_applied=False)
 
     if getattr(settings, "RAG_CROSS_ENCODER_RERANKER_ENABLED", False) is True:
         cross_result = _rerank_cross_encoder(question, hits, n)
@@ -76,7 +99,7 @@ def rerank(question: str, hits: list[dict], top_n: int | None = None) -> list[di
         # Cross-encoder enabled but failed — try LLM if enabled, else deterministic
         if getattr(settings, "RAG_LLM_RERANKER_ENABLED", False):
             return _rerank_llm(question, hits, n)
-        return hits[:n] if n < len(hits) else hits
+        return _slice_hits(hits, n)
 
     # No cross-encoder — use LLM reranker only if explicitly enabled
     if getattr(settings, "RAG_LLM_RERANKER_ENABLED", False):
@@ -84,7 +107,7 @@ def rerank(question: str, hits: list[dict], top_n: int | None = None) -> list[di
 
     # Default production path: deterministic score sort (no extra LLM call)
     # Hits are already sorted by hybrid_score from search_documents, just trim
-    return hits[:n] if n < len(hits) else hits
+    return _slice_hits(hits, n)
 
 
 # ---------------------------------------------------------------------------
@@ -124,9 +147,17 @@ def _rerank_cross_encoder(question: str, hits: list[dict], top_n: int) -> list[d
     try:
         pairs = [(question, str(h.get("content") or "")[:512]) for h in hits]
         scores = model.predict(pairs)
-        scored_hits = list(zip(scores, hits))
+        scored_hits = [(float(score), hit) for score, hit in zip(scores, hits)]
         scored_hits.sort(key=lambda x: x[0], reverse=True)
-        return [h for _, h in scored_hits[:top_n]]
+        top_hits = scored_hits[:top_n]
+        ordered_scores = [score for score, _ in top_hits]
+        ordered_hits = [hit for _, hit in top_hits]
+        return _annotate_hits(
+            ordered_hits,
+            rerank_mode="cross_encoder",
+            reranker_applied=True,
+            reranker_scores=ordered_scores,
+        )
     except Exception as exc:
         logger.warning("Cross-encoder rerank failed, falling back to LLM: %s", exc)
         return None
@@ -169,8 +200,18 @@ def _rerank_llm(question: str, hits: list[dict], top_n: int) -> list[dict]:
                 valid.append(i)
 
         reranked = [hits[i] for i in valid]
-        return reranked[:top_n] if top_n < len(reranked) else reranked
+        ordered = reranked[:top_n] if top_n < len(reranked) else reranked
+        # LLM reranking returns order only, not calibrated logits; keep this as
+        # an ordinal telemetry signal instead of pretending it is comparable to
+        # vector/text/fusion scores.
+        ordinal_scores = [1.0 / float(rank + 1) for rank in range(len(ordered))]
+        return _annotate_hits(
+            ordered,
+            rerank_mode="llm",
+            reranker_applied=True,
+            reranker_scores=ordinal_scores,
+        )
 
     except Exception as exc:
         logger.warning("RAG LLM reranker failed, using original order: %s", exc)
-        return hits[:top_n] if top_n < len(hits) else hits
+        return _slice_hits(hits, top_n)

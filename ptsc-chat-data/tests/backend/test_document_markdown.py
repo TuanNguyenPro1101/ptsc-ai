@@ -1,3 +1,4 @@
+# ruff: noqa: E402
 """Tests for backend/document_markdown.py — security, fallback, and integration paths.
 
 Gate requirements per brief:
@@ -310,7 +311,14 @@ def test_read_document_falls_back_when_markitdown_disabled(tmp_path):
     # Patch settings to disable MarkItDown
     with patch.object(dm, "settings", _make_settings(MARKITDOWN_ENABLED=False)):
         with patch.object(ds, "_make_markitdown", create=True) as _never_called:
-            with patch.object(ds, "_read_pdf", return_value=[]) as mock_read_pdf:
+            with patch.object(
+                ds,
+                "_read_pdf_result",
+                return_value=ds.DocumentReadResult(
+                    chunks=[ds.DocumentChunk(content="fallback pdf", page=1, section="p.1")],
+                    parser_used="pypdf",
+                ),
+            ) as mock_read_pdf:
                 ds.read_document(f)
 
     mock_read_pdf.assert_called_once_with(f)
@@ -328,10 +336,78 @@ def test_read_document_falls_back_on_markitdown_failure(tmp_path):
 
     with patch.object(dm, "settings", _make_settings()):
         with patch.object(dm, "_make_markitdown", return_value=fake_converter):
-            with patch.object(ds, "_read_pdf", return_value=[]) as mock_read_pdf:
+            with patch.object(
+                ds,
+                "_read_pdf_result",
+                return_value=ds.DocumentReadResult(
+                    chunks=[ds.DocumentChunk(content="fallback pdf", page=1, section="p.1")],
+                    parser_used="pypdf",
+                ),
+            ) as mock_read_pdf:
                 ds.read_document(f)
 
     mock_read_pdf.assert_called_once_with(f)
+
+
+def test_read_document_xlsx_falls_back_to_openpyxl_when_markitdown_disabled(tmp_path):
+    import document_store as ds
+    from openpyxl import Workbook
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Inventory"
+    sheet.append(["sku", "qty", "warehouse"])
+    sheet.append(["SKU-1", 10, "HN"])
+    path = tmp_path / "inventory.xlsx"
+    workbook.save(path)
+
+    with patch.object(dm, "settings", _make_settings(MARKITDOWN_ENABLED=False)):
+        chunks = ds.read_document(path)
+
+    assert len(chunks) == 1
+    assert "[SHEET] Inventory" in chunks[0].content
+    assert "sku | qty | warehouse" in chunks[0].content
+    assert "SKU-1 | 10 | HN" in chunks[0].content
+
+
+def test_read_document_pptx_falls_back_to_python_pptx_when_markitdown_disabled(tmp_path):
+    import document_store as ds
+    Presentation = pytest.importorskip("pptx").Presentation
+
+    presentation = Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[1])
+    slide.shapes.title.text = "Quarterly Review"
+    slide.placeholders[1].text = "Revenue up 12%"
+    path = tmp_path / "review.pptx"
+    presentation.save(path)
+
+    with patch.object(dm, "settings", _make_settings(MARKITDOWN_ENABLED=False)):
+        chunks = ds.read_document(path)
+
+    assert len(chunks) == 1
+    assert "Quarterly Review" in chunks[0].content
+    assert "Revenue up 12%" in chunks[0].content
+
+
+def test_read_document_pdf_without_text_layer_raises_clear_error(tmp_path):
+    import document_store as ds
+
+    f = tmp_path / "scan.pdf"
+    f.write_bytes(b"fake pdf")
+
+    class _FakePage:
+        def extract_text(self):
+            return ""
+
+    class _FakeReader:
+        def __init__(self, *_args, **_kwargs):
+            self.pages = [_FakePage()]
+
+    with patch.object(dm, "settings", _make_settings(MARKITDOWN_ENABLED=False)):
+        with patch.object(ds, "_extract_pdf_tables_by_page", return_value={}):
+            with patch.dict(sys.modules, {"pypdf": SimpleNamespace(PdfReader=_FakeReader)}):
+                with pytest.raises(ValueError, match="OCR"):
+                    ds.read_document(f)
 
 
 # ── Excel AI mapping sidecar ─────────────────────────────────────────────────

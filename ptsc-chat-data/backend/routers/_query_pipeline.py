@@ -14,6 +14,7 @@ import json
 import logging
 import re
 import time
+import unicodedata
 from typing import Any
 
 from config import settings
@@ -29,6 +30,7 @@ from insight import (
 )
 from observability import finalize_trace, record_stage_latency
 from rag_reranker import rerank as rag_rerank
+from rag_scope import resolve_rag_scope
 from request_intent import RequestIntentDecision
 from routers._audit import _append_audit_log, _append_query_log
 from semantic import field_labels
@@ -47,6 +49,29 @@ from schemas import (
 )
 
 logger = logging.getLogger(__name__)
+
+_RAG_IDENTIFIER_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{3,}")
+_RAG_OVERLAP_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{2,}")
+_RAG_OVERLAP_STOPWORDS = {
+    "bao",
+    "gia",
+    "bao_gia",
+    "quy",
+    "dinh",
+    "bao_nhieu",
+    "cua",
+    "the",
+    "nao",
+    "con",
+    "thi",
+    "sao",
+    "va",
+    "voi",
+    "cho",
+    "theo",
+    "doi",
+    "chieu",
+}
 
 
 async def _maybe_empty_table_insight(
@@ -568,7 +593,7 @@ def _build_rag_query_response(
     synthesized_answer: str | None = None,
 ) -> QueryResponse:
     """Build a `document_lookup` response with optional precomputed synthesis."""
-    hits = _filter_rag_hits_by_confidence(hits)
+    hits = _filter_rag_hits_by_confidence(req.question, hits)
 
     if hits:
         if synthesized_answer:
@@ -646,9 +671,103 @@ def _build_rag_query_response(
     )
 
 
-def _filter_rag_hits_by_confidence(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _extract_query_identifier_tokens(question: str) -> list[str]:
+    identifiers: list[str] = []
+    for raw in _RAG_IDENTIFIER_TOKEN_PATTERN.findall(str(question or "").upper()):
+        has_alpha = any(ch.isalpha() for ch in raw)
+        has_digit = any(ch.isdigit() for ch in raw)
+        has_delimiter = "-" in raw or "_" in raw
+        if (has_delimiter and len(raw) >= 6) or (has_alpha and has_digit and len(raw) >= 5):
+            identifiers.append(raw)
+    return list(dict.fromkeys(identifiers))
+
+
+def _rag_hits_cover_query_identifiers(question: str, hits: list[dict[str, Any]]) -> bool:
+    identifiers = _extract_query_identifier_tokens(question)
+    if not identifiers:
+        return True
+    haystacks = [
+        " ".join(
+            [
+                str(hit.get("title") or ""),
+                str(hit.get("content") or ""),
+                str(hit.get("citation") or ""),
+                str(hit.get("section") or ""),
+                str(hit.get("source_path") or ""),
+            ]
+        ).upper()
+        for hit in hits
+    ]
+    return all(any(identifier in haystack for haystack in haystacks) for identifier in identifiers)
+
+
+def _normalize_rag_overlap_text(text: str) -> str:
+    raw = unicodedata.normalize("NFKD", str(text or "").strip().lower())
+    stripped = "".join(ch for ch in raw if not unicodedata.combining(ch)).replace("đ", "d")
+    return re.sub(r"\s+", " ", stripped)
+
+
+def _query_overlap_tokens(question: str) -> list[str]:
+    tokens: list[str] = []
+    for token in _RAG_OVERLAP_TOKEN_PATTERN.findall(_normalize_rag_overlap_text(question)):
+        if token in _RAG_OVERLAP_STOPWORDS:
+            continue
+        tokens.append(token)
+    return list(dict.fromkeys(tokens))
+
+
+def _rag_hit_keyword_overlap(question: str, hit: dict[str, Any]) -> int:
+    tokens = _query_overlap_tokens(question)
+    if not tokens:
+        return 0
+    haystack = " ".join(
+        [
+            _normalize_rag_overlap_text(str(hit.get("title") or "")),
+            _normalize_rag_overlap_text(str(hit.get("content") or "")),
+            _normalize_rag_overlap_text(str(hit.get("citation") or "")),
+            _normalize_rag_overlap_text(str(hit.get("section") or "")),
+        ]
+    )
+    return sum(1 for token in tokens if token in haystack)
+
+
+def _stabilize_rag_hit_order(
+    question: str,
+    hits: list[dict[str, Any]],
+    *,
+    prior_doc_ids: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Break near-ties with exact keyword overlap and follow-up continuity."""
+    if len(hits) < 2:
+        return hits
+    top_score = float(hits[0].get("score") or 0.0)
+    near_tied: list[tuple[int, dict[str, Any]]] = []
+    remainder: list[dict[str, Any]] = []
+    for index, hit in enumerate(hits):
+        if top_score - float(hit.get("score") or 0.0) <= 0.001:
+            near_tied.append((index, hit))
+        else:
+            remainder.append(hit)
+    if len(near_tied) < 2:
+        return hits
+    prior_ids = {str(doc_id or "") for doc_id in (prior_doc_ids or [])}
+    near_tied.sort(
+        key=lambda item: (
+            -int(str(item[1].get("doc_id") or "") in prior_ids),
+            -_rag_hit_keyword_overlap(question, item[1]),
+            -float(item[1].get("text_score") or 0.0),
+            -float(item[1].get("vector_score") or 0.0),
+            item[0],
+        )
+    )
+    return [hit for _, hit in near_tied] + remainder
+
+
+def _filter_rag_hits_by_confidence(question: str, hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Suppress low-confidence RAG hits after retrieval/rerank calibration gate."""
     if not hits:
+        return []
+    if not _rag_hits_cover_query_identifiers(question, hits):
         return []
     if all(float(h.get("score") or 0.0) < settings.RAG_CONFIDENCE_GATE for h in hits):
         return []
@@ -683,22 +802,45 @@ def _apply_display_score_gate(hits: list[dict[str, Any]]) -> list[dict[str, Any]
     gate = 0.25 if raw_gate is None else float(raw_gate)
     if gate <= 0:
         return hits
-    return [h for h in hits if float(h.get("score") or 0.0) >= gate]
+    return [h for h in hits if _display_gate_score(h) >= gate]
 
 
-def _select_rag_hits_for_answer(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _display_gate_score(hit: dict[str, Any]) -> float:
+    """Use calibrated 0-1 scores for display gating instead of raw RRF output."""
+    if bool(hit.get("reranker_applied")) and hit.get("reranker_score") is not None:
+        return float(hit.get("reranker_score") or 0.0)
+    return float(hit.get("vector_score") or 0.0)
+
+
+def _allow_display_gate_safety_floor(hit: dict[str, Any], gate: float) -> bool:
+    """Keep one near-threshold source so the UI does not collapse to zero evidence."""
+    safety_floor = max(float(getattr(settings, "RAG_CONFIDENCE_GATE", 0.0) or 0.0), gate - 0.03)
+    return _display_gate_score(hit) >= safety_floor
+
+
+def _select_rag_hits_for_answer(question: str, hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Soft-gate sources while keeping synthesis and citations aligned."""
-    confident_hits = _filter_rag_hits_by_confidence(_deduplicate_rag_hits(hits))
+    confident_hits = _filter_rag_hits_by_confidence(question, _deduplicate_rag_hits(hits))
     if not confident_hits:
         return []
 
     raw_max_sources = getattr(settings, "RAG_MAX_DISPLAY_SOURCES", 3)
     max_sources = max(1, int(3 if raw_max_sources is None else raw_max_sources))
     gated = _apply_display_score_gate(confident_hits)
-    min_sources = min(max_sources, len(confident_hits))
-    if len(gated) < min_sources:
+    raw_gate = getattr(settings, "RAG_DISPLAY_SCORE_GATE", 0.25)
+    gate = 0.25 if raw_gate is None else float(raw_gate)
+    top_hit = confident_hits[0]
+    if gated:
+        if top_hit not in gated and _allow_display_gate_safety_floor(top_hit, gate):
+            return [top_hit, *gated[: max_sources - 1]]
+        return gated[:max_sources]
+
+    if gate <= 0:
         return confident_hits[:max_sources]
-    return gated[:max_sources]
+
+    if _allow_display_gate_safety_floor(top_hit, gate):
+        return [top_hit]
+    return []
 
 
 def _strip_markdown_artifacts(text: str) -> str:
@@ -907,13 +1049,9 @@ async def _search_rag_hits(
     access_context: dict[str, Any] | None,
     session_context_store: Any,
 ) -> list[dict[str, Any]]:
-    department = ""
-    scoped_projects: list[str] = []
-    if isinstance(access_context, dict):
-        department = str(access_context.get("department") or "").strip()
-        policy = access_context.get("policy") if isinstance(access_context.get("policy"), dict) else {}
-        if isinstance(policy, dict):
-            scoped_projects = [str(v) for v in (policy.get("project") or [])]
+    scope = resolve_rag_scope(access_context)
+    if scope.blocked:
+        return []
 
     last_rag_ids: list[str] = []
     try:
@@ -927,8 +1065,8 @@ async def _search_rag_hits(
         req.question,
         top_k=settings.RAG_TOP_K,
         doc_types=[],
-        department=department,
-        project_ids=scoped_projects,
+        department=scope.department,
+        project_ids=list(scope.project_ids),
     )
     if last_rag_ids and not any(h.get("doc_id") in last_rag_ids for h in hits):
         prior = await asyncio.to_thread(
@@ -936,8 +1074,8 @@ async def _search_rag_hits(
             req.question,
             top_k=settings.RAG_TOP_K,
             doc_types=[],
-            department=department,
-            project_ids=scoped_projects,
+            department=scope.department,
+            project_ids=list(scope.project_ids),
             threshold=0.0,
         )
         hits = [h for h in prior if h.get("doc_id") in last_rag_ids][: settings.RAG_TOP_K] or hits
@@ -948,7 +1086,8 @@ async def _search_rag_hits(
         hits = await asyncio.to_thread(rag_rerank, req.question, hits)
     record_stage_latency("rag_rerank", int((time.perf_counter() - rerank_started) * 1000))
 
-    return _select_rag_hits_for_answer(hits)
+    hits = _stabilize_rag_hit_order(req.question, hits, prior_doc_ids=last_rag_ids)
+    return _select_rag_hits_for_answer(req.question, hits)
 
 
 async def _finalize_document_lookup_from_hits(
@@ -1137,7 +1276,7 @@ async def _handle_hybrid_query(
     # Degrade: SQL failed → RAG-only
     if not fusion.sql_answer:
         rag_hits_raw = (fusion.rag_answer or {}).get("hits", [])
-        rag_hits_raw = _select_rag_hits_for_answer(rag_hits_raw)
+        rag_hits_raw = _select_rag_hits_for_answer(req.question, rag_hits_raw)
         synthesized_answer = await asyncio.to_thread(_synthesize_rag_answer, req.question, rag_hits_raw)
         latency = int((time.time() - start) * 1000)
         record_stage_latency("time_to_final_answer", latency)

@@ -140,6 +140,12 @@ def acquire(database_url: str, org_id: str | None = None, *, include_public: boo
                 conn.execute(f'SET search_path TO "org_{schema_suffix}", public')
             else:
                 conn.execute(f'SET search_path TO "org_{schema_suffix}"')
+        else:
+            # Pooled connections are reused across tenant data-plane reads and
+            # shared public control-plane work (RAG docs, org/policy tables).
+            # Resetting search_path here prevents a previous tenant-only
+            # `include_public=False` checkout from leaking into the next caller.
+            conn.execute("SET search_path TO public")
         conn.execute("SELECT set_config('app.tenant_id', %s, true)", (resolved_org_id or "default",))
         yield conn
 

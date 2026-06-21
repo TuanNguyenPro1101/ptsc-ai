@@ -1,3 +1,4 @@
+# ruff: noqa: E402
 """Tests for RAG answer synthesis wrapper."""
 
 import sys
@@ -43,3 +44,33 @@ def test_synthesis_uses_prompt_package_and_timeout(monkeypatch):
     assert call["system_prompt"] == rag_synthesis._SYNTHESIS_SYSTEM_PROMPT
     assert call["timeout"] == 4.5
     assert "Hợp đồng A" in call["user_prompt"]
+
+
+def test_synthesis_rejects_fake_citation(monkeypatch):
+    monkeypatch.setattr(rag_synthesis.settings, "RAG_SYNTHESIS_ENABLED", True)
+    monkeypatch.setattr(rag_synthesis.settings, "OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(rag_synthesis.settings, "RAG_SYNTHESIS_MODEL", "gpt-5.4-nano-2026-03-17")
+    monkeypatch.setattr(rag_synthesis.settings, "RAG_SYNTHESIS_SOURCE_LIMIT", 4)
+
+    with patch("rag_synthesis.get_named_cache", return_value=None), \
+         patch("rag_synthesis.set_named_cache") as mock_set_cache, \
+         patch("rag_synthesis.generate_text_sync", return_value="Theo Hợp đồng A, thanh toán trong 30 ngày. [2]"):
+        answer = rag_synthesis.synthesize_answer("thanh toán thế nào?", [_hit()])
+
+    assert answer is None
+    mock_set_cache.assert_not_called()
+
+
+def test_synthesis_rejects_fabricated_number(monkeypatch):
+    monkeypatch.setattr(rag_synthesis.settings, "RAG_SYNTHESIS_ENABLED", True)
+    monkeypatch.setattr(rag_synthesis.settings, "OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(rag_synthesis.settings, "RAG_SYNTHESIS_MODEL", "gpt-5.4-nano-2026-03-17")
+    monkeypatch.setattr(rag_synthesis.settings, "RAG_SYNTHESIS_SOURCE_LIMIT", 4)
+
+    with patch("rag_synthesis.get_named_cache", return_value=None), \
+         patch("rag_synthesis.set_named_cache") as mock_set_cache, \
+         patch("rag_synthesis.generate_text_sync", return_value="Theo Hợp đồng A, thanh toán trong 45 ngày. [1]"):
+        answer = rag_synthesis.synthesize_answer("thanh toán thế nào?", [_hit()])
+
+    assert answer is None
+    mock_set_cache.assert_not_called()

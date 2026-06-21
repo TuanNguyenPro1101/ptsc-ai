@@ -1,0 +1,63 @@
+[
+  {
+    "id": "semantic_sop_red_downtime",
+    "class": "semantic_lookup",
+    "question": "Theo SOP bảo trì CNC, khi downtime một ca vượt ngưỡng đỏ thì tổ trưởng và bảo trì cần làm gì?",
+    "relevant_doc_ids": ["sop_cnc"]
+  },
+  {
+    "id": "exact_quote_058_vat_lead_time",
+    "class": "exact_keyword",
+    "question": "Báo giá ACME-Q-2026-058 quy định VAT bao nhiêu và lead time của Gear housing aluminum là gì?",
+    "relevant_doc_ids": ["quote_058"]
+  },
+  {
+    "id": "table_control_plan_assembly_torque",
+    "class": "table_lookup",
+    "question": "Trong QCP-MECH-2026-05, torque bulông ở công đoạn Assembly phải giữ trong khoảng nào?",
+    "relevant_doc_ids": ["control_plan"]
+  },
+  {
+    "id": "semantic_pitch_bottleneck",
+    "class": "semantic_lookup",
+    "question": "Deck năng lực nói bottleneck có thể lan sang đơn hàng nào nếu MC-CNC-02 và MC-PRESS-01 cùng tăng downtime?",
+    "relevant_doc_ids": ["pitch_deck"]
+  },
+  {
+    "id": "followup_sop_oee_threshold",
+    "class": "follow_up",
+    "seed_question": "Theo SOP bảo trì CNC, khi downtime một ca vượt ngưỡng đỏ thì tổ trưởng và bảo trì cần làm gì?",
+    "question": "Còn ngưỡng OEE đỏ thì sao?",
+    "relevant_doc_ids": ["sop_cnc"]
+  },
+  {
+    "id": "stale_latest_quote_terms",
+    "class": "stale_version",
+    "question": "Bản báo giá ACME mới nhất ưu tiên điều khoản VAT, cọc và phí vận chuyển nào?",
+    "relevant_doc_ids": ["quote_072"]
+  },
+  {
+    "id": "stale_latest_quote_quality_commitment",
+    "class": "stale_version",
+    "question": "Báo giá cập nhật ACME cam kết tỷ lệ lỗi mỗi lô là bao nhiêu và có thay thế bản cũ không?",
+    "relevant_doc_ids": ["quote_072"]
+  },
+  {
+    "id": "exact_sop_document_code",
+    "class": "exact_keyword",
+    "question": "Mã SOP-CNC-PM-2026-05 nói gì về ngưỡng defect rate đỏ?",
+    "relevant_doc_ids": ["sop_cnc"]
+  },
+  {
+    "id": "unanswerable_missing_quote",
+    "class": "unanswerable",
+    "question": "Báo giá ACME-Q-2026-999 quy định bảo hành mấy tháng?",
+    "relevant_doc_ids": []
+  },
+  {
+    "id": "unanswerable_missing_sop",
+    "class": "unanswerable",
+    "question": "SOP-CNC-PM-2026-99 có quy định thay spindle sau bao nhiêu giờ?",
+    "relevant_doc_ids": []
+  }
+]

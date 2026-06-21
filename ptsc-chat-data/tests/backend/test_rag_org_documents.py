@@ -1,3 +1,4 @@
+# ruff: noqa: E402
 """#2b — RAG document endpoints: upload / list / delete.
 
 Tests cover:
@@ -83,12 +84,19 @@ def _provision_org(client: TestClient, org_id: str = "rag-org", user: str = "adm
     assert res.status_code == 200
 
 
-def _fake_ingest_result(doc_id: str = "doc_abc123", chunks: int = 3):
+def _fake_ingest_result(
+    doc_id: str = "doc_abc123",
+    chunks: int = 3,
+    *,
+    doc_type: str = "policy",
+    telemetry: dict | None = None,
+):
     return SimpleNamespace(
         doc_id=doc_id,
         title="Test Doc",
-        doc_type="policy",
+        doc_type=doc_type,
         chunks=chunks,
+        telemetry=telemetry or {},
     )
 
 
@@ -137,6 +145,44 @@ def test_upload_document_returns_upload_response(tmp_path, monkeypatch) -> None:
     assert payload["doc_id"] == "doc_abc123"
     assert payload["chunks"] == 3
     assert payload["doc_type"] == "policy"
+
+
+def test_upload_document_surfaces_ingest_telemetry(tmp_path, monkeypatch) -> None:
+    _setup_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        "document_store.ingest_document",
+        lambda *a, **kw: _fake_ingest_result(
+            telemetry={
+                "conversion_status": "failed",
+                "parser_used": "openpyxl",
+                "sheet_count": 2,
+                "table_count": 1,
+                "checksum": "abc123",
+                "idempotent": True,
+                "duplicate_of_doc_id": "doc_abc123",
+                "warnings": ["MarkItDown produced empty output"],
+            }
+        ),
+    )
+
+    with TestClient(main.app) as client:
+        _provision_org(client)
+        res = client.post(
+            "/api/orgs/current/documents",
+            headers=_admin_headers(),
+            files=[_txt_upload("report.xlsx")],
+        )
+    assert res.status_code == 200
+    payload = res.json()
+    assert payload["conversion_status"] == "failed"
+    assert payload["parser_used"] == "openpyxl"
+    assert payload["sheet_count"] == 2
+    assert payload["table_count"] == 1
+    assert payload["checksum"] == "abc123"
+    assert payload["idempotent"] is True
+    assert payload["duplicate_of_doc_id"] == "doc_abc123"
+    assert payload["warnings"] == ["MarkItDown produced empty output"]
+    assert payload["conversion_warning"] == "MarkItDown produced empty output"
 
 
 def test_tabular_numeric_detector_honors_boundary(tmp_path) -> None:

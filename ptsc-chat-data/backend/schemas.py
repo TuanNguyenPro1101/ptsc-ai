@@ -155,7 +155,12 @@ class RagSearchHit(BaseModel):
     section: str = ""
     content: str
     score: float
+    vector_score: float = 0.0
     text_score: float = 0.0
+    fusion_score: float = 0.0
+    reranker_score: Optional[float] = None
+    reranker_applied: bool = False
+    rerank_mode: str = ""
     citation: str
 
 
@@ -464,6 +469,12 @@ class PublicRagSearchHit(BaseModel):
     section: str = ""
     content: str
     score: float
+    vector_score: float = 0.0
+    text_score: float = 0.0
+    fusion_score: float = 0.0
+    reranker_score: Optional[float] = None
+    reranker_applied: bool = False
+    rerank_mode: str = ""
     citation: str
 
 
@@ -745,6 +756,15 @@ class OrgDocumentUploadResponse(BaseModel):
     chunks: int
     conversion_status: str = ""   # "converted" | "skipped" | "failed" | ""
     conversion_warning: str = ""  # non-empty only when conversion_status != "converted"
+    parser_used: str = ""
+    page_count: int = 0
+    sheet_count: int = 0
+    slide_count: int = 0
+    table_count: int = 0
+    checksum: str = ""
+    idempotent: bool = False
+    duplicate_of_doc_id: str = ""
+    warnings: list[str] = Field(default_factory=list)
     upload_hints: list[OrgDocumentUploadHint] = Field(default_factory=list)
 
 

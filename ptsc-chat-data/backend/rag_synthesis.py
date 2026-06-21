@@ -26,6 +26,7 @@ from prompts.rag import (  # noqa: F401
 )
 
 logger = logging.getLogger(__name__)
+_GROUNDING_VERSION = "rag-grounding-v1"
 
 
 def _effective_max_output_tokens() -> int:
@@ -73,6 +74,7 @@ def _synthesis_cache_key(question: str, hits: list[dict[str, Any]]) -> dict[str,
         "question": normalized_q,
         "sources": source_fingerprints,
         "prompt_version": RAG_SYNTHESIS_PROMPT_VERSION,
+        "grounding_version": _GROUNDING_VERSION,
         "max_tokens": _effective_max_output_tokens(),
         "chunk_char_limit": max(int(getattr(settings, "RAG_SYNTHESIS_CHUNK_CHAR_LIMIT", 900) or 900), 1),
         "source_limit": max(int(getattr(settings, "RAG_SYNTHESIS_SOURCE_LIMIT", 4) or 4), 1),
@@ -95,7 +97,11 @@ def synthesize_answer(question: str, hits: list[dict[str, Any]]) -> str | None:
     cache_payload = _synthesis_cache_key(question, hits)
     cached = get_named_cache("rag_synthesis", cache_payload)
     if cached and isinstance(cached, str):
-        return cached
+        from rag_grounding import verify_rag_answer
+
+        verified = verify_rag_answer(cached, hits[: max(int(getattr(settings, "RAG_SYNTHESIS_SOURCE_LIMIT", 4) or 4), 1)])
+        if verified.ok:
+            return cached
 
     try:
         source_limit = max(int(getattr(settings, "RAG_SYNTHESIS_SOURCE_LIMIT", 4) or 4), 1)
@@ -116,6 +122,16 @@ def synthesize_answer(question: str, hits: list[dict[str, Any]]) -> str | None:
         ).strip()
 
         if answer:
+            from rag_grounding import verify_rag_answer
+
+            verified = verify_rag_answer(answer, hits[:source_limit])
+            if not verified.ok:
+                logger.warning(
+                    "RAG synthesis rejected by grounding checks: citations=%s unknown_numbers=%s",
+                    verified.invalid_citations,
+                    verified.unknown_numbers,
+                )
+                return None
             ttl = int(getattr(settings, "RAG_SYNTHESIS_CACHE_TTL_SECONDS", 3600) or 3600)
             set_named_cache("rag_synthesis", cache_payload, answer, ttl=ttl)
             return answer

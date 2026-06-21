@@ -90,6 +90,7 @@ from semantic import field_labels
 from units import build_unit_metadata
 from org_store import get_org
 from fusion import FusionResult, fuse_responses
+from rag_scope import resolve_rag_scope
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -463,16 +464,20 @@ async def rag_search(req: RagSearchRequest, request: Request):
     if not settings.ENABLE_RAG:
         raise HTTPException(status_code=503, detail="RAG is not enabled")
     access_context = await _build_access_context(request)
-    department = req.department or str(access_context.get("department") or "")
-    policy = access_context.get("policy") if isinstance(access_context, dict) else {}
-    scoped_projects = req.project_ids or (policy or {}).get("project", [])
+    scope = resolve_rag_scope(
+        access_context,
+        requested_department=req.department,
+        requested_project_ids=req.project_ids,
+    )
+    if scope.blocked:
+        return RagSearchResponse(question=req.question, hits=[])
     hits = await asyncio.to_thread(
         search_documents,
         req.question,
         top_k=req.top_k,
         doc_types=req.doc_types,
-        department=department,
-        project_ids=scoped_projects,
+        department=scope.department,
+        project_ids=list(scope.project_ids),
     )
     return RagSearchResponse(question=req.question, hits=hits)
 
