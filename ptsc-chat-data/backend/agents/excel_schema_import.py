@@ -456,10 +456,15 @@ def _profile_sheet(
     data_row_count = 0
     max_ai_sample_rows = max(int(settings.AI_EXCEL_IMPORT_MAX_ROWS_PER_SHEET_SAMPLE or 50), 1)
     for values in rows[header_row_index:]:
+        # Positional mapping: index the full header row (blanks preserved) against raw values
+        # so a blank header column drops its value IN PLACE without shifting later columns left.
+        # Mirrors _rows_from_sheet (the commit path) so preview, AI samples and commit agree on
+        # the same positional representation. (M0.1) Previously this zipped a *compacted* header
+        # list against raw values, shifting every column after a blank header by one. (M0.1)
         mapped = {
-            normalized_headers[idx]: values[idx]
-            for idx in range(min(len(normalized_headers), len(values)))
-            if normalized_headers[idx]
+            headers[idx]: values[idx]
+            for idx in range(min(len(headers), len(values)))
+            if headers[idx]
         }
         if not any(value not in {None, ""} for value in mapped.values()):
             continue
@@ -1402,6 +1407,36 @@ def _canonical_tables_from_plan(
             spec = specs_by_table.get(target_table)
             if spec is None:
                 skipped_tables.append({"table": target_table, "reason": "target_table_invalid", "missing_columns": []})
+                continue
+
+            # M0.1 fail-closed: duplicate normalized source headers are ambiguous — _rows_from_sheet
+            # keys rows by header position and silently keeps only the LAST occurrence of a repeated
+            # header. Never commit an arbitrary column's values; block the table and require a rename.
+            # Profiling emits one column-mapping per non-blank header occurrence, so a repeated header
+            # surfaces here as a repeated source_column (the plan is checksum-bound to the file).
+            sheet_source_columns = [
+                str(m.get("source_column") or "").strip()
+                for m in (sheet_plan.get("column_mappings") or [])
+                if str(m.get("source_column") or "").strip()
+            ]
+            duplicate_headers = sorted({h for h in sheet_source_columns if sheet_source_columns.count(h) > 1})
+            if duplicate_headers:
+                dup_str = ", ".join(duplicate_headers)
+                skipped_tables.append({
+                    "table": target_table,
+                    "reason": "duplicate_source_header",
+                    "missing_columns": duplicate_headers,
+                })
+                block_issues.append(_mapping_issue(
+                    sheet=target_table,
+                    code="duplicate_source_header",
+                    severity="block",
+                    message=(
+                        f"Bảng '{target_table}' có header nguồn trùng nhau sau khi chuẩn hóa "
+                        f"({dup_str}) — không xác định được cột nào là đúng."
+                    ),
+                    fix="Đổi tên để mỗi cột nguồn có header duy nhất rồi import lại.",
+                ))
                 continue
 
             # Committable = all required columns AND key_columns are present in the mapping plan.
