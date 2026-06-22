@@ -462,9 +462,9 @@ export function ChartView({
               dataKey={config.y_keys[0]}
               nameKey={config.x_key}
               cx="50%"
-              cy={isCompact ? '58%' : '56%'}
-              outerRadius={isCompact ? 84 : 110}
-              innerRadius={isCompact ? 48 : 64}
+              cy={isCompact ? '54%' : '52%'}
+              outerRadius={isCompact ? 76 : 96}
+              innerRadius={isCompact ? 44 : 58}
               paddingAngle={2}
               labelLine={false}
               label={showPieLabels ? ({ name, percent }) => `${formatXAxis(name)} ${(percent * 100).toFixed(0)}%` : false}
