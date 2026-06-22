@@ -509,7 +509,12 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
       // an automatic best-guess, NOT a user choice — passing it back makes the
       // backend treat its wrong guesses as "forced" so the AI can't override them
       // (e.g. "ngày bán" stuck on `channel`). Start the AI clean in that case.
-      const priorIsAiPlan = String(editedMappingPlan?.prompt_version || '').includes('premium-excel-agent');
+      // Feed a prior plan back to the AI only when it represents a user choice (an AI result or a
+      // user-edited plan), not a deterministic auto-guess. Use the typed mapping_source: the old
+      // check matched 'premium-excel-agent' in prompt_version — a string the backend never emits, so
+      // it was ALWAYS false and a user's AI refinements were silently dropped on re-run. (M0.2)
+      const priorSource = String(editedMappingPlan?.mapping_source || '');
+      const priorIsAiPlan = priorSource === 'ai' || priorSource === 'user_edited';
       const draftPreviewOptions = priorIsAiPlan
         ? {
             description: importDescription.trim() || undefined,
@@ -532,9 +537,20 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
       const sheetCount = mappedSheets.length;
       const bestConf = mappedSheets.reduce((m, s) => Math.max(m, s.confidence || 0), 0);
       const confPct = Math.round(bestConf * 100);
-      const detail = sheetCount > 0
-        ? `AI đã map ${sheetCount} sheet (độ khớp cao nhất ${confPct}%). `
-        : 'AI đã chạy nhưng chưa khớp được sheet nào với template. ';
+      // Honest status (M0.2): never claim "AI đã map" when the AI actually fell back to the
+      // deterministic mapper (failed/timed-out) — the user must know to double-check.
+      let detail: string;
+      if (preview.ai_mapping_status === 'fallback') {
+        detail = 'AI chưa áp dụng được (lỗi hoặc quá thời gian) — đang hiển thị mapping tự động, vui lòng rà lại trước khi commit. ';
+      } else if (preview.ai_mapping_status === 'not_needed') {
+        detail = sheetCount > 0
+          ? `Dữ liệu đã rõ — map tự động ${sheetCount} sheet (độ khớp cao nhất ${confPct}%). `
+          : 'Dữ liệu đã rõ nhưng chưa khớp được sheet nào với template. ';
+      } else {
+        detail = sheetCount > 0
+          ? `AI đã map ${sheetCount} sheet (độ khớp cao nhất ${confPct}%). `
+          : 'AI đã chạy nhưng chưa khớp được sheet nào với template. ';
+      }
       setActionMessage(
         preview.summary.can_commit
           ? `${detail}Đã sẵn sàng — bấm "Sang bước review".`

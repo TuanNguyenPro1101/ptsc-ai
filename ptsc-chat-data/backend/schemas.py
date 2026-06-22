@@ -1056,6 +1056,7 @@ class DataImportMappingPlan(BaseModel):
     requires_mapping_confirmation: bool = False
     generated_at: str = ""
     prompt_version: str = ""
+    mapping_source: str = ""  # "deterministic" | "ai" | "user_edited" (M0.2 typed provenance)
     files: list[DataImportFileMapping] = Field(default_factory=list)
 
 
@@ -1078,6 +1079,7 @@ class DataImportPreviewResponse(BaseModel):
     requires_ai_mapping: bool = False
     ai_mapping_available: bool = False
     ai_mapping_locked_reason: Optional[str] = None
+    ai_mapping_status: Optional[str] = None  # "applied" | "fallback" | "not_needed" | None (M0.2)
     suggested_action: str = "review"
 
 

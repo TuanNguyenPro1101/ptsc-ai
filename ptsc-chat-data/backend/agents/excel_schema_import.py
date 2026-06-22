@@ -981,7 +981,9 @@ def _build_column_mappings(
         forced_target = str((edited_column_targets or {}).get(header) or "").strip()
         ai_payload = dict((ai_column_targets or {}).get(header) or {})
         ai_target = str(ai_payload.get("target_column") or "").strip()
-        ai_confidence = float(ai_payload.get("confidence") or 0.0)
+        # Clamp AI self-reported confidence to [0,1] — never let a buggy/hostile model inflate a
+        # mapping's authority past a genuine candidate score. (M0.2)
+        ai_confidence = max(0.0, min(1.0, float(ai_payload.get("confidence") or 0.0)))
         resolved_target = forced_target if forced_target in valid_targets else None
         suggested_target = ai_target if ai_target in valid_targets else None
 
@@ -1087,7 +1089,12 @@ def _build_sheet_plan(
             or any(item.get("decision_status") in {"needs_confirmation", "unresolved"} for item in column_mappings)
         )
     )
+    # Honest AI status (M0.2): "not_requested" when AI wasn't needed for this sheet; "fallback"
+    # when AI was needed but failed/timed-out/returned junk (→ deterministic mapping used);
+    # "applied" only when the model returned a usable resolution. Never imply AI ran when it didn't.
+    ai_resolution_status = "not_requested"
     if needs_ai_resolution:
+        ai_resolution_status = "fallback"
         llm_resolution = _run_llm_resolution(
             template=template,
             description=description,
@@ -1098,8 +1105,9 @@ def _build_sheet_plan(
             markdown_sidecar=markdown_sidecar,
         )
         if isinstance(llm_resolution, dict):
+            ai_resolution_status = "applied"
             llm_table = str(llm_resolution.get("target_table") or "").strip()
-            llm_table_confidence = float(llm_resolution.get("target_table_confidence") or 0.0)
+            llm_table_confidence = max(0.0, min(1.0, float(llm_resolution.get("target_table_confidence") or 0.0)))
             previous_best_table_name = best_table_name
             if llm_table in specs_by_table and not forced_target_table:
                 best_table_name = llm_table
@@ -1226,6 +1234,7 @@ def _build_sheet_plan(
         "ignored_columns": ignored_columns,
         "issues": issues,
         "candidate_target_tables": table_candidates[:5],
+        "ai_resolution_status": ai_resolution_status,
     }
 
 
@@ -1722,6 +1731,27 @@ def _build_plan_payload(
                 "sheets": sheet_payloads,
             }
         )
+    # M0.2 — typed provenance (replaces the FE's brittle prompt_version substring match) +
+    # honest AI status aggregated across sheets. "ai" = produced via the AI mapper; "user_edited"
+    # = a deterministic plan the user adjusted; "deterministic" = automatic best-guess.
+    mapping_source = (
+        "ai" if enable_ai_mapping
+        else "user_edited" if (isinstance(edited_plan, dict) and edited_plan.get("files"))
+        else "deterministic"
+    )
+    ai_statuses = [
+        str(sheet.get("ai_resolution_status") or "not_requested")
+        for file_payload in files_payload
+        for sheet in (file_payload.get("sheets") or [])
+    ]
+    if not enable_ai_mapping:
+        ai_mapping_status: str | None = None
+    elif "fallback" in ai_statuses:
+        ai_mapping_status = "fallback"   # AI was needed somewhere but failed → deterministic used
+    elif "applied" in ai_statuses:
+        ai_mapping_status = "applied"
+    else:
+        ai_mapping_status = "not_needed"  # AI enabled but deterministic was already confident
     return {
         "plan_id": "",
         "org_id": org_id,
@@ -1730,6 +1760,8 @@ def _build_plan_payload(
         "requires_mapping_confirmation": requires_confirmation,
         "generated_at": utcnow().isoformat(),
         "prompt_version": IMPORT_SCHEMA_MAPPING_PROMPT_VERSION if enable_ai_mapping else DETERMINISTIC_IMPORT_PROMPT_VERSION,
+        "mapping_source": mapping_source,
+        "ai_mapping_status": ai_mapping_status,
         "files": files_payload,
     }
 
@@ -1923,6 +1955,7 @@ def build_preview_payload(
     preview_payload["mapping_plan_reused"] = reused_plan
     preview_payload["ai_mapping_available"] = False
     preview_payload["ai_mapping_locked_reason"] = None
+    preview_payload["ai_mapping_status"] = plan_payload.get("ai_mapping_status")
     preview_payload["suggested_action"] = _suggested_action(
         requires_ai_mapping=bool(preview_payload["requires_ai_mapping"]),
         requires_confirmation=requires_confirmation,

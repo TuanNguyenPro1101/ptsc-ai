@@ -669,6 +669,9 @@ export interface DataImportMappingPlan {
   requires_mapping_confirmation: boolean;
   generated_at: string;
   prompt_version: string;
+  /** Typed provenance (M0.2): "deterministic" | "ai" | "user_edited". Replaces brittle
+   * prompt_version substring matching when deciding whether to feed a plan back to the AI. */
+  mapping_source?: string;
   files: DataImportFileMapping[];
 }
 
@@ -691,6 +694,9 @@ export interface DataImportPreviewResponse {
   requires_ai_mapping?: boolean;
   ai_mapping_available?: boolean;
   ai_mapping_locked_reason?: string | null;
+  /** Honest AI status (M0.2): "applied" | "fallback" | "not_needed" | null. "fallback" means
+   * AI was needed but failed/timed-out and a deterministic mapping is shown instead. */
+  ai_mapping_status?: string | null;
   suggested_action?: string;
 }
 
