@@ -104,7 +104,7 @@ describe('MessageBubble', () => {
             },
             cached: false,
             latency_ms: 50,
-            query_mode: 'capability_gap',
+            query_mode: 'out_of_scope',
           },
         }}
       />

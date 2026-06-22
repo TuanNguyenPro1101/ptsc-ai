@@ -978,8 +978,10 @@ def _mechanical_otd(
         f"{date_cast('so.actual_ship_date')} > {date_cast('so.promised_date')} "
         "THEN 1 ELSE 0 END"
     )
-    otd_expr = f"ROUND(SUM({on_time_case}) * 100.0 / NULLIF(COUNT(DISTINCT so.order_id), 0), 2)"
-    late_expr = f"ROUND(SUM({late_case}) * 100.0 / NULLIF(COUNT(DISTINCT so.order_id), 0), 2)"
+    # 0–1 ratios (not ×100) so they match the RATIO_COLUMNS/`_rate` convention (oee,
+    # defect_rate) — the formatter multiplies by 100 for display ("0,40" → "40%").
+    otd_expr = f"ROUND(SUM({on_time_case}) * 1.0 / NULLIF(COUNT(DISTINCT so.order_id), 0), 4)"
+    late_expr = f"ROUND(SUM({late_case}) * 1.0 / NULLIF(COUNT(DISTINCT so.order_id), 0), 4)"
     lead_expr = f"ROUND(AVG({date_diff_days('so.actual_ship_date', 'so.order_date')}), 2)"
     order_clause = {
         "otd_pct": "otd_pct DESC",

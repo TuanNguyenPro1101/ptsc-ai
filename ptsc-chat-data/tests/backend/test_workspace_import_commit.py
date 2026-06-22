@@ -751,7 +751,8 @@ def test_mechanical_gold_fixture_imports_known_kpis_without_ai(monkeypatch, tmp_
         otd_row = dict(conn.execute(_mechanical_otd(_mech_plan(kpis=["otd_pct"]), None, 10)).fetchone())
         assert otd_row["shipped_order_count"] == 7
         assert otd_row["on_time_order_count"] == 4
-        assert otd_row["otd_pct"] == pytest.approx(57.14, abs=0.01)
+        # otd_pct is now a 0–1 ratio (RATIO_COLUMNS formats ×100 for display)
+        assert otd_row["otd_pct"] == pytest.approx(0.5714, abs=0.0001)
         assert otd_row["shipped_order_count"] - otd_row["on_time_order_count"] == 3
 
         defect_row = dict(

@@ -928,6 +928,21 @@ export function useChat(options: UseChatOptions = {}) {
     [persistSession, sessionId],
   );
 
+  // Restore the persisted session's messages on mount (page refresh). The session
+  // id is recovered from localStorage above, but `messages` starts empty — without
+  // this the conversation disappears on refresh even though it is durable
+  // server-side. Runs once; a missing/empty session just leaves the chat empty.
+  const didRestoreOnMountRef = useRef(false);
+  useEffect(() => {
+    if (didRestoreOnMountRef.current) return;
+    didRestoreOnMountRef.current = true;
+    const persistedId = localStorage.getItem('ptsc_session_id');
+    if (persistedId) {
+      loadSession(persistedId).catch(() => undefined);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const renameCurrentSession = useCallback(
     async (newTitle: string) => {
       const trimmed = newTitle.trim();

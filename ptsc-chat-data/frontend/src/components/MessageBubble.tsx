@@ -164,9 +164,12 @@ export function MessageBubble({
 
   // Out-of-scope / capability-gap answers render their full menu (scope + suggested
   // questions) in the analysis panel; keep the chat bubble concise so the long text
-  // isn't duplicated on both sides.
+  // isn't duplicated on both sides. `out_of_scope` is the request-intent short-circuit
+  // (e.g. financing questions); `capability_gap` is the missing-data path.
   const displayContent = useMemo(() => {
-    if (!isUser && !message.isLoading && message.data?.query_mode === 'capability_gap') {
+    const mode = message.data?.query_mode;
+    const isAbstain = mode === 'capability_gap' || mode === 'out_of_scope';
+    if (!isUser && !message.isLoading && isAbstain) {
       return 'Câu hỏi này nằm ngoài phạm vi dữ liệu hiện tại. Xem gợi ý câu hỏi phù hợp ở phần phân tích bên cạnh.';
     }
     return message.content;
