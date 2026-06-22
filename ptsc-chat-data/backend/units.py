@@ -29,6 +29,7 @@ CURRENCY_COLUMNS = {
 
 RATIO_COLUMNS = {
     "oee",  # 0–1 ratio; no token match (not "_rate"/"margin"/…) so it fell to "count" → rendered as a bare number instead of a %
+    "otd_pct",  # 0–1 on-time-delivery ratio; "_pct" suffix matches no ratio token → rendered as bare "0,40" instead of "40%"
     "margin",
     "contract_progress",
     "project_progress",

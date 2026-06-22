@@ -613,7 +613,8 @@ def test_mechanical_otd_acceptance_value_is_40_pct_on_postgres(pg_mode, tenants)
             result = cur.fetchone()
             assert result[0] == 5
             assert result[1] == 2
-            assert float(result[2]) == pytest.approx(40.0)
+            # otd_pct is now a 0–1 ratio (RATIO_COLUMNS formats ×100 → "40%")
+            assert float(result[2]) == pytest.approx(0.40)
         conn.rollback()
 
 
