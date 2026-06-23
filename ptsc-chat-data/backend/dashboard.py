@@ -115,7 +115,7 @@ _CARD_SPECS: tuple[dict[str, Any], ...] = (
     },
     {
         "metric_id": "ar_days_outstanding",
-        "label": "AR risk",
+        "label": "Công nợ rủi ro (số ngày cao nhất)",
         "question": "Khách hàng nào có công nợ cần chú ý nhất",
         "plan": {
             "query_mode": "risk",
@@ -130,7 +130,7 @@ _CARD_SPECS: tuple[dict[str, Any], ...] = (
     },
     {
         "metric_id": "inventory_on_hand_days",
-        "label": "Inventory risk",
+        "label": "Tồn kho rủi ro (giá trị)",
         "question": "Sản phẩm nào có tồn kho cần chú ý nhất",
         "plan": {
             "query_mode": "risk",
@@ -406,9 +406,10 @@ def _card_state(
     if metric_issues:
         top_issue = metric_issues[0]
         return "partial", str(top_issue.get("title") or fallback_note or "").strip() or None
-    if comparison_kind != "trend" or change_abs is None:
-        return "partial", str(fallback_note or "").strip() or None
-    return "ok", None
+    # A valid value with no DataIssue is "ok" — even a snapshot with no prior-period delta. The
+    # absence of a trend comparison is NOT a data problem (it was over-triggering "partial" on
+    # legit snapshot cards); keep the spec's caveat as an informational note, not a degraded state.
+    return "ok", str(fallback_note or "").strip() or None
 
 
 def _build_card(
@@ -423,7 +424,10 @@ def _build_card(
 ) -> dict[str, Any]:
     metric_id = str(spec.get("metric_id") or "").strip()
     metric_record = dict(metric_catalog.get(metric_id) or {})
-    label = str(metric_record.get("label") or spec.get("label") or metric_id)
+    # Prefer the card spec's curated label — it describes the column actually shown (value_column),
+    # which for risk/snapshot cards differs from the metric's registry name. e.g. the inventory card
+    # shows `inventory_value` (currency), so the registry label "Số ngày tồn kho" would mislabel it.
+    label = str(spec.get("label") or metric_record.get("label") or metric_id)
     query = _execute_rows(org=org, access_context=access_context, plan=_build_plan(spec))
     rows = list(query.get("rows") or [])
     value_column = str(spec.get("value_column") or "").strip()

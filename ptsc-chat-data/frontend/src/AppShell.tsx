@@ -511,17 +511,25 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
                   </div>
                 </div>
               )}
+              {workspaceOrg?.industry === 'mechanical_manufacturing' && !isSetupRoute && (
+                <div className="flex-none inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => { if (isOverviewRoute) navigateWithinApp('/dashboard'); }}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-all ${!isOverviewRoute ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                  >
+                    <MessageSquare className="h-3.5 w-3.5" /> Chat
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { if (!isOverviewRoute) navigateWithinApp('/overview'); }}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-all ${isOverviewRoute ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                  >
+                    <LayoutDashboard className="h-3.5 w-3.5" /> Tổng quan
+                  </button>
+                </div>
+              )}
             </div>
-            {workspaceOrg?.industry === 'mechanical_manufacturing' && !isSetupRoute && (
-              <button
-                type="button"
-                onClick={() => navigateWithinApp(isOverviewRoute ? '/dashboard' : '/overview')}
-                className="inline-flex flex-none items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-all hover:bg-slate-50 active:scale-95 shadow-sm"
-              >
-                {isOverviewRoute ? <MessageSquare className="h-3.5 w-3.5" /> : <LayoutDashboard className="h-3.5 w-3.5" />}
-                {isOverviewRoute ? 'Chat' : 'Tổng quan'}
-              </button>
-            )}
             <button
               type="button"
               onClick={() => setShowHub(true)}
