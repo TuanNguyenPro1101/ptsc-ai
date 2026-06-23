@@ -669,6 +669,9 @@ export interface DataImportMappingPlan {
   requires_mapping_confirmation: boolean;
   generated_at: string;
   prompt_version: string;
+  /** Typed provenance (M0.2): "deterministic" | "ai" | "user_edited". Replaces brittle
+   * prompt_version substring matching when deciding whether to feed a plan back to the AI. */
+  mapping_source?: string;
   files: DataImportFileMapping[];
 }
 
@@ -691,6 +694,9 @@ export interface DataImportPreviewResponse {
   requires_ai_mapping?: boolean;
   ai_mapping_available?: boolean;
   ai_mapping_locked_reason?: string | null;
+  /** Honest AI status (M0.2): "applied" | "fallback" | "not_needed" | null. "fallback" means
+   * AI was needed but failed/timed-out and a deterministic mapping is shown instead. */
+  ai_mapping_status?: string | null;
   suggested_action?: string;
 }
 
@@ -933,4 +939,76 @@ export interface DataHealthResult extends ArtifactDetail {
 
 export interface InvestigationResult extends ArtifactDetail {
   error?: string;
+}
+
+// --- Mechanical dashboard (A) ---
+export interface DataIssueRecord {
+  id: string;
+  title: string;
+  severity: 'critical' | 'high' | 'medium' | 'low';
+  scope: Record<string, any>;
+  impacted: Record<string, any>;
+  sample_values: string[];
+  affected_kpis: string[];
+  business_impact?: string | null;
+  likely_cause: string;
+  remediation_steps: string[];
+  actions: Array<Record<string, any>>;
+  owner?: string | null;
+  status: 'open' | 'resolved' | 'accepted';
+  source_batch_id?: string | null;
+  created_at: string;
+  resolved_at?: string | null;
+  evidence: Array<Record<string, any>>;
+}
+
+export interface DashboardDrillContext {
+  metric: string;
+  filters: Record<string, any>;
+  period: Record<string, any>;
+  entity: Record<string, any>;
+}
+
+export interface DashboardMetricCard {
+  metric_id: string;
+  label: string;
+  value?: number | null;
+  unit_metadata?: MetricUnit | null;
+  comparison_period?: string | null;
+  change_abs?: number | null;
+  change_pct?: number | null;
+  freshness_ts?: string | null;
+  drill_context: DashboardDrillContext;
+  state: 'ok' | 'partial' | 'locked';
+  state_note?: string | null;
+  ask_orca_question: string;
+}
+
+export interface DashboardChartPanel {
+  chart_id: string;
+  title: string;
+  description: string;
+  state: 'ok' | 'partial' | 'locked';
+  state_note?: string | null;
+  freshness_ts?: string | null;
+  columns: string[];
+  column_labels: Record<string, string>;
+  rows: Record<string, any>[];
+  charts: ChartConfig[];
+  unit_metadata: Record<string, MetricUnit>;
+  drill_context: DashboardDrillContext;
+  ask_orca_question: string;
+}
+
+export interface OrgDashboardResponse {
+  org_id: string;
+  template: string;
+  supported: boolean;
+  checked_at: string;
+  freshness_ts?: string | null;
+  data_issue_count: number;
+  issues: DataIssueRecord[];
+  cards: DashboardMetricCard[];
+  charts: DashboardChartPanel[];
+  note?: string | null;
 }

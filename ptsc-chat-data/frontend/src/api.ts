@@ -809,6 +809,12 @@ export async function getCurrentOrgSetupState(): Promise<OrgSetupStateResponse> 
   return normalizeApiPayload(await res.json());
 }
 
+export async function getCurrentOrgDashboard(): Promise<import('./types').OrgDashboardResponse> {
+  const res = await apiFetch('/orgs/current/dashboard', { headers: pilotHeaders() });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
 export async function updateCurrentOrgSetupState(payload: {
   setupStep?: string;
   setupTemplate?: string;

@@ -47,13 +47,15 @@ from org_store import (
 )
 from plan_enforcement import seat_limit_status
 from privacy_ops import delete_org_bundle, export_org_bundle, prune_audit_log
+from dashboard import build_dashboard
 from request_context import RequestContext, request_context_scope
 from readiness import build_org_readiness
-from routers._deps import _build_access_context, _ops_store, _raise_plan_limit_http, _require_admin_role
+from routers._deps import _build_access_context, _ops_store, _raise_plan_limit_http, _require_admin_role, _require_authenticated_access
 from activation import TIER_FEATURES, lookup_key, redeem_key, validate_key
 from schemas import (
     DataImportCommitResponse,
     DataImportPreviewResponse,
+    OrgDashboardResponse,
     DefinitionsAutoSuggestRequest,
     DefinitionsAutoSuggestResponse,
     OrgActivationRequest,
@@ -542,6 +544,36 @@ async def current_org_readiness(request: Request):
         raise HTTPException(status_code=404, detail="Organization not found")
     payload = await asyncio.to_thread(build_org_readiness, org)
     return OrgReadinessResponse(**payload)
+
+
+@router.get("/api/orgs/current/dashboard", response_model=OrgDashboardResponse)
+async def current_org_dashboard(
+    access_context: dict[str, Any] = Depends(_require_authenticated_access),
+):
+    # Curated mechanical dashboard. Every card/chart runs the SAME deterministic builder the chat
+    # path uses (equivalence-by-construction), under the tenant request context so SQL is scoped to
+    # this org. Trial workspaces are activation-gated (402); non-mechanical templates → supported=False.
+    role = str(access_context.get("role") or "").strip().lower()
+    if role == "trial":
+        raise HTTPException(status_code=402, detail="Activation required")
+    org_id = str(access_context.get("org_id") or "default")
+    org = await asyncio.to_thread(get_org, org_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    def _build() -> dict[str, Any]:
+        with request_context_scope(
+            RequestContext(
+                org_id=org_id,
+                user_id=str(access_context.get("user_id") or "anonymous"),
+                role=str(access_context.get("role") or ""),
+                department=str(access_context.get("department") or ""),
+            )
+        ):
+            return build_dashboard(org, access_context)
+
+    payload = await asyncio.to_thread(_build)
+    return OrgDashboardResponse(**payload)
 
 
 @router.get("/api/orgs/current/setup", response_model=OrgSetupStateResponse)

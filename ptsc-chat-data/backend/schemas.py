@@ -1056,6 +1056,7 @@ class DataImportMappingPlan(BaseModel):
     requires_mapping_confirmation: bool = False
     generated_at: str = ""
     prompt_version: str = ""
+    mapping_source: str = ""  # "deterministic" | "ai" | "user_edited" (M0.2 typed provenance)
     files: list[DataImportFileMapping] = Field(default_factory=list)
 
 
@@ -1078,6 +1079,7 @@ class DataImportPreviewResponse(BaseModel):
     requires_ai_mapping: bool = False
     ai_mapping_available: bool = False
     ai_mapping_locked_reason: Optional[str] = None
+    ai_mapping_status: Optional[str] = None  # "applied" | "fallback" | "not_needed" | None (M0.2)
     suggested_action: str = "review"
 
 
@@ -1368,3 +1370,76 @@ class ChartDrillResponse(BaseModel):
     # the drill re-query returns different column names than the parent chart.
     parent_metric: Optional[str] = None
     parent_metric_label: Optional[str] = None
+
+
+# --- Mechanical dashboard (A) — curated, deterministic, honest-state KPI surface ---
+
+class DataIssueRecord(BaseModel):
+    id: str
+    title: str
+    severity: Literal["critical", "high", "medium", "low"]
+    scope: dict[str, Any] = Field(default_factory=dict)
+    impacted: dict[str, Any] = Field(default_factory=dict)
+    sample_values: list[str] = Field(default_factory=list)
+    affected_kpis: list[str] = Field(default_factory=list)
+    business_impact: Optional[str] = None
+    likely_cause: str = ""
+    remediation_steps: list[str] = Field(default_factory=list)
+    actions: list[dict[str, Any]] = Field(default_factory=list)
+    owner: Optional[str] = None
+    status: Literal["open", "resolved", "accepted"] = "open"
+    source_batch_id: Optional[str] = None
+    created_at: str
+    resolved_at: Optional[str] = None
+    evidence: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class DashboardDrillContext(BaseModel):
+    metric: str
+    filters: dict[str, Any] = Field(default_factory=dict)
+    period: dict[str, Any] = Field(default_factory=dict)
+    entity: dict[str, Any] = Field(default_factory=dict)
+
+
+class DashboardMetricCard(BaseModel):
+    metric_id: str
+    label: str
+    value: Optional[float] = None
+    unit_metadata: Optional[MetricUnit] = None
+    comparison_period: Optional[str] = None
+    change_abs: Optional[float] = None
+    change_pct: Optional[float] = None
+    freshness_ts: Optional[str] = None
+    drill_context: DashboardDrillContext
+    state: Literal["ok", "partial", "locked"] = "locked"
+    state_note: Optional[str] = None
+    ask_orca_question: str = ""
+
+
+class DashboardChartPanel(BaseModel):
+    chart_id: str
+    title: str
+    description: str = ""
+    state: Literal["ok", "partial", "locked"] = "locked"
+    state_note: Optional[str] = None
+    freshness_ts: Optional[str] = None
+    columns: list[str] = Field(default_factory=list)
+    column_labels: dict[str, str] = Field(default_factory=dict)
+    rows: list[dict[str, Any]] = Field(default_factory=list)
+    charts: list[ChartConfig] = Field(default_factory=list)
+    unit_metadata: dict[str, MetricUnit] = Field(default_factory=dict)
+    drill_context: DashboardDrillContext
+    ask_orca_question: str = ""
+
+
+class OrgDashboardResponse(BaseModel):
+    org_id: str
+    template: str
+    supported: bool = True
+    checked_at: str
+    freshness_ts: Optional[str] = None
+    data_issue_count: int = 0
+    issues: list[DataIssueRecord] = Field(default_factory=list)
+    cards: list[DashboardMetricCard] = Field(default_factory=list)
+    charts: list[DashboardChartPanel] = Field(default_factory=list)
+    note: Optional[str] = None

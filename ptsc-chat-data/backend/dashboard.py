@@ -1,0 +1,564 @@
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+from artifact_store import get_artifact, list_artifacts
+from config import settings
+from data_connector import build_data_connector
+from metric_registry import load_effective_metric_records
+from observability import utcnow_iso
+from planner_sql_nonheavy import build_nonheavy_deterministic_sql
+from readiness import build_org_readiness
+from schemas import QueryPlan
+from semantic import field_labels
+from sql_engine import validate_sql_or_raise
+from units import build_metric_unit, build_unit_metadata
+from workspace_dataset import resolve_workspace_db_path, trial_demo_db_path
+
+_MECHANICAL_TEMPLATE = "mechanical_manufacturing"
+_SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+
+_CARD_SPECS: tuple[dict[str, Any], ...] = (
+    {
+        "metric_id": "oee",
+        "label": "OEE",
+        "question": "Xu hướng OEE theo tháng",
+        "plan": {
+            "query_mode": "trend",
+            "kpis": ["oee"],
+            "time_grain": "month",
+            "limit": 6,
+        },
+        "value_column": "oee",
+        "comparison_kind": "trend",
+    },
+    {
+        "metric_id": "production_yield",
+        "label": "Sản lượng thực xuất",
+        "question": "Xu hướng sản lượng theo tháng",
+        "plan": {
+            "query_mode": "trend",
+            "kpis": ["production_yield"],
+            "time_grain": "month",
+            "limit": 6,
+        },
+        "value_column": "actual_qty",
+        "comparison_kind": "trend",
+    },
+    {
+        "metric_id": "downtime_hours_by_reason",
+        "label": "Giờ dừng máy",
+        "question": "Xu hướng downtime theo tháng",
+        "plan": {
+            "query_mode": "trend",
+            "kpis": ["downtime_hours_by_reason"],
+            "time_grain": "month",
+            "limit": 6,
+        },
+        "value_column": "downtime_hours",
+        "comparison_kind": "trend",
+    },
+    {
+        "metric_id": "defect_rate",
+        "label": "Tỷ lệ lỗi",
+        "question": "Xu hướng tỷ lệ lỗi theo tháng",
+        "plan": {
+            "query_mode": "trend",
+            "kpis": ["defect_rate"],
+            "time_grain": "month",
+            "limit": 6,
+        },
+        "value_column": "defect_rate_pct",
+        "comparison_kind": "trend",
+    },
+    {
+        "metric_id": "otd_pct",
+        "label": "Giao hàng đúng hạn",
+        "question": "Tỷ lệ giao hàng đúng hạn hiện tại",
+        "plan": {
+            "query_mode": "risk",
+            "kpis": ["otd_pct"],
+            "limit": 20,
+        },
+        "value_column": "otd_pct",
+        "comparison_kind": "snapshot",
+        "state_note": "Path deterministic hiện tại chưa có chuỗi so sánh kỳ trước cho OTD tổng hợp.",
+    },
+    {
+        "metric_id": "sales_revenue",
+        "label": "Doanh thu",
+        "question": "Xu hướng doanh thu theo tháng",
+        "plan": {
+            "query_mode": "trend",
+            "kpis": ["sales_revenue"],
+            "time_grain": "month",
+            "limit": 6,
+        },
+        "value_column": "sales_revenue",
+        "comparison_kind": "trend",
+    },
+    {
+        "metric_id": "gross_margin_by_sku",
+        "label": "Biên lợi nhuận",
+        "question": "Top SKU theo biên lợi nhuận gộp",
+        "plan": {
+            "query_mode": "ranking",
+            "kpis": ["gross_margin_by_sku"],
+            "dimensions": ["product_name"],
+            "limit": 1,
+        },
+        "value_column": "gross_margin_pct",
+        "comparison_kind": "snapshot",
+        "entity_fields": {"value": "sku", "label": "product_name"},
+        "state_note": "Card này dùng ảnh chụp SKU biên lợi nhuận cao nhất từ path deterministic hiện tại; chưa có delta kỳ trước cùng path.",
+    },
+    {
+        "metric_id": "ar_days_outstanding",
+        "label": "AR risk",
+        "question": "Khách hàng nào có công nợ cần chú ý nhất",
+        "plan": {
+            "query_mode": "risk",
+            "kpis": ["ar_days_outstanding"],
+            "dimensions": ["customer_name"],
+            "limit": 1,
+        },
+        "value_column": "max_days_outstanding",
+        "comparison_kind": "snapshot",
+        "entity_fields": {"value": "customer_name", "label": "bucket"},
+        "state_note": "Card này dùng khách hàng có số ngày công nợ cao nhất trong snapshot mới nhất; chưa có delta kỳ trước cùng path.",
+    },
+    {
+        "metric_id": "inventory_on_hand_days",
+        "label": "Inventory risk",
+        "question": "Sản phẩm nào có tồn kho cần chú ý nhất",
+        "plan": {
+            "query_mode": "risk",
+            "kpis": ["inventory_on_hand_days"],
+            "dimensions": ["product_name"],
+            "limit": 1,
+        },
+        "value_column": "inventory_value",
+        "comparison_kind": "snapshot",
+        "entity_fields": {"value": "product_name", "label": "category"},
+        "state_note": "Path deterministic hiện tại trả ảnh chụp tồn kho rủi ro nhất, không phải chuỗi DOH tổng hợp theo kỳ.",
+    },
+)
+
+_CHART_SPECS: tuple[dict[str, Any], ...] = (
+    {
+        "chart_id": "oee_trend",
+        "title": "Xu hướng OEE",
+        "description": "OEE 6 tháng gần nhất từ deterministic metric path.",
+        "question": "Xu hướng OEE theo tháng",
+        "plan": {
+            "query_mode": "trend",
+            "kpis": ["oee"],
+            "time_grain": "month",
+            "limit": 6,
+        },
+        "chart": {
+            "type": "line",
+            "x_key": "period",
+            "y_keys": ["oee"],
+            "title": "Xu hướng OEE",
+            "description": "Theo dõi OEE 6 tháng gần nhất.",
+            "colors": ["#0f766e"],
+            "brushable": True,
+        },
+        "drill_metric": "oee",
+    },
+    {
+        "chart_id": "production_line_output",
+        "title": "Sản lượng Theo Dây Chuyền",
+        "description": "So sánh thực tế và kế hoạch theo production line.",
+        "question": "Sản lượng thực tế so với kế hoạch theo dây chuyền",
+        "plan": {
+            "query_mode": "comparison",
+            "kpis": ["production_yield"],
+            "dimensions": ["production_line"],
+            "limit": 8,
+        },
+        "chart": {
+            "type": "bar",
+            "x_key": "production_line",
+            "y_keys": ["output_actual", "output_planned"],
+            "title": "Sản lượng Theo Dây Chuyền",
+            "description": "Thực tế vs kế hoạch theo dây chuyền sản xuất.",
+            "colors": ["#0f766e", "#f59e0b"],
+        },
+        "drill_metric": "production_yield",
+    },
+    {
+        "chart_id": "sales_channel_mom",
+        "title": "Doanh Thu Theo Kênh",
+        "description": "Tháng này so với tháng trước theo kênh bán hàng.",
+        "question": "Doanh thu theo kênh tháng này so với tháng trước",
+        "plan": {
+            "query_mode": "comparison",
+            "kpis": ["sales_revenue"],
+            "dimensions": ["channel"],
+            "time_grain": "month",
+            "limit": 6,
+        },
+        "chart": {
+            "type": "bar",
+            "x_key": "channel",
+            "y_keys": ["revenue_this_month", "revenue_prev_month"],
+            "title": "Doanh Thu Theo Kênh",
+            "description": "So sánh doanh thu tháng này và tháng trước.",
+            "colors": ["#0f766e", "#1d4ed8"],
+        },
+        "drill_metric": "sales_revenue",
+    },
+    {
+        "chart_id": "downtime_trend",
+        "title": "Xu hướng Downtime",
+        "description": "Tổng giờ dừng máy theo tháng.",
+        "question": "Xu hướng downtime theo tháng",
+        "plan": {
+            "query_mode": "trend",
+            "kpis": ["downtime_hours_by_reason"],
+            "time_grain": "month",
+            "limit": 6,
+        },
+        "chart": {
+            "type": "line",
+            "x_key": "period",
+            "y_keys": ["downtime_hours"],
+            "title": "Xu hướng Downtime",
+            "description": "Theo dõi tổng giờ dừng máy 6 tháng gần nhất.",
+            "colors": ["#b45309"],
+            "brushable": True,
+        },
+        "drill_metric": "downtime_hours_by_reason",
+    },
+)
+
+
+def _metric_records_by_name(template_slug: str) -> dict[str, dict[str, Any]]:
+    return {
+        str(item.get("name") or "").strip(): dict(item)
+        for item in load_effective_metric_records(template_name=template_slug)
+        if str(item.get("name") or "").strip()
+    }
+
+
+def _validate_metric_catalog(metric_catalog: dict[str, dict[str, Any]]) -> None:
+    required_metric_ids = {
+        str(spec.get("metric_id") or "").strip()
+        for spec in _CARD_SPECS
+        if str(spec.get("metric_id") or "").strip()
+    }
+    missing = sorted(metric_id for metric_id in required_metric_ids if metric_id not in metric_catalog)
+    if missing:
+        raise ValueError(
+            "Dashboard metric config references unknown template metrics: "
+            + ", ".join(missing)
+        )
+
+
+def _build_plan(spec: dict[str, Any]) -> QueryPlan:
+    plan_kwargs = dict(spec.get("plan") or {})
+    return QueryPlan(
+        intent="generic",
+        query_mode=str(plan_kwargs.pop("query_mode", "generic")),
+        strategy="deterministic",
+        complexity="low",
+        detail_level="summary",
+        dimensions=list(plan_kwargs.pop("dimensions", [])),
+        kpis=list(plan_kwargs.pop("kpis", [])),
+        ranking_metric=plan_kwargs.pop("ranking_metric", None),
+        requested_fields=[],
+        coverage_profile=[],
+        time_grain=str(plan_kwargs.pop("time_grain", "none")),
+        limit=int(plan_kwargs.pop("limit", 20)),
+        hard_reasoning=False,
+        rationale=str(plan_kwargs.pop("rationale", "")),
+    )
+
+
+def _resolve_query_db_path(org: dict[str, Any], access_context: dict[str, Any]) -> str:
+    if str(access_context.get("role") or "").strip().lower() == "trial":
+        return trial_demo_db_path()
+    return resolve_workspace_db_path(str(settings.DB_PATH or ""), str(org.get("org_id") or "default"))
+
+
+def _execute_rows(*, org: dict[str, Any], access_context: dict[str, Any], plan: QueryPlan) -> dict[str, Any]:
+    sql = build_nonheavy_deterministic_sql(plan, None)
+    if not sql:
+        return {"sql": "", "rows": [], "columns": [], "column_labels": {}, "unit_metadata": {}}
+    validated_sql = validate_sql_or_raise(sql)
+    connector_type = "sqlite" if str(access_context.get("role") or "").strip().lower() == "trial" else None
+    connector = build_data_connector(_resolve_query_db_path(org, access_context), connector_type=connector_type)
+    rows, columns = asyncio.run(connector.execute(validated_sql))
+    return {
+        "sql": validated_sql,
+        "rows": rows,
+        "columns": columns,
+        "column_labels": field_labels(columns),
+        "unit_metadata": build_unit_metadata(rows, columns) if rows and columns else {},
+    }
+
+
+def _latest_data_health_artifact(org_id: str) -> Any | None:
+    for item in list_artifacts(type="data_health", tenant_id=org_id):
+        artifact_id = str(item.get("id") or "").strip()
+        if not artifact_id:
+            continue
+        artifact = get_artifact(artifact_id, tenant_id=org_id)
+        if artifact is not None:
+            return artifact
+    return None
+
+
+def _coerce_issue_records(items: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in items or []:
+        issue_id = str(item.get("id") or "").strip()
+        if not issue_id or issue_id in seen:
+            continue
+        seen.add(issue_id)
+        out.append(dict(item))
+    return out
+
+
+def _current_issues(org: dict[str, Any]) -> list[dict[str, Any]]:
+    org_id = str(org.get("org_id") or "default")
+    artifact = _latest_data_health_artifact(org_id)
+    artifact_content = dict(getattr(artifact, "content", None) or {})
+    current_issues = _coerce_issue_records(list(artifact_content.get("data_issues") or []))
+    # Readiness→DataIssue conversion (build_readiness_data_issues) belongs to the C bucket — the
+    # shared DataIssue contract — which is a deferred fast-follow. The dashboard's honest locked/
+    # partial states already come from readiness_ready + value-presence, so here we surface only the
+    # durable data-health artifact issues; readiness gaps still drive card state, just not this list.
+    issues = [item for item in current_issues if str(item.get("id") or "")]
+    issues.sort(key=lambda item: (_SEVERITY_RANK.get(str(item.get("severity") or ""), 99), str(item.get("title") or "")))
+    return issues
+
+
+def _metric_issues(metric_id: str, issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        item for item in issues
+        if metric_id in {str(kpi or "").strip() for kpi in item.get("affected_kpis") or []}
+    ]
+
+
+def _numeric(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    return None
+
+
+def _trend_change(rows: list[dict[str, Any]], value_column: str) -> tuple[float | None, float | None, str | None, dict[str, Any]]:
+    if not rows:
+        return None, None, None, {}
+    latest = rows[-1]
+    latest_value = _numeric(latest.get(value_column))
+    latest_period = str(latest.get("period") or "").strip()
+    comparison_scope = {"grain": "month", "current": latest_period} if latest_period else {}
+    if latest_value is None:
+        return None, None, None, comparison_scope
+    if len(rows) < 2:
+        return None, None, latest_period or None, comparison_scope
+    previous = rows[-2]
+    previous_value = _numeric(previous.get(value_column))
+    previous_period = str(previous.get("period") or "").strip()
+    comparison_scope["previous"] = previous_period
+    if previous_value is None:
+        return None, None, (f"So với {previous_period}" if previous_period else None), comparison_scope
+    change_abs = latest_value - previous_value
+    change_pct = None if previous_value == 0 else (change_abs / abs(previous_value))
+    comparison_period = f"So với {previous_period}" if previous_period else None
+    return change_abs, change_pct, comparison_period, comparison_scope
+
+
+def _build_entity_payload(spec: dict[str, Any], row: dict[str, Any] | None) -> dict[str, Any]:
+    if not row:
+        return {}
+    entity_fields = dict(spec.get("entity_fields") or {})
+    value_field = str(entity_fields.get("value") or "").strip()
+    label_field = str(entity_fields.get("label") or "").strip()
+    if not value_field:
+        return {}
+    payload = {"dimension": value_field, "value": row.get(value_field)}
+    if label_field:
+        payload["label"] = row.get(label_field)
+    return payload
+
+
+def _card_state(
+    *,
+    value: float | None,
+    readiness_ready: bool,
+    comparison_kind: str,
+    change_abs: float | None,
+    metric_issues: list[dict[str, Any]],
+    fallback_note: str | None,
+) -> tuple[str, str | None]:
+    if not readiness_ready:
+        return "locked", "Workspace chưa sẵn sàng nên ORCA chưa thể xác nhận số liệu dashboard."
+    if value is None:
+        return "locked", "Metric path hiện tại chưa trả về giá trị xác thực cho card này."
+    if metric_issues:
+        top_issue = metric_issues[0]
+        return "partial", str(top_issue.get("title") or fallback_note or "").strip() or None
+    if comparison_kind != "trend" or change_abs is None:
+        return "partial", str(fallback_note or "").strip() or None
+    return "ok", None
+
+
+def _build_card(
+    *,
+    org: dict[str, Any],
+    access_context: dict[str, Any],
+    readiness_ready: bool,
+    freshness_ts: str | None,
+    metric_catalog: dict[str, dict[str, Any]],
+    issues: list[dict[str, Any]],
+    spec: dict[str, Any],
+) -> dict[str, Any]:
+    metric_id = str(spec.get("metric_id") or "").strip()
+    metric_record = dict(metric_catalog.get(metric_id) or {})
+    label = str(metric_record.get("label") or spec.get("label") or metric_id)
+    query = _execute_rows(org=org, access_context=access_context, plan=_build_plan(spec))
+    rows = list(query.get("rows") or [])
+    value_column = str(spec.get("value_column") or "").strip()
+    row = rows[-1] if spec.get("comparison_kind") == "trend" and rows else (rows[0] if rows else None)
+    value = _numeric((row or {}).get(value_column))
+    unit = query["unit_metadata"].get(value_column) if value is not None else None
+    if unit is None and value is not None:
+        unit = build_metric_unit(metric_id, value)
+    change_abs = None
+    change_pct = None
+    comparison_period = None
+    period_payload: dict[str, Any] = {}
+    if spec.get("comparison_kind") == "trend":
+        change_abs, change_pct, comparison_period, period_payload = _trend_change(rows, value_column)
+    else:
+        period_payload = {"kind": "snapshot"}
+    issue_hits = _metric_issues(metric_id, issues)
+    state, state_note = _card_state(
+        value=value,
+        readiness_ready=readiness_ready,
+        comparison_kind=str(spec.get("comparison_kind") or ""),
+        change_abs=change_abs,
+        metric_issues=issue_hits,
+        fallback_note=str(spec.get("state_note") or "").strip() or None,
+    )
+    return {
+        "metric_id": metric_id,
+        "label": label,
+        "value": value,
+        "unit_metadata": unit.model_dump() if unit is not None else None,
+        "comparison_period": comparison_period,
+        "change_abs": change_abs,
+        "change_pct": change_pct,
+        "freshness_ts": freshness_ts,
+        "drill_context": {
+            "metric": metric_id,
+            "filters": {},
+            "period": period_payload,
+            "entity": _build_entity_payload(spec, row),
+        },
+        "state": state,
+        "state_note": state_note,
+        "ask_orca_question": str(spec.get("question") or "").strip(),
+    }
+
+
+def _build_chart(spec: dict[str, Any], query: dict[str, Any], *, freshness_ts: str | None, issues: list[dict[str, Any]]) -> dict[str, Any]:
+    metric_id = str(spec.get("drill_metric") or "").strip()
+    issue_hits = _metric_issues(metric_id, issues)
+    rows = list(query.get("rows") or [])
+    state = "ok" if rows else "locked"
+    state_note = None if rows else "Metric path hiện tại chưa trả dữ liệu để vẽ chart này."
+    if rows and issue_hits:
+        state = "partial"
+        state_note = str(issue_hits[0].get("title") or "").strip() or None
+    return {
+        "chart_id": str(spec.get("chart_id") or ""),
+        "title": str(spec.get("title") or ""),
+        "description": str(spec.get("description") or ""),
+        "state": state,
+        "state_note": state_note,
+        "freshness_ts": freshness_ts,
+        "columns": list(query.get("columns") or []),
+        "column_labels": dict(query.get("column_labels") or {}),
+        "rows": rows,
+        "charts": [dict(spec.get("chart") or {})] if query.get("rows") else [],
+        "unit_metadata": {
+            key: unit.model_dump()
+            for key, unit in dict(query.get("unit_metadata") or {}).items()
+        },
+        "drill_context": {
+            "metric": metric_id,
+            "filters": {},
+            "period": {"grain": str((_build_plan(spec)).time_grain or "none")},
+            "entity": {},
+        },
+        "ask_orca_question": str(spec.get("question") or "").strip(),
+    }
+
+
+def build_dashboard(org: dict[str, Any], access_context: dict[str, Any]) -> dict[str, Any]:
+    org_id = str(org.get("org_id") or "default")
+    template = str(org.get("industry") or "").strip() or _MECHANICAL_TEMPLATE
+    checked_at = utcnow_iso()
+    # Freshness = the last committed import time, persisted durably on the orgs row
+    # (active_imported_at; TEXT on SQLite, TIMESTAMPTZ on Postgres) by the import-commit endpoint and
+    # selected by get_org. The B0 durable batch store is deferred for the pilot, so we read this
+    # both-dialect signal straight off the org record passed in.
+    freshness_ts = str((org or {}).get("active_imported_at") or "").strip() or None
+    readiness = build_org_readiness(org)
+    readiness_ready = bool(readiness.get("is_ready"))
+    issues = _current_issues(org)
+
+    if template != _MECHANICAL_TEMPLATE:
+        return {
+            "org_id": org_id,
+            "template": template,
+            "supported": False,
+            "checked_at": checked_at,
+            "freshness_ts": freshness_ts,
+            "data_issue_count": len(issues),
+            "issues": issues[:3],
+            "cards": [],
+            "charts": [],
+            "note": "Dashboard curated hiện mới hỗ trợ mechanical_manufacturing.",
+        }
+
+    metric_catalog = _metric_records_by_name(template)
+    _validate_metric_catalog(metric_catalog)
+    cards = [
+        _build_card(
+            org=org,
+            access_context=access_context,
+            readiness_ready=readiness_ready,
+            freshness_ts=freshness_ts,
+            metric_catalog=metric_catalog,
+            issues=issues,
+            spec=spec,
+        )
+        for spec in _CARD_SPECS
+    ]
+    charts = []
+    for spec in _CHART_SPECS:
+        query = _execute_rows(org=org, access_context=access_context, plan=_build_plan(spec))
+        charts.append(_build_chart(spec, query, freshness_ts=freshness_ts, issues=issues))
+
+    return {
+        "org_id": org_id,
+        "template": template,
+        "supported": True,
+        "checked_at": checked_at,
+        "freshness_ts": freshness_ts,
+        "data_issue_count": len(issues),
+        "issues": issues[:3],
+        "cards": cards,
+        "charts": charts,
+        "note": None,
+    }

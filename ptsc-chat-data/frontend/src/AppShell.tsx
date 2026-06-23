@@ -9,16 +9,18 @@ import { StatusBar } from './components/StatusBar';
 import { ActivateKeyModal } from './components/ActivateKeyModal';
 import { InviteAcceptModal } from './components/InviteAcceptModal';
 import { DrillResultModal } from './components/DrillResultModal';
+import { DashboardView } from './components/DashboardView';
+import { InvestigationCard } from './components/InvestigationCard';
 import { Sheet, SheetContent } from './components/ui/sheet';
 import {
   getCurrentOrg, getCurrentOrgFeatures, getCurrentOrgReadiness, getCurrentOrgUsage,
   getPendingInvites, getStoredWorkspaceOrgId, listTemplates, updateCurrentOrgAiExcelImportFeature,
-  updateCurrentOrgWebSearchFeature, drillChart,
+  updateCurrentOrgWebSearchFeature, drillChart, getCurrentOrgDashboard,
 } from './api';
 import { supabase } from './lib/supabase';
-import type { ChartDrillResponse, OrgFeatureSettingsResponse, OrgReadinessResponse, OrgSummaryResponse, OrgUsageResponse, PendingInviteDetail, WebSearchMode } from './types';
+import type { ChartDrillResponse, OrgDashboardResponse, OrgFeatureSettingsResponse, OrgReadinessResponse, OrgSummaryResponse, OrgUsageResponse, PendingInviteDetail, WebSearchMode } from './types';
 import {
-  Activity, Database, Loader2, MessageSquare, X,
+  Activity, Database, LayoutDashboard, Loader2, MessageSquare, X,
   PanelLeftClose, PanelLeftOpen, Settings, Sparkles,
 } from 'lucide-react';
 import { useBackendStatus } from './hooks/useBackendStatus';
@@ -94,6 +96,7 @@ function normalizePathname(value: string): string {
 export default function AppShell({ showSignOut = false, userEmail }: AppShellProps) {
   const [currentPath, setCurrentPath] = useState(() => normalizePathname(window.location.pathname));
   const isSetupRoute = currentPath === '/dashboard/setup';
+  const isOverviewRoute = currentPath === '/overview';
   const { isOffline, isChecking, lastOnlineAt, recheck } = useBackendStatus();
   const snapshotScope = getStoredWorkspaceOrgId();
   const { save: saveSnapshot, load: loadSnapshot } = useOfflineCache(snapshotScope);
@@ -109,6 +112,10 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const [workspaceReadiness, setWorkspaceReadiness] = useState<OrgReadinessResponse | null>(null);
   const [workspaceFeatures, setWorkspaceFeatures] = useState<OrgFeatureSettingsResponse | null>(null);
   const [showHub, setShowHub] = useState(false);
+  const [dashboardData, setDashboardData] = useState<OrgDashboardResponse | null>(null);
+  const [dashboardLoading, setDashboardLoading] = useState(false);
+  const [dashboardError, setDashboardError] = useState('');
+  const [investigateMetric, setInvestigateMetric] = useState<string | null>(null);
   const [drillResponse, setDrillResponse] = useState<ChartDrillResponse | null>(null);
   const [drillLoading, setDrillLoading] = useState(false);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
@@ -279,6 +286,20 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
     }
     sendMessage(text, { webSearchMode: mode }).catch(console.error);
   }
+
+  // Load the curated mechanical dashboard when the user is on the /overview route.
+  useEffect(() => {
+    if (!isOverviewRoute || !workspaceOrg) return;
+    let cancelled = false;
+    setDashboardLoading(true);
+    setDashboardError('');
+    getCurrentOrgDashboard()
+      .then((data) => { if (!cancelled) setDashboardData(data); })
+      .catch((err) => { if (!cancelled) setDashboardError(err instanceof Error ? err.message : 'Không tải được dashboard.'); })
+      .finally(() => { if (!cancelled) setDashboardLoading(false); });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOverviewRoute, workspaceOrg?.org_id]);
 
   useEffect(() => {
     const handlePopState = () => setCurrentPath(normalizePathname(window.location.pathname));
@@ -491,6 +512,16 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
                 </div>
               )}
             </div>
+            {workspaceOrg?.industry === 'mechanical_manufacturing' && !isSetupRoute && (
+              <button
+                type="button"
+                onClick={() => navigateWithinApp(isOverviewRoute ? '/dashboard' : '/overview')}
+                className="inline-flex flex-none items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-all hover:bg-slate-50 active:scale-95 shadow-sm"
+              >
+                {isOverviewRoute ? <MessageSquare className="h-3.5 w-3.5" /> : <LayoutDashboard className="h-3.5 w-3.5" />}
+                {isOverviewRoute ? 'Chat' : 'Tổng quan'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setShowHub(true)}
@@ -597,8 +628,27 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
               </div>
             )}
 
-            {/* ── Result panel ── */}
-            {!isSetupRoute && effectiveLatestData ? (
+            {/* ── Curated mechanical dashboard (/overview) ── */}
+            {!isSetupRoute && isOverviewRoute ? (
+              <div className="flex flex-col overflow-auto lg:flex-1 lg:min-h-0">
+                {dashboardLoading && !dashboardData ? (
+                  <div className="p-6 text-sm text-slate-500">Đang tải dashboard…</div>
+                ) : dashboardError ? (
+                  <div className="m-6 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">{dashboardError}</div>
+                ) : dashboardData && dashboardData.supported ? (
+                  <DashboardView
+                    data={dashboardData}
+                    onAskOrca={(q) => { if (q) handleSendMessage(q); navigateWithinApp('/dashboard'); }}
+                    onInvestigate={(metricId) => setInvestigateMetric(metricId)}
+                    investigatingMetric={investigateMetric}
+                  />
+                ) : dashboardData && !dashboardData.supported ? (
+                  <div className="m-6 rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-500">
+                    {dashboardData.note || 'Bảng điều hành hiện chỉ hỗ trợ workspace cơ khí.'}
+                  </div>
+                ) : null}
+              </div>
+            ) : !isSetupRoute && effectiveLatestData ? (
               <div className="flex flex-col print:h-auto print:overflow-visible lg:flex-1 lg:min-h-0">
                 <Suspense fallback={<div className="p-6 text-sm text-slate-500">Đang tải bảng kết quả...</div>}>
                   <ResultPanel data={effectiveLatestData} isAdmin={isAdminRole} onDrillClick={handleDrill} onBrushDrill={handleBrushDrill} />
@@ -643,6 +693,27 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
         loading={drillLoading}
         onClose={() => { setDrillResponse(null); setDrillLoading(false); }}
       />
+
+      {/* Investigation modal — launched from a dashboard card's "Điều tra" CTA */}
+      {investigateMetric && (
+        <div
+          className="fixed inset-0 z-50 flex items-start justify-center overflow-auto bg-slate-900/40 p-4 sm:p-8 print:hidden"
+          onClick={() => setInvestigateMetric(null)}
+        >
+          <div className="w-full max-w-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-2 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setInvestigateMetric(null)}
+                className="rounded-lg bg-white/90 px-3 py-1 text-xs font-semibold text-slate-600 shadow hover:bg-white"
+              >
+                Đóng
+              </button>
+            </div>
+            <InvestigationCard defaultMetric={investigateMetric} />
+          </div>
+        </div>
+      )}
 
       <footer className="flex-none border-t border-slate-200 bg-white py-1 px-4 text-center text-[11px] font-medium text-slate-500 print:hidden flex items-center justify-between">
         <span>ORCA Intelligence | Analytics & Insights © 2026</span>
