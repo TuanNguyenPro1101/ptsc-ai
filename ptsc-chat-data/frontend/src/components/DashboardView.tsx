@@ -93,6 +93,12 @@ function stateLabel(state: DashboardMetricCard['state'] | DashboardChartPanel['s
   return 'Khoá';
 }
 
+function stateTooltip(state: DashboardMetricCard['state'] | DashboardChartPanel['state']): string {
+  if (state === 'ok') return 'Ổn định: đủ dữ liệu, số liệu đã xác thực.';
+  if (state === 'partial') return 'Một phần: thiếu một phần dữ liệu hoặc đang có vấn đề chất lượng — xem ghi chú bên dưới.';
+  return 'Khoá: chưa có dữ liệu cho chỉ số này (cần import thêm).';
+}
+
 function entityLine(card: DashboardMetricCard): string | null {
   const entity = card.drill_context?.entity || {};
   const value = entity?.value;
@@ -156,7 +162,10 @@ function MetricCard({
     <article className="flex flex-col rounded-[20px] border border-slate-200 bg-white px-5 py-5 shadow-sm transition-shadow hover:shadow-panel">
       <div className="flex items-start justify-between gap-3">
         <p className="text-sm font-semibold text-slate-500">{card.label}</p>
-        <span className={`shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.16em] ${stateBadgeTone(card.state)}`}>
+        <span
+          title={stateTooltip(card.state)}
+          className={`shrink-0 cursor-help rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.16em] ${stateBadgeTone(card.state)}`}
+        >
           {card.state === 'locked' ? <Lock className="mr-1 inline h-3 w-3" /> : null}
           {stateLabel(card.state)}
         </span>
@@ -350,19 +359,26 @@ export function DashboardView({ data, onAskOrca, onInvestigate, investigatingMet
                       <h4 className="text-lg font-bold text-slate-900">{chart.title}</h4>
                       <p className="mt-1 text-sm text-slate-500">{chart.description}</p>
                     </div>
-                    <span className={`shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.16em] ${stateBadgeTone(chart.state)}`}>
+                    <span
+                      title={stateTooltip(chart.state)}
+                      className={`shrink-0 cursor-help rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.16em] ${stateBadgeTone(chart.state)}`}
+                    >
                       {stateLabel(chart.state)}
                     </span>
                   </div>
 
                   <div className="mt-4 rounded-2xl border border-slate-100 bg-slate-50/70 p-3">
                     {chart.charts[0] && renderable ? (
-                      <ChartView
-                        config={chart.charts[0]}
-                        data={chart.rows}
-                        columnLabels={chart.column_labels}
-                        unitMetadata={chart.unit_metadata}
-                      />
+                      // ChartView is h-full → it needs an explicitly-sized parent or it collapses to
+                      // 0px (the blank-chart bug). Mirror ResultPanel's fixed chart height.
+                      <div className="min-h-[280px] h-[300px] sm:h-[340px]">
+                        <ChartView
+                          config={chart.charts[0]}
+                          data={chart.rows}
+                          columnLabels={chart.column_labels}
+                          unitMetadata={chart.unit_metadata}
+                        />
+                      </div>
                     ) : (
                       <div className="space-y-3">
                         <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">
