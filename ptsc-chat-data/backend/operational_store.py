@@ -26,12 +26,12 @@ def _sqlite_connect(db_path: str) -> sqlite3.Connection:
 
 
 def _postgres_connect():
-    from postgres_pool import acquire
+    from postgres_pool import acquire_public
 
     url = operations_database_url()
     if not url:
         raise RuntimeError("OPERATIONS_STORE=postgres requires OPERATIONS_DATABASE_URL, LEARNING_DATABASE_URL, or DATABASE_URL")
-    return acquire(url)
+    return acquire_public(url)
 
 
 def _row_to_dict(row: Any) -> dict[str, Any]:
@@ -185,7 +185,7 @@ class OperationalStore:
         with _postgres_connect() as conn:
             conn.execute(
                 """
-                CREATE TABLE IF NOT EXISTS feedback (
+                CREATE TABLE IF NOT EXISTS public.feedback (
                     id BIGSERIAL PRIMARY KEY,
                     tenant_id TEXT NOT NULL DEFAULT 'default',
                     query_id TEXT NOT NULL,
@@ -203,16 +203,16 @@ class OperationalStore:
                 )
                 """
             )
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_query_id ON feedback(query_id)")
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_created_at ON feedback(created_at)")
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_tenant_created ON feedback(tenant_id, created_at)")
-            conn.execute("ALTER TABLE feedback ADD COLUMN IF NOT EXISTS user_email TEXT")
-            conn.execute("ALTER TABLE feedback ADD COLUMN IF NOT EXISTS user_role TEXT")
-            conn.execute("ALTER TABLE feedback ADD COLUMN IF NOT EXISTS query_mode TEXT")
-            conn.execute("ALTER TABLE feedback ADD COLUMN IF NOT EXISTS answer_preview TEXT")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_query_id ON public.feedback(query_id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_created_at ON public.feedback(created_at)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_tenant_created ON public.feedback(tenant_id, created_at)")
+            conn.execute("ALTER TABLE public.feedback ADD COLUMN IF NOT EXISTS user_email TEXT")
+            conn.execute("ALTER TABLE public.feedback ADD COLUMN IF NOT EXISTS user_role TEXT")
+            conn.execute("ALTER TABLE public.feedback ADD COLUMN IF NOT EXISTS query_mode TEXT")
+            conn.execute("ALTER TABLE public.feedback ADD COLUMN IF NOT EXISTS answer_preview TEXT")
             conn.execute(
                 """
-                CREATE TABLE IF NOT EXISTS pilot_user_policy (
+                CREATE TABLE IF NOT EXISTS public.pilot_user_policy (
                     user_id TEXT NOT NULL,
                     role TEXT NOT NULL,
                     scope_type TEXT NOT NULL CHECK (scope_type IN ('business_unit', 'customer', 'project')),
@@ -222,10 +222,10 @@ class OperationalStore:
                 )
                 """
             )
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_policy_user ON pilot_user_policy(user_id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_policy_user ON public.pilot_user_policy(user_id)")
             conn.execute(
                 """
-                CREATE TABLE IF NOT EXISTS audit_log (
+                CREATE TABLE IF NOT EXISTS public.audit_log (
                     id BIGSERIAL PRIMARY KEY,
                     tenant_id TEXT NOT NULL DEFAULT 'default',
                     query_id TEXT NOT NULL,
@@ -250,20 +250,20 @@ class OperationalStore:
                 )
                 """
             )
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_query_id ON audit_log(query_id)")
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_user_created ON audit_log(user_id, created_at)")
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_created_at ON audit_log(created_at)")
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_tenant_created ON audit_log(tenant_id, created_at)")
-            conn.execute("ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS action TEXT NOT NULL DEFAULT ''")
-            conn.execute("ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT ''")
-            conn.execute("ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS template_id TEXT")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_query_id ON public.audit_log(query_id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_user_created ON public.audit_log(user_id, created_at)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_created_at ON public.audit_log(created_at)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_tenant_created ON public.audit_log(tenant_id, created_at)")
+            conn.execute("ALTER TABLE public.audit_log ADD COLUMN IF NOT EXISTS action TEXT NOT NULL DEFAULT ''")
+            conn.execute("ALTER TABLE public.audit_log ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT ''")
+            conn.execute("ALTER TABLE public.audit_log ADD COLUMN IF NOT EXISTS template_id TEXT")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_audit_tenant_action_created "
-                "ON audit_log(tenant_id, action, created_at)"
+                "ON public.audit_log(tenant_id, action, created_at)"
             )
             conn.execute(
                 """
-                CREATE TABLE IF NOT EXISTS briefing_schedule (
+                CREATE TABLE IF NOT EXISTS public.briefing_schedule (
                     id BIGSERIAL PRIMARY KEY,
                     org_id TEXT NOT NULL,
                     owner_user_id TEXT NOT NULL,
@@ -284,7 +284,7 @@ class OperationalStore:
             )
             conn.execute(
                 """
-                CREATE TABLE IF NOT EXISTS briefing_run (
+                CREATE TABLE IF NOT EXISTS public.briefing_run (
                     id BIGSERIAL PRIMARY KEY,
                     briefing_id BIGINT NOT NULL,
                     org_id TEXT NOT NULL,
@@ -299,7 +299,7 @@ class OperationalStore:
             )
             conn.execute(
                 """
-                CREATE TABLE IF NOT EXISTS briefing_delivery (
+                CREATE TABLE IF NOT EXISTS public.briefing_delivery (
                     id BIGSERIAL PRIMARY KEY,
                     briefing_run_id BIGINT NOT NULL,
                     recipient_email TEXT NOT NULL,
@@ -315,23 +315,23 @@ class OperationalStore:
             )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_briefing_schedule_org_owner "
-                "ON briefing_schedule(org_id, owner_user_id)"
+                "ON public.briefing_schedule(org_id, owner_user_id)"
             )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_briefing_schedule_org_enabled "
-                "ON briefing_schedule(org_id, enabled)"
+                "ON public.briefing_schedule(org_id, enabled)"
             )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_briefing_run_briefing_scheduled "
-                "ON briefing_run(briefing_id, scheduled_at)"
+                "ON public.briefing_run(briefing_id, scheduled_at)"
             )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_briefing_delivery_run_status "
-                "ON briefing_delivery(briefing_run_id, status)"
+                "ON public.briefing_delivery(briefing_run_id, status)"
             )
             conn.execute(
                 """
-                CREATE TABLE IF NOT EXISTS demo_ip_usage (
+                CREATE TABLE IF NOT EXISTS public.demo_ip_usage (
                     client_ip TEXT PRIMARY KEY,
                     request_count INTEGER NOT NULL DEFAULT 0,
                     max_requests_override INTEGER,
@@ -340,7 +340,7 @@ class OperationalStore:
                 )
                 """
             )
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_demo_ip_usage_updated_at ON demo_ip_usage(updated_at)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_demo_ip_usage_updated_at ON public.demo_ip_usage(updated_at)")
         _pg_ops_tables_ensured = True
 
     def get_user_policy(self, user_id: str, role: str) -> dict[str, list[str]]:
@@ -349,7 +349,7 @@ class OperationalStore:
         if self.is_postgres:
             with _postgres_connect() as conn:
                 rows = conn.execute(
-                    "SELECT scope_type, scope_value FROM pilot_user_policy WHERE user_id = %s",
+                    "SELECT scope_type, scope_value FROM public.pilot_user_policy WHERE user_id = %s",
                     (user_id,),
                 ).fetchall()
         else:
@@ -397,7 +397,7 @@ class OperationalStore:
         if self.is_postgres:
             placeholders = ", ".join(["%s"] * len(payload))
             with _postgres_connect() as conn:
-                conn.execute(f"INSERT INTO audit_log ({columns}) VALUES ({placeholders})", values)
+                conn.execute(f"INSERT INTO public.audit_log ({columns}) VALUES ({placeholders})", values)
         else:
             placeholders = ", ".join(["?"] * len(payload))
             conn = _sqlite_connect(self.db_path)
@@ -412,22 +412,31 @@ class OperationalStore:
         if not qid:
             return {}
         tenant_id = _current_tenant_id()
-        sql = """
-            SELECT tenant_id, query_id, session_id, question, sql, tables_used, row_count,
-                   duration_ms, connector, status, error,
-                   decision_mode, llm_tier, prompt_tokens, completion_tokens,
-                   estimated_cost_usd, cache_layer, action, source, template_id, created_at
-            FROM audit_log
-            WHERE query_id = {placeholder} AND tenant_id = {placeholder}
-            ORDER BY id DESC LIMIT 1
-        """
         if self.is_postgres:
+            sql = """
+                SELECT tenant_id, query_id, session_id, question, sql, tables_used, row_count,
+                       duration_ms, connector, status, error,
+                       decision_mode, llm_tier, prompt_tokens, completion_tokens,
+                       estimated_cost_usd, cache_layer, action, source, template_id, created_at
+                FROM public.audit_log
+                WHERE query_id = %s AND tenant_id = %s
+                ORDER BY id DESC LIMIT 1
+            """
             with _postgres_connect() as conn:
-                row = conn.execute(sql.format(placeholder="%s"), (qid, tenant_id)).fetchone()
+                row = conn.execute(sql, (qid, tenant_id)).fetchone()
         else:
+            sql = """
+                SELECT tenant_id, query_id, session_id, question, sql, tables_used, row_count,
+                       duration_ms, connector, status, error,
+                       decision_mode, llm_tier, prompt_tokens, completion_tokens,
+                       estimated_cost_usd, cache_layer, action, source, template_id, created_at
+                FROM audit_log
+                WHERE query_id = ? AND tenant_id = ?
+                ORDER BY id DESC LIMIT 1
+            """
             conn = _sqlite_connect(self.db_path)
             try:
-                row = conn.execute(sql.format(placeholder="?"), (qid, tenant_id)).fetchone()
+                row = conn.execute(sql, (qid, tenant_id)).fetchone()
             finally:
                 conn.close()
         return _row_to_dict(row)
@@ -442,15 +451,20 @@ class OperationalStore:
         if template_id is not None:
             clauses.append("template_id = {placeholder}")
             params.append(str(template_id or "").strip())
-        sql = (
-            "SELECT 1 FROM audit_log "
-            f"WHERE {' AND '.join(clauses)} "
-            "ORDER BY id DESC LIMIT 1"
-        )
         if self.is_postgres:
+            sql = (
+                "SELECT 1 FROM public.audit_log "
+                f"WHERE {' AND '.join(clauses)} "
+                "ORDER BY id DESC LIMIT 1"
+            )
             with _postgres_connect() as conn:
                 row = conn.execute(sql.format(placeholder="%s"), tuple(params)).fetchone()
         else:
+            sql = (
+                "SELECT 1 FROM audit_log "
+                f"WHERE {' AND '.join(clauses)} "
+                "ORDER BY id DESC LIMIT 1"
+            )
             conn = _sqlite_connect(self.db_path)
             try:
                 row = conn.execute(sql.format(placeholder="?"), tuple(params)).fetchone()
@@ -497,7 +511,7 @@ class OperationalStore:
             with _postgres_connect() as conn:
                 updated = conn.execute(
                     """
-                    UPDATE feedback
+                    UPDATE public.feedback
                     SET session_id = %s,
                         question = %s,
                         sql = %s,
@@ -512,7 +526,7 @@ class OperationalStore:
                 )
                 if getattr(updated, "rowcount", 0):
                     return False
-                conn.execute(f"INSERT INTO feedback ({columns}) VALUES ({placeholders})", values)
+                conn.execute(f"INSERT INTO public.feedback ({columns}) VALUES ({placeholders})", values)
                 return True
         else:
             placeholders = ", ".join(["?"] * len(payload))
@@ -553,7 +567,7 @@ class OperationalStore:
                         SELECT COUNT(1) AS total,
                                SUM(CASE WHEN rating = 'up' THEN 1 ELSE 0 END) AS positive,
                                SUM(CASE WHEN rating = 'down' THEN 1 ELSE 0 END) AS negative
-                        FROM feedback
+                        FROM public.feedback
                         WHERE tenant_id = %s
                         """
                         ,
@@ -614,22 +628,30 @@ class OperationalStore:
             "queries_this_month": 0,
             "cache_hits_this_month": 0,
         }
-        query = """
-            SELECT COUNT(*) AS total_queries,
-                   SUM(CASE WHEN COALESCE(cache_layer, '') NOT IN ('', 'none') THEN 1 ELSE 0 END) AS cache_hits
-            FROM audit_log
-            WHERE created_at >= {placeholder}
-              AND tenant_id = {placeholder}
-              AND status = 'success'
-        """
         try:
             if self.is_postgres:
+                query = """
+                    SELECT COUNT(*) AS total_queries,
+                           SUM(CASE WHEN COALESCE(cache_layer, '') NOT IN ('', 'none') THEN 1 ELSE 0 END) AS cache_hits
+                    FROM public.audit_log
+                    WHERE created_at >= %s
+                      AND tenant_id = %s
+                      AND status = 'success'
+                """
                 with _postgres_connect() as conn:
-                    row = conn.execute(query.format(placeholder="%s"), (cutoff, tenant_id)).fetchone()
+                    row = conn.execute(query, (cutoff, tenant_id)).fetchone()
             else:
+                query = """
+                    SELECT COUNT(*) AS total_queries,
+                           SUM(CASE WHEN COALESCE(cache_layer, '') NOT IN ('', 'none') THEN 1 ELSE 0 END) AS cache_hits
+                    FROM audit_log
+                    WHERE created_at >= ?
+                      AND tenant_id = ?
+                      AND status = 'success'
+                """
                 conn = _sqlite_connect(self.db_path)
                 try:
-                    row = conn.execute(query.format(placeholder="?"), (cutoff, tenant_id)).fetchone()
+                    row = conn.execute(query, (cutoff, tenant_id)).fetchone()
                 finally:
                     conn.close()
         except Exception:
@@ -655,13 +677,14 @@ class OperationalStore:
     def _cost_summary_postgres(self, out: dict[str, Any], today_cutoff: str, seven_day_cutoff: str, tenant_id: str) -> dict[str, Any]:
         with _postgres_connect() as conn:
             today_row = conn.execute(
-                "SELECT COALESCE(SUM(estimated_cost_usd), 0) AS total_cost, COUNT(*) AS total_queries FROM audit_log WHERE created_at >= %s AND tenant_id = %s",
+                "SELECT COALESCE(SUM(estimated_cost_usd), 0) AS total_cost, COUNT(*) AS total_queries FROM public.audit_log WHERE created_at >= %s AND tenant_id = %s",
                 (today_cutoff, tenant_id),
             ).fetchone()
             self._fill_cost_rows(out, conn, today_row, today_cutoff, seven_day_cutoff, tenant_id, "%s")
         return out
 
     def _fill_cost_rows(self, out: dict[str, Any], conn: Any, today_row: Any, today_cutoff: str, seven_day_cutoff: str, tenant_id: str, ph: str) -> None:
+        table_name = "public.audit_log" if self.is_postgres else "audit_log"
         if today_row:
             cost_today = float(today_row["total_cost"] or 0.0)
             queries_today = int(today_row["total_queries"] or 0)
@@ -669,7 +692,7 @@ class OperationalStore:
             out["cost_per_query_today"] = round(cost_today / queries_today, 8) if queries_today else 0.0
 
         row = conn.execute(
-            f"SELECT COALESCE(SUM(estimated_cost_usd), 0) AS total_cost FROM audit_log WHERE created_at >= {ph} AND tenant_id = {ph}",
+            f"SELECT COALESCE(SUM(estimated_cost_usd), 0) AS total_cost FROM {table_name} WHERE created_at >= {ph} AND tenant_id = {ph}",
             (seven_day_cutoff, tenant_id),
         ).fetchone()
         if row:
@@ -680,7 +703,7 @@ class OperationalStore:
                 f"""
                 SELECT COALESCE(NULLIF(llm_tier, ''), 'untiered') AS tier,
                        COALESCE(SUM(estimated_cost_usd), 0) AS cost
-                FROM audit_log WHERE created_at >= {ph} AND tenant_id = {ph}
+                FROM {table_name} WHERE created_at >= {ph} AND tenant_id = {ph}
                 GROUP BY tier
                 """,
                 (cutoff, tenant_id),
@@ -690,7 +713,7 @@ class OperationalStore:
         rows = conn.execute(
             f"""
             SELECT COALESCE(NULLIF(decision_mode, ''), 'unset') AS mode, COUNT(*) AS n
-            FROM audit_log WHERE created_at >= {ph} AND tenant_id = {ph}
+            FROM {table_name} WHERE created_at >= {ph} AND tenant_id = {ph}
             GROUP BY mode
             """,
             (seven_day_cutoff, tenant_id),
@@ -700,7 +723,7 @@ class OperationalStore:
         rows = conn.execute(
             f"""
             SELECT COALESCE(NULLIF(cache_layer, ''), 'none') AS layer, COUNT(*) AS n
-            FROM audit_log WHERE created_at >= {ph} AND tenant_id = {ph}
+            FROM {table_name} WHERE created_at >= {ph} AND tenant_id = {ph}
             GROUP BY layer
             """,
             (seven_day_cutoff, tenant_id),
@@ -709,29 +732,33 @@ class OperationalStore:
 
     def recent_positive_feedback(self, limit: int = 500) -> list[dict[str, Any]]:
         tenant_id = _current_tenant_id()
-        query = """
-            SELECT f.tenant_id, f.query_id, f.question, f.sql, f.user_id
-            FROM feedback f
-            WHERE f.rating = 'up'
-              AND f.tenant_id = {tenant_placeholder}
-              AND COALESCE(f.question, '') <> ''
-              AND COALESCE(f.sql, '') <> ''
-            ORDER BY f.id DESC
-            LIMIT {limit}
-        """
         if self.is_postgres:
+            query = """
+                SELECT f.tenant_id, f.query_id, f.question, f.sql, f.user_id
+                FROM public.feedback f
+                WHERE f.rating = 'up'
+                  AND f.tenant_id = %s
+                  AND COALESCE(f.question, '') <> ''
+                  AND COALESCE(f.sql, '') <> ''
+                ORDER BY f.id DESC
+                LIMIT %s
+            """
             with _postgres_connect() as conn:
-                rows = conn.execute(
-                    query.format(limit="%s", tenant_placeholder="%s"),
-                    (tenant_id, int(limit)),
-                ).fetchall()
+                rows = conn.execute(query, (tenant_id, int(limit))).fetchall()
         else:
+            query = """
+                SELECT f.tenant_id, f.query_id, f.question, f.sql, f.user_id
+                FROM feedback f
+                WHERE f.rating = 'up'
+                  AND f.tenant_id = ?
+                  AND COALESCE(f.question, '') <> ''
+                  AND COALESCE(f.sql, '') <> ''
+                ORDER BY f.id DESC
+                LIMIT ?
+            """
             conn = _sqlite_connect(self.db_path)
             try:
-                rows = conn.execute(
-                    query.format(limit="?", tenant_placeholder="?"),
-                    (tenant_id, int(limit)),
-                ).fetchall()
+                rows = conn.execute(query, (tenant_id, int(limit))).fetchall()
             finally:
                 conn.close()
         return [dict(row) for row in rows]
@@ -742,7 +769,7 @@ class OperationalStore:
         cutoff = (utcnow() - timedelta(days=days)).isoformat() + "Z"
         if self.is_postgres:
             with _postgres_connect() as conn:
-                cursor = conn.execute("DELETE FROM audit_log WHERE created_at < %s", (cutoff,))
+                cursor = conn.execute("DELETE FROM public.audit_log WHERE created_at < %s", (cutoff,))
                 return cursor.rowcount or 0
         conn = _sqlite_connect(self.db_path)
         try:
@@ -767,7 +794,7 @@ class OperationalStore:
                 row = conn.execute(
                     """
                     SELECT client_ip, request_count, max_requests_override, first_seen_at, updated_at
-                    FROM demo_ip_usage WHERE client_ip = %s
+                    FROM public.demo_ip_usage WHERE client_ip = %s
                     """,
                     (ip,),
                 ).fetchone()
@@ -803,7 +830,7 @@ class OperationalStore:
             with _postgres_connect() as conn:
                 conn.execute(
                     """
-                    INSERT INTO demo_ip_usage (client_ip, request_count, max_requests_override, first_seen_at, updated_at)
+                    INSERT INTO public.demo_ip_usage (client_ip, request_count, max_requests_override, first_seen_at, updated_at)
                     VALUES (%s, 0, %s, %s, %s)
                     ON CONFLICT (client_ip)
                     DO UPDATE SET max_requests_override = EXCLUDED.max_requests_override, updated_at = EXCLUDED.updated_at
@@ -831,7 +858,7 @@ class OperationalStore:
         ip = str(client_ip or "").strip() or "unknown"
         if self.is_postgres:
             with _postgres_connect() as conn:
-                conn.execute("DELETE FROM demo_ip_usage WHERE client_ip = %s", (ip,))
+                conn.execute("DELETE FROM public.demo_ip_usage WHERE client_ip = %s", (ip,))
             return
         conn = _sqlite_connect(self.db_path)
         try:
@@ -847,7 +874,7 @@ class OperationalStore:
                 rows = conn.execute(
                     """
                     SELECT client_ip, request_count, max_requests_override, first_seen_at, updated_at
-                    FROM demo_ip_usage
+                    FROM public.demo_ip_usage
                     ORDER BY updated_at DESC
                     LIMIT %s
                     """,
@@ -930,7 +957,7 @@ class OperationalStore:
             row = conn.execute(
                 """
                 SELECT request_count, max_requests_override, first_seen_at, updated_at
-                FROM demo_ip_usage
+                FROM public.demo_ip_usage
                 WHERE client_ip = %s
                 FOR UPDATE
                 """,
@@ -952,14 +979,14 @@ class OperationalStore:
 
             if row:
                 conn.execute(
-                    "UPDATE demo_ip_usage SET request_count = %s, updated_at = %s WHERE client_ip = %s",
+                    "UPDATE public.demo_ip_usage SET request_count = %s, updated_at = %s WHERE client_ip = %s",
                     (used + 1, now, client_ip),
                 )
                 first_seen_at = row["first_seen_at"]
             else:
                 conn.execute(
                     """
-                    INSERT INTO demo_ip_usage (client_ip, request_count, max_requests_override, first_seen_at, updated_at)
+                    INSERT INTO public.demo_ip_usage (client_ip, request_count, max_requests_override, first_seen_at, updated_at)
                     VALUES (%s, 1, NULL, %s, %s)
                     """,
                     (client_ip, now, now),

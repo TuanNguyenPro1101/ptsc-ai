@@ -16,12 +16,12 @@ def _sqlite_connect() -> sqlite3.Connection:
 
 
 def _postgres_connect():
-    from postgres_pool import acquire
+    from postgres_pool import acquire_public
 
     url = operations_database_url()
     if not url:
         raise RuntimeError("OPERATIONS_STORE=postgres requires OPERATIONS_DATABASE_URL, LEARNING_DATABASE_URL, or DATABASE_URL")
-    return acquire(url)
+    return acquire_public(url)
 
 
 def _json_load(value: Any, default: Any) -> Any:
@@ -61,7 +61,7 @@ class BriefingStore:
                 params.append(owner_user_id)
             with _postgres_connect() as conn:
                 rows = conn.execute(
-                    f"SELECT * FROM briefing_schedule WHERE {' AND '.join(clauses)} ORDER BY updated_at DESC, id DESC",
+                    f"SELECT * FROM public.briefing_schedule WHERE {' AND '.join(clauses)} ORDER BY updated_at DESC, id DESC",
                     tuple(params),
                 ).fetchall()
             return [_normalize_schedule(row) for row in rows]
@@ -85,7 +85,7 @@ class BriefingStore:
         if self.is_postgres:
             with _postgres_connect() as conn:
                 rows = conn.execute(
-                    "SELECT DISTINCT org_id FROM briefing_schedule WHERE enabled = TRUE ORDER BY org_id ASC"
+                    "SELECT DISTINCT org_id FROM public.briefing_schedule WHERE enabled = TRUE ORDER BY org_id ASC"
                 ).fetchall()
                 return [str(row["org_id"]) for row in rows]
         conn = _sqlite_connect()
@@ -101,7 +101,7 @@ class BriefingStore:
         if self.is_postgres:
             with _postgres_connect() as conn:
                 row = conn.execute(
-                    "SELECT COUNT(*) AS total FROM briefing_schedule WHERE org_id = %s AND owner_user_id = %s",
+                    "SELECT COUNT(*) AS total FROM public.briefing_schedule WHERE org_id = %s AND owner_user_id = %s",
                     (org_id, owner_user_id),
                 ).fetchone()
                 return int(row["total"] or 0)
@@ -119,7 +119,7 @@ class BriefingStore:
         if self.is_postgres:
             with _postgres_connect() as conn:
                 row = conn.execute(
-                    "SELECT * FROM briefing_schedule WHERE org_id = %s AND id = %s",
+                    "SELECT * FROM public.briefing_schedule WHERE org_id = %s AND id = %s",
                     (org_id, schedule_id),
                 ).fetchone()
                 return _normalize_schedule(row) if row else None
@@ -154,7 +154,7 @@ class BriefingStore:
             with _postgres_connect() as conn:
                 row = conn.execute(
                     """
-                    INSERT INTO briefing_schedule (
+                    INSERT INTO public.briefing_schedule (
                         org_id, owner_user_id, name, frequency, send_time, timezone,
                         enabled, kpi_set, sections, recipients, created_by, created_at, updated_at
                     )
@@ -226,7 +226,7 @@ class BriefingStore:
             with _postgres_connect() as conn:
                 row = conn.execute(
                     """
-                    UPDATE briefing_schedule
+                    UPDATE public.briefing_schedule
                     SET name = %s,
                         frequency = %s,
                         send_time = %s,
@@ -294,7 +294,7 @@ class BriefingStore:
         if self.is_postgres:
             with _postgres_connect() as conn:
                 row = conn.execute(
-                    "SELECT * FROM briefing_run WHERE briefing_id = %s AND scheduled_at = %s ORDER BY id DESC LIMIT 1",
+                    "SELECT * FROM public.briefing_run WHERE briefing_id = %s AND scheduled_at = %s ORDER BY id DESC LIMIT 1",
                     (briefing_id, scheduled_at),
                 ).fetchone()
                 return dict(row) if row else None
@@ -313,7 +313,7 @@ class BriefingStore:
             with _postgres_connect() as conn:
                 row = conn.execute(
                     """
-                    INSERT INTO briefing_run (briefing_id, org_id, scheduled_at, status, error)
+                    INSERT INTO public.briefing_run (briefing_id, org_id, scheduled_at, status, error)
                     VALUES (%s, %s, %s, %s, %s)
                     RETURNING *
                     """,
@@ -341,7 +341,7 @@ class BriefingStore:
             with _postgres_connect() as conn:
                 conn.execute(
                     """
-                    UPDATE briefing_run
+                    UPDATE public.briefing_run
                     SET status = %s, error = %s, delivery_count = %s, generated_at = %s
                     WHERE id = %s
                     """,
@@ -376,7 +376,7 @@ class BriefingStore:
             with _postgres_connect() as conn:
                 row = conn.execute(
                     """
-                    INSERT INTO briefing_delivery (
+                    INSERT INTO public.briefing_delivery (
                         briefing_run_id, recipient_email, recipient_user_id, status, provider_message_id, retry_count
                     )
                     VALUES (%s, %s, %s, %s, %s, %s)
@@ -431,9 +431,9 @@ class BriefingStore:
                     SELECT r.id AS run_id, r.briefing_id, r.scheduled_at, r.generated_at, r.status, r.error, r.delivery_count,
                            s.owner_user_id, s.name,
                            d.recipient_email, d.recipient_user_id, d.status AS delivery_status, d.provider_message_id, d.created_at AS delivered_at
-                    FROM briefing_run r
-                    JOIN briefing_schedule s ON s.id = r.briefing_id
-                    LEFT JOIN briefing_delivery d ON d.briefing_run_id = r.id
+                    FROM public.briefing_run r
+                    JOIN public.briefing_schedule s ON s.id = r.briefing_id
+                    LEFT JOIN public.briefing_delivery d ON d.briefing_run_id = r.id
                     WHERE {' AND '.join(clauses)}
                     ORDER BY r.scheduled_at DESC, r.id DESC
                     LIMIT %s

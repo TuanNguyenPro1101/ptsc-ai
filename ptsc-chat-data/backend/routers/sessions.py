@@ -92,24 +92,24 @@ def _ensure_postgres_tables(database_url: str) -> None:
     global _pg_tables_ensured
     if _pg_tables_ensured:
         return
-    from postgres_pool import acquire
+    from postgres_pool import acquire_public
 
     with _pg_tables_lock:
         if _pg_tables_ensured:
             return
-        with acquire(database_url) as conn:
+        with acquire_public(database_url) as conn:
             conn.execute(_pg_tables_sql())
         _pg_tables_ensured = True
 
 
 def _connect_postgres():
-    from postgres_pool import acquire
+    from postgres_pool import acquire_public
 
     database_url = str(settings.DATABASE_URL or "").strip()
     if not database_url:
         raise RuntimeError("Chat sessions require DATABASE_URL for Postgres mode")
     _ensure_postgres_tables(database_url)
-    return acquire(database_url)
+    return acquire_public(database_url)
 
 
 def _row_to_summary(row) -> ChatSessionSummary:

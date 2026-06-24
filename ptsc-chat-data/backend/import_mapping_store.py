@@ -63,7 +63,7 @@ def _is_postgres() -> bool:
 
 def _pg_tables_sql() -> str:
     return """
-CREATE TABLE IF NOT EXISTS import_mapping_plans (
+CREATE TABLE IF NOT EXISTS public.import_mapping_plans (
     id TEXT PRIMARY KEY,
     org_id TEXT NOT NULL,
     template_slug TEXT NOT NULL,
@@ -76,11 +76,11 @@ CREATE TABLE IF NOT EXISTS import_mapping_plans (
     expires_at TIMESTAMPTZ NOT NULL,
     applied_at TIMESTAMPTZ
 );
-CREATE INDEX IF NOT EXISTS idx_import_mapping_plans_org ON import_mapping_plans(org_id);
-CREATE INDEX IF NOT EXISTS idx_import_mapping_plans_org_status ON import_mapping_plans(org_id, status);
-CREATE INDEX IF NOT EXISTS idx_import_mapping_plans_org_template ON import_mapping_plans(org_id, template_slug);
-ALTER TABLE import_mapping_plans ADD COLUMN IF NOT EXISTS source_signature TEXT NOT NULL DEFAULT '';
-CREATE INDEX IF NOT EXISTS idx_import_mapping_plans_org_template_signature ON import_mapping_plans(org_id, template_slug, source_signature);
+CREATE INDEX IF NOT EXISTS idx_import_mapping_plans_org ON public.import_mapping_plans(org_id);
+CREATE INDEX IF NOT EXISTS idx_import_mapping_plans_org_status ON public.import_mapping_plans(org_id, status);
+CREATE INDEX IF NOT EXISTS idx_import_mapping_plans_org_template ON public.import_mapping_plans(org_id, template_slug);
+ALTER TABLE public.import_mapping_plans ADD COLUMN IF NOT EXISTS source_signature TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_import_mapping_plans_org_template_signature ON public.import_mapping_plans(org_id, template_slug, source_signature);
 """
 
 
@@ -116,21 +116,21 @@ def _ensure_postgres_tables(database_url: str) -> None:
     global _pg_tables_ensured
     if _pg_tables_ensured:
         return
-    from postgres_pool import acquire
+    from postgres_pool import acquire_public
 
-    with acquire(database_url) as conn:
+    with acquire_public(database_url) as conn:
         conn.execute(_pg_tables_sql())
     _pg_tables_ensured = True
 
 
 def _connect_postgres():
-    from postgres_pool import acquire
+    from postgres_pool import acquire_public
 
     database_url = str(settings.DATABASE_URL or "").strip()
     if not database_url:
         raise RuntimeError("Import mapping store requires DATABASE_URL for Postgres mode")
     _ensure_postgres_tables(database_url)
-    return acquire(database_url)
+    return acquire_public(database_url)
 
 
 def create_mapping_plan(
@@ -154,7 +154,7 @@ def create_mapping_plan(
         with _connect_postgres() as conn:
             conn.execute(
                 """
-                INSERT INTO import_mapping_plans (
+                INSERT INTO public.import_mapping_plans (
                     id, org_id, template_slug, source_signature, file_hashes_json, plan_json,
                     status, created_by, created_at, expires_at
                 ) VALUES (%s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s, %s::timestamptz, %s::timestamptz)
@@ -220,7 +220,7 @@ def get_mapping_plan(plan_id: str, *, org_id: str | None = None) -> dict[str, An
     if _is_postgres():
         with _connect_postgres() as conn:
             row = conn.execute(
-                "SELECT * FROM import_mapping_plans WHERE id = %s AND org_id = %s",
+                "SELECT * FROM public.import_mapping_plans WHERE id = %s AND org_id = %s",
                 (plan_id, resolved_org_id),
             ).fetchone()
     else:
@@ -285,7 +285,7 @@ def update_mapping_plan(
         with _connect_postgres() as conn:
             conn.execute(
                 """
-                UPDATE import_mapping_plans
+                UPDATE public.import_mapping_plans
                 SET status = %s,
                     source_signature = %s,
                     plan_json = %s::jsonb,
@@ -345,7 +345,7 @@ def find_reusable_mapping_plan(
         with _connect_postgres() as conn:
             row = conn.execute(
                 """
-                SELECT * FROM import_mapping_plans
+                SELECT * FROM public.import_mapping_plans
                 WHERE org_id = %s
                   AND template_slug = %s
                   AND source_signature = %s
