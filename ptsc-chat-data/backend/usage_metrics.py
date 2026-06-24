@@ -88,7 +88,13 @@ def _postgres_count_documents(org_id: str) -> int:
     if not database_url:
         return 0
     with acquire(database_url) as conn:
-        row = conn.execute("SELECT COUNT(*) AS total FROM documents WHERE tenant_id = %s", (org_id,)).fetchone()
+        # RAG documents live in public.documents (mirrors document_store._connect).
+        # Under a tenant request the pooled connection carries
+        # search_path = 'org_<tenant>', public, so an unqualified `documents`
+        # resolves to a tenant-schema shadow table and undercounts. Pin public +
+        # qualify so the count matches list_documents().
+        conn.execute("SET search_path TO public")
+        row = conn.execute("SELECT COUNT(*) AS total FROM public.documents WHERE tenant_id = %s", (org_id,)).fetchone()
         return int((row or {}).get("total") or 0)
 
 
