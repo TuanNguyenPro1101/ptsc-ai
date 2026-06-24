@@ -83,7 +83,7 @@ _CARD_SPECS: tuple[dict[str, Any], ...] = (
         },
         "value_column": "otd_pct",
         "comparison_kind": "snapshot",
-        "state_note": "Path deterministic hiện tại chưa có chuỗi so sánh kỳ trước cho OTD tổng hợp.",
+        "state_note": "Tỷ lệ giao hàng đúng hạn ở thời điểm hiện tại. Chưa có so sánh với kỳ trước.",
     },
     {
         "metric_id": "sales_revenue",
@@ -111,7 +111,7 @@ _CARD_SPECS: tuple[dict[str, Any], ...] = (
         "value_column": "gross_margin_pct",
         "comparison_kind": "snapshot",
         "entity_fields": {"value": "sku", "label": "product_name"},
-        "state_note": "Card này dùng ảnh chụp SKU biên lợi nhuận cao nhất từ path deterministic hiện tại; chưa có delta kỳ trước cùng path.",
+        "state_note": "Đang hiển thị SKU có biên lợi nhuận cao nhất hiện tại (không phải biên trung bình). Chưa có so sánh với kỳ trước.",
     },
     {
         "metric_id": "ar_days_outstanding",
@@ -126,7 +126,7 @@ _CARD_SPECS: tuple[dict[str, Any], ...] = (
         "value_column": "max_days_outstanding",
         "comparison_kind": "snapshot",
         "entity_fields": {"value": "customer_name", "label": "bucket"},
-        "state_note": "Card này dùng khách hàng có số ngày công nợ cao nhất trong snapshot mới nhất; chưa có delta kỳ trước cùng path.",
+        "state_note": "Đang hiển thị khách hàng có số ngày công nợ cao nhất hiện tại (không phải số ngày trung bình). Chưa có so sánh với kỳ trước.",
     },
     {
         "metric_id": "inventory_on_hand_days",
@@ -141,7 +141,7 @@ _CARD_SPECS: tuple[dict[str, Any], ...] = (
         "value_column": "inventory_value",
         "comparison_kind": "snapshot",
         "entity_fields": {"value": "product_name", "label": "category"},
-        "state_note": "Path deterministic hiện tại trả ảnh chụp tồn kho rủi ro nhất, không phải chuỗi DOH tổng hợp theo kỳ.",
+        "state_note": "Đang hiển thị sản phẩm có giá trị tồn kho cao nhất hiện tại. Chưa có so sánh với kỳ trước.",
     },
 )
 
@@ -166,6 +166,7 @@ _CHART_SPECS: tuple[dict[str, Any], ...] = (
             "colors": ["#0f766e"],
             "brushable": True,
         },
+        "column_labels": {"period": "Tháng", "oee": "OEE"},
         "drill_metric": "oee",
     },
     {
@@ -187,6 +188,7 @@ _CHART_SPECS: tuple[dict[str, Any], ...] = (
             "description": "Thực tế vs kế hoạch theo dây chuyền sản xuất.",
             "colors": ["#0f766e", "#f59e0b"],
         },
+        "column_labels": {"production_line": "Dây chuyền", "output_actual": "Thực tế", "output_planned": "Kế hoạch"},
         "drill_metric": "production_yield",
     },
     {
@@ -209,6 +211,7 @@ _CHART_SPECS: tuple[dict[str, Any], ...] = (
             "description": "So sánh doanh thu tháng này và tháng trước.",
             "colors": ["#0f766e", "#1d4ed8"],
         },
+        "column_labels": {"channel": "Kênh", "revenue_this_month": "Doanh thu tháng này", "revenue_prev_month": "Doanh thu tháng trước"},
         "drill_metric": "sales_revenue",
     },
     {
@@ -231,6 +234,7 @@ _CHART_SPECS: tuple[dict[str, Any], ...] = (
             "colors": ["#b45309"],
             "brushable": True,
         },
+        "column_labels": {"period": "Tháng", "downtime_hours": "Giờ dừng máy"},
         "drill_metric": "downtime_hours_by_reason",
     },
 )
@@ -491,7 +495,9 @@ def _build_chart(spec: dict[str, Any], query: dict[str, Any], *, freshness_ts: s
         "state_note": state_note,
         "freshness_ts": freshness_ts,
         "columns": list(query.get("columns") or []),
-        "column_labels": dict(query.get("column_labels") or {}),
+        # Spec-provided VN labels win over the humanizer (which leaves half-translated keys
+        # like "doanh thu this tháng" for revenue_this_month).
+        "column_labels": {**dict(query.get("column_labels") or {}), **dict(spec.get("column_labels") or {})},
         "rows": rows,
         "charts": [dict(spec.get("chart") or {})] if query.get("rows") else [],
         "unit_metadata": {
