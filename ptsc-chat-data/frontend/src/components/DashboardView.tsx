@@ -192,12 +192,14 @@ function MetricCard({
     <article className="flex flex-col rounded-[20px] border border-slate-200 bg-white px-5 py-5 shadow-sm transition-shadow hover:shadow-panel">
       <div className="flex items-start justify-between gap-3">
         <p className="text-sm font-semibold text-slate-500">{card.label}</p>
-        <span
-          title={stateTooltip(card.state)}
-          className={`shrink-0 cursor-help rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.16em] ${stateBadgeTone(card.state)}`}
-        >
-          {card.state === 'locked' ? <Lock className="mr-1 inline h-3 w-3" /> : null}
-          {stateLabel(card.state)}
+        <span className="group/state relative shrink-0 cursor-help">
+          <span className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.16em] ${stateBadgeTone(card.state)}`}>
+            {card.state === 'locked' ? <Lock className="mr-1 inline h-3 w-3" /> : null}
+            {stateLabel(card.state)}
+          </span>
+          <span className="pointer-events-none absolute right-0 top-full z-20 mt-1 hidden w-56 rounded-lg bg-slate-900 px-3 py-2 text-[11px] font-normal normal-case leading-snug tracking-normal text-white shadow-lg group-hover/state:block">
+            {stateTooltip(card.state)}
+          </span>
         </span>
       </div>
 
@@ -392,11 +394,13 @@ export function DashboardView({ data, onAskOrca, onInvestigate, investigatingMet
                       <h4 className="text-lg font-bold text-slate-900">{chart.title}</h4>
                       <p className="mt-1 text-sm text-slate-500">{chart.description}</p>
                     </div>
-                    <span
-                      title={stateTooltip(chart.state)}
-                      className={`shrink-0 cursor-help rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.16em] ${stateBadgeTone(chart.state)}`}
-                    >
-                      {stateLabel(chart.state)}
+                    <span className="group/cstate relative shrink-0 cursor-help">
+                      <span className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.16em] ${stateBadgeTone(chart.state)}`}>
+                        {stateLabel(chart.state)}
+                      </span>
+                      <span className="pointer-events-none absolute right-0 top-full z-20 mt-1 hidden w-56 rounded-lg bg-slate-900 px-3 py-2 text-[11px] font-normal normal-case leading-snug tracking-normal text-white shadow-lg group-hover/cstate:block">
+                        {stateTooltip(chart.state)}
+                      </span>
                     </span>
                   </div>
 
