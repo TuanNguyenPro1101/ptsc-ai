@@ -62,6 +62,13 @@ def test_count_ignores_tenant_schema_shadow(monkeypatch: pytest.MonkeyPatch, pg_
     monkeypatch.setattr(settings, "DATABASE_URL", pg_url)
     monkeypatch.setattr(settings, "RAG_DATABASE_URL", "")
     monkeypatch.setattr(settings, "LEARNING_DATABASE_URL", "")
+    # ensure_document_tables() also (re)creates document_chunks.embedding at the
+    # configured model's dim. The whole postgres lane runs the offline 256-dim
+    # embedder (local-hash-v1); leaving the 1536-dim default here would create the
+    # SHARED document_chunks table at vector(1536) first (this file sorts before
+    # test_rag_pilot_hardening_postgres) and break their 256-dim inserts. Pin the
+    # same model the rest of the lane uses.
+    monkeypatch.setattr(settings, "RAG_EMBEDDING_MODEL", "local-hash-v1")
 
     tenant = f"org_count_{uuid.uuid4().hex[:10]}"
     schema = f"org_{tenant}"  # mirrors the app's per-tenant schema naming
