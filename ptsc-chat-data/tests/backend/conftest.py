@@ -85,6 +85,25 @@ def _default_stores_to_sqlite(request):
 
 
 @pytest.fixture(autouse=True)
+def _disable_control_plane_shadow_guard():
+    """Keep the ADR-019 DDL event trigger OFF during the test suite.
+
+    Installed globally it would block the deliberate ``CREATE TABLE org_<t>.<cp>``
+    that the control-plane regression tests use to build shadow fixtures, breaking
+    the whole postgres lane. Prod keeps it ON (default True); the dedicated trigger
+    test installs + drops it itself. Applies to ALL tests (incl. postgres-marked).
+    """
+    from config import settings
+
+    original = getattr(settings, "ENABLE_CONTROL_PLANE_SHADOW_GUARD", True)
+    settings.ENABLE_CONTROL_PLANE_SHADOW_GUARD = False
+    try:
+        yield
+    finally:
+        settings.ENABLE_CONTROL_PLANE_SHADOW_GUARD = original
+
+
+@pytest.fixture(autouse=True)
 def _reset_request_org_cache():
     """Ensure the request-scoped org cache is OFF during tests.
 

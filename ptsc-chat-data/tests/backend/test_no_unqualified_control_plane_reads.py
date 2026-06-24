@@ -9,10 +9,15 @@ from __future__ import annotations
 
 import ast
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND = ROOT / "backend"
+if str(BACKEND) not in sys.path:
+    sys.path.insert(0, str(BACKEND))
+
+from control_plane_tables import CONTROL_PLANE_TABLES  # noqa: E402
 
 STORE_TABLES = {
     BACKEND / "artifact_store.py": (
@@ -112,3 +117,13 @@ def test_control_plane_postgres_sql_is_public_qualified() -> None:
                         )
                         break
     assert not offenders, "\n".join(offenders)
+
+
+def test_store_tables_are_in_control_plane_registry() -> None:
+    """Every per-store control-plane table must be in the single-source registry
+    (control_plane_tables.CONTROL_PLANE_TABLES) — so the runtime detector, the DDL
+    event trigger and the sweep all cover the same set. See ADR-019."""
+    registry = set(CONTROL_PLANE_TABLES)
+    declared = {table for tables in STORE_TABLES.values() for table in tables}
+    missing = sorted(declared - registry)
+    assert not missing, f"store tables not in CONTROL_PLANE_TABLES registry: {missing}"

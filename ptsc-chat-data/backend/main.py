@@ -410,6 +410,12 @@ async def startup_event():
     # them to the public anon key (idempotent, fail-open, no-op on SQLite).
     from rls_guard import enforce_public_rls
     await asyncio.to_thread(enforce_public_rls)
+    # ADR-019: structural lock — a DDL event trigger makes creating a control-plane
+    # table inside a tenant org_<tenant> schema impossible, plus a fail-loud detector
+    # for any pre-existing shadow (idempotent, fail-open, no-op on SQLite).
+    from control_plane_guard import install_control_plane_shadow_guard, warn_control_plane_shadows
+    await asyncio.to_thread(install_control_plane_shadow_guard)
+    await asyncio.to_thread(warn_control_plane_shadows)
     await asyncio.to_thread(_ensure_pilot_tables)
     if str(settings.LEARNING_STORE or "").strip().lower() == "postgres":
         await asyncio.to_thread(ensure_postgres_learning_tables)

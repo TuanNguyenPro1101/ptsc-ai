@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     # Supabase rls_disabled_in_public / sensitive_columns_exposed exposure. Owner
     # connection bypasses RLS so the backend is unaffected. Fail-open.
     ENFORCE_PUBLIC_RLS: bool = True
+    # ADR-019: install the DDL event trigger that blocks creating a control-plane
+    # table inside an org_<tenant> schema (kill-switch for the structural lock).
+    ENABLE_CONTROL_PLANE_SHADOW_GUARD: bool = True
     AUDIT_RETENTION_DAYS: int = 90
     AUDIT_RETENTION_INTERVAL_SECONDS: int = 24 * 60 * 60
     BACKEND_PORT: int = 8010
