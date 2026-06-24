@@ -5,6 +5,7 @@ from typing import Any
 
 from artifact_store import get_artifact, list_artifacts
 from config import settings
+from dashboard_summary import resolve_dashboard_summary
 from data_connector import build_data_connector
 from metric_registry import load_effective_metric_records
 from observability import utcnow_iso
@@ -560,6 +561,15 @@ def build_dashboard(org: dict[str, Any], access_context: dict[str, Any]) -> dict
         query = _execute_rows(org=org, access_context=access_context, plan=_build_plan(spec))
         charts.append(_build_chart(spec, query, freshness_ts=freshness_ts, issues=issues))
 
+    # AI overview: regenerated once per import (cached on active_imported_at),
+    # fail-open to a deterministic summary on any LLM/cache error.
+    ai_summary = resolve_dashboard_summary(
+        org_id=org_id,
+        import_key=freshness_ts,
+        cards=cards,
+        template=template,
+    )
+
     return {
         "org_id": org_id,
         "template": template,
@@ -570,5 +580,6 @@ def build_dashboard(org: dict[str, Any], access_context: dict[str, Any]) -> dict
         "issues": issues[:3],
         "cards": cards,
         "charts": charts,
+        "ai_summary": ai_summary,
         "note": None,
     }
