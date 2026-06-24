@@ -187,7 +187,7 @@ def _ensure_org_memory_table_sqlite(conn: sqlite3.Connection) -> None:
 # only runs on a FRESH Postgres; existing prod tenants (Supabase) need the table
 # ensured at runtime — same proven pattern document_store.py uses for `documents`.
 _PG_TABLES_SQL = """
-CREATE TABLE IF NOT EXISTS org_memory (
+CREATE TABLE IF NOT EXISTS public.org_memory (
     id TEXT PRIMARY KEY,
     tenant_id TEXT NOT NULL,
     category TEXT NOT NULL CHECK (category IN ('glossary', 'entity_alias', 'metric_definition')),
@@ -201,10 +201,10 @@ CREATE TABLE IF NOT EXISTS org_memory (
     approved_by TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS idx_org_memory_tenant ON org_memory(tenant_id);
-CREATE INDEX IF NOT EXISTS idx_org_memory_tenant_cat ON org_memory(tenant_id, category);
-CREATE INDEX IF NOT EXISTS idx_org_memory_tenant_status ON org_memory(tenant_id, status);
-CREATE TABLE IF NOT EXISTS org_memory_seed_state (
+CREATE INDEX IF NOT EXISTS idx_org_memory_tenant ON public.org_memory(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_org_memory_tenant_cat ON public.org_memory(tenant_id, category);
+CREATE INDEX IF NOT EXISTS idx_org_memory_tenant_status ON public.org_memory(tenant_id, status);
+CREATE TABLE IF NOT EXISTS public.org_memory_seed_state (
     tenant_id TEXT NOT NULL,
     template_slug TEXT NOT NULL,
     seed_version TEXT NOT NULL,
@@ -212,7 +212,7 @@ CREATE TABLE IF NOT EXISTS org_memory_seed_state (
     PRIMARY KEY (tenant_id, template_slug, seed_version)
 );
 CREATE INDEX IF NOT EXISTS idx_org_memory_seed_state_tenant
-    ON org_memory_seed_state(tenant_id, template_slug);
+    ON public.org_memory_seed_state(tenant_id, template_slug);
 """
 
 _pg_tables_ensured = False
@@ -223,19 +223,19 @@ def _ensure_pg_tables(database_url: str) -> None:
     global _pg_tables_ensured
     if _pg_tables_ensured:
         return
-    from postgres_pool import acquire
-    with acquire(database_url) as conn:
+    from postgres_pool import acquire_public
+    with acquire_public(database_url) as conn:
         conn.execute(_PG_TABLES_SQL)
     _pg_tables_ensured = True
 
 
 def _connect_postgres():
-    from postgres_pool import acquire
+    from postgres_pool import acquire_public
     database_url = str(settings.DATABASE_URL or "").strip()
     if not database_url:
         raise RuntimeError("Org Memory store requires DATABASE_URL for Postgres mode")
     _ensure_pg_tables(database_url)
-    return acquire(database_url)
+    return acquire_public(database_url)
 
 
 def _is_postgres() -> bool:
@@ -275,7 +275,7 @@ def _seed_already_applied(*, tenant_id: str, template_slug: str, seed_version: s
             row = conn.execute(
                 """
                 SELECT 1
-                FROM org_memory_seed_state
+                FROM public.org_memory_seed_state
                 WHERE tenant_id = %s AND template_slug = %s AND seed_version = %s
                 """,
                 (tenant_id, template_slug, seed_version),
@@ -304,7 +304,7 @@ def _mark_seed_applied(*, tenant_id: str, template_slug: str, seed_version: str)
         with _connect_postgres() as conn:
             conn.execute(
                 """
-                INSERT INTO org_memory_seed_state (tenant_id, template_slug, seed_version, seeded_at)
+                INSERT INTO public.org_memory_seed_state (tenant_id, template_slug, seed_version, seeded_at)
                 VALUES (%s, %s, %s, %s::timestamptz)
                 ON CONFLICT (tenant_id, template_slug, seed_version) DO NOTHING
                 """,
@@ -337,7 +337,7 @@ def _find_entry_id_by_category_key(*, tenant_id: str, category: str, key: str) -
             row = conn.execute(
                 """
                 SELECT id
-                FROM org_memory
+                FROM public.org_memory
                 WHERE tenant_id = %s AND category = %s AND lower(key) = %s
                 ORDER BY created_at DESC
                 LIMIT 1
@@ -457,7 +457,7 @@ def create_entry(
     if _is_postgres():
         with _connect_postgres() as conn:
             conn.execute(
-                """INSERT INTO org_memory (id, tenant_id, category, key, value, aliases_json, status, confidence, source, created_by, approved_by, created_at)
+                """INSERT INTO public.org_memory (id, tenant_id, category, key, value, aliases_json, status, confidence, source, created_by, approved_by, created_at)
                    VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, '', %s::timestamptz)""",
                 (entry_id, resolved_tenant, category, key, value, aliases_json, status, confidence, source, resolved_creator, now),
             )
@@ -490,7 +490,7 @@ def get_entry(entry_id: str, *, tenant_id: str | None = None) -> dict[str, Any] 
     if _is_postgres():
         with _connect_postgres() as conn:
             row = conn.execute(
-                "SELECT * FROM org_memory WHERE id = %s AND tenant_id = %s",
+                "SELECT * FROM public.org_memory WHERE id = %s AND tenant_id = %s",
                 (entry_id, resolved_tenant),
             ).fetchone()
     else:
@@ -525,12 +525,13 @@ def list_entries(*, category: str | None = None, status: str | None = None, tena
         params.append(status)
 
     where = " AND ".join(conditions)
-    sql = f"SELECT * FROM org_memory WHERE {where} ORDER BY created_at DESC"
 
     if _is_postgres():
+        sql = f"SELECT * FROM public.org_memory WHERE {where} ORDER BY created_at DESC"
         with _connect_postgres() as conn:
             rows = conn.execute(sql, tuple(params)).fetchall()
     else:
+        sql = f"SELECT * FROM org_memory WHERE {where} ORDER BY created_at DESC"
         conn = _connect_sqlite()
         try:
             _ensure_org_memory_table_sqlite(conn)
@@ -549,7 +550,7 @@ def approve_entry(entry_id: str, *, tenant_id: str | None = None, approved_by: s
     if _is_postgres():
         with _connect_postgres() as conn:
             cur = conn.execute(
-                "UPDATE org_memory SET status = 'approved', approved_by = %s WHERE id = %s AND tenant_id = %s",
+                "UPDATE public.org_memory SET status = 'approved', approved_by = %s WHERE id = %s AND tenant_id = %s",
                 (approver, entry_id, resolved_tenant),
             )
             success = cur.rowcount > 0
@@ -584,7 +585,7 @@ def deprecate_entry(entry_id: str, *, tenant_id: str | None = None) -> bool:
     if _is_postgres():
         with _connect_postgres() as conn:
             cur = conn.execute(
-                "UPDATE org_memory SET status = 'deprecated' WHERE id = %s AND tenant_id = %s",
+                "UPDATE public.org_memory SET status = 'deprecated' WHERE id = %s AND tenant_id = %s",
                 (entry_id, resolved_tenant),
             )
             success = cur.rowcount > 0
@@ -637,7 +638,7 @@ def update_entry(
         with _connect_postgres() as conn:
             conn.execute(
                 """
-                UPDATE org_memory
+                UPDATE public.org_memory
                 SET category = %s,
                     key = %s,
                     value = %s,
@@ -696,7 +697,7 @@ def delete_entry(entry_id: str, *, tenant_id: str | None = None) -> bool:
     if _is_postgres():
         with _connect_postgres() as conn:
             cur = conn.execute(
-                "DELETE FROM org_memory WHERE id = %s AND tenant_id = %s",
+                "DELETE FROM public.org_memory WHERE id = %s AND tenant_id = %s",
                 (entry_id, resolved_tenant),
             )
             success = cur.rowcount > 0

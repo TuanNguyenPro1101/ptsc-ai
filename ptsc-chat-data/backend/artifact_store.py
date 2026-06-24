@@ -140,7 +140,7 @@ def _ensure_artifact_tables_sqlite(conn: sqlite3.Connection) -> None:
 # only runs on a FRESH Postgres; existing prod tenants (Supabase) need the tables
 # ensured at runtime — same proven pattern document_store.py uses for `documents`.
 _PG_TABLES_SQL = """
-CREATE TABLE IF NOT EXISTS artifacts (
+CREATE TABLE IF NOT EXISTS public.artifacts (
     id TEXT PRIMARY KEY,
     tenant_id TEXT NOT NULL,
     type TEXT NOT NULL,
@@ -151,27 +151,27 @@ CREATE TABLE IF NOT EXISTS artifacts (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS idx_artifacts_tenant ON artifacts(tenant_id);
-CREATE INDEX IF NOT EXISTS idx_artifacts_tenant_type ON artifacts(tenant_id, type);
-CREATE INDEX IF NOT EXISTS idx_artifacts_tenant_status ON artifacts(tenant_id, status);
-CREATE TABLE IF NOT EXISTS artifact_content (
-    artifact_id TEXT PRIMARY KEY REFERENCES artifacts(id) ON DELETE CASCADE,
+CREATE INDEX IF NOT EXISTS idx_artifacts_tenant ON public.artifacts(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_artifacts_tenant_type ON public.artifacts(tenant_id, type);
+CREATE INDEX IF NOT EXISTS idx_artifacts_tenant_status ON public.artifacts(tenant_id, status);
+CREATE TABLE IF NOT EXISTS public.artifact_content (
+    artifact_id TEXT PRIMARY KEY REFERENCES public.artifacts(id) ON DELETE CASCADE,
     content_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     generated_by_capability TEXT NOT NULL DEFAULT '',
     model TEXT NOT NULL DEFAULT '',
     prompt_version TEXT NOT NULL DEFAULT ''
 );
-CREATE TABLE IF NOT EXISTS artifact_evidence (
+CREATE TABLE IF NOT EXISTS public.artifact_evidence (
     id SERIAL PRIMARY KEY,
-    artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+    artifact_id TEXT NOT NULL REFERENCES public.artifacts(id) ON DELETE CASCADE,
     source_type TEXT NOT NULL,
     source_ref TEXT NOT NULL DEFAULT '',
     citation TEXT NOT NULL DEFAULT '',
     confidence REAL
 );
-CREATE INDEX IF NOT EXISTS idx_artifact_evidence_artifact ON artifact_evidence(artifact_id);
-CREATE TABLE IF NOT EXISTS artifact_lineage (
-    artifact_id TEXT PRIMARY KEY REFERENCES artifacts(id) ON DELETE CASCADE,
+CREATE INDEX IF NOT EXISTS idx_artifact_evidence_artifact ON public.artifact_evidence(artifact_id);
+CREATE TABLE IF NOT EXISTS public.artifact_lineage (
+    artifact_id TEXT PRIMARY KEY REFERENCES public.artifacts(id) ON DELETE CASCADE,
     query_id TEXT NOT NULL DEFAULT '',
     semantic_version TEXT NOT NULL DEFAULT '',
     dataset_version TEXT NOT NULL DEFAULT '',
@@ -188,8 +188,8 @@ def _ensure_pg_tables(database_url: str) -> None:
     global _pg_tables_ensured
     if _pg_tables_ensured:
         return
-    from postgres_pool import acquire
-    with acquire(database_url) as conn:
+    from postgres_pool import acquire_public
+    with acquire_public(database_url) as conn:
         conn.execute(_PG_TABLES_SQL)
         conn.execute(
             f"""
@@ -200,56 +200,56 @@ BEGIN
     FOR rec IN
         SELECT conname
         FROM pg_constraint
-        WHERE conrelid = 'artifacts'::regclass
+        WHERE conrelid = 'public.artifacts'::regclass
           AND contype = 'c'
           AND pg_get_constraintdef(oid) ILIKE '%type%'
     LOOP
-        EXECUTE format('ALTER TABLE artifacts DROP CONSTRAINT %I', rec.conname);
+        EXECUTE format('ALTER TABLE public.artifacts DROP CONSTRAINT %I', rec.conname);
     END LOOP;
 
     FOR rec IN
         SELECT conname
         FROM pg_constraint
-        WHERE conrelid = 'artifacts'::regclass
+        WHERE conrelid = 'public.artifacts'::regclass
           AND contype = 'c'
           AND pg_get_constraintdef(oid) ILIKE '%status%'
     LOOP
-        EXECUTE format('ALTER TABLE artifacts DROP CONSTRAINT %I', rec.conname);
+        EXECUTE format('ALTER TABLE public.artifacts DROP CONSTRAINT %I', rec.conname);
     END LOOP;
 
     FOR rec IN
         SELECT conname
         FROM pg_constraint
-        WHERE conrelid = 'artifact_evidence'::regclass
+        WHERE conrelid = 'public.artifact_evidence'::regclass
           AND contype = 'c'
           AND pg_get_constraintdef(oid) ILIKE '%source_type%'
     LOOP
-        EXECUTE format('ALTER TABLE artifact_evidence DROP CONSTRAINT %I', rec.conname);
+        EXECUTE format('ALTER TABLE public.artifact_evidence DROP CONSTRAINT %I', rec.conname);
     END LOOP;
 
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conrelid = 'artifacts'::regclass AND conname = 'artifacts_type_check'
+        WHERE conrelid = 'public.artifacts'::regclass AND conname = 'artifacts_type_check'
     ) THEN
-        ALTER TABLE artifacts
+        ALTER TABLE public.artifacts
         ADD CONSTRAINT artifacts_type_check
         CHECK (type IN {ARTIFACT_TYPES!r});
     END IF;
 
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conrelid = 'artifacts'::regclass AND conname = 'artifacts_status_check'
+        WHERE conrelid = 'public.artifacts'::regclass AND conname = 'artifacts_status_check'
     ) THEN
-        ALTER TABLE artifacts
+        ALTER TABLE public.artifacts
         ADD CONSTRAINT artifacts_status_check
         CHECK (status IN {ARTIFACT_STATUSES!r});
     END IF;
 
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conrelid = 'artifact_evidence'::regclass AND conname = 'artifact_evidence_source_type_check'
+        WHERE conrelid = 'public.artifact_evidence'::regclass AND conname = 'artifact_evidence_source_type_check'
     ) THEN
-        ALTER TABLE artifact_evidence
+        ALTER TABLE public.artifact_evidence
         ADD CONSTRAINT artifact_evidence_source_type_check
         CHECK (source_type IN {EVIDENCE_SOURCE_TYPES!r});
     END IF;
@@ -261,12 +261,12 @@ END$$;
 
 def _connect_postgres():
     """Yield a pooled Postgres connection for artifact store (control-plane)."""
-    from postgres_pool import acquire
+    from postgres_pool import acquire_public
     database_url = str(settings.DATABASE_URL or "").strip()
     if not database_url:
         raise RuntimeError("Artifact store requires DATABASE_URL for Postgres mode")
     _ensure_pg_tables(database_url)
-    return acquire(database_url)
+    return acquire_public(database_url)
 
 
 def _is_postgres() -> bool:
@@ -433,24 +433,24 @@ def _create_artifact_pg(
 ) -> Artifact:
     with _connect_postgres() as conn:
         conn.execute(
-            """INSERT INTO artifacts (id, tenant_id, type, title, status, summary, created_by, created_at, updated_at)
+            """INSERT INTO public.artifacts (id, tenant_id, type, title, status, summary, created_by, created_at, updated_at)
                VALUES (%s, %s, %s, %s, %s, %s, %s, %s::timestamptz, %s::timestamptz)""",
             (artifact_id, tenant_id, type, title, status, summary, created_by, now, now),
         )
         conn.execute(
-            """INSERT INTO artifact_content (artifact_id, content_json, generated_by_capability, model, prompt_version)
+            """INSERT INTO public.artifact_content (artifact_id, content_json, generated_by_capability, model, prompt_version)
                VALUES (%s, %s::jsonb, %s, %s, %s)""",
             (artifact_id, json.dumps(content_json, ensure_ascii=False), generated_by_capability, model, prompt_version),
         )
         for ev in evidence:
             conn.execute(
-                """INSERT INTO artifact_evidence (artifact_id, source_type, source_ref, citation, confidence)
+                """INSERT INTO public.artifact_evidence (artifact_id, source_type, source_ref, citation, confidence)
                    VALUES (%s, %s, %s, %s, %s)""",
                 (artifact_id, ev.get("source_type", ""), ev.get("source_ref", ""), ev.get("citation", ""), ev.get("confidence")),
             )
         if lineage:
             conn.execute(
-                """INSERT INTO artifact_lineage (artifact_id, query_id, semantic_version, dataset_version, cache_key, prompt_version)
+                """INSERT INTO public.artifact_lineage (artifact_id, query_id, semantic_version, dataset_version, cache_key, prompt_version)
                    VALUES (%s, %s, %s, %s, %s, %s)""",
                 (artifact_id, lineage.get("query_id", ""), lineage.get("semantic_version", ""),
                  lineage.get("dataset_version", ""), lineage.get("cache_key", ""), lineage.get("prompt_version", "")),
@@ -495,7 +495,7 @@ def update_artifact(
         with _connect_postgres() as conn:
             conn.execute(
                 """
-                UPDATE artifacts
+                UPDATE public.artifacts
                 SET title = %s, status = %s, summary = %s, updated_at = %s::timestamptz
                 WHERE id = %s AND tenant_id = %s
                 """,
@@ -503,7 +503,7 @@ def update_artifact(
             )
             conn.execute(
                 """
-                INSERT INTO artifact_content (artifact_id, content_json, generated_by_capability, model, prompt_version)
+                INSERT INTO public.artifact_content (artifact_id, content_json, generated_by_capability, model, prompt_version)
                 VALUES (%s, %s::jsonb, %s, %s, %s)
                 ON CONFLICT (artifact_id)
                 DO UPDATE SET
@@ -520,11 +520,11 @@ def update_artifact(
                     prompt_version,
                 ),
             )
-            conn.execute("DELETE FROM artifact_evidence WHERE artifact_id = %s", (artifact_id,))
+            conn.execute("DELETE FROM public.artifact_evidence WHERE artifact_id = %s", (artifact_id,))
             for ev in next_evidence:
                 conn.execute(
                     """
-                    INSERT INTO artifact_evidence (artifact_id, source_type, source_ref, citation, confidence)
+                    INSERT INTO public.artifact_evidence (artifact_id, source_type, source_ref, citation, confidence)
                     VALUES (%s, %s, %s, %s, %s)
                     """,
                     (
@@ -537,7 +537,7 @@ def update_artifact(
                 )
             conn.execute(
                 """
-                INSERT INTO artifact_lineage (artifact_id, query_id, semantic_version, dataset_version, cache_key, prompt_version)
+                INSERT INTO public.artifact_lineage (artifact_id, query_id, semantic_version, dataset_version, cache_key, prompt_version)
                 VALUES (%s, %s, %s, %s, %s, %s)
                 ON CONFLICT (artifact_id)
                 DO UPDATE SET
@@ -697,20 +697,20 @@ def _get_artifact_sqlite(artifact_id: str, tenant_id: str) -> Artifact | None:
 def _get_artifact_pg(artifact_id: str, tenant_id: str) -> Artifact | None:
     with _connect_postgres() as conn:
         row = conn.execute(
-            "SELECT * FROM artifacts WHERE id = %s AND tenant_id = %s",
+            "SELECT * FROM public.artifacts WHERE id = %s AND tenant_id = %s",
             (artifact_id, tenant_id),
         ).fetchone()
         if not row:
             return None
 
         content_row = conn.execute(
-            "SELECT * FROM artifact_content WHERE artifact_id = %s", (artifact_id,)
+            "SELECT * FROM public.artifact_content WHERE artifact_id = %s", (artifact_id,)
         ).fetchone()
         evidence_rows = conn.execute(
-            "SELECT * FROM artifact_evidence WHERE artifact_id = %s", (artifact_id,)
+            "SELECT * FROM public.artifact_evidence WHERE artifact_id = %s", (artifact_id,)
         ).fetchall()
         lineage_row = conn.execute(
-            "SELECT * FROM artifact_lineage WHERE artifact_id = %s", (artifact_id,)
+            "SELECT * FROM public.artifact_lineage WHERE artifact_id = %s", (artifact_id,)
         ).fetchone()
 
     content = None
@@ -784,12 +784,12 @@ def _list_artifacts_pg(tenant_id: str, type_filter: str | None) -> list[dict[str
     with _connect_postgres() as conn:
         if type_filter:
             rows = conn.execute(
-                "SELECT * FROM artifacts WHERE tenant_id = %s AND type = %s ORDER BY created_at DESC",
+                "SELECT * FROM public.artifacts WHERE tenant_id = %s AND type = %s ORDER BY created_at DESC",
                 (tenant_id, type_filter),
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT * FROM artifacts WHERE tenant_id = %s ORDER BY created_at DESC",
+                "SELECT * FROM public.artifacts WHERE tenant_id = %s ORDER BY created_at DESC",
                 (tenant_id,),
             ).fetchall()
 
@@ -831,7 +831,7 @@ def _archive_artifact_sqlite(artifact_id: str, tenant_id: str, now: str) -> bool
 def _archive_artifact_pg(artifact_id: str, tenant_id: str, now: str) -> bool:
     with _connect_postgres() as conn:
         cur = conn.execute(
-            "UPDATE artifacts SET status = 'archived', updated_at = %s::timestamptz WHERE id = %s AND tenant_id = %s",
+            "UPDATE public.artifacts SET status = 'archived', updated_at = %s::timestamptz WHERE id = %s AND tenant_id = %s",
             (now, artifact_id, tenant_id),
         )
         return cur.rowcount > 0

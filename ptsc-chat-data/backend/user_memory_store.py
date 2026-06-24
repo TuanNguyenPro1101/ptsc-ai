@@ -94,7 +94,7 @@ def _ensure_user_memory_table_sqlite(conn: sqlite3.Connection) -> None:
 # script only runs on a FRESH Postgres; existing prod tenants need the table
 # ensured at runtime — same pattern org_memory_store.py uses.
 _PG_TABLES_SQL = """
-CREATE TABLE IF NOT EXISTS user_memory (
+CREATE TABLE IF NOT EXISTS public.user_memory (
     id TEXT PRIMARY KEY,
     org_id TEXT NOT NULL,
     user_id TEXT NOT NULL,
@@ -105,8 +105,8 @@ CREATE TABLE IF NOT EXISTS user_memory (
     last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_user_memory_uq ON user_memory(org_id, user_id, kind, key);
-CREATE INDEX IF NOT EXISTS idx_user_memory_user ON user_memory(org_id, user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_user_memory_uq ON public.user_memory(org_id, user_id, kind, key);
+CREATE INDEX IF NOT EXISTS idx_user_memory_user ON public.user_memory(org_id, user_id);
 """
 
 _pg_tables_ensured = False
@@ -117,19 +117,19 @@ def _ensure_pg_tables(database_url: str) -> None:
     global _pg_tables_ensured
     if _pg_tables_ensured:
         return
-    from postgres_pool import acquire
-    with acquire(database_url) as conn:
+    from postgres_pool import acquire_public
+    with acquire_public(database_url) as conn:
         conn.execute(_PG_TABLES_SQL)
     _pg_tables_ensured = True
 
 
 def _connect_postgres():
-    from postgres_pool import acquire
+    from postgres_pool import acquire_public
     database_url = str(settings.DATABASE_URL or "").strip()
     if not database_url:
         raise RuntimeError("User Memory store requires DATABASE_URL for Postgres mode")
     _ensure_pg_tables(database_url)
-    return acquire(database_url)
+    return acquire_public(database_url)
 
 
 # ---------------------------------------------------------------------------
@@ -168,10 +168,10 @@ def upsert_signal(
         with _connect_postgres() as conn:
             conn.execute(
                 """
-                INSERT INTO user_memory (id, org_id, user_id, kind, key, payload_json)
+                INSERT INTO public.user_memory (id, org_id, user_id, kind, key, payload_json)
                 VALUES (%s, %s, %s, %s, %s, %s::jsonb)
                 ON CONFLICT (org_id, user_id, kind, key)
-                DO UPDATE SET hits = user_memory.hits + 1, last_seen_at = now()
+                DO UPDATE SET hits = public.user_memory.hits + 1, last_seen_at = now()
                 """,
                 (entry_id, org_id, user_id, kind, key, payload_json),
             )
@@ -212,7 +212,7 @@ def list_entries(*, org_id: str, user_id: str) -> list[dict[str, Any]]:
             rows = conn.execute(
                 """
                 SELECT id, org_id, user_id, kind, key, payload_json, hits, last_seen_at, created_at
-                FROM user_memory
+                FROM public.user_memory
                 WHERE org_id = %s AND user_id = %s
                 ORDER BY hits DESC, last_seen_at DESC
                 """,
@@ -248,7 +248,7 @@ def delete_entry(*, org_id: str, user_id: str, entry_id: str) -> bool:
     if _is_postgres():
         with _connect_postgres() as conn:
             cur = conn.execute(
-                "DELETE FROM user_memory WHERE id = %s AND org_id = %s AND user_id = %s",
+                "DELETE FROM public.user_memory WHERE id = %s AND org_id = %s AND user_id = %s",
                 (entry_id, org_id, user_id),
             )
             return cur.rowcount > 0
@@ -276,7 +276,7 @@ def delete_all(*, org_id: str, user_id: str) -> int:
     if _is_postgres():
         with _connect_postgres() as conn:
             cur = conn.execute(
-                "DELETE FROM user_memory WHERE org_id = %s AND user_id = %s",
+                "DELETE FROM public.user_memory WHERE org_id = %s AND user_id = %s",
                 (org_id, user_id),
             )
             return int(cur.rowcount or 0)

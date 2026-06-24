@@ -150,6 +150,20 @@ def acquire(database_url: str, org_id: str | None = None, *, include_public: boo
         yield conn
 
 
+@contextmanager
+def acquire_public(database_url: str):
+    """Acquire a pooled conn pinned to ``public`` for control-plane stores.
+
+    Control-plane tables are tenant-scoped by row filters (``tenant_id`` /
+    ``org_id``), not by tenant schema. Forcing ``search_path = public`` keeps
+    pooled tenant connections from reading or creating same-named shadow tables
+    inside ``org_<tenant>`` schemas.
+    """
+    with acquire(database_url) as conn:
+        conn.execute("SET search_path TO public")
+        yield conn
+
+
 def close_all_pools() -> None:
     with _lock:
         for url, pool in list(_pools.items()):
