@@ -77,6 +77,7 @@ Before implementing anything non-trivial:
   DATABASE_URL=postgresql://ptsc:ptsc@localhost:5432/ptsc_ai pytest tests/backend -m postgres -q
   ```
   The lane auto-skips without Docker. Details: `docs/TESTING.md`.
+- **If you touch a multi-tenant Postgres read/schema path** (a control-plane store, tenant provisioning, `search_path`, a new durable store): control-plane tables live ONLY in `public`, tenant-scoped by `tenant_id` — use `postgres_pool.acquire_public` + qualify `public.<table>`, and add the table to `backend/control_plane_tables.py` (ADR-019). **Before merge, run the shadow detector/sweep dry-run on prod-like data** (`python scripts/sweep_control_plane_shadows.py` — report mode) so you SEE which tenants/tables a change would touch. A fix that changes *where* data is read MUST handle *where the data currently lives* in the same change — never strand it in a now-unread schema (the PR #11–18 lesson).
 
 ---
 
