@@ -5,6 +5,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
@@ -174,6 +175,15 @@ def _activate_workspace(*, org_id: str, workspace_db: str, batch_id: str) -> Non
     )
 
 
+@pytest.fixture(autouse=True)
+def _stub_dashboard_summary(monkeypatch):
+    # Keep the dashboard endpoint tests hermetic: the AI overview makes an LLM
+    # call on a cache miss, which would hit the network with the fake test key.
+    import dashboard
+
+    monkeypatch.setattr(dashboard, "resolve_dashboard_summary", lambda **kwargs: "Tóm tắt thử nghiệm.")
+
+
 def _dashboard_headers(org_id: str, role: str = "viewer") -> dict[str, str]:
     return {
         "X-App-Key": "local-secret",
@@ -219,6 +229,7 @@ def test_dashboard_endpoint_returns_mechanical_cards_and_matches_canonical_sql(t
         assert len(payload["cards"]) == 9
         assert len(payload["charts"]) >= 3
         assert payload["freshness_ts"]
+        assert payload["ai_summary"] == "Tóm tắt thử nghiệm."
 
         revenue_card = _card(payload, "sales_revenue")
         assert revenue_card["state"] == "ok"

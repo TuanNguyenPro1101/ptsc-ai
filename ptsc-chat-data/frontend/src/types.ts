@@ -1010,5 +1010,6 @@ export interface OrgDashboardResponse {
   issues: DataIssueRecord[];
   cards: DashboardMetricCard[];
   charts: DashboardChartPanel[];
+  ai_summary?: string | null;
   note?: string | null;
 }

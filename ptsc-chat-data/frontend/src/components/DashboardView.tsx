@@ -7,7 +7,7 @@ import type {
 } from '../types';
 import { ChartView } from './ChartView';
 import {
-  AlertTriangle, Clock3, Lock, MessageSquareText, Search, TrendingDown, TrendingUp,
+  AlertTriangle, Clock3, Lock, MessageSquareText, Search, Sparkles, TrendingDown, TrendingUp,
 } from 'lucide-react';
 
 // Domain grouping for the 9 mechanical KPIs — visual hierarchy per ops-dashboard best practice,
@@ -298,10 +298,20 @@ export function DashboardView({ data, onAskOrca, onInvestigate, investigatingMet
               <h2 className="text-2xl font-bold tracking-tight text-slate-900 lg:text-3xl">
                 Bảng điều hành xưởng cơ khí
               </h2>
-              <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600">
-                Mọi KPI bên dưới đi qua cùng một metric path xác định với chat — số trên dashboard luôn khớp số khi hỏi.
-                Khi thiếu dữ liệu hoặc đang có vấn đề chất lượng, dashboard báo thẳng &ldquo;một phần&rdquo; hoặc &ldquo;khoá&rdquo; thay vì đoán số.
-              </p>
+              {data.ai_summary ? (
+                <div className="mt-2 max-w-2xl">
+                  <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.16em] text-teal-700">
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Tóm tắt bởi AI
+                  </div>
+                  <p className="mt-1.5 text-sm leading-relaxed text-slate-700">{data.ai_summary}</p>
+                </div>
+              ) : (
+                <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600">
+                  Mọi KPI bên dưới đi qua cùng một metric path xác định với chat — số trên dashboard luôn khớp số khi hỏi.
+                  Khi thiếu dữ liệu hoặc đang có vấn đề chất lượng, dashboard báo thẳng &ldquo;một phần&rdquo; hoặc &ldquo;khoá&rdquo; thay vì đoán số.
+                </p>
+              )}
             </div>
           </div>
 

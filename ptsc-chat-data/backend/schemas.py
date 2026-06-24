@@ -1442,4 +1442,5 @@ class OrgDashboardResponse(BaseModel):
     issues: list[DataIssueRecord] = Field(default_factory=list)
     cards: list[DashboardMetricCard] = Field(default_factory=list)
     charts: list[DashboardChartPanel] = Field(default_factory=list)
+    ai_summary: Optional[str] = None
     note: Optional[str] = None
