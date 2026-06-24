@@ -76,9 +76,39 @@ function formatDeltaValue(value: number, unit?: MetricUnit | null): string {
   return value.toLocaleString('vi-VN', { maximumFractionDigits: unit?.precision ?? 1 });
 }
 
+// Metrics where a DECREASE is the good outcome — delta colour follows good/bad, not the raw sign.
+const LOWER_IS_BETTER = new Set([
+  'defect_rate', 'downtime_hours_by_reason', 'ar_days_outstanding', 'inventory_on_hand_days',
+]);
+
+function changeIsGood(card: DashboardMetricCard): boolean {
+  const increased = (card.change_abs ?? 0) >= 0;
+  return LOWER_IS_BETTER.has(card.metric_id) ? !increased : increased;
+}
+
 function deltaTone(card: DashboardMetricCard): string {
   if (card.change_abs == null) return 'text-slate-500';
-  return card.change_abs >= 0 ? 'text-emerald-700' : 'text-rose-700';
+  return changeIsGood(card) ? 'text-emerald-700' : 'text-rose-700';
+}
+
+// Absolute change, signed, in the metric's own unit — for a %-metric that's percentage POINTS
+// ("điểm"), never "%" (the relative % is shown separately).
+function formatAbsDelta(card: DashboardMetricCard): string {
+  const value = card.change_abs ?? 0;
+  const sign = value >= 0 ? '+' : '−';
+  const unit = card.unit_metadata;
+  const mag = Math.abs(value);
+  if (unit?.family === 'ratio' || unit?.family === 'percentage') {
+    const points = unit.family === 'percentage' || unit.already_scaled ? mag : (mag <= 1.5 ? mag * 100 : mag);
+    return `${sign}${points.toLocaleString('vi-VN', { maximumFractionDigits: 2 })} điểm`;
+  }
+  return `${sign}${formatDeltaValue(mag, unit)}`;
+}
+
+// Relative change as an unsigned magnitude (the arrow + colour carry the direction).
+function formatRelMagnitude(card: DashboardMetricCard): string {
+  const pct = Math.abs((card.change_pct ?? 0) * 100);
+  return `${pct.toLocaleString('vi-VN', { maximumFractionDigits: 1 })}%`;
 }
 
 function stateBadgeTone(state: DashboardMetricCard['state'] | DashboardChartPanel['state']): string {
@@ -176,12 +206,15 @@ function MetricCard({
       <div className="mt-3 flex items-center justify-between gap-3 text-sm">
         <span className="text-xs text-slate-500">{card.comparison_period || 'Ảnh chụp hiện tại'}</span>
         {hasDelta ? (
-          <span className={`inline-flex items-center gap-1 font-semibold ${deltaTone(card)}`}>
-            {positive ? <TrendingUp className="h-3.5 w-3.5" /> : <TrendingDown className="h-3.5 w-3.5" />}
-            {`${positive ? '+' : ''}${formatDeltaValue(card.change_abs as number, card.unit_metadata)} · ${(card.change_pct as number) >= 0 ? '+' : ''}${((card.change_pct as number) * 100).toLocaleString('vi-VN', { maximumFractionDigits: 1 })}%`}
+          <span className="inline-flex items-baseline gap-1.5">
+            <span className={`inline-flex items-center gap-1 font-semibold ${deltaTone(card)}`}>
+              {positive ? <TrendingUp className="h-3.5 w-3.5" /> : <TrendingDown className="h-3.5 w-3.5" />}
+              {formatRelMagnitude(card)}
+            </span>
+            <span className="text-xs text-slate-400">({formatAbsDelta(card)})</span>
           </span>
         ) : (
-          <span className="text-xs text-slate-400">Chưa có delta kỳ trước</span>
+          <span className="text-xs text-slate-400">Chưa có so sánh kỳ trước</span>
         )}
       </div>
 
