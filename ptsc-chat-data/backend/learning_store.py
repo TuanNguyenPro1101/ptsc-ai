@@ -455,15 +455,16 @@ def _pg_connect():
     Returns the same context-manager shape as the previous `psycopg.connect()`
     so existing `with _pg_connect() as conn:` call sites are unchanged.
     """
-    from postgres_pool import acquire
-    return acquire(settings.LEARNING_DATABASE_URL)
+    from postgres_pool import acquire_public
+
+    return acquire_public(settings.LEARNING_DATABASE_URL)
 
 
 def ensure_postgres_learning_tables() -> None:
     ddl = """
     CREATE EXTENSION IF NOT EXISTS vector;
 
-    CREATE TABLE IF NOT EXISTS few_shot_examples (
+    CREATE TABLE IF NOT EXISTS public.few_shot_examples (
         id BIGSERIAL PRIMARY KEY,
         tenant_id TEXT NOT NULL DEFAULT 'default',
         query_id TEXT NOT NULL,
@@ -477,14 +478,14 @@ def ensure_postgres_learning_tables() -> None:
         created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
 
-    CREATE INDEX IF NOT EXISTS idx_fewshot_created_at ON few_shot_examples(created_at);
-    CREATE INDEX IF NOT EXISTS idx_fewshot_tenant ON few_shot_examples(tenant_id);
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_fewshot_query_id_unique ON few_shot_examples(query_id);
+    CREATE INDEX IF NOT EXISTS idx_fewshot_created_at ON public.few_shot_examples(created_at);
+    CREATE INDEX IF NOT EXISTS idx_fewshot_tenant ON public.few_shot_examples(tenant_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_fewshot_query_id_unique ON public.few_shot_examples(query_id);
     CREATE INDEX IF NOT EXISTS idx_fewshot_embedding
-        ON few_shot_examples USING ivfflat (question_embedding vector_cosine_ops)
+        ON public.few_shot_examples USING ivfflat (question_embedding vector_cosine_ops)
         WITH (lists = 32);
 
-    CREATE TABLE IF NOT EXISTS semantic_sql_cache (
+    CREATE TABLE IF NOT EXISTS public.semantic_sql_cache (
         id BIGSERIAL PRIMARY KEY,
         tenant_id TEXT NOT NULL DEFAULT 'default',
         question TEXT NOT NULL,
@@ -498,11 +499,11 @@ def ensure_postgres_learning_tables() -> None:
         created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
 
-    CREATE INDEX IF NOT EXISTS idx_semantic_cache_schema ON semantic_sql_cache(schema_version);
-    CREATE INDEX IF NOT EXISTS idx_semantic_cache_created_at ON semantic_sql_cache(created_at);
-    CREATE INDEX IF NOT EXISTS idx_semantic_cache_tenant ON semantic_sql_cache(tenant_id);
+    CREATE INDEX IF NOT EXISTS idx_semantic_cache_schema ON public.semantic_sql_cache(schema_version);
+    CREATE INDEX IF NOT EXISTS idx_semantic_cache_created_at ON public.semantic_sql_cache(created_at);
+    CREATE INDEX IF NOT EXISTS idx_semantic_cache_tenant ON public.semantic_sql_cache(tenant_id);
     CREATE INDEX IF NOT EXISTS idx_semantic_cache_embedding
-        ON semantic_sql_cache USING ivfflat (question_embedding vector_cosine_ops)
+        ON public.semantic_sql_cache USING ivfflat (question_embedding vector_cosine_ops)
         WITH (lists = 32);
     """
     with _pg_connect() as conn:
@@ -524,7 +525,7 @@ def promote_feedback_example_postgres(
     with _pg_connect() as conn:
         conn.execute(
             """
-            INSERT INTO few_shot_examples (
+            INSERT INTO public.few_shot_examples (
                 tenant_id, query_id, question, sql, tables_used, question_embedding, embedding_model, user_id, source
             )
             VALUES (%s, %s, %s, %s, %s, %s::vector, %s, %s, 'feedback')
@@ -566,7 +567,7 @@ def retrieve_few_shots_postgres(
                 tables_used,
                 embedding_model,
                 1 - (question_embedding <=> %s::vector) AS similarity
-            FROM few_shot_examples
+            FROM public.few_shot_examples
             WHERE tenant_id = %s
             ORDER BY question_embedding <=> %s::vector
             LIMIT 200
@@ -615,7 +616,7 @@ def lookup_semantic_sql_cache_postgres(
                 tables_used,
                 embedding_model,
                 1 - (question_embedding <=> %s::vector) AS similarity
-            FROM semantic_sql_cache
+            FROM public.semantic_sql_cache
             WHERE schema_version = %s AND tenant_id = %s
             ORDER BY question_embedding <=> %s::vector
             LIMIT 100
@@ -632,7 +633,7 @@ def lookup_semantic_sql_cache_postgres(
                 continue
             conn.execute(
                 """
-                UPDATE semantic_sql_cache
+                UPDATE public.semantic_sql_cache
                 SET hit_count = hit_count + 1, last_used_at = now()
                 WHERE id = %s
                 """,
@@ -662,7 +663,7 @@ def upsert_semantic_sql_cache_postgres(
     with _pg_connect() as conn:
         conn.execute(
             """
-            INSERT INTO semantic_sql_cache (
+            INSERT INTO public.semantic_sql_cache (
                 tenant_id, question, sql, tables_used, question_embedding, embedding_model, schema_version
             )
             VALUES (%s, %s, %s, %s, %s::vector, %s, %s)
