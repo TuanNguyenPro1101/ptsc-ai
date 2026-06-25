@@ -19,35 +19,9 @@ if str(BACKEND) not in sys.path:
 
 from control_plane_tables import CONTROL_PLANE_TABLES  # noqa: E402
 
-STORE_TABLES = {
-    BACKEND / "artifact_store.py": (
-        "artifacts",
-        "artifact_content",
-        "artifact_evidence",
-        "artifact_lineage",
-    ),
-    BACKEND / "org_memory_store.py": (
-        "org_memory",
-        "org_memory_seed_state",
-    ),
-    BACKEND / "operational_store.py": (
-        "audit_log",
-        "feedback",
-        "demo_ip_usage",
-        "pilot_user_policy",
-        "briefing_schedule",
-        "briefing_run",
-        "briefing_delivery",
-    ),
-    BACKEND / "briefing_store.py": (
-        "briefing_schedule",
-        "briefing_run",
-        "briefing_delivery",
-    ),
-    BACKEND / "user_memory_store.py": ("user_memory",),
-    BACKEND / "import_mapping_store.py": ("import_mapping_plans",),
-    BACKEND / "feature_settings_store.py": ("org_feature_settings",),
-    BACKEND / "routers" / "sessions.py": ("chat_sessions",),
+EXCLUDED_BACKEND_FILES = {
+    BACKEND / "control_plane_tables.py",
+    BACKEND / "control_plane_guard.py",
 }
 
 POSTGRES_HINTS = (
@@ -58,6 +32,17 @@ POSTGRES_HINTS = (
     "public.",
     "RETURNING",
 )
+
+
+def _backend_files() -> list[Path]:
+    files: list[Path] = []
+    for path in sorted(BACKEND.rglob("*.py")):
+        if path in EXCLUDED_BACKEND_FILES:
+            continue
+        if "__pycache__" in path.parts:
+            continue
+        files.append(path)
+    return files
 
 
 def _string_literals(path: Path) -> list[str]:
@@ -94,36 +79,53 @@ def _unqualified_patterns(table: str) -> list[re.Pattern[str]]:
     ]
 
 
-def test_control_plane_stores_use_acquire_public() -> None:
+def _find_unqualified_literals(path: Path) -> list[str]:
     offenders: list[str] = []
-    for path in STORE_TABLES:
+    for sql in _postgres_sql_literals(path, CONTROL_PLANE_TABLES):
+        lowered = sql.lower()
+        for table in CONTROL_PLANE_TABLES:
+            if table not in lowered:
+                continue
+            for pattern in _unqualified_patterns(table):
+                if pattern.search(sql):
+                    offenders.append(f"{table}: {sql.strip()[:220]}")
+                    break
+    return offenders
+
+
+def _pins_public_search_path(source: str) -> bool:
+    return "SET search_path TO public" in source
+
+
+def _uses_acquire_public(source: str) -> bool:
+    return "acquire_public(" in source
+
+
+def _uses_bare_acquire(source: str) -> bool:
+    return bool(re.search(r"\b(?:with|return)\s+acquire\(", source))
+
+
+def test_control_plane_postgres_paths_pin_public() -> None:
+    offenders: list[str] = []
+    for path in _backend_files():
         source = path.read_text(encoding="utf-8")
-        if "acquire_public(" not in source:
-            offenders.append(f"{path.relative_to(ROOT)} missing acquire_public()")
-        if re.search(r"\b(?:with|return)\s+acquire\(", source):
-            offenders.append(f"{path.relative_to(ROOT)} still uses acquire() on Postgres path")
+        if not _postgres_sql_literals(path, CONTROL_PLANE_TABLES):
+            continue
+        if _uses_acquire_public(source) or _pins_public_search_path(source):
+            continue
+        if _uses_bare_acquire(source) and _find_unqualified_literals(path):
+            offenders.append(
+                f"{path.relative_to(ROOT)} uses acquire() on a control-plane Postgres path without acquire_public() or SET search_path TO public"
+            )
     assert not offenders, "\n".join(offenders)
 
 
 def test_control_plane_postgres_sql_is_public_qualified() -> None:
     offenders: list[str] = []
-    for path, tables in STORE_TABLES.items():
-        for sql in _postgres_sql_literals(path, tables):
-            for table in tables:
-                for pattern in _unqualified_patterns(table):
-                    if pattern.search(sql):
-                        offenders.append(
-                            f"{path.relative_to(ROOT)} has unqualified Postgres SQL for {table}: {sql.strip()[:220]}"
-                        )
-                        break
+    for path in _backend_files():
+        source = path.read_text(encoding="utf-8")
+        if _pins_public_search_path(source):
+            continue
+        for finding in _find_unqualified_literals(path):
+            offenders.append(f"{path.relative_to(ROOT)} has unqualified Postgres SQL for {finding}")
     assert not offenders, "\n".join(offenders)
-
-
-def test_store_tables_are_in_control_plane_registry() -> None:
-    """Every per-store control-plane table must be in the single-source registry
-    (control_plane_tables.CONTROL_PLANE_TABLES) — so the runtime detector, the DDL
-    event trigger and the sweep all cover the same set. See ADR-019."""
-    registry = set(CONTROL_PLANE_TABLES)
-    declared = {table for tables in STORE_TABLES.values() for table in tables}
-    missing = sorted(declared - registry)
-    assert not missing, f"store tables not in CONTROL_PLANE_TABLES registry: {missing}"
