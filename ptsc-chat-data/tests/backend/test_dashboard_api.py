@@ -182,6 +182,7 @@ def _stub_dashboard_summary(monkeypatch):
     import dashboard
 
     monkeypatch.setattr(dashboard, "resolve_dashboard_summary", lambda **kwargs: "Tóm tắt thử nghiệm.")
+    monkeypatch.setattr(main.settings, "ENABLE_RAG", False)
 
 
 def _dashboard_headers(org_id: str, role: str = "viewer") -> dict[str, str]:
@@ -227,9 +228,20 @@ def test_dashboard_endpoint_returns_mechanical_cards_and_matches_canonical_sql(t
         assert payload["supported"] is True
         assert payload["template"] == "mechanical_manufacturing"
         assert len(payload["cards"]) == 9
-        assert len(payload["charts"]) >= 3
+        assert len(payload["charts"]) == 8
         assert payload["freshness_ts"]
         assert payload["ai_summary"] == "Tóm tắt thử nghiệm."
+        chart_ids = {item["chart_id"] for item in payload["charts"]}
+        assert {
+            "oee_trend",
+            "oee_by_machine",
+            "production_line_output",
+            "downtime_pareto",
+            "defect_by_line",
+            "defect_by_product",
+            "sales_channel_mom",
+            "revenue_margin_by_sku",
+        }.issubset(chart_ids)
 
         revenue_card = _card(payload, "sales_revenue")
         assert revenue_card["state"] == "ok"
@@ -251,6 +263,9 @@ def test_dashboard_endpoint_returns_mechanical_cards_and_matches_canonical_sql(t
         connector = build_data_connector(workspace_db, connector_type="sqlite")
         rows, _columns = asyncio.run(connector.execute(sql))
         assert rows[-1]["sales_revenue"] == revenue_card["value"]
+        downtime_chart = next(item for item in payload["charts"] if item["chart_id"] == "downtime_pareto")
+        assert "cumulative_share_pct" in downtime_chart["columns"]
+        assert downtime_chart["rows"][0]["reason_rank"] == 1
     finally:
         main.DB_PATH = original_db_path
         main.settings.DB_PATH = original_settings_db_path
@@ -369,6 +384,52 @@ def test_dashboard_marks_card_partial_when_metric_has_open_data_issue(tmp_path) 
         main.settings.OPENAI_API_KEY = original_api_key
         main.settings.APP_API_KEY = original_app_key
         main.settings.DATA_CONNECTOR = original_connector
+
+
+def test_dashboard_investigation_matches_card_current_value_for_same_metric_and_period(tmp_path) -> None:
+    original_db_path = main.DB_PATH
+    original_settings_db_path = main.settings.DB_PATH
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_app_key = main.settings.APP_API_KEY
+    original_connector = main.settings.DATA_CONNECTOR
+    original_rag = main.settings.ENABLE_RAG
+
+    main.DB_PATH = str(tmp_path / "dashboard-investigation.db")
+    main.settings.DB_PATH = main.DB_PATH
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.APP_API_KEY = "local-secret"
+    main.settings.DATA_CONNECTOR = "sqlite"
+    main.settings.ENABLE_RAG = False
+
+    try:
+        with TestClient(main.app) as client:
+            _create_org(client, org_id="dash-invest")
+            _set_org_plan(main.DB_PATH, "dash-invest", "growth")
+            workspace_db = _seed_mechanical_workspace_db(tmp_path / "dash-invest-workspace.db")
+            _activate_workspace(org_id="dash-invest", workspace_db=workspace_db, batch_id="batch-dash-invest")
+
+            dashboard_res = client.get("/api/orgs/current/dashboard", headers=_dashboard_headers("dash-invest", role="analyst"))
+            assert dashboard_res.status_code == 200, dashboard_res.text
+            revenue_card = _card(dashboard_res.json(), "sales_revenue")
+            assert revenue_card["drill_context"]["period"]["current"] == "2026-05"
+            assert revenue_card["drill_context"]["period"]["previous"] == "2026-04"
+
+            investigation_res = client.post(
+                "/api/agents/investigation/run",
+                headers=_dashboard_headers("dash-invest", role="analyst"),
+                json={"metric": "sales_revenue", "period": "2026-05"},
+            )
+
+        assert investigation_res.status_code == 200, investigation_res.text
+        payload = investigation_res.json()
+        assert payload["content"]["variance"]["current_value"] == revenue_card["value"]
+    finally:
+        main.DB_PATH = original_db_path
+        main.settings.DB_PATH = original_settings_db_path
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.APP_API_KEY = original_app_key
+        main.settings.DATA_CONNECTOR = original_connector
+        main.settings.ENABLE_RAG = original_rag
 
 
 def test_dashboard_is_tenant_scoped_to_current_org(tmp_path) -> None:

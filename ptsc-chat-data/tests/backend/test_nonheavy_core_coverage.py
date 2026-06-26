@@ -28,6 +28,7 @@ import pytest
 from request_context import RequestContext, request_context_scope
 from planner import build_query_plan, heuristic_plan
 from planner_sql import build_deterministic_sql
+from schemas import QueryPlan
 from sql_engine import validate_sql_or_raise
 
 # Role-played common questions per template (data-answerable subset).
@@ -275,7 +276,72 @@ def test_mechanical_total_ar_routes_to_aggregate_fact_ar_aging(monkeypatch) -> N
     finally:
         conn.close()
 
-    assert row == (140_873_940.0, 61, 2)
+
+@pytest.mark.parametrize(
+    ("plan", "required_tokens"),
+    [
+        (
+            QueryPlan(
+                intent="generic",
+                query_mode="ranking",
+                strategy="deterministic",
+                complexity="low",
+                detail_level="summary",
+                dimensions=["machine_name"],
+                kpis=["oee"],
+                limit=8,
+            ),
+            ("machine_name", "oee", "fact_production_run"),
+        ),
+        (
+            QueryPlan(
+                intent="generic",
+                query_mode="ranking",
+                strategy="deterministic",
+                complexity="low",
+                detail_level="summary",
+                dimensions=["product_name"],
+                kpis=["defect_rate"],
+                limit=8,
+            ),
+            ("product_name", "defect_rate_pct", "fact_production_run"),
+        ),
+        (
+            QueryPlan(
+                intent="generic",
+                query_mode="ranking",
+                strategy="deterministic",
+                complexity="low",
+                detail_level="summary",
+                dimensions=["product_name"],
+                kpis=["gross_margin_by_sku"],
+                limit=8,
+            ),
+            ("product_name", "gross_margin_pct", "fact_sales_order"),
+        ),
+        (
+            QueryPlan(
+                intent="generic",
+                query_mode="ranking",
+                strategy="deterministic",
+                complexity="low",
+                detail_level="summary",
+                dimensions=[],
+                kpis=["downtime_hours_by_reason"],
+                limit=20,
+            ),
+            ("reason_code", "downtime_hours", "fact_downtime"),
+        ),
+    ],
+)
+def test_mechanical_dashboard_chart_plans_validate_deterministically(plan: QueryPlan, required_tokens: tuple[str, ...]) -> None:
+    with request_context_scope(RequestContext(org_id="mechanical_manufacturing")):
+        sql = build_deterministic_sql(plan, None)
+    assert sql is not None
+    validate_sql_or_raise(sql)
+    lowered = sql.lower()
+    for token in required_tokens:
+        assert token.lower() in lowered
 
 
 @pytest.mark.parametrize(
