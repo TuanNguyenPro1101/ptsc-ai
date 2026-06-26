@@ -63,6 +63,7 @@ Before implementing anything non-trivial:
 - The baseline test suite must be green before you submit:
   ```bash
   cd ptsc-chat-data
+  ruff check backend/ tests/ scripts/ --select E,F,W --ignore E501,E402   # lint — MATCH CI SCOPE: backend/ alone misses an F-code in tests/ or scripts/ that CI will catch (PR #21 lesson)
   pytest tests/backend -q                 # ~1676 pass / 33 skip baseline (SQLite-only; needs sqlglot==25.34.1)
   cd frontend && npm run test:run         # ~181 pass baseline
   python scripts/verify_demo_9q_local.py  # 9/9 PASS (heavy regression)
