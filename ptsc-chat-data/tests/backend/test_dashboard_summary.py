@@ -68,6 +68,17 @@ def test_llm_failure_falls_back(monkeypatch) -> None:
     assert "Bảng điều khiển" in out
 
 
+def test_summary_rejects_unsupported_causal_claim_without_entity_support(monkeypatch) -> None:
+    monkeypatch.setattr(
+        dashboard_summary,
+        "generate_text_sync",
+        lambda **kw: "Doanh thu giảm do khách hàng ACME chậm đặt hàng. Cần xử lý ngay.",
+    )
+    out = dashboard_summary.generate_summary_text([_revenue_card()], template="mechanical_manufacturing")
+    assert "do khách hàng ACME" not in out
+    assert "Bước tiếp theo" in out
+
+
 def test_resolve_caches_and_regenerates_on_reimport(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(settings, "DB_PATH", str(tmp_path / "summary.db"))
 
