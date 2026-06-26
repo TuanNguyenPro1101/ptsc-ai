@@ -19,6 +19,7 @@ from artifact_store import create_artifact
 from cache import CACHE_KEY_VERSION
 from config import settings
 from request_context import get_current_org_id
+from workspace_dataset import resolve_workspace_db_path
 
 
 def _connect_tenant_db(db_path: str | None = None) -> sqlite3.Connection:
@@ -377,6 +378,9 @@ def run_investigation(
     """Run a constrained investigation and return structured findings."""
     resolved_tenant = tenant_id or get_current_org_id("default")
     connector = "postgres" if _is_postgres() else "sqlite"
+    resolved_db_path = db_path
+    if connector == "sqlite" and not resolved_db_path:
+        resolved_db_path = resolve_workspace_db_path(str(settings.DB_PATH or ""), resolved_tenant)
 
     def _run(conn: Any) -> tuple[str, dict[str, Any], list[dict[str, Any]], str, str]:
         template = str(template_slug or "").strip() or _get_template(conn)
@@ -405,7 +409,7 @@ def run_investigation(
         with _connect_postgres(resolved_tenant) as conn:
             template, variance, contributors, prev_start, prev_end = _run(conn)
     else:
-        conn = _connect_tenant_db(db_path)
+        conn = _connect_tenant_db(resolved_db_path)
         try:
             template, variance, contributors, prev_start, prev_end = _run(conn)
         finally:
