@@ -7,15 +7,51 @@ interface Props {
   defaultMetric?: string;
   /** Pre-filled period from the analytics result plan/question. */
   defaultPeriod?: string;
+  /** Honest-state gate: keep the selector visible but never auto-run. */
+  autoRunBlockedMessage?: string | null;
 }
 
-export function InvestigationCard({ defaultMetric, defaultPeriod }: Props) {
+function prettifyDimension(value: string): string {
+  const normalized = String(value || '').trim();
+  if (!normalized) return 'Chiều phân tích';
+  if (normalized === 'machine_name') return 'Máy';
+  if (normalized === 'production_line') return 'Dây chuyền';
+  if (normalized === 'product_name') return 'Sản phẩm';
+  if (normalized === 'customer_name') return 'Khách hàng';
+  if (normalized === 'channel') return 'Kênh';
+  if (normalized === 'shift') return 'Ca';
+  return normalized.replace(/_/g, ' ');
+}
+
+function formatMetricValue(metric: string, value: unknown): string {
+  if (typeof value !== 'number' || Number.isNaN(value)) return '—';
+  const normalized = String(metric || '').toLowerCase();
+  if (/(revenue|cost|profit|amount|value|cogs)/i.test(normalized)) {
+    return `${value.toLocaleString('vi-VN', { maximumFractionDigits: 0 })} đ`;
+  }
+  if (/(oee|rate|ratio|margin|pct|occupancy|yield|defect)/i.test(normalized)) {
+    const percentValue = Math.abs(value) <= 1.5 ? value * 100 : value;
+    return `${percentValue.toLocaleString('vi-VN', { maximumFractionDigits: 2 })}%`;
+  }
+  if (/(day|days|outstanding)/i.test(normalized)) {
+    return `${value.toLocaleString('vi-VN', { maximumFractionDigits: 1 })} ngày`;
+  }
+  return value.toLocaleString('vi-VN', { maximumFractionDigits: 2 });
+}
+
+function formatSignedMetricValue(metric: string, value: unknown): string {
+  if (typeof value !== 'number' || Number.isNaN(value)) return '—';
+  const sign = value > 0 ? '+' : '';
+  return `${sign}${formatMetricValue(metric, value)}`;
+}
+
+export function InvestigationCard({ defaultMetric, defaultPeriod, autoRunBlockedMessage }: Props) {
   const [metric, setMetric] = useState(defaultMetric || '');
   const [period, setPeriod] = useState(defaultPeriod || '');
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<InvestigationResult | null>(null);
   const [error, setError] = useState('');
-  const showForm = !defaultMetric || !defaultPeriod;
+  const showForm = Boolean(autoRunBlockedMessage) || !defaultMetric || !defaultPeriod;
   const [toastVisible, setToastVisible] = useState(false);
 
   const run = async () => {
@@ -46,14 +82,17 @@ export function InvestigationCard({ defaultMetric, defaultPeriod }: Props) {
 
   // Auto-run when both metric and period are pre-filled
   useEffect(() => {
-    if (defaultMetric && defaultPeriod) { run(); }
+    if (!autoRunBlockedMessage && defaultMetric && defaultPeriod) { run(); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [autoRunBlockedMessage, defaultMetric, defaultPeriod]);
 
   // Derive display fields from the artifact to_dict() shape.
   const narrative = result ? String(result.content?.narrative ?? result.summary ?? '') : '';
   const contributors = result && Array.isArray(result.content?.contributors)
     ? (result.content.contributors as Array<Record<string, unknown>>)
+    : [];
+  const recommendations = result && Array.isArray(result.content?.recommendations)
+    ? (result.content.recommendations as string[])
     : [];
   const ragEvidence = result ? (result.evidence ?? []).filter((e) => e.source_type === 'rag') : [];
 
@@ -66,6 +105,12 @@ export function InvestigationCard({ defaultMetric, defaultPeriod }: Props) {
       )}
 
       <h3 className="text-sm font-semibold text-slate-800">🔍 Điều tra nguyên nhân</h3>
+
+      {autoRunBlockedMessage && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          {autoRunBlockedMessage}
+        </div>
+      )}
 
       {showForm && (
         <div className="flex gap-2 items-end flex-wrap">
@@ -124,10 +169,41 @@ export function InvestigationCard({ defaultMetric, defaultPeriod }: Props) {
           {contributors.length > 0 && (
             <div>
               <h4 className="text-xs font-medium text-slate-600 mb-1">Top nguyên nhân</h4>
-              <ul className="text-xs space-y-1">
+              <ul className="space-y-2 text-xs">
                 {contributors.map((c, i) => (
-                  <li key={i} className="bg-slate-50 border border-slate-100 rounded p-1.5">
-                    {JSON.stringify(c)}
+                  <li key={i} className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-700">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="font-medium text-slate-800">
+                        {prettifyDimension(String(c.dimension || ''))}
+                        {c.value ? ` · ${String(c.value)}` : ''}
+                      </span>
+                      <span className="font-semibold text-slate-900">
+                        {formatSignedMetricValue(metric, c.change)}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500">
+                      <span>Hiện tại: {formatMetricValue(metric, c.current)}</span>
+                      <span>Kỳ trước: {formatMetricValue(metric, c.previous)}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {contributors.length === 0 && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+              Chưa có phân rã contributor khả dụng cho kỳ điều tra này.
+            </div>
+          )}
+
+          {recommendations.length > 0 && (
+            <div>
+              <h4 className="text-xs font-medium text-slate-600 mb-1">Gợi ý tiếp theo</h4>
+              <ul className="space-y-1 text-xs text-slate-700">
+                {recommendations.map((item, i) => (
+                  <li key={`${item}-${i}`} className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+                    {item}
                   </li>
                 ))}
               </ul>

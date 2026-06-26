@@ -15,10 +15,20 @@ import { Sheet, SheetContent } from './components/ui/sheet';
 import {
   getCurrentOrg, getCurrentOrgFeatures, getCurrentOrgReadiness, getCurrentOrgUsage,
   getPendingInvites, getStoredWorkspaceOrgId, listTemplates, updateCurrentOrgAiExcelImportFeature,
-  updateCurrentOrgWebSearchFeature, drillChart, getCurrentOrgDashboard,
+  updateCurrentOrgWebSearchFeature, drillChart, getCurrentOrgDashboard, runDataQualityAgent,
 } from './api';
 import { supabase } from './lib/supabase';
-import type { ChartDrillResponse, OrgDashboardResponse, OrgFeatureSettingsResponse, OrgReadinessResponse, OrgSummaryResponse, OrgUsageResponse, PendingInviteDetail, WebSearchMode } from './types';
+import type {
+  ChartDrillResponse,
+  DashboardDrillContext,
+  OrgDashboardResponse,
+  OrgFeatureSettingsResponse,
+  OrgReadinessResponse,
+  OrgSummaryResponse,
+  OrgUsageResponse,
+  PendingInviteDetail,
+  WebSearchMode,
+} from './types';
 import {
   Activity, Database, LayoutDashboard, Loader2, MessageSquare, X,
   PanelLeftClose, PanelLeftOpen, Settings, Sparkles,
@@ -93,6 +103,14 @@ function normalizePathname(value: string): string {
   return value.replace(/\/+$/, '') || '/';
 }
 
+function investigationBlockedMessage(drillContext: DashboardDrillContext | null): string | null {
+  if (!drillContext) return null;
+  const period = drillContext.period || {};
+  if (period.kind === 'snapshot') return 'Cần ≥2 kỳ dữ liệu để phân tích biến động';
+  if (!period.current || !period.previous) return 'Cần ≥2 kỳ dữ liệu để phân tích biến động';
+  return null;
+}
+
 export default function AppShell({ showSignOut = false, userEmail }: AppShellProps) {
   const [currentPath, setCurrentPath] = useState(() => normalizePathname(window.location.pathname));
   const isSetupRoute = currentPath === '/dashboard/setup';
@@ -115,7 +133,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const [dashboardData, setDashboardData] = useState<OrgDashboardResponse | null>(null);
   const [dashboardLoading, setDashboardLoading] = useState(false);
   const [dashboardError, setDashboardError] = useState('');
-  const [investigateMetric, setInvestigateMetric] = useState<string | null>(null);
+  const [investigationContext, setInvestigationContext] = useState<DashboardDrillContext | null>(null);
   const [drillResponse, setDrillResponse] = useState<ChartDrillResponse | null>(null);
   const [drillLoading, setDrillLoading] = useState(false);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
@@ -137,6 +155,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const latestData = [...messages].reverse().find((m) => m.role === 'assistant' && m.data)?.data;
   const workspaceRole = String(workspaceOrg?.role || '').trim().toLowerCase();
   const isAdminRole = workspaceRole === 'admin';
+  const canRunDataQuality = workspaceRole === 'admin' || workspaceRole === 'analyst';
   const isTrialRole = workspaceRole === 'trial';
   const hasPilotBypass = String(workspaceOrg?.discount_code || '').trim().toUpperCase() === 'PILOT6MO';
   const isTrialEnded = workspaceOrg?.billing_status === 'trial_ended' || workspaceOrg?.plan === 'trial_ended';
@@ -255,6 +274,12 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
     } finally {
       setWorkspaceLoading(false);
     }
+  }
+
+  async function handleDashboardRecheck(): Promise<void> {
+    await runDataQualityAgent();
+    const nextDashboard = await getCurrentOrgDashboard();
+    setDashboardData(nextDashboard);
   }
 
   useEffect(() => {
@@ -647,8 +672,10 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
                   <DashboardView
                     data={dashboardData}
                     onAskOrca={(q) => { if (q) handleSendMessage(q); navigateWithinApp('/dashboard'); }}
-                    onInvestigate={(metricId) => setInvestigateMetric(metricId)}
-                    investigatingMetric={investigateMetric}
+                    onInvestigate={(drillContext) => setInvestigationContext(drillContext)}
+                    onRunRecheck={handleDashboardRecheck}
+                    canRunRecheck={canRunDataQuality}
+                    investigatingMetric={investigationContext?.metric || null}
                   />
                 ) : dashboardData && !dashboardData.supported ? (
                   <div className="m-6 rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-500">
@@ -703,22 +730,26 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
       />
 
       {/* Investigation modal — launched from a dashboard card's "Điều tra" CTA */}
-      {investigateMetric && (
+      {investigationContext && (
         <div
           className="fixed inset-0 z-50 flex items-start justify-center overflow-auto bg-slate-900/40 p-4 sm:p-8 print:hidden"
-          onClick={() => setInvestigateMetric(null)}
+          onClick={() => setInvestigationContext(null)}
         >
           <div className="w-full max-w-2xl" onClick={(e) => e.stopPropagation()}>
             <div className="mb-2 flex justify-end">
               <button
                 type="button"
-                onClick={() => setInvestigateMetric(null)}
+                onClick={() => setInvestigationContext(null)}
                 className="rounded-lg bg-white/90 px-3 py-1 text-xs font-semibold text-slate-600 shadow hover:bg-white"
               >
                 Đóng
               </button>
             </div>
-            <InvestigationCard defaultMetric={investigateMetric} />
+            <InvestigationCard
+              defaultMetric={investigationContext.metric}
+              defaultPeriod={String(investigationContext.period?.current || '').trim() || undefined}
+              autoRunBlockedMessage={investigationBlockedMessage(investigationContext)}
+            />
           </div>
         </div>
       )}

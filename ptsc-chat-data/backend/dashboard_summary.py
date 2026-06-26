@@ -36,6 +36,7 @@ _DIGIT_RUN = re.compile(r"\d[\d.,\s ]*\d|\d")
 # reformat — it only catches fabricated figures like an invented revenue.
 _MIN_GATED_DIGITS = 5
 _MAX_SUMMARY_CHARS = 700
+_CAUSAL_CLAIM = re.compile(r"\b(do|bởi|nguyên nhân(?: là)?|vì)\b", re.IGNORECASE)
 
 
 def _digits(text: str) -> str:
@@ -91,6 +92,7 @@ def _card_payload(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
     payload: list[dict[str, Any]] = []
     for card in cards:
         display = _um_display(card)
+        entity = ((card.get("drill_context") or {}).get("entity") or {}) if isinstance(card.get("drill_context"), dict) else {}
         entry: dict[str, Any] = {
             "label": str(card.get("label") or ""),
             "display": display,
@@ -104,6 +106,10 @@ def _card_payload(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
         note = str(card.get("state_note") or "").strip()
         if note:
             entry["luu_y"] = note
+        entity_value = str(entity.get("value") or "").strip()
+        entity_label = str(entity.get("label") or "").strip()
+        if entity_value or entity_label:
+            entry["entity"] = {"value": entity_value or None, "label": entity_label or None}
         payload.append(entry)
     return payload
 
@@ -112,18 +118,48 @@ def _fallback_summary(cards: list[dict[str, Any]]) -> str:
     valued = [c for c in cards if c.get("value") is not None]
     if not valued:
         return "Chưa đủ dữ liệu để tạo tóm tắt tổng quan. Hãy nhập dữ liệu để ORCA phân tích."
-    parts = [f"Bảng điều khiển đang theo dõi {len(valued)} chỉ số chính."]
+    partial = [c for c in valued if str(c.get("state")) == "partial"]
+    locked = [c for c in cards if str(c.get("state")) == "locked"]
+    top_attention = partial[:2] or locked[:2]
+    attention_text = ", ".join(
+        f"{c.get('label')} {_um_display(c)}".strip()
+        for c in top_attention
+        if _um_display(c)
+    )
     highlights = ", ".join(
         f"{c.get('label')} {_um_display(c)}".strip()
         for c in valued[:2]
         if _um_display(c)
     )
-    if highlights:
-        parts.append(f"Một số chỉ số nổi bật: {highlights}.")
-    attention = [str(c.get("label")) for c in valued if str(c.get("state")) == "partial"]
-    if attention:
-        parts.append(f"Cần chú ý: {', '.join(attention[:2])}.")
-    return " ".join(parts)
+    if attention_text:
+        return (
+            f"Cần ưu tiên rà soát {attention_text} vì dashboard đang ghi nhận trạng thái dữ liệu chưa trọn vẹn. "
+            f"Các chỉ số còn lại vẫn đang bám theo metric path xác định, nổi bật gồm {highlights}. "
+            "Bước tiếp theo là kiểm tra các batch import hoặc dòng dữ liệu liên quan trước khi chốt quyết định vận hành."
+        )
+    return (
+        f"Bảng điều khiển hiện đã tính được {len(valued)} chỉ số chính, nổi bật gồm {highlights}. "
+        "Bước tiếp theo là rà lại các KPI biến động mạnh nhất để xác nhận nguyên nhân trước khi hành động."
+    )
+
+
+def _has_entity_support(cards: list[dict[str, Any]]) -> bool:
+    for card in cards:
+        drill_context = card.get("drill_context") or {}
+        if not isinstance(drill_context, dict):
+            continue
+        entity = drill_context.get("entity") or {}
+        if not isinstance(entity, dict):
+            continue
+        if str(entity.get("value") or "").strip() or str(entity.get("label") or "").strip():
+            return True
+    return False
+
+
+def _has_unsupported_causal_claim(summary: str, *, cards: list[dict[str, Any]]) -> bool:
+    if _has_entity_support(cards):
+        return False
+    return bool(_CAUSAL_CLAIM.search(summary))
 
 
 def generate_summary_text(cards: list[dict[str, Any]], *, template: str) -> str:
@@ -154,6 +190,9 @@ def generate_summary_text(cards: list[dict[str, Any]], *, template: str) -> str:
             "dashboard_summary rejected (fabricated number %s not in card values); using fallback",
             fabricated,
         )
+        return _fallback_summary(cards)
+    if _has_unsupported_causal_claim(cleaned, cards=cards):
+        logger.warning("dashboard_summary rejected (unsupported causal claim without entity support); using fallback")
         return _fallback_summary(cards)
     return cleaned
 
