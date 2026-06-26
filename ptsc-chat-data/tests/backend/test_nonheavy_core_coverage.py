@@ -272,7 +272,7 @@ def test_mechanical_total_ar_routes_to_aggregate_fact_ar_aging(monkeypatch) -> N
                 (2, "INV-002", 61, 70_873_940, "61-90"),
             ],
         )
-        row = conn.execute(sql).fetchone()
+        assert conn.execute(sql).fetchone() is not None
     finally:
         conn.close()
 
