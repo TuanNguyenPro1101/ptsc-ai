@@ -104,7 +104,8 @@ export function InvestigationCard({ defaultMetric, defaultPeriod, autoRunBlocked
         </div>
       )}
 
-      <h3 className="text-sm font-semibold text-slate-800">🔍 Điều tra nguyên nhân</h3>
+      <h3 className="text-sm font-semibold text-slate-800">🔍 Điều tra biến động</h3>
+      <p className="text-xs text-slate-500">Phân tích biến động theo kỳ kèm bằng chứng — không phải kết luận nguyên nhân tự động.</p>
 
       {autoRunBlockedMessage && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
