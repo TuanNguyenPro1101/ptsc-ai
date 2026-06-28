@@ -13,6 +13,7 @@ Navigation hub for everything in `ptsc-chat-data/docs/`. ORCA is a multi-tenant 
 ## I want to work on the API
 
 - [API.md](API.md) — endpoint surface, request/response shapes, streaming envelope order
+- [llm-surface-matrix.md](llm-surface-matrix.md) — **every LLM surface** (when called, model/timeout, data sent, fallback, user status, prod flag) + the **claim ledger** (what may/may-not be said to a partner). Read before touching an LLM surface, flipping an LLM flag, or writing partner-facing claims.
 - [DATABASE.md](DATABASE.md) — schema, allowed tables, KPI catalog, reset/reseed
 - [../backend/schemas.py](../backend/schemas.py) — Pydantic models (canonical)
 - [../backend/main.py](../backend/main.py) — handlers

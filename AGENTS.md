@@ -96,6 +96,7 @@ Before you start coding, you **must ask** if the task touches:
 | Planner SQL paths for non-heavy templates (`metric_registry`, `metadata_registry`/QUERY_COMPILER, `planner_sql.py`, `prompts/sql.py`) | Heavy_industry is hardcoded — a wrong fix breaks other templates (see MEMORY.md §3) |
 | Adding a new dependency (pip/npm) | Bundle/prod impact must be reviewed |
 | Deleting a file or renaming a module | The import chain can break |
+| Enabling an LLM-surface flag (`WEB_SEARCH_AGENT_ENABLED`, `WEB_FUSION_ENABLED`, `ENABLE_QUERY_DECOMPOSITION`, `ENABLE_SEMANTIC_SQL_CACHE`, `RAG_LLM_RERANKER_ENABLED`, `ENABLE_FEWSHOT_RETRIEVAL`, auto-email briefings) | Deliberately off for pilot — check [docs/llm-surface-matrix.md](ptsc-chat-data/docs/llm-surface-matrix.md) claim ledger before flipping; "we have it" ≠ "turn it on" |
 
 If the task touches any of the above without an explicit instruction → **stop and ask**.
 
