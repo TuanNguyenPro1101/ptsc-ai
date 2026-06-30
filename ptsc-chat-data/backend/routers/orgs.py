@@ -1034,6 +1034,19 @@ async def current_org_data_import(
         artifact_id=str(pending_data_health.get("id") or ""),
         sqlite_db_path=result.db_path if connector == "sqlite" else None,
     )
+    # Moat #2 flywheel: capture admin-confirmed header vocabulary as 'proposed' glossary terms.
+    # Best-effort, off the import critical path — must never block or raise into the response.
+    try:
+        if parsed_mapping_plan:
+            from org_memory_store import suggest_glossary_from_import
+
+            await asyncio.to_thread(
+                suggest_glossary_from_import,
+                mapping_plan=parsed_mapping_plan,
+                tenant_id=org_id,
+            )
+    except Exception:
+        logger.warning("org_memory import-mapping capture failed (non-fatal)", exc_info=True)
     from schemas import DataImportDroppedRowsItem, DataImportSkippedTable
     dropped_rows_payload = [
         DataImportDroppedRowsItem(**item)

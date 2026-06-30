@@ -794,6 +794,79 @@ def suggest_from_feedback(*, term: str, tenant_id: str | None = None, source: st
     )
 
 
+def _iter_column_mappings(plan: dict[str, Any]):
+    """Yield column-mapping dicts from a (possibly multi-file) import mapping plan.
+
+    Shape-tolerant: accepts {"sheets": [...]}, {"files": [{"sheets": [...]}]}, or
+    {<filename>: {"sheets": [...]}}. Unknown shapes yield nothing (fail-open).
+    """
+    if not isinstance(plan, dict):
+        return
+    if "sheets" in plan:
+        file_plans: list[Any] = [plan]
+    elif isinstance(plan.get("files"), list):
+        file_plans = plan["files"]
+    else:
+        file_plans = [v for v in plan.values() if isinstance(v, dict)]
+    for fp in file_plans:
+        if not isinstance(fp, dict):
+            continue
+        for sheet in fp.get("sheets") or []:
+            if not isinstance(sheet, dict):
+                continue
+            for cm in sheet.get("column_mappings") or []:
+                if isinstance(cm, dict):
+                    yield cm
+
+
+def suggest_glossary_from_import(
+    *,
+    mapping_plan: dict[str, Any] | None,
+    tenant_id: str | None = None,
+    max_terms: int = 30,
+) -> int:
+    """Capture admin-confirmed import header mappings as 'proposed' glossary terms (moat #2 flywheel).
+
+    Records the customer's own header vocabulary (their header -> the canonical column it maps to)
+    so it accrues into the company dictionary. Glossary is narrative-only — it never steers SQL or
+    entity resolution — so an auto-captured, admin-unreviewed signal is safe here. (Deliberately NOT
+    entity_alias, which mdm.resolve_entity would use to rewrite question terms → a category error.)
+    Only 'confirmed' mappings with a real rename are captured; deduped against existing entries;
+    per-import cap. Returns the count created. Callers should treat this as best-effort (fail-open).
+    """
+    if not isinstance(mapping_plan, dict):
+        return 0
+    resolved_tenant = _current_tenant_id(tenant_id)
+    created = 0
+    seen: set[str] = set()
+    for cm in _iter_column_mappings(mapping_plan):
+        if created >= max_terms:
+            break
+        if str(cm.get("decision_status") or "") != "confirmed":
+            continue
+        source = str(cm.get("source_column") or "").strip()
+        target = str(cm.get("target_column") or "").strip()
+        if not source or not target or source.lower() == target.lower():
+            continue
+        key_norm = source.lower()
+        if key_norm in seen:
+            continue
+        seen.add(key_norm)
+        if _find_entry_id_by_category_key(tenant_id=resolved_tenant, category="glossary", key=source):
+            continue
+        create_entry(
+            category="glossary",
+            key=source,
+            value=f"Cột '{target}' trong dữ liệu đã import của bạn.",
+            source="import_mapping_confirmed",
+            tenant_id=resolved_tenant,
+            created_by="system:import_flywheel",
+            status="proposed",
+        )
+        created += 1
+    return created
+
+
 def _row_to_dict(row) -> dict[str, Any]:
     """Convert a DB row to a dictionary."""
     if isinstance(row, dict):
