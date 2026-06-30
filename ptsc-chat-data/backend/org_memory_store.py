@@ -159,7 +159,9 @@ def _ensure_org_memory_table_sqlite(conn: sqlite3.Connection) -> None:
             source TEXT NOT NULL DEFAULT '',
             created_by TEXT NOT NULL DEFAULT '',
             approved_by TEXT NOT NULL DEFAULT '',
-            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            formula_expression TEXT NOT NULL DEFAULT '',
+            value_type TEXT NOT NULL DEFAULT 'kpi_key'
         )
     """)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_org_memory_tenant ON org_memory(tenant_id)")
@@ -177,6 +179,13 @@ def _ensure_org_memory_table_sqlite(conn: sqlite3.Connection) -> None:
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_org_memory_seed_state_tenant ON org_memory_seed_state(tenant_id, template_slug)"
     )
+    # Moat #2 dictionary columns: additive, guarded for pre-existing tables
+    # (SQLite has no ADD COLUMN IF NOT EXISTS).
+    existing_cols = {row[1] for row in conn.execute("PRAGMA table_info(org_memory)")}
+    if "formula_expression" not in existing_cols:
+        conn.execute("ALTER TABLE org_memory ADD COLUMN formula_expression TEXT NOT NULL DEFAULT ''")
+    if "value_type" not in existing_cols:
+        conn.execute("ALTER TABLE org_memory ADD COLUMN value_type TEXT NOT NULL DEFAULT 'kpi_key'")
 
 
 # ---------------------------------------------------------------------------
@@ -199,7 +208,9 @@ CREATE TABLE IF NOT EXISTS public.org_memory (
     source TEXT NOT NULL DEFAULT '',
     created_by TEXT NOT NULL DEFAULT '',
     approved_by TEXT NOT NULL DEFAULT '',
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    formula_expression TEXT NOT NULL DEFAULT '',
+    value_type TEXT NOT NULL DEFAULT 'kpi_key'
 );
 CREATE INDEX IF NOT EXISTS idx_org_memory_tenant ON public.org_memory(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_org_memory_tenant_cat ON public.org_memory(tenant_id, category);
@@ -213,6 +224,9 @@ CREATE TABLE IF NOT EXISTS public.org_memory_seed_state (
 );
 CREATE INDEX IF NOT EXISTS idx_org_memory_seed_state_tenant
     ON public.org_memory_seed_state(tenant_id, template_slug);
+-- Moat #2 dictionary columns: additive, for pre-existing tables.
+ALTER TABLE public.org_memory ADD COLUMN IF NOT EXISTS formula_expression TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.org_memory ADD COLUMN IF NOT EXISTS value_type TEXT NOT NULL DEFAULT 'kpi_key';
 """
 
 _pg_tables_ensured = False
@@ -446,6 +460,8 @@ def create_entry(
     tenant_id: str | None = None,
     created_by: str | None = None,
     status: str = "proposed",
+    formula_expression: str = "",
+    value_type: str = "kpi_key",
 ) -> dict[str, Any]:
     """Create a new org memory entry (default status: proposed)."""
     resolved_tenant = _current_tenant_id(tenant_id)
@@ -457,18 +473,18 @@ def create_entry(
     if _is_postgres():
         with _connect_postgres() as conn:
             conn.execute(
-                """INSERT INTO public.org_memory (id, tenant_id, category, key, value, aliases_json, status, confidence, source, created_by, approved_by, created_at)
-                   VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, '', %s::timestamptz)""",
-                (entry_id, resolved_tenant, category, key, value, aliases_json, status, confidence, source, resolved_creator, now),
+                """INSERT INTO public.org_memory (id, tenant_id, category, key, value, aliases_json, status, confidence, source, created_by, approved_by, created_at, formula_expression, value_type)
+                   VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, '', %s::timestamptz, %s, %s)""",
+                (entry_id, resolved_tenant, category, key, value, aliases_json, status, confidence, source, resolved_creator, now, formula_expression, value_type),
             )
     else:
         conn = _connect_sqlite()
         try:
             _ensure_org_memory_table_sqlite(conn)
             conn.execute(
-                """INSERT INTO org_memory (id, tenant_id, category, key, value, aliases_json, status, confidence, source, created_by, approved_by, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)""",
-                (entry_id, resolved_tenant, category, key, value, aliases_json, status, confidence, source, resolved_creator, now),
+                """INSERT INTO org_memory (id, tenant_id, category, key, value, aliases_json, status, confidence, source, created_by, approved_by, created_at, formula_expression, value_type)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)""",
+                (entry_id, resolved_tenant, category, key, value, aliases_json, status, confidence, source, resolved_creator, now, formula_expression, value_type),
             )
             conn.commit()
         finally:
@@ -480,6 +496,7 @@ def create_entry(
         "key": key, "value": value, "aliases": aliases or [],
         "status": status, "confidence": confidence, "source": source,
         "created_by": resolved_creator, "created_at": now,
+        "formula_expression": formula_expression, "value_type": value_type,
     }
 
 
@@ -617,6 +634,8 @@ def update_entry(
     status: str | None = None,
     confidence: float | None = None,
     source: str | None = None,
+    formula_expression: str | None = None,
+    value_type: str | None = None,
     tenant_id: str | None = None,
 ) -> dict[str, Any] | None:
     """Update an entry in-place. Returns the updated row or None if missing."""
@@ -632,6 +651,12 @@ def update_entry(
     next_status = str(status or current["status"]).strip() or current["status"]
     next_source = str(source if source is not None else current.get("source") or "").strip()
     next_confidence = confidence if confidence is not None else current.get("confidence")
+    next_formula_expression = str(
+        formula_expression if formula_expression is not None else current.get("formula_expression") or ""
+    ).strip()
+    next_value_type = str(
+        value_type if value_type is not None else current.get("value_type") or "kpi_key"
+    ).strip() or "kpi_key"
     aliases_json = json.dumps(next_aliases, ensure_ascii=False)
 
     if _is_postgres():
@@ -645,7 +670,9 @@ def update_entry(
                     aliases_json = %s::jsonb,
                     status = %s,
                     confidence = %s,
-                    source = %s
+                    source = %s,
+                    formula_expression = %s,
+                    value_type = %s
                 WHERE id = %s AND tenant_id = %s
                 """,
                 (
@@ -656,6 +683,8 @@ def update_entry(
                     next_status,
                     next_confidence,
                     next_source,
+                    next_formula_expression,
+                    next_value_type,
                     entry_id,
                     resolved_tenant,
                 ),
@@ -667,7 +696,8 @@ def update_entry(
             conn.execute(
                 """
                 UPDATE org_memory
-                SET category = ?, key = ?, value = ?, aliases_json = ?, status = ?, confidence = ?, source = ?
+                SET category = ?, key = ?, value = ?, aliases_json = ?, status = ?, confidence = ?, source = ?,
+                    formula_expression = ?, value_type = ?
                 WHERE id = ? AND tenant_id = ?
                 """,
                 (
@@ -678,6 +708,8 @@ def update_entry(
                     next_status,
                     next_confidence,
                     next_source,
+                    next_formula_expression,
+                    next_value_type,
                     entry_id,
                     resolved_tenant,
                 ),
@@ -794,4 +826,6 @@ def _row_to_dict(row) -> dict[str, Any]:
         "created_by": d.get("created_by", ""),
         "approved_by": d.get("approved_by", ""),
         "created_at": str(d.get("created_at", "")),
+        "formula_expression": d.get("formula_expression", "") or "",
+        "value_type": d.get("value_type", "kpi_key") or "kpi_key",
     }

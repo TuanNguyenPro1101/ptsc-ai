@@ -824,6 +824,16 @@ def _m033_user_memory(conn: sqlite3.Connection) -> None:
     )
 
 
+def _m034_org_memory_dictionary(conn: sqlite3.Connection) -> None:
+    """Moat #2: unified company-metric-dictionary columns on org_memory.
+
+    Additive; guarded by _add_column_if_missing (no-op if the runtime
+    ensure in org_memory_store already added them or the table is absent).
+    """
+    _add_column_if_missing(conn, "org_memory", "formula_expression", "TEXT NOT NULL DEFAULT ''")
+    _add_column_if_missing(conn, "org_memory", "value_type", "TEXT NOT NULL DEFAULT 'kpi_key'")
+
+
 _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_tenant_id", _m001_tenant_id),
     ("002_org_identity", _m002_org_identity),
@@ -858,6 +868,7 @@ _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("031_import_mapping_plan_source_signature", _m031_import_mapping_plan_source_signature),
     ("032_org_memory_seed_state", _m032_org_memory_seed_state),
     ("033_user_memory", _m033_user_memory),
+    ("034_org_memory_dictionary", _m034_org_memory_dictionary),
 ]
 
 
