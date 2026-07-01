@@ -63,6 +63,7 @@ Before implementing anything non-trivial:
 - The baseline test suite must be green before you submit:
   ```bash
   cd ptsc-chat-data
+  ruff check backend/ tests/ scripts/ --select E,F,W --ignore E501,E402   # lint — MATCH CI SCOPE: backend/ alone misses an F-code in tests/ or scripts/ that CI will catch (PR #21 lesson)
   pytest tests/backend -q                 # ~1676 pass / 33 skip baseline (SQLite-only; needs sqlglot==25.34.1)
   cd frontend && npm run test:run         # ~181 pass baseline
   python scripts/verify_demo_9q_local.py  # 9/9 PASS (heavy regression)
@@ -77,7 +78,7 @@ Before implementing anything non-trivial:
   DATABASE_URL=postgresql://ptsc:ptsc@localhost:5432/ptsc_ai pytest tests/backend -m postgres -q
   ```
   The lane auto-skips without Docker. Details: `docs/TESTING.md`.
-- **If you touch a multi-tenant Postgres read/schema path** (a control-plane store, tenant provisioning, `search_path`, a new durable store): control-plane tables live ONLY in `public`, tenant-scoped by `tenant_id` — use `postgres_pool.acquire_public` + qualify `public.<table>`, and add the table to `backend/control_plane_tables.py` (ADR-019). **Before merge, run the shadow detector/sweep dry-run on prod-like data** (`python scripts/sweep_control_plane_shadows.py` — report mode) so you SEE which tenants/tables a change would touch. A fix that changes *where* data is read MUST handle *where the data currently lives* in the same change — never strand it in a now-unread schema (the PR #11–18 lesson).
+- **If you touch a multi-tenant Postgres read/schema path** (a control-plane store, tenant provisioning, `search_path`, a new durable store): control-plane tables live ONLY in `public`, tenant-scoped by `tenant_id` — use `postgres_pool.acquire_public` + qualify `public.<table>`, and add the table to `backend/control_plane_tables.py` (ADR-019). **Before merge, run the shadow detector/sweep dry-run on prod-like data** (`python scripts/sweep_control_plane_shadows.py` — report mode) so you SEE which tenants/tables a change would touch. A fix that changes *where* data is read MUST handle *where the data currently lives* in the same change — never strand it in a now-unread schema (the PR #11–18 lesson). **Dual-dialect stores** (the same SQL string runs on SQLite *and* Postgres, e.g. `document_store`) CANNOT be `public.`-qualified — it breaks SQLite; instead route every connection through a helper that pins `public` on Postgres / no-ops on SQLite (`document_store._connect`), and only `public.`-qualify single-dialect `*_postgres` functions. The CI guard's qualification exemption is *earned per-function* (a file is exempt only if it declares the pin AND has zero functions opening an unpinned bare `acquire()`), so a mixed file still fails (PR #20). **If `LEARNING_STORE`/`OPERATIONS_STORE`/any store can be flipped to Postgres, its tables MUST be in `control_plane_tables.py` first** — a flag-off Postgres store is still one flip from a shadow no guard watches.
 
 ---
 
