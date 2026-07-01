@@ -1,7 +1,9 @@
 # Moat Stack #2 + #3 — Implementation Spec (re-grounded)
 
 **Branch:** `feature/moat-stack-2026-06` off **real v7 HEAD `e1b1dc6`** (NOT the stale iCloud `c4075da`).
-**Date:** 2026-06-30 · **Owner:** CTO · **Status:** implementing.
+**Date:** 2026-06-30 · **Owner:** CTO · **Status:** implemented + nghiệm-thu ✅; governed by the
+[branch charter](branch-charter-moat-stack-2026-06.md) — **post-pilot moat R&D, NOT merged to v7
+before cold-start pilot signal** (promotion is signal-gated per milestone M1/M2/M3).
 **Scope this session:** moat **#2 (semantic layer)** + **#3 (briefing/artifact cadence)**.
 **Deferred:** #1 peer benchmark; `template_profile.py` harvest (serves #1); PR#2 data-ops.
 **Source:** design workflow `moat-stack-2-3-design` (drafts) + inline re-grounding against real v7.

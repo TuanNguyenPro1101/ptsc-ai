@@ -59,3 +59,6 @@ env/
 
 # Runtime artifacts
 ptsc-chat-data/.demo-runtime/
+
+# Generated decks / local scratch output (not source; see branch charter)
+outputs/
