@@ -97,11 +97,11 @@ variance baseline intact, no `error`. Preserve existing artifact content keys (t
    **✅ SHIPPED** — sqlite migration 035, PG init 025, store CRUD (`create_series`/`get_series`/
    `create_series_run`/`finalize_series_run`). Gates: ruff 0, SQLite 9 + regression/guard 20, **PG fresh-vol
    lane 100**, schema clean, demo 9/9. No cache bump.
-2. Investigation harvest rewire (single-hop, degrade-safe) — re-anchor against real `investigation.py`.
-3. Recurring board-pack engine `briefing_artifact_engine.py` + fail-loud finalize gate.
-4. API: `routers/artifacts.py` series CRUD + preview, `internal.py` cron (flag off).
-5. FE: recurring series UI + degraded badge + preview (`ArtifactsPanel`/`WorkspaceHub`).
-6. Docs + ADR.
+2. **✅ DONE** Investigation harvest rewire (single-hop, degrade-safe) — re-anchor against real `investigation.py`.
+3. **✅ DONE** Recurring board-pack engine `briefing_artifact_engine.py` + fail-loud finalize gate.
+4. **✅ DONE** API: `routers/artifacts.py` series CRUD + preview, `internal.py` cron (flag off).
+5. **✅ DONE** FE: recurring series UI + degraded badge + preview (`ArtifactsPanel`/`WorkspaceHub`).
+6. **✅ DONE** Docs + ADR.
 
 **Cache: NO bump for #3** (artifact/briefing path doesn't route through the query-result cache).
 
