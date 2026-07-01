@@ -1,11 +1,11 @@
 """Investigation Agent — constrained period-over-period variance analysis.
 
-Workflow (NO multi-hop/decomposer):
+Workflow (single-hop only):
 1. Parse metric + period (deterministic)
 2. Compute variance current vs previous period (deterministic SQL)
-3. Top contributors by dimension (deterministic breakdown)
+3. Additive driver decomposition + classified evidence (degrade-safe)
 4. RAG evidence (fusion.py/document_store if ENABLE_RAG=true)
-5. insight.py narrate: findings + causes + recommendations
+5. Deterministic narrative + recommendations
 6. Create artifact(type='investigation')
 """
 
@@ -16,10 +16,22 @@ from datetime import datetime, timezone
 from typing import Any
 
 from artifact_store import create_artifact
+from agents.investigation_decomposition import DriverContribution, rank_drivers
+from agents.investigation_evidence import EvidenceBundle, gather_evidence
 from cache import CACHE_KEY_VERSION
 from config import settings
 from request_context import get_current_org_id
 from workspace_dataset import resolve_workspace_db_path
+
+_GROUP_COLUMNS_BY_TABLE: dict[str, tuple[str, ...]] = {
+    "fact_production_run": ("machine_id", "product_id", "shift"),
+    "fact_sales_order": ("product_id", "customer_id", "channel"),
+    "fact_downtime": ("machine_id", "reason_code", "shift"),
+    "fact_inventory_on_hand": ("product_id",),
+    "fact_ar_aging": ("customer_id", "bucket"),
+    "fact_project_finance": ("project_id",),
+    "fact_contract_billing": ("contract_id",),
+}
 
 
 def _connect_tenant_db(db_path: str | None = None) -> sqlite3.Connection:
@@ -68,7 +80,7 @@ def _table_exists(conn: Any, table: str, *, connector: str) -> bool:
     )
 
 
-def _get_template(conn: sqlite3.Connection) -> str:
+def _get_template(conn: Any) -> str:
     # Use request context first (most reliable — set by middleware per-request)
     try:
         from metric_registry import get_current_org_template
@@ -156,6 +168,46 @@ def _resolve_metric_table(template: str, metric: str) -> tuple[str, str, str]:
     # Default fallback
     first = next(iter(template_map.values()), ("fact_project_finance", "revenue", "period_date"))
     return first
+
+
+def _exclusive_end(iso_date: str) -> str:
+    try:
+        from datetime import date, timedelta
+
+        return (date.fromisoformat(iso_date) + timedelta(days=1)).isoformat()
+    except ValueError:
+        return iso_date
+
+
+def _drivers_to_contributors(drivers: list[DriverContribution]) -> list[dict[str, Any]]:
+    return [
+        {
+            "dimension": driver.dimension,
+            "value": driver.member,
+            "current": driver.current_value,
+            "previous": driver.previous_value,
+            "change": driver.contribution,
+            "share_pct": driver.share_pct,
+            "evidence_sql": driver.evidence_sql,
+        }
+        for driver in drivers
+    ]
+
+
+def _evidence_bundle_payload(bundle: EvidenceBundle) -> dict[str, Any]:
+    return {
+        "items": [
+            {
+                "evidence_class": item.evidence_class,
+                "statement": item.statement,
+                "sql": item.sql,
+                "document_ref": item.document_ref,
+            }
+            for item in bundle.items
+        ],
+        "data_health_exclusions": list(bundle.data_health_exclusions),
+        "missing": list(bundle.missing),
+    }
 
 
 def _parse_period(period: str) -> tuple[str, str, str, str]:
@@ -367,6 +419,18 @@ def _fetch_rag_evidence(metric: str, period: str) -> list[dict[str, Any]]:
         return []
 
 
+def _search_rag_hits(metric: str, period: str) -> list[dict[str, Any]]:
+    if not settings.ENABLE_RAG:
+        return []
+    try:
+        from document_store import search_documents
+
+        query = f"{metric} {period} thay đổi biến động"
+        return search_documents(query, top_k=3) or []
+    except Exception:
+        return []
+
+
 def run_investigation(
     *,
     metric: str,
@@ -382,16 +446,23 @@ def run_investigation(
     if connector == "sqlite" and not resolved_db_path:
         resolved_db_path = resolve_workspace_db_path(str(settings.DB_PATH or ""), resolved_tenant)
 
-    def _run(conn: Any) -> tuple[str, dict[str, Any], list[dict[str, Any]], str, str]:
+    def _run(conn: Any) -> tuple[str, dict[str, Any], list[dict[str, Any]], dict[str, Any], str, str]:
         template = str(template_slug or "").strip() or _get_template(conn)
         table, value_col, date_col = _resolve_metric_table(template, metric)
 
         if not _table_exists(conn, table, connector=connector):
-            return template, {"error": f"Table '{table}' not found for metric '{metric}' in template '{template}'"}, [], "", ""
+            return (
+                template,
+                {"error": f"Table '{table}' not found for metric '{metric}' in template '{template}'"},
+                [],
+                {"degraded": True, "degrade_reason": "missing_metric_table", "driver_decomposition": [], "evidence_bundle": _evidence_bundle_payload(EvidenceBundle(items=(), data_health_exclusions=(), missing=("không có dữ liệu nền",)))},
+                "",
+                "",
+            )
 
         curr_start, curr_end, prev_start, prev_end = _parse_period(period)
         variance = _compute_variance(conn, table, value_col, date_col, curr_start, curr_end, prev_start, prev_end)
-        contributors = _top_contributors(
+        baseline_contributors = _top_contributors(
             conn,
             table,
             value_col,
@@ -403,15 +474,74 @@ def run_investigation(
             template,
             connector=connector,
         )
-        return template, variance, contributors, prev_start, prev_end
+        enrichment: dict[str, Any] = {
+            "degraded": False,
+            "degrade_reason": "",
+            "driver_decomposition": [],
+            "evidence_bundle": _evidence_bundle_payload(
+                EvidenceBundle(items=(), data_health_exclusions=(), missing=())
+            ),
+        }
+        contributors = baseline_contributors
+        try:
+            group_columns = _GROUP_COLUMNS_BY_TABLE.get(table, ())
+            if group_columns:
+                period_current = (curr_start, _exclusive_end(curr_end))
+                period_previous = (prev_start, _exclusive_end(prev_end))
+
+                def _run_sql(sql: str) -> list[dict[str, Any]]:
+                    rows = conn.execute(sql).fetchall()
+                    return [dict(row) for row in rows]
+
+                drivers = rank_drivers(
+                    table=table,
+                    value_column=value_col,
+                    date_column=date_col,
+                    group_columns=group_columns,
+                    period_current=period_current,
+                    period_previous=period_previous,
+                    run_sql=_run_sql,
+                )
+                if drivers:
+                    contributors = _drivers_to_contributors(drivers)
+                evidence_bundle = gather_evidence(
+                    org_id=resolved_tenant,
+                    template=template,
+                    metric_id=metric,
+                    drivers=drivers,
+                    involved_tables=(table,),
+                    period_label=period,
+                    data_health_findings=None,
+                    rag_search=lambda query: _search_rag_hits(metric, period),
+                )
+                enrichment = {
+                    "degraded": False,
+                    "degrade_reason": "",
+                    "driver_decomposition": contributors,
+                    "evidence_bundle": _evidence_bundle_payload(evidence_bundle),
+                }
+        except Exception as exc:
+            enrichment = {
+                "degraded": True,
+                "degrade_reason": str(exc),
+                "driver_decomposition": [],
+                "evidence_bundle": _evidence_bundle_payload(
+                    EvidenceBundle(
+                        items=(),
+                        data_health_exclusions=(),
+                        missing=("enrichment_failed",),
+                    )
+                ),
+            }
+        return template, variance, contributors, enrichment, prev_start, prev_end
 
     if connector == "postgres":
         with _connect_postgres(resolved_tenant) as conn:
-            template, variance, contributors, prev_start, prev_end = _run(conn)
+            template, variance, contributors, enrichment, prev_start, prev_end = _run(conn)
     else:
         conn = _connect_tenant_db(resolved_db_path)
         try:
-            template, variance, contributors, prev_start, prev_end = _run(conn)
+            template, variance, contributors, enrichment, prev_start, prev_end = _run(conn)
         finally:
             conn.close()
 
@@ -440,6 +570,8 @@ def run_investigation(
         recommendations.append(f"Phân tích chi tiết {contributors[0]['dimension']} = '{contributors[0]['value']}'")
     if rag_evidence:
         recommendations.append("Tham khảo tài liệu nội bộ liên quan đã được trích dẫn")
+    if enrichment["degraded"]:
+        recommendations.append("Kiểm tra bổ sung driver/evidence vì lớp enrichment đã degrade an toàn.")
 
     return {
         "metric": metric,
@@ -450,6 +582,10 @@ def run_investigation(
         "rag_evidence": rag_evidence,
         "narrative": narrative,
         "recommendations": recommendations,
+        "degraded": bool(enrichment["degraded"]),
+        "degrade_reason": str(enrichment["degrade_reason"] or ""),
+        "driver_decomposition": list(enrichment["driver_decomposition"] or []),
+        "evidence_bundle": dict(enrichment["evidence_bundle"] or {}),
         "tenant_id": resolved_tenant,
         "connector": connector,
     }
@@ -513,6 +649,10 @@ def run_and_create_artifact(
             "recommendations": results.get("recommendations", []),
             "variance": results["variance"],
             "contributors": results["contributors"],
+            "degraded": bool(results.get("degraded")),
+            "degrade_reason": results.get("degrade_reason", ""),
+            "driver_decomposition": results.get("driver_decomposition", []),
+            "evidence_bundle": results.get("evidence_bundle", {}),
         },
         generated_by_capability="business_investigation",
         model="deterministic+rag",
