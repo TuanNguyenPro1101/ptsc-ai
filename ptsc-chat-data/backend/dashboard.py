@@ -550,11 +550,13 @@ def _card_state(
     change_abs: float | None,
     metric_issues: list[dict[str, Any]],
     fallback_note: str | None,
+    label: str = "",
 ) -> tuple[str, str | None]:
+    metric_label = (label or "chỉ số này").strip()
     if not readiness_ready:
-        return "locked", "Workspace chưa sẵn sàng nên ORCA chưa thể xác nhận số liệu dashboard."
+        return "locked", "Workspace chưa có dữ liệu — hãy import dữ liệu để ORCA tính được chỉ số này."
     if value is None:
-        return "locked", "Metric path hiện tại chưa trả về giá trị xác thực cho card này."
+        return "locked", f"Chưa đủ dữ liệu để tính '{metric_label}'. Hãy kiểm tra dữ liệu đã import cho chỉ số này rồi thử lại."
     if metric_issues:
         top_issue = metric_issues[0]
         return "partial", str(top_issue.get("title") or fallback_note or "").strip() or None
@@ -604,6 +606,7 @@ def _build_card(
         change_abs=change_abs,
         metric_issues=issue_hits,
         fallback_note=str(spec.get("state_note") or "").strip() or None,
+        label=label,
     )
     return {
         "metric_id": metric_id,
@@ -642,7 +645,7 @@ def _build_chart(spec: dict[str, Any], query: dict[str, Any], *, freshness_ts: s
         columns = list(rows[0].keys())
     unit_metadata = build_unit_metadata(rows, columns) if rows and columns else {}
     state = "ok" if rows else "locked"
-    state_note = None if rows else "Metric path hiện tại chưa trả dữ liệu để vẽ chart này."
+    state_note = None if rows else "Chưa đủ dữ liệu để vẽ biểu đồ này — hãy kiểm tra dữ liệu đã import cho chỉ số liên quan."
     if rows and issue_hits:
         state = "partial"
         state_note = str(issue_hits[0].get("title") or "").strip() or None

@@ -99,6 +99,7 @@ Detailed docs are split out — do not duplicate their content here.
 - [docs/ORCA_E2E_PIPELINE.md](ptsc-chat-data/docs/ORCA_E2E_PIPELINE.md) — **full request→response pipeline walkthrough** (intent → SQL → insight/charts → assembly), derived directly from `backend/` source. Read before changing the query/insight/chart path.
 - [docs/QUICK_REF.md](ptsc-chat-data/docs/QUICK_REF.md) — one-page cheat sheet
 - [docs/API.md](ptsc-chat-data/docs/API.md) — endpoint surface, schemas, streaming envelope
+- [docs/llm-surface-matrix.md](ptsc-chat-data/docs/llm-surface-matrix.md) — **LLM surface governance + claim ledger** (every LLM call site: when, model/timeout, data sent, fallback, user status, prod flag; and what may/may-not be said to a design partner). Read before touching an LLM surface, enabling an LLM flag, or writing partner-facing/marketing copy — the ledger is the guard against trust debt.
 - [docs/DATABASE.md](ptsc-chat-data/docs/DATABASE.md) — schema, KPI catalog, reset/reseed
 - [docs/TESTING.md](ptsc-chat-data/docs/TESTING.md) — pytest, vitest, demo scripts, eval suite
 - [docs/DEPLOYMENT.md](ptsc-chat-data/docs/DEPLOYMENT.md) — production env, gating, smoke
