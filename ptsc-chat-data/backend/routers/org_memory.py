@@ -79,6 +79,17 @@ async def get_approved_endpoint(request: Request, category: str | None = None):
     return {"entries": items, "count": len(items)}
 
 
+@router.get("/export")
+async def export_org_memory_endpoint(request: Request):
+    """Export the approved dictionary as JSON (admin only) — the curated 'asset'.
+
+    Declared before /{entry_id} so the literal path is not captured by the id route.
+    """
+    await _require_admin(request)
+    items = get_approved()
+    return {"entries": items, "count": len(items)}
+
+
 @router.get("/{entry_id}")
 async def get_entry_endpoint(entry_id: str, request: Request):
     """Get a single entry."""

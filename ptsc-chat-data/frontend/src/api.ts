@@ -1276,6 +1276,12 @@ export async function listOrgMemory(params?: { category?: string; status?: strin
   return normalizeApiPayload(await res.json());
 }
 
+export async function exportOrgMemory(): Promise<import('./types').OrgMemoryListResponse> {
+  const res = await apiFetch('/org-memory/export', { headers: pilotHeaders() });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
 export async function createOrgMemoryEntry(body: {
   category: string;
   key: string;

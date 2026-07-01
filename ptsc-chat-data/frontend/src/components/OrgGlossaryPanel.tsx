@@ -6,6 +6,7 @@ import {
   approveOrgMemoryEntry,
   deleteOrgMemoryEntry,
   deprecateOrgMemoryEntry,
+  exportOrgMemory,
 } from '../api';
 import type { OrgMemoryEntry } from '../types';
 
@@ -89,6 +90,21 @@ export function OrgGlossaryPanel({ isAdmin }: Props) {
     }
   };
 
+  const handleExport = async () => {
+    try {
+      const data = await exportOrgMemory();
+      const blob = new Blob([JSON.stringify(data.entries || [], null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'orca-tu-dien.json';
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Không thể xuất từ điển.');
+    }
+  };
+
   const handleApprove = async (id: string) => {
     try {
       await approveOrgMemoryEntry(id);
@@ -145,7 +161,9 @@ export function OrgGlossaryPanel({ isAdmin }: Props) {
     (e) => !(e.status === 'proposed' && e.source === 'feedback_dislike')
   );
 
-  const approvedCount = entries.filter((e) => e.status === 'approved').length;
+  const approved = entries.filter((e) => e.status === 'approved');
+  const approvedCount = approved.length;
+  const countByCat = (cat: string) => approved.filter((e) => e.category === cat).length;
 
   return (
     <div className="p-4 space-y-4 max-w-4xl mx-auto">
@@ -154,16 +172,26 @@ export function OrgGlossaryPanel({ isAdmin }: Props) {
           <h2 className="text-lg font-semibold text-slate-800">Từ điển doanh nghiệp</h2>
           {approvedCount > 0 && (
             <p className="text-xs text-slate-500 mt-0.5">
-              ORCA đã học {approvedCount} thuật ngữ của bạn
+              ORCA đã học {approvedCount} mục · {countByCat('glossary')} thuật ngữ · {countByCat('metric_definition')} định nghĩa KPI · {countByCat('entity_alias')} bí danh
             </p>
           )}
         </div>
-        <button
-          onClick={() => setShowForm(!showForm)}
-          className="px-3 py-1.5 text-xs font-medium bg-slate-800 text-white rounded-md hover:bg-slate-700 transition-colors"
-        >
-          + Thêm
-        </button>
+        <div className="flex gap-2">
+          {approvedCount > 0 && (
+            <button
+              onClick={handleExport}
+              className="px-3 py-1.5 text-xs font-medium border border-slate-300 text-slate-600 rounded-md hover:bg-slate-50 transition-colors"
+            >
+              Xuất từ điển
+            </button>
+          )}
+          <button
+            onClick={() => setShowForm(!showForm)}
+            className="px-3 py-1.5 text-xs font-medium bg-slate-800 text-white rounded-md hover:bg-slate-700 transition-colors"
+          >
+            + Thêm
+          </button>
+        </div>
       </div>
 
       {/* Category filter */}
