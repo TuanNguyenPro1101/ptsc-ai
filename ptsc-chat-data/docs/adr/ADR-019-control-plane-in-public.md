@@ -38,10 +38,14 @@ depth, all driven by one registry:
 2. **Code (L2)** — control-plane stores acquire connections via
    `postgres_pool.acquire_public` (pins `search_path = public`) and qualify
    `public.<table>` in all Postgres SQL.
-3. **Static CI guard (L1)** — `test_no_unqualified_control_plane_reads.py`: each
-   store uses `acquire_public` (no bare `acquire(`) and has no unqualified
-   Postgres SQL for a control-plane table; the per-store table map is a subset of
-   the registry.
+3. **Static CI guard (L1)** — `test_no_unqualified_control_plane_reads.py`: scans
+   **all** `backend/**/*.py` (not a curated store list) for unqualified
+   control-plane Postgres SQL. A file is exempt from the qualification rule only if
+   it *earns* it — declares the pin AND has **zero functions opening an unpinned
+   bare `acquire()`** (per-function, not a per-file substring match). This admits
+   the legitimate dual-dialect pattern (a `_connect`-style helper that pins
+   `public` on Postgres / no-ops on SQLite) yet still catches a file that pins in
+   one helper but leaks in another.
 4. **Runtime fail-loud detector (L3)** — `control_plane_guard.warn_control_plane_shadows`
    runs at startup: logs + Sentry (`alert_class=control_plane_shadow`) if any
    control-plane table is found in a tenant schema. Never silent, never blocks.
@@ -73,3 +77,32 @@ depth, all driven by one registry:
 
 This ADR is the structural follow-up to the store-level fix in PR #18 and the
 audit `docs/audit/bug-class-sweep-pr11-16-2026-06-24.md` (CLASS 1).
+
+## Update — 2026-06-25 (PR #20): learning-plane closed, last branch locked
+
+The **learning store** (`few_shot_examples`, `semantic_sql_cache`, Postgres path in
+`learning_store.py`) was the last branch of this class still uncovered — outside
+`CONTROL_PLANE_TABLES`, so the L1 guard / L3 detector / L4 trigger / L5 sweep never
+saw it — while **`LEARNING_STORE=postgres` is already set on prod** (held dormant
+only by `ENABLE_FEWSHOT_RETRIEVAL=false` + `ENABLE_SEMANTIC_SQL_CACHE=false`): one
+flag flip from live, in a spot no guard watched.
+
+- **Fix:** `_pg_connect`→`acquire_public`; `public.`-qualify all 5 Postgres
+  functions; `few_shot_examples` + `semantic_sql_cache` added to the registry
+  (auto-propagates to detector/trigger/sweep).
+- **L3/L4 now iterate the deduped `{DATABASE_URL, LEARNING_DATABASE_URL}`** so the
+  detector and event trigger cover the learning DB too. **Prod-confirmed
+  `LEARNING_DATABASE_URL == DATABASE_URL`** (same Supabase instance → one trigger
+  covers both).
+- **L1 hardened (`5a669d6`):** the qualification exemption is now *earned
+  per-function* (see item 3), replacing the per-file `"SET search_path TO public"`
+  substring match that would have exempted a mixed file.
+- **Dual-dialect caveat (new):** a store whose SQL string runs on **both** SQLite
+  and Postgres (e.g. `document_store`) CANNOT be `public.`-qualified — `public.`
+  breaks SQLite. Such a store routes every connection through a pin-on-every-
+  connection helper (`document_store._connect`: `SET search_path TO public` on
+  Postgres, no-op on SQLite); only single-dialect `*_postgres` functions get
+  qualified.
+- **Prod cleanup:** found + swept **2 empty learning shadows** in tenant The GenG
+  (created when `ensure_postgres_learning_tables` ran under a tenant `search_path`
+  at startup) → 0 remaining; trigger verified covering both learning tables.
