@@ -68,6 +68,16 @@ New control-plane tables `artifact_series` + `artifact_series_run` (period-idemp
 `board_pack`/`monthly_close`, `ARTIFACT_STATUSES` += `degraded` (CHECK-rewrite DO-block auto-propagates on
 next process boot).
 
+**Reconciliation — why new tables, NOT extend `briefing_*` (decided at commit-1 impl):** the live
+`briefing_schedule/run/delivery` subsystem is *email digest delivery* — daily/weekly, idempotency keyed on
+`scheduled_at` (a wall-clock slot), tracked by `provider_message_id`, in the **operational** store. A series
+differs on three decisive axes: **output** (a durable evidenced artifact vs a fire-and-forget email),
+**idempotency key** (`period_key` = business period "2026-06" vs a timestamp), and **store boundary**
+(control-plane `acquire_public`, artifact-linked FK vs operational email). Grafting period semantics onto the
+live email tables would risk a working pilot feature for no reuse gain; a clean sibling next to `artifacts`
+(shared `_ensure`/DO-block plumbing) is the surgical choice. `series_run.status` carries its own inline CHECK
+(`pending/saved/failed/degraded`) — new table, no DO-block needed.
+
 **Fail-loud finalize gate:** elevate `detect_anomalies` from annotate→BLOCK. `degraded` (missing_rows /
 stale / no as-of) → persist a **held** artifact (`status='degraded'` + reason), **NEVER send**. Clean → `saved`.
 Numbers only from `briefing_defaults.METRIC_SPECS` (digit-gate inherited). Lineage = `data_as_of` (min across
@@ -84,6 +94,9 @@ variance baseline intact, no `error`. Preserve existing artifact content keys (t
 ### Commit plan #3
 1. Series data model — enums, `artifact_series`/`artifact_series_run` tables (+ **`CONTROL_PLANE_TABLES`
    registration**), sqlite migration (next free) + PG init (next free), `find_series_run_for_period`.
+   **✅ SHIPPED** — sqlite migration 035, PG init 025, store CRUD (`create_series`/`get_series`/
+   `create_series_run`/`finalize_series_run`). Gates: ruff 0, SQLite 9 + regression/guard 20, **PG fresh-vol
+   lane 100**, schema clean, demo 9/9. No cache bump.
 2. Investigation harvest rewire (single-hop, degrade-safe) — re-anchor against real `investigation.py`.
 3. Recurring board-pack engine `briefing_artifact_engine.py` + fail-loud finalize gate.
 4. API: `routers/artifacts.py` series CRUD + preview, `internal.py` cron (flag off).

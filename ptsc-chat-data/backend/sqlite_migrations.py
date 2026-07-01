@@ -834,6 +834,46 @@ def _m034_org_memory_dictionary(conn: sqlite3.Connection) -> None:
     _add_column_if_missing(conn, "org_memory", "value_type", "TEXT NOT NULL DEFAULT 'kpi_key'")
 
 
+def _m035_artifact_series(conn: sqlite3.Connection) -> None:
+    """Moat #3: recurring artifact series + per-period run ledger (control-plane).
+
+    Mirrors artifact_store._ensure_artifact_tables_sqlite (belt-and-suspenders, as
+    025_artifacts does). period-keyed idempotency via UNIQUE(series_id, period_key).
+    """
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS artifact_series (
+            id TEXT PRIMARY KEY,
+            tenant_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            title TEXT NOT NULL,
+            frequency TEXT NOT NULL DEFAULT 'monthly',
+            enabled INTEGER NOT NULL DEFAULT 0,
+            owner_user_id TEXT NOT NULL DEFAULT '',
+            config_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_artifact_series_tenant ON artifact_series(tenant_id);
+        CREATE INDEX IF NOT EXISTS idx_artifact_series_tenant_enabled ON artifact_series(tenant_id, enabled);
+
+        CREATE TABLE IF NOT EXISTS artifact_series_run (
+            id TEXT PRIMARY KEY,
+            series_id TEXT NOT NULL,
+            tenant_id TEXT NOT NULL,
+            period_key TEXT NOT NULL,
+            artifact_id TEXT,
+            status TEXT NOT NULL DEFAULT 'pending',
+            data_as_of TEXT,
+            batch_id TEXT NOT NULL DEFAULT '',
+            error TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE (series_id, period_key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_artifact_series_run_series ON artifact_series_run(series_id);
+        CREATE INDEX IF NOT EXISTS idx_artifact_series_run_tenant ON artifact_series_run(tenant_id);
+    """)
+
+
 _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_tenant_id", _m001_tenant_id),
     ("002_org_identity", _m002_org_identity),
@@ -869,6 +909,7 @@ _MIGRATIONS: list[tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("032_org_memory_seed_state", _m032_org_memory_seed_state),
     ("033_user_memory", _m033_user_memory),
     ("034_org_memory_dictionary", _m034_org_memory_dictionary),
+    ("035_artifact_series", _m035_artifact_series),
 ]
 
 

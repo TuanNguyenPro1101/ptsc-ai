@@ -32,6 +32,9 @@ CONTROL_PLANE_TABLES: tuple[str, ...] = (
     "artifact_content",
     "artifact_evidence",
     "artifact_lineage",
+    # Recurring artifact series (cadence) + per-period run ledger
+    "artifact_series",
+    "artifact_series_run",
     # Operational store
     "audit_log",
     "feedback",

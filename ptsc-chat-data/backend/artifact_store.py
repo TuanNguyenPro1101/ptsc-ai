@@ -19,9 +19,16 @@ from typing import Any
 from config import settings
 from request_context import get_current_org_id, get_current_user_id
 
-ARTIFACT_TYPES = ("investigation", "data_health", "import_plan", "web_fusion")
-ARTIFACT_STATUSES = ("pending", "saved", "failed", "archived")
+ARTIFACT_TYPES = ("investigation", "data_health", "import_plan", "web_fusion", "board_pack", "monthly_close")
+ARTIFACT_STATUSES = ("pending", "saved", "failed", "archived", "degraded")
 EVIDENCE_SOURCE_TYPES = ("sql", "rag", "metric", "web")
+
+# Recurring artifact series (moat #3 — cadence). A series is a durable, period-keyed
+# deliverable that produces an artifact each period; distinct from briefing_* (email
+# digests on a wall-clock cadence). `kind` is the artifact `type` a run produces.
+SERIES_KINDS = ("board_pack", "monthly_close", "data_health")
+SERIES_FREQUENCIES = ("monthly", "quarterly")
+SERIES_RUN_STATUSES = ("pending", "saved", "failed", "degraded")
 
 
 @dataclass
@@ -129,6 +136,37 @@ def _ensure_artifact_tables_sqlite(conn: sqlite3.Connection) -> None:
             cache_key TEXT NOT NULL DEFAULT '',
             prompt_version TEXT NOT NULL DEFAULT ''
         );
+
+        CREATE TABLE IF NOT EXISTS artifact_series (
+            id TEXT PRIMARY KEY,
+            tenant_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            title TEXT NOT NULL,
+            frequency TEXT NOT NULL DEFAULT 'monthly',
+            enabled INTEGER NOT NULL DEFAULT 0,
+            owner_user_id TEXT NOT NULL DEFAULT '',
+            config_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_artifact_series_tenant ON artifact_series(tenant_id);
+        CREATE INDEX IF NOT EXISTS idx_artifact_series_tenant_enabled ON artifact_series(tenant_id, enabled);
+
+        CREATE TABLE IF NOT EXISTS artifact_series_run (
+            id TEXT PRIMARY KEY,
+            series_id TEXT NOT NULL,
+            tenant_id TEXT NOT NULL,
+            period_key TEXT NOT NULL,
+            artifact_id TEXT,
+            status TEXT NOT NULL DEFAULT 'pending',
+            data_as_of TEXT,
+            batch_id TEXT NOT NULL DEFAULT '',
+            error TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE (series_id, period_key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_artifact_series_run_series ON artifact_series_run(series_id);
+        CREATE INDEX IF NOT EXISTS idx_artifact_series_run_tenant ON artifact_series_run(tenant_id);
     """)
 
 
@@ -178,6 +216,35 @@ CREATE TABLE IF NOT EXISTS public.artifact_lineage (
     cache_key TEXT NOT NULL DEFAULT '',
     prompt_version TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS public.artifact_series (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('board_pack', 'monthly_close', 'data_health')),
+    title TEXT NOT NULL,
+    frequency TEXT NOT NULL DEFAULT 'monthly' CHECK (frequency IN ('monthly', 'quarterly')),
+    enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    owner_user_id TEXT NOT NULL DEFAULT '',
+    config_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_artifact_series_tenant ON public.artifact_series(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_artifact_series_tenant_enabled ON public.artifact_series(tenant_id, enabled);
+CREATE TABLE IF NOT EXISTS public.artifact_series_run (
+    id TEXT PRIMARY KEY,
+    series_id TEXT NOT NULL REFERENCES public.artifact_series(id) ON DELETE CASCADE,
+    tenant_id TEXT NOT NULL,
+    period_key TEXT NOT NULL,
+    artifact_id TEXT REFERENCES public.artifacts(id) ON DELETE SET NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'saved', 'failed', 'degraded')),
+    data_as_of TIMESTAMPTZ,
+    batch_id TEXT NOT NULL DEFAULT '',
+    error TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (series_id, period_key)
+);
+CREATE INDEX IF NOT EXISTS idx_artifact_series_run_series ON public.artifact_series_run(series_id);
+CREATE INDEX IF NOT EXISTS idx_artifact_series_run_tenant ON public.artifact_series_run(tenant_id);
 """
 
 _pg_tables_ensured = False
@@ -835,6 +902,242 @@ def _archive_artifact_pg(artifact_id: str, tenant_id: str, now: str) -> bool:
             (now, artifact_id, tenant_id),
         )
         return cur.rowcount > 0
+
+
+# ---------------------------------------------------------------------------
+# Artifact series (recurring cadence) — data model + idempotency ledger
+# ---------------------------------------------------------------------------
+# `artifact_series` defines a recurring, durable deliverable (board_pack /
+# monthly_close / data_health) on a period cadence. `artifact_series_run` is the
+# per-period idempotency ledger (UNIQUE(series_id, period_key)) linking each
+# period to the artifact it produced. Distinct from briefing_* (email digests
+# keyed on a wall-clock slot): period-keyed, control-plane, artifact-linked.
+
+def _generate_series_id() -> str:
+    return f"ser_{uuid.uuid4().hex[:16]}"
+
+
+def _generate_series_run_id() -> str:
+    return f"run_{uuid.uuid4().hex[:16]}"
+
+
+def _validate_series_kind(value: str) -> str:
+    normalized = str(value or "").strip()
+    if normalized not in SERIES_KINDS:
+        raise ValueError(f"Unsupported series kind: {normalized}")
+    return normalized
+
+
+def _validate_series_frequency(value: str) -> str:
+    normalized = str(value or "").strip().lower()
+    if normalized not in SERIES_FREQUENCIES:
+        raise ValueError(f"Unsupported series frequency: {normalized}")
+    return normalized
+
+
+def _validate_series_run_status(value: str) -> str:
+    normalized = str(value or "").strip().lower()
+    if normalized not in SERIES_RUN_STATUSES:
+        raise ValueError(f"Unsupported series run status: {normalized}")
+    return normalized
+
+
+def _series_row_to_dict(row: Any) -> dict[str, Any]:
+    d = dict(row)
+    d["enabled"] = bool(d.get("enabled"))
+    cfg = d.pop("config_json", None)
+    if isinstance(cfg, str):
+        try:
+            d["config"] = json.loads(cfg) if cfg else {}
+        except (json.JSONDecodeError, TypeError):
+            d["config"] = {}
+    else:
+        d["config"] = cfg or {}
+    d["created_at"] = str(d.get("created_at") or "")
+    d["updated_at"] = str(d.get("updated_at") or "")
+    return d
+
+
+def _series_run_row_to_dict(row: Any) -> dict[str, Any]:
+    d = dict(row)
+    d["created_at"] = str(d.get("created_at") or "")
+    if d.get("data_as_of") is not None:
+        d["data_as_of"] = str(d["data_as_of"])
+    return d
+
+
+def create_series(
+    *,
+    kind: str,
+    title: str,
+    frequency: str = "monthly",
+    enabled: bool = False,
+    owner_user_id: str = "",
+    config: dict[str, Any] | None = None,
+    tenant_id: str | None = None,
+) -> dict[str, Any]:
+    """Create a recurring artifact series definition."""
+    validated_kind = _validate_series_kind(kind)
+    validated_freq = _validate_series_frequency(frequency)
+    resolved_tenant = _current_tenant_id(tenant_id)
+    series_id = _generate_series_id()
+    now = _now_iso()
+    config_str = json.dumps(config or {}, ensure_ascii=False)
+
+    if _is_postgres():
+        with _connect_postgres() as conn:
+            conn.execute(
+                """INSERT INTO public.artifact_series
+                       (id, tenant_id, kind, title, frequency, enabled, owner_user_id, config_json, created_at, updated_at)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::timestamptz, %s::timestamptz)""",
+                (series_id, resolved_tenant, validated_kind, title, validated_freq,
+                 bool(enabled), owner_user_id, config_str, now, now),
+            )
+    else:
+        conn = _connect_sqlite()
+        try:
+            _ensure_artifact_tables_sqlite(conn)
+            conn.execute(
+                """INSERT INTO artifact_series
+                       (id, tenant_id, kind, title, frequency, enabled, owner_user_id, config_json, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (series_id, resolved_tenant, validated_kind, title, validated_freq,
+                 int(bool(enabled)), owner_user_id, config_str, now, now),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    return {
+        "id": series_id, "tenant_id": resolved_tenant, "kind": validated_kind,
+        "title": title, "frequency": validated_freq, "enabled": bool(enabled),
+        "owner_user_id": owner_user_id, "config": config or {},
+        "created_at": now, "updated_at": now,
+    }
+
+
+def get_series(series_id: str, *, tenant_id: str | None = None) -> dict[str, Any] | None:
+    """Get a single series definition, scoped to tenant."""
+    resolved_tenant = _current_tenant_id(tenant_id)
+    if _is_postgres():
+        with _connect_postgres() as conn:
+            row = conn.execute(
+                "SELECT * FROM public.artifact_series WHERE id = %s AND tenant_id = %s",
+                (series_id, resolved_tenant),
+            ).fetchone()
+            return _series_row_to_dict(row) if row else None
+    conn = _connect_sqlite()
+    try:
+        _ensure_artifact_tables_sqlite(conn)
+        row = conn.execute(
+            "SELECT * FROM artifact_series WHERE id = ? AND tenant_id = ?",
+            (series_id, resolved_tenant),
+        ).fetchone()
+        return _series_row_to_dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def find_series_run_for_period(*, series_id: str, period_key: str) -> dict[str, Any] | None:
+    """Idempotency primitive — the existing run for (series, period) or None.
+
+    Keyed exactly on the UNIQUE(series_id, period_key) constraint so the cadence
+    engine can do `find_series_run_for_period(...) or create_series_run(...)`.
+    """
+    if _is_postgres():
+        with _connect_postgres() as conn:
+            row = conn.execute(
+                "SELECT * FROM public.artifact_series_run WHERE series_id = %s AND period_key = %s LIMIT 1",
+                (series_id, period_key),
+            ).fetchone()
+            return _series_run_row_to_dict(row) if row else None
+    conn = _connect_sqlite()
+    try:
+        _ensure_artifact_tables_sqlite(conn)
+        row = conn.execute(
+            "SELECT * FROM artifact_series_run WHERE series_id = ? AND period_key = ? LIMIT 1",
+            (series_id, period_key),
+        ).fetchone()
+        return _series_run_row_to_dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def create_series_run(
+    *,
+    series_id: str,
+    period_key: str,
+    tenant_id: str | None = None,
+    batch_id: str = "",
+) -> dict[str, Any]:
+    """Create a pending run for a period. Raises on UNIQUE(series_id, period_key).
+
+    Callers guard with find_series_run_for_period first for idempotency.
+    """
+    resolved_tenant = _current_tenant_id(tenant_id)
+    run_id = _generate_series_run_id()
+    now = _now_iso()
+
+    if _is_postgres():
+        with _connect_postgres() as conn:
+            conn.execute(
+                """INSERT INTO public.artifact_series_run
+                       (id, series_id, tenant_id, period_key, status, batch_id, created_at)
+                   VALUES (%s, %s, %s, %s, 'pending', %s, %s::timestamptz)""",
+                (run_id, series_id, resolved_tenant, period_key, batch_id, now),
+            )
+    else:
+        conn = _connect_sqlite()
+        try:
+            _ensure_artifact_tables_sqlite(conn)
+            conn.execute(
+                """INSERT INTO artifact_series_run
+                       (id, series_id, tenant_id, period_key, status, batch_id, created_at)
+                   VALUES (?, ?, ?, ?, 'pending', ?, ?)""",
+                (run_id, series_id, resolved_tenant, period_key, batch_id, now),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    return {
+        "id": run_id, "series_id": series_id, "tenant_id": resolved_tenant,
+        "period_key": period_key, "artifact_id": None, "status": "pending",
+        "data_as_of": None, "batch_id": batch_id, "error": None, "created_at": now,
+    }
+
+
+def finalize_series_run(
+    *,
+    run_id: str,
+    status: str,
+    artifact_id: str | None = None,
+    data_as_of: str | None = None,
+    error: str | None = None,
+) -> None:
+    """Finalize a run — saved (clean) / degraded (held) / failed. Fail-loud status gate."""
+    validated_status = _validate_series_run_status(status)
+    if _is_postgres():
+        with _connect_postgres() as conn:
+            conn.execute(
+                """UPDATE public.artifact_series_run
+                   SET status = %s, artifact_id = %s, data_as_of = %s::timestamptz, error = %s
+                   WHERE id = %s""",
+                (validated_status, artifact_id, data_as_of, error, run_id),
+            )
+        return
+    conn = _connect_sqlite()
+    try:
+        _ensure_artifact_tables_sqlite(conn)
+        conn.execute(
+            """UPDATE artifact_series_run
+               SET status = ?, artifact_id = ?, data_as_of = ?, error = ?
+               WHERE id = ?""",
+            (validated_status, artifact_id, data_as_of, error, run_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def export_artifact_html(artifact_id: str, *, tenant_id: str | None = None) -> str | None:
