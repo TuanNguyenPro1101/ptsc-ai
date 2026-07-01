@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 import uuid
 from datetime import datetime, timezone
@@ -864,6 +865,77 @@ def suggest_glossary_from_import(
             status="proposed",
         )
         created += 1
+    return created
+
+
+_RAG_GLOSSARY_DOC_TYPES = frozenset({"contract", "policy", "regulation"})
+
+# Vietnamese legal defined-term pattern: a quoted term followed by a definition verb.
+_DEFINED_TERM_RE = re.compile(
+    r'["“”\'‘’]([^"“”\'‘’]{2,60})["“”\'‘’]\s*(?:là|nghĩa là|có nghĩa|được hiểu là|được gọi là)\b',
+    re.IGNORECASE,
+)
+# Crude PII skip: drop candidate terms containing an @ or a long digit run.
+_PII_HINT_RE = re.compile(r"@|\d{6,}")
+
+
+def _extract_defined_terms(text: str, *, limit: int = 10) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for m in _DEFINED_TERM_RE.finditer(text or ""):
+        term = (m.group(1) or "").strip()
+        if not (2 <= len(term) <= 60) or _PII_HINT_RE.search(term):
+            continue
+        low = term.lower()
+        if low in seen:
+            continue
+        seen.add(low)
+        out.append(term)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def suggest_glossary_from_document(
+    *,
+    texts: list[str],
+    doc_type: str,
+    tenant_id: str | None = None,
+    max_terms: int = 15,
+) -> int:
+    """Capture defined terms from an ingested legal document as 'proposed' glossary entries (moat #2).
+
+    OFF by default (settings.ENABLE_RAG_GLOSSARY_CAPTURE) — the noisiest capture source. Only runs for
+    contract/policy/regulation docs; conservative quoted-term-plus-definition-verb extractor; crude PII
+    skip; deduped; capped. Glossary is narrative-only. Callers treat this as best-effort (fail-open).
+    """
+    if str(doc_type or "") not in _RAG_GLOSSARY_DOC_TYPES:
+        return 0
+    resolved_tenant = _current_tenant_id(tenant_id)
+    created = 0
+    seen: set[str] = set()
+    for text in texts or []:
+        if created >= max_terms:
+            break
+        for term in _extract_defined_terms(text):
+            if created >= max_terms:
+                break
+            low = term.lower()
+            if low in seen:
+                continue
+            seen.add(low)
+            if _find_entry_id_by_category_key(tenant_id=resolved_tenant, category="glossary", key=term):
+                continue
+            create_entry(
+                category="glossary",
+                key=term,
+                value="",
+                source="rag_ingest",
+                tenant_id=resolved_tenant,
+                created_by="system:rag_flywheel",
+                status="proposed",
+            )
+            created += 1
     return created
 
 

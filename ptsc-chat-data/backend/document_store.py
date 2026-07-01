@@ -874,6 +874,15 @@ def ingest_document(
     chunk_vectors = embed_texts(chunk_texts) if chunk_texts else []
     embed_model = embedding_model_name()
 
+    # Moat #2 flywheel (flag-gated OFF): capture defined terms from legal docs as proposed glossary.
+    if getattr(settings, "ENABLE_RAG_GLOSSARY_CAPTURE", False) and resolved_type in ("contract", "policy", "regulation"):
+        try:
+            from org_memory_store import suggest_glossary_from_document
+
+            suggest_glossary_from_document(texts=chunk_texts, doc_type=resolved_type, tenant_id=resolved_tenant_id)
+        except Exception:
+            _log.warning("rag glossary capture failed (non-fatal)", exc_info=True)
+
     with _connect() as conn:
         conn.execute(
             "DELETE FROM document_chunks WHERE tenant_id = %s AND doc_id = %s",

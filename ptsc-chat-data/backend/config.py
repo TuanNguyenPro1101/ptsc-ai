@@ -113,6 +113,9 @@ class Settings(BaseSettings):
     LEARNING_STORE: str = "sqlite"
     LEARNING_DATABASE_URL: str = ""
     ENABLE_RAG: bool = False
+    # Moat #2: capture defined terms from ingested legal docs as proposed glossary.
+    # OFF — noisiest capture source; enable only after precision is validated on real docs.
+    ENABLE_RAG_GLOSSARY_CAPTURE: bool = False
     RAG_DATABASE_URL: str = ""
     RAG_TOP_K: int = 12
     RAG_SIMILARITY_THRESHOLD: float = 0.15
