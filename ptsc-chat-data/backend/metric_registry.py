@@ -226,6 +226,27 @@ register_lru_clear_hook(load_template_metric_records.cache_clear)
 register_lru_clear_hook(_load_shared_vas_records.cache_clear)
 
 
+def _org_memory_formula_overrides(org_id: str) -> dict[str, str]:
+    """Approved org_memory metric_definition formula overrides {KPI name -> SQL formula}.
+
+    Moat #2 SSoT: the tenant's curated dictionary is the single source for metric formula
+    overrides. Fail-open — the metric catalog is on the SQL-prompt path, so an unreachable
+    control-plane store must degrade to 'no override', never raise.
+    """
+    try:
+        from org_memory_store import get_approved
+
+        out: dict[str, str] = {}
+        for entry in get_approved(tenant_id=org_id, category="metric_definition"):
+            formula = str(entry.get("formula_expression") or "").strip()
+            name = str(entry.get("value") or "").strip()
+            if formula and name:
+                out[name] = formula
+        return out
+    except Exception:
+        return {}
+
+
 def load_effective_metric_records(
     *,
     org_id: str | None = None,
@@ -275,6 +296,15 @@ def load_effective_metric_records(
                 "overridden": True,
             }
         )
+
+    # Moat #2 SSoT: approved org_memory metric formulas win over file-YAML overrides.
+    org_memory_formulas = _org_memory_formula_overrides(resolved_org)
+    if org_memory_formulas:
+        for item in merged:
+            formula = org_memory_formulas.get(str(item.get("name") or "").strip())
+            if formula:
+                item["formula_expression"] = formula
+                item["overridden"] = True
 
     return merged
 

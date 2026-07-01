@@ -724,6 +724,11 @@ def detect_kpis(question: str, *, intent: str = "generic") -> list[str]:
         metric_defs = get_approved(tenant_id=tenant, category="metric_definition")
         org_memory_matches: list[str] = []
         for entry in metric_defs:
+            # H3 (moat #2): only 'kpi_key' entries steer KPI detection. A 'definition'/
+            # formula-only metric_definition entry carries a non-KPI value and must not be
+            # treated as a canonical KPI key.
+            if str(entry.get("value_type", "kpi_key") or "kpi_key") != "kpi_key":
+                continue
             entry_key = str(entry.get("key", "")).lower()
             entry_aliases = [a.lower() for a in entry.get("aliases", [])]
             all_terms = [entry_key] + entry_aliases
