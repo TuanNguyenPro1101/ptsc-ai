@@ -875,9 +875,9 @@ export interface BillingPortalSessionResponse {
 
 export interface ArtifactSummary {
   id: string;
-  type: 'investigation' | 'data_health' | 'import_plan' | 'web_fusion';
+  type: 'investigation' | 'data_health' | 'import_plan' | 'web_fusion' | 'board_pack' | 'monthly_close';
   title: string;
-  status: 'pending' | 'saved' | 'failed' | 'archived';
+  status: 'pending' | 'saved' | 'failed' | 'archived' | 'degraded';
   summary?: string | null;
   created_by: string;
   created_at: string;
@@ -907,6 +907,55 @@ export interface ArtifactDetail extends ArtifactSummary {
 export interface ArtifactListResponse {
   artifacts: ArtifactSummary[];
   count: number;
+}
+
+export interface ArtifactSeries {
+  id: string;
+  tenant_id: string;
+  kind: 'board_pack' | 'monthly_close' | 'data_health';
+  title: string;
+  frequency: 'monthly' | 'quarterly';
+  enabled: boolean;
+  owner_user_id: string;
+  config: Record<string, any>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ArtifactSeriesRun {
+  id: string;
+  series_id: string;
+  tenant_id: string;
+  period_key: string;
+  artifact_id?: string | null;
+  status: 'pending' | 'saved' | 'failed' | 'degraded';
+  data_as_of?: string | null;
+  batch_id: string;
+  error?: string | null;
+  created_at: string;
+}
+
+export interface ArtifactSeriesListResponse {
+  series: ArtifactSeries[];
+  count: number;
+}
+
+export interface ArtifactSeriesDetailResponse {
+  series: ArtifactSeries;
+  runs: ArtifactSeriesRun[];
+}
+
+export interface ArtifactSeriesPreviewResponse {
+  series: ArtifactSeries;
+  period_key: string;
+  preview: boolean;
+  reused: boolean;
+  run: ArtifactSeriesRun | null;
+  artifact: ArtifactDetail;
+  status: 'saved' | 'degraded' | 'failed';
+  data_as_of?: string | null;
+  batch_id?: string | null;
+  error?: string | null;
 }
 
 export interface OrgMemoryEntry {

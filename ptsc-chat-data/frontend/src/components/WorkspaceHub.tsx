@@ -613,7 +613,7 @@ function GlossaryTab() {
 
 /* ─── Reports & Briefings Tab ─── */
 function ReportsBriefingsTab({ org, userEmail }: { org: OrgSummaryResponse; userEmail?: string | null }) {
-  const [section, setSection] = useState<'reports' | 'briefings'>('reports');
+  const [section, setSection] = useState<'reports' | 'series' | 'briefings'>('reports');
 
   return (
     <div className="p-5 sm:p-6 max-w-4xl space-y-4">
@@ -626,17 +626,25 @@ function ReportsBriefingsTab({ org, userEmail }: { org: OrgSummaryResponse; user
           className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${section === 'briefings' ? 'bg-slate-900 text-white' : 'text-slate-500 hover:bg-slate-100'}`}>
           Briefings
         </button>
+        <button onClick={() => setSection('series')}
+          className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${section === 'series' ? 'bg-slate-900 text-white' : 'text-slate-500 hover:bg-slate-100'}`}>
+          Định kỳ
+        </button>
       </div>
 
       {section === 'reports' && (
         <div className="space-y-4">
           <DataHealthCard />
-          <ArtifactsPanel />
+          <ArtifactsPanel org={org} />
         </div>
       )}
 
       {section === 'briefings' && (
         <BriefingsPanel org={org} userEmail={userEmail} />
+      )}
+
+      {section === 'series' && (
+        <ArtifactsPanel org={org} mode="series" />
       )}
     </div>
   );

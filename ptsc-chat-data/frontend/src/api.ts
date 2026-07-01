@@ -1266,6 +1266,69 @@ export async function exportArtifactAsHtml(id: string): Promise<void> {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
+export async function listArtifactSeries(enabledOnly?: boolean): Promise<import('./types').ArtifactSeriesListResponse> {
+  const params = enabledOnly ? '?enabled_only=true' : '';
+  const res = await apiFetch(`/artifacts/series${params}`, { headers: pilotHeaders() });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function createArtifactSeries(payload: {
+  kind: string;
+  title: string;
+  frequency?: string;
+  enabled?: boolean;
+  config?: Record<string, any>;
+}): Promise<import('./types').ArtifactSeries> {
+  const res = await apiFetch('/artifacts/series', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function getArtifactSeries(id: string): Promise<import('./types').ArtifactSeriesDetailResponse> {
+  const res = await apiFetch(`/artifacts/series/${encodeURIComponent(id)}`, { headers: pilotHeaders() });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function updateArtifactSeries(
+  id: string,
+  payload: { title?: string; frequency?: string; enabled?: boolean; config?: Record<string, any> | null },
+): Promise<import('./types').ArtifactSeries> {
+  const res = await apiFetch(`/artifacts/series/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function deleteArtifactSeries(id: string): Promise<void> {
+  const res = await apiFetch(`/artifacts/series/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: pilotHeaders(),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+}
+
+export async function previewArtifactSeries(
+  id: string,
+  payload?: { period_key?: string | null },
+): Promise<import('./types').ArtifactSeriesPreviewResponse> {
+  const res = await apiFetch(`/artifacts/series/${encodeURIComponent(id)}/preview`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify(payload || {}),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
 export async function listOrgMemory(params?: { category?: string; status?: string }): Promise<import('./types').OrgMemoryListResponse> {
   const qs = new URLSearchParams();
   if (params?.category) qs.set('category', params.category);

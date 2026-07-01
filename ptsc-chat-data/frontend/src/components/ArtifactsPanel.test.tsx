@@ -5,14 +5,23 @@ vi.mock('../api', () => ({
   listArtifacts: vi.fn(),
   getArtifact: vi.fn(),
   archiveArtifact: vi.fn(),
+  listArtifactSeries: vi.fn(),
+  getArtifactSeries: vi.fn(),
+  createArtifactSeries: vi.fn(),
+  updateArtifactSeries: vi.fn(),
+  previewArtifactSeries: vi.fn(),
   getArtifactExportUrl: (id: string) => `/api/artifacts/${id}/export`,
 }));
 
-import { listArtifacts, getArtifact } from '../api';
+import { listArtifacts, getArtifact, listArtifactSeries, getArtifactSeries, previewArtifactSeries } from '../api';
 import { ArtifactsPanel } from './ArtifactsPanel';
 
 const mockList = listArtifacts as unknown as ReturnType<typeof vi.fn>;
 const mockGet = getArtifact as unknown as ReturnType<typeof vi.fn>;
+const mockListSeries = listArtifactSeries as unknown as ReturnType<typeof vi.fn>;
+const mockGetSeries = getArtifactSeries as unknown as ReturnType<typeof vi.fn>;
+const mockPreviewSeries = previewArtifactSeries as unknown as ReturnType<typeof vi.fn>;
+const baseOrg = { org_id: 'org-1', org_name: 'Test Org', industry: 'heavy_industry', plan: 'growth', role: 'admin' } as const;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -21,7 +30,7 @@ beforeEach(() => {
 describe('ArtifactsPanel', () => {
   it('renders empty state with helpful message', async () => {
     mockList.mockResolvedValue({ artifacts: [], count: 0 });
-    render(<ArtifactsPanel />);
+    render(<ArtifactsPanel org={baseOrg} />);
     await waitFor(() => {
       expect(screen.getByText(/Chưa có báo cáo/)).toBeInTheDocument();
     });
@@ -35,7 +44,7 @@ describe('ArtifactsPanel', () => {
       ],
       count: 2,
     });
-    render(<ArtifactsPanel />);
+    render(<ArtifactsPanel org={baseOrg} />);
     await waitFor(() => {
       expect(screen.getByText('Revenue Q1')).toBeInTheDocument();
       expect(screen.getByText('Scan Jan')).toBeInTheDocument();
@@ -56,7 +65,7 @@ describe('ArtifactsPanel', () => {
       content: { variance: 10 }, evidence: [{ source_type: 'sql', source_ref: '', citation: 'SQL evidence', confidence: 0.9 }],
       lineage: { query_id: 'q1', semantic_version: 'v1', dataset_version: 'd1', cache_key: 'c1', prompt_version: 'p1' },
     });
-    render(<ArtifactsPanel />);
+    render(<ArtifactsPanel org={baseOrg} />);
     await waitFor(() => screen.getByText('Test Report'));
     fireEvent.click(screen.getByText('Test Report'));
     await waitFor(() => {
@@ -68,10 +77,99 @@ describe('ArtifactsPanel', () => {
 
   it('shows error state with retry button', async () => {
     mockList.mockRejectedValue(new Error('Network error'));
-    render(<ArtifactsPanel />);
+    render(<ArtifactsPanel org={baseOrg} />);
     await waitFor(() => {
       expect(screen.getByText(/Network error/)).toBeInTheDocument();
       expect(screen.getByText('Thử lại')).toBeInTheDocument();
     });
+  });
+
+  it('renders recurring series mode with degraded preview badge', async () => {
+    mockListSeries.mockResolvedValue({
+      series: [
+        {
+          id: 'ser_1',
+          tenant_id: 'org-1',
+          kind: 'board_pack',
+          title: 'Board pack hàng tháng',
+          frequency: 'monthly',
+          enabled: true,
+          owner_user_id: 'owner@example.com',
+          config: {},
+          created_at: '2026-07-01T00:00:00Z',
+          updated_at: '2026-07-01T00:00:00Z',
+        },
+      ],
+      count: 1,
+    });
+    mockGetSeries.mockResolvedValue({
+      series: {
+        id: 'ser_1',
+        tenant_id: 'org-1',
+        kind: 'board_pack',
+        title: 'Board pack hàng tháng',
+        frequency: 'monthly',
+        enabled: true,
+        owner_user_id: 'owner@example.com',
+        config: {},
+        created_at: '2026-07-01T00:00:00Z',
+        updated_at: '2026-07-01T00:00:00Z',
+      },
+      runs: [
+        {
+          id: 'run_1',
+          series_id: 'ser_1',
+          tenant_id: 'org-1',
+          period_key: '2026-07',
+          artifact_id: 'art_1',
+          status: 'degraded',
+          data_as_of: '2026-07-01T00:00:00+00:00',
+          batch_id: 'batch-1',
+          error: 'missing_rows:sales_revenue',
+          created_at: '2026-07-01T00:00:00Z',
+        },
+      ],
+    });
+    mockPreviewSeries.mockResolvedValue({
+      series: {
+        id: 'ser_1',
+        tenant_id: 'org-1',
+        kind: 'board_pack',
+        title: 'Board pack hàng tháng',
+        frequency: 'monthly',
+        enabled: true,
+        owner_user_id: 'owner@example.com',
+        config: {},
+        created_at: '2026-07-01T00:00:00Z',
+        updated_at: '2026-07-01T00:00:00Z',
+      },
+      period_key: '2026-07',
+      preview: true,
+      reused: false,
+      run: null,
+      artifact: {
+        id: '',
+        type: 'board_pack',
+        title: 'Board pack hàng tháng · 2026-07',
+        status: 'degraded',
+        summary: 'missing_rows:sales_revenue',
+        created_by: 'agent',
+        created_at: '',
+        content: {},
+        evidence: [],
+        lineage: { query_id: '', semantic_version: '', dataset_version: 'heavy_industry', cache_key: '', prompt_version: 'v1' },
+      },
+      status: 'degraded',
+      data_as_of: null,
+      batch_id: 'batch-1',
+      error: 'missing_rows:sales_revenue',
+    });
+
+    render(<ArtifactsPanel org={baseOrg} mode="series" />);
+
+    expect(await screen.findByText('Board pack hàng tháng')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    expect(await screen.findByTestId('series-preview-card')).toBeInTheDocument();
+    expect(screen.getAllByText(/Held \/ degraded/).length).toBeGreaterThan(0);
   });
 });
