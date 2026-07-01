@@ -25,8 +25,8 @@ const DASHBOARD_FIXTURE: OrgDashboardResponse = {
       affected_kpis: ['sales_revenue'],
       business_impact: null,
       likely_cause: 'Thiếu product master.',
-      remediation_steps: [],
-      actions: [],
+      remediation_steps: ['Sửa product master', 'Upload lại batch'],
+      actions: [{ type: 'recheck' }],
       owner: null,
       status: 'open',
       source_batch_id: 'batch-1',
@@ -124,12 +124,15 @@ describe('DashboardView', () => {
   it('renders grouped cards, issues, and forwards Ask ORCA / Investigate actions', () => {
     const onAskOrca = vi.fn();
     const onInvestigate = vi.fn();
+    const onRunRecheck = vi.fn().mockResolvedValue(undefined);
 
     render(
       <DashboardView
         data={DASHBOARD_FIXTURE}
         onAskOrca={onAskOrca}
         onInvestigate={onInvestigate}
+        onRunRecheck={onRunRecheck}
+        canRunRecheck={true}
       />,
     );
 
@@ -137,11 +140,20 @@ describe('DashboardView', () => {
     // Appears twice: once as the open data-issue title, once as the card's state note.
     expect(screen.getAllByText('Một phần doanh thu có thể thiếu do import drop.')).toHaveLength(2);
     expect(screen.getByTestId('chart-view')).toBeInTheDocument();
+    expect(screen.getByText('sales_revenue')).toBeInTheDocument();
+    expect(screen.getByText('Bước khắc phục')).toBeInTheDocument();
+    expect(screen.getByText('Sửa product master')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Hỏi ORCA' }));
     expect(onAskOrca).toHaveBeenCalledWith('Xu hướng doanh thu theo tháng');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Điều tra' }));
-    expect(onInvestigate).toHaveBeenCalledWith('sales_revenue');
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm nguyên nhân giảm doanh thu' }));
+    expect(onInvestigate).toHaveBeenCalledWith(DASHBOARD_FIXTURE.cards[0].drill_context);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hỏi ORCA cách sửa' }));
+    expect(onAskOrca).toHaveBeenCalledWith(expect.stringContaining('Một phần doanh thu có thể thiếu do import drop.'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Chạy recheck' }));
+    expect(onRunRecheck).toHaveBeenCalledTimes(1);
   });
 });

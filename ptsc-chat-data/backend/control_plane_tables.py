@@ -24,6 +24,9 @@ CONTROL_PLANE_TABLES: tuple[str, ...] = (
     # RAG document store
     "documents",
     "document_chunks",
+    # Learning store
+    "few_shot_examples",
+    "semantic_sql_cache",
     # Artifacts (control plane v9)
     "artifacts",
     "artifact_content",

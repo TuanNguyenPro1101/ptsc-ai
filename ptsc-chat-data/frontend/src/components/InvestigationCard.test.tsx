@@ -36,13 +36,21 @@ describe('InvestigationCard', () => {
 
   it('auto-runs when metric and period are pre-filled', async () => {
     mockRun.mockResolvedValue(inv('Revenue decreased 15%', {
-      contributors: [{ dim: 'region', value: 'North' }],
+      contributors: [{
+        dimension: 'machine_name', value: 'CNC 1', current: 1200, previous: 1500, change: -300,
+      }],
+      recommendations: ['Kiểm tra lại batch tháng hiện tại'],
     }));
     render(<InvestigationCard defaultMetric="revenue" defaultPeriod="Q1 2024" />);
     await waitFor(() => {
       expect(mockRun).toHaveBeenCalledWith({ metric: 'revenue', period: 'Q1 2024' });
       expect(screen.getByText('Revenue decreased 15%')).toBeInTheDocument();
     });
+    expect(screen.getByText('Máy · CNC 1')).toBeInTheDocument();
+    expect(screen.getByText('Hiện tại: 1.200 đ')).toBeInTheDocument();
+    expect(screen.getByText('Kỳ trước: 1.500 đ')).toBeInTheDocument();
+    expect(screen.getByText('-300 đ')).toBeInTheDocument();
+    expect(screen.getByText('Kiểm tra lại batch tháng hiện tại')).toBeInTheDocument();
   });
 
   it('shows toast on successful result', async () => {
@@ -59,6 +67,20 @@ describe('InvestigationCard', () => {
     await waitFor(() => {
       expect(screen.getByText('Chưa đủ dữ liệu để điều tra kỳ này.')).toBeInTheDocument();
     });
+  });
+
+  it('shows the honest manual gate instead of auto-running when the card lacks a valid comparison window', () => {
+    render(
+      <InvestigationCard
+        defaultMetric="sales_revenue"
+        defaultPeriod="2026-05"
+        autoRunBlockedMessage="Cần ≥2 kỳ dữ liệu để phân tích biến động"
+      />,
+    );
+    expect(mockRun).not.toHaveBeenCalled();
+    expect(screen.getByText('Cần ≥2 kỳ dữ liệu để phân tích biến động')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('sales_revenue')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('2026-05')).toBeInTheDocument();
   });
 
   it('has export PDF button on result', async () => {

@@ -1,6 +1,8 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import type {
+  DashboardDrillContext,
   DashboardChartPanel,
+  DataIssueRecord,
   DashboardMetricCard,
   MetricUnit,
   OrgDashboardResponse,
@@ -27,6 +29,19 @@ const CARD_GROUPS: { title: string; subtitle: string; metricIds: string[] }[] = 
     title: 'Thương mại & Tài chính',
     subtitle: 'Doanh thu, biên lợi nhuận, công nợ, tồn kho',
     metricIds: ['sales_revenue', 'gross_margin_by_sku', 'ar_days_outstanding', 'inventory_on_hand_days'],
+  },
+];
+
+const CHART_GROUPS: { title: string; subtitle: string; chartIds: string[] }[] = [
+  {
+    title: 'Operations Cockpit',
+    subtitle: 'OEE, downtime, lỗi và bám kế hoạch vận hành',
+    chartIds: ['oee_trend', 'oee_by_machine', 'downtime_pareto', 'defect_by_line', 'defect_by_product', 'production_line_output'],
+  },
+  {
+    title: 'Commercial Cockpit',
+    subtitle: 'Doanh thu theo kênh và chất lượng doanh thu theo SKU',
+    chartIds: ['sales_channel_mom', 'revenue_margin_by_sku'],
   },
 ];
 
@@ -118,15 +133,15 @@ function stateBadgeTone(state: DashboardMetricCard['state'] | DashboardChartPane
 }
 
 function stateLabel(state: DashboardMetricCard['state'] | DashboardChartPanel['state']): string {
-  if (state === 'ok') return 'Ổn định';
-  if (state === 'partial') return 'Một phần';
-  return 'Khoá';
+  if (state === 'ok') return 'Đủ dữ liệu';
+  if (state === 'partial') return 'Thiếu một phần';
+  return 'Cần thêm dữ liệu';
 }
 
 function stateTooltip(state: DashboardMetricCard['state'] | DashboardChartPanel['state']): string {
-  if (state === 'ok') return 'Ổn định: đủ dữ liệu, số liệu đã xác thực.';
-  if (state === 'partial') return 'Một phần: thiếu một phần dữ liệu hoặc đang có vấn đề chất lượng — xem ghi chú bên dưới.';
-  return 'Khoá: chưa có dữ liệu cho chỉ số này (cần import thêm).';
+  if (state === 'ok') return 'Đủ dữ liệu: ORCA đủ dữ liệu để tính chỉ số này.';
+  if (state === 'partial') return 'Thiếu một phần: ORCA tính được chỉ số nhưng đang thiếu một phần dữ liệu hoặc có vấn đề chất lượng cần kiểm tra.';
+  return 'Cần thêm dữ liệu: ORCA chưa có đủ dữ liệu để tính chỉ số này một cách đáng tin cậy.';
 }
 
 function entityLine(card: DashboardMetricCard): string | null {
@@ -135,6 +150,43 @@ function entityLine(card: DashboardMetricCard): string | null {
   const label = entity?.label;
   if (!value && !label) return null;
   return [value, label].filter(Boolean).join(' · ');
+}
+
+function investigateCtaLabel(metricId: string): string {
+  if (metricId === 'sales_revenue') return 'Tìm nguyên nhân giảm doanh thu';
+  if (metricId === 'oee') return 'Xem máy/ca kéo OEE xuống';
+  if (metricId === 'defect_rate') return 'Xem công đoạn kéo tỷ lệ lỗi lên';
+  if (metricId === 'downtime_hours_by_reason') return 'Xem lý do dừng máy';
+  if (metricId === 'production_yield') return 'Xem lệch sản lượng';
+  if (metricId === 'otd_pct') return 'Xem lý do giao hàng trễ';
+  if (metricId === 'gross_margin_by_sku') return 'Xem SKU kéo biên xuống';
+  if (metricId === 'ar_days_outstanding') return 'Xem khách hàng kéo công nợ lên';
+  if (metricId === 'inventory_on_hand_days') return 'Xem SKU kéo tồn kho lên';
+  return 'Điều tra KPI này';
+}
+
+function formatIssueScope(issue: DataIssueRecord): string | null {
+  const scope = issue.scope || {};
+  const parts = [
+    scope.table ? `Bảng ${String(scope.table)}` : null,
+    scope.field ? `trường ${String(scope.field)}` : null,
+    scope.period ? `kỳ ${String(scope.period)}` : null,
+    scope.entity ? `đối tượng ${String(scope.entity)}` : null,
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
+function buildIssueHelpQuestion(issue: DataIssueRecord): string {
+  const affected = issue.affected_kpis?.length ? `KPI ảnh hưởng: ${issue.affected_kpis.join(', ')}.` : '';
+  const scope = formatIssueScope(issue) ? `Phạm vi: ${formatIssueScope(issue)}.` : '';
+  const samples = issue.sample_values?.length ? `Mẫu lỗi: ${issue.sample_values.join(', ')}.` : '';
+  const cause = issue.likely_cause ? `Khả năng nguyên nhân: ${issue.likely_cause}.` : '';
+  const steps = issue.remediation_steps?.length ? `Các bước đã gợi ý: ${issue.remediation_steps.join('; ')}.` : '';
+  return `Hãy hướng dẫn cách xử lý vấn đề dữ liệu này cho dashboard: ${issue.title}. ${affected} ${scope} ${samples} ${cause} ${steps}`.replace(/\s+/g, ' ').trim();
+}
+
+function hasRecheckAction(issue: DataIssueRecord): boolean {
+  return Array.isArray(issue.actions) && issue.actions.some((item) => item?.type === 'recheck');
 }
 
 function MiniTable({ chart }: { chart: DashboardChartPanel }) {
@@ -174,7 +226,9 @@ function MiniTable({ chart }: { chart: DashboardChartPanel }) {
 interface DashboardViewProps {
   data: OrgDashboardResponse;
   onAskOrca: (question: string) => void;
-  onInvestigate: (metricId: string) => void;
+  onInvestigate: (drillContext: DashboardDrillContext) => void;
+  onRunRecheck?: () => Promise<void>;
+  canRunRecheck?: boolean;
   investigatingMetric?: string | null;
 }
 
@@ -183,7 +237,7 @@ function MetricCard({
 }: {
   card: DashboardMetricCard;
   onAskOrca: (q: string) => void;
-  onInvestigate: (metricId: string) => void;
+  onInvestigate: (drillContext: DashboardDrillContext) => void;
   investigating: boolean;
 }) {
   const hasDelta = card.change_abs != null && card.change_pct != null;
@@ -243,19 +297,28 @@ function MetricCard({
         </button>
         <button
           type="button"
-          onClick={() => onInvestigate(card.metric_id)}
+          onClick={() => onInvestigate(card.drill_context)}
           disabled={investigating}
           className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition-all hover:border-slate-300 hover:bg-slate-50 disabled:opacity-50"
         >
           <Search className="h-4 w-4" />
-          {investigating ? 'Đang điều tra…' : 'Điều tra'}
+          {investigating ? 'Đang điều tra…' : investigateCtaLabel(card.metric_id)}
         </button>
       </div>
     </article>
   );
 }
 
-export function DashboardView({ data, onAskOrca, onInvestigate, investigatingMetric }: DashboardViewProps) {
+export function DashboardView({
+  data,
+  onAskOrca,
+  onInvestigate,
+  onRunRecheck,
+  canRunRecheck = false,
+  investigatingMetric,
+}: DashboardViewProps) {
+  const [recheckingIssueId, setRecheckingIssueId] = useState<string | null>(null);
+  const [recheckError, setRecheckError] = useState('');
   const cardsById = useMemo(() => {
     const map = new Map<string, DashboardMetricCard>();
     for (const card of data.cards) map.set(card.metric_id, card);
@@ -266,6 +329,15 @@ export function DashboardView({ data, onAskOrca, onInvestigate, investigatingMet
   const ungrouped = useMemo(
     () => data.cards.filter((card) => !groupedIds.has(card.metric_id)),
     [data.cards, groupedIds],
+  );
+  const chartGroups = useMemo(
+    () => CHART_GROUPS.map((group) => ({
+      ...group,
+      charts: group.chartIds
+        .map((chartId) => data.charts.find((chart) => chart.chart_id === chartId))
+        .filter(Boolean) as DashboardChartPanel[],
+    })).filter((group) => group.charts.length > 0),
+    [data.charts],
   );
 
   const issueHeadline = useMemo(() => {
@@ -284,6 +356,19 @@ export function DashboardView({ data, onAskOrca, onInvestigate, investigatingMet
       investigating={investigatingMetric === card.metric_id}
     />
   );
+
+  const handleRecheck = async (issue: DataIssueRecord) => {
+    if (!onRunRecheck) return;
+    setRecheckingIssueId(issue.id);
+    setRecheckError('');
+    try {
+      await onRunRecheck();
+    } catch (error) {
+      setRecheckError(error instanceof Error ? error.message : 'Không thể chạy recheck lúc này.');
+    } finally {
+      setRecheckingIssueId(null);
+    }
+  };
 
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 py-5 sm:px-6 lg:px-8">
@@ -309,7 +394,7 @@ export function DashboardView({ data, onAskOrca, onInvestigate, investigatingMet
               ) : (
                 <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600">
                   Mọi KPI bên dưới đi qua cùng một metric path xác định với chat — số trên dashboard luôn khớp số khi hỏi.
-                  Khi thiếu dữ liệu hoặc đang có vấn đề chất lượng, dashboard báo thẳng &ldquo;một phần&rdquo; hoặc &ldquo;khoá&rdquo; thay vì đoán số.
+                  Khi thiếu dữ liệu hoặc đang có vấn đề chất lượng, dashboard báo thẳng &ldquo;thiếu một phần&rdquo; hoặc &ldquo;cần thêm dữ liệu&rdquo; thay vì đoán số.
                 </p>
               )}
             </div>
@@ -344,6 +429,9 @@ export function DashboardView({ data, onAskOrca, onInvestigate, investigatingMet
             <AlertTriangle className="h-4 w-4" />
             Vấn đề dữ liệu đang mở
           </div>
+          {recheckError && (
+            <p className="mt-2 text-xs text-rose-700">{recheckError}</p>
+          )}
           <div className="mt-3 grid gap-3 lg:grid-cols-3">
             {data.issues.map((issue) => (
               <article key={issue.id} className="rounded-xl border border-amber-200 bg-white px-4 py-3">
@@ -356,6 +444,60 @@ export function DashboardView({ data, onAskOrca, onInvestigate, investigatingMet
                 {issue.likely_cause && (
                   <p className="mt-2 text-xs leading-relaxed text-slate-600">{issue.likely_cause}</p>
                 )}
+                {issue.affected_kpis.length > 0 && (
+                  <div className="mt-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">KPI ảnh hưởng</p>
+                    <p className="mt-1 text-xs text-slate-700">{issue.affected_kpis.join(', ')}</p>
+                  </div>
+                )}
+                {formatIssueScope(issue) && (
+                  <div className="mt-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">Phạm vi</p>
+                    <p className="mt-1 text-xs text-slate-700">{formatIssueScope(issue)}</p>
+                  </div>
+                )}
+                {issue.sample_values.length > 0 && (
+                  <div className="mt-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">Mẫu lỗi</p>
+                    <p className="mt-1 text-xs text-slate-700">{issue.sample_values.join(', ')}</p>
+                  </div>
+                )}
+                {issue.business_impact && (
+                  <div className="mt-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">Tác động kinh doanh</p>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-700">{issue.business_impact}</p>
+                  </div>
+                )}
+                {issue.remediation_steps.length > 0 && (
+                  <div className="mt-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">Bước khắc phục</p>
+                    <ul className="mt-1 space-y-1 text-xs text-slate-700">
+                      {issue.remediation_steps.map((step, index) => (
+                        <li key={`${issue.id}-step-${index}`} className="rounded-md bg-slate-50 px-2 py-1">{step}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onAskOrca(buildIssueHelpQuestion(issue))}
+                    className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white transition-all hover:bg-slate-800"
+                  >
+                    <MessageSquareText className="h-3.5 w-3.5" />
+                    Hỏi ORCA cách sửa
+                  </button>
+                  {hasRecheckAction(issue) && onRunRecheck && canRunRecheck && (
+                    <button
+                      type="button"
+                      onClick={() => { void handleRecheck(issue); }}
+                      disabled={recheckingIssueId === issue.id}
+                      className="inline-flex items-center gap-2 rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs font-semibold text-amber-900 transition-all hover:bg-amber-50 disabled:opacity-50"
+                    >
+                      {recheckingIssueId === issue.id ? 'Đang recheck…' : 'Chạy recheck'}
+                    </button>
+                  )}
+                </div>
               </article>
             ))}
           </div>
@@ -389,13 +531,14 @@ export function DashboardView({ data, onAskOrca, onInvestigate, investigatingMet
         </section>
       )}
 
-      {data.charts.length > 0 && (
-        <section className="space-y-3">
-          <div className="border-b border-slate-100 pb-2">
-            <h3 className="text-base font-bold tracking-tight text-slate-900">Xu hướng & phân tích</h3>
+      {chartGroups.length > 0 && chartGroups.map((group) => (
+        <section key={group.title} className="space-y-3">
+          <div className="flex items-baseline justify-between gap-3 border-b border-slate-100 pb-2">
+            <h3 className="text-base font-bold tracking-tight text-slate-900">{group.title}</h3>
+            <p className="hidden text-xs text-slate-500 sm:block">{group.subtitle}</p>
           </div>
           <div className="grid gap-4 xl:grid-cols-2">
-            {data.charts.map((chart) => {
+            {group.charts.map((chart) => {
               const renderable = canRenderChart(chart);
               return (
                 <article key={chart.chart_id} className="rounded-[24px] border border-slate-200 bg-white px-5 py-5 shadow-sm">
@@ -416,8 +559,6 @@ export function DashboardView({ data, onAskOrca, onInvestigate, investigatingMet
 
                   <div className="mt-4 rounded-2xl border border-slate-100 bg-slate-50/70 p-3">
                     {chart.charts[0] && renderable ? (
-                      // ChartView is h-full → it needs an explicitly-sized parent or it collapses to
-                      // 0px (the blank-chart bug). Mirror ResultPanel's fixed chart height.
                       <div className="min-h-[280px] h-[300px] sm:h-[340px]">
                         <ChartView
                           config={chart.charts[0]}
@@ -444,7 +585,7 @@ export function DashboardView({ data, onAskOrca, onInvestigate, investigatingMet
             })}
           </div>
         </section>
-      )}
+      ))}
     </div>
   );
 }

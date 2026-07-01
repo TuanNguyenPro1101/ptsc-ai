@@ -171,6 +171,34 @@ _CHART_SPECS: tuple[dict[str, Any], ...] = (
         "drill_metric": "oee",
     },
     {
+        "chart_id": "oee_by_machine",
+        "title": "OEE Theo Máy",
+        "description": "So sánh OEE hiện tại theo từng máy/dây chuyền.",
+        "question": "Máy nào có OEE thấp nhất hiện tại",
+        "plan": {
+            "query_mode": "ranking",
+            "kpis": ["oee"],
+            "dimensions": ["machine_name"],
+            "limit": 8,
+        },
+        "chart": {
+            "type": "bar",
+            "x_key": "machine_name",
+            "y_keys": ["oee"],
+            "title": "OEE Theo Máy",
+            "description": "Máy có OEE thấp cần điều tra trước.",
+            "colors": ["#0f766e"],
+        },
+        "column_labels": {
+            "machine_name": "Máy",
+            "production_line": "Dây chuyền",
+            "oee": "OEE",
+            "actual_qty": "Sản lượng thực tế",
+            "defect_qty": "Số lỗi",
+        },
+        "drill_metric": "oee",
+    },
+    {
         "chart_id": "production_line_output",
         "title": "Sản lượng Theo Dây Chuyền",
         "description": "So sánh thực tế và kế hoạch theo production line.",
@@ -191,6 +219,89 @@ _CHART_SPECS: tuple[dict[str, Any], ...] = (
         },
         "column_labels": {"production_line": "Dây chuyền", "output_actual": "Thực tế", "output_planned": "Kế hoạch"},
         "drill_metric": "production_yield",
+    },
+    {
+        "chart_id": "downtime_pareto",
+        "title": "Pareto Dừng Máy Theo Lý Do",
+        "description": "Giờ dừng máy được gom theo reason code và sắp xếp giảm dần.",
+        "question": "Downtime theo nguyên nhân hiện tại",
+        "plan": {
+            "query_mode": "ranking",
+            "kpis": ["downtime_hours_by_reason"],
+            "limit": 20,
+        },
+        "chart": {
+            "type": "combo",
+            "x_key": "reason_code",
+            "y_keys": ["downtime_hours", "cumulative_share_pct"],
+            "title": "Pareto Dừng Máy Theo Lý Do",
+            "description": "Bar = giờ dừng máy, line = % cộng dồn.",
+            "colors": ["#b45309", "#0f766e"],
+        },
+        "column_labels": {
+            "reason_code": "Nguyên nhân",
+            "downtime_hours": "Giờ dừng máy",
+            "incident_count": "Số sự cố",
+            "cumulative_share_pct": "% cộng dồn",
+            "reason_rank": "Thứ hạng",
+        },
+        "drill_metric": "downtime_hours_by_reason",
+        "transform_rows": lambda rows: _downtime_pareto_rows(rows),
+    },
+    {
+        "chart_id": "defect_by_line",
+        "title": "Lỗi Theo Dây Chuyền",
+        "description": "Theo dõi tỷ lệ lỗi và số lỗi thực tế theo production line.",
+        "question": "Tỷ lệ lỗi theo dây chuyền hiện tại",
+        "plan": {
+            "query_mode": "comparison",
+            "kpis": ["defect_rate"],
+            "dimensions": ["production_line"],
+            "limit": 8,
+        },
+        "chart": {
+            "type": "combo",
+            "x_key": "production_line",
+            "y_keys": ["defect_rate_pct", "defect_qty"],
+            "title": "Lỗi Theo Dây Chuyền",
+            "description": "Bar = tỷ lệ lỗi, line = số lượng lỗi.",
+            "colors": ["#dc2626", "#0f766e"],
+        },
+        "column_labels": {
+            "production_line": "Dây chuyền",
+            "defect_rate_pct": "Tỷ lệ lỗi",
+            "defect_qty": "Số lỗi",
+            "output_actual": "Sản lượng thực tế",
+            "output_planned": "Kế hoạch",
+        },
+        "drill_metric": "defect_rate",
+    },
+    {
+        "chart_id": "defect_by_product",
+        "title": "Lỗi Theo Sản Phẩm",
+        "description": "SKU nào đang kéo tỷ lệ lỗi tăng lên.",
+        "question": "Tỷ lệ lỗi theo sản phẩm hiện tại",
+        "plan": {
+            "query_mode": "ranking",
+            "kpis": ["defect_rate"],
+            "dimensions": ["product_name"],
+            "limit": 8,
+        },
+        "chart": {
+            "type": "combo",
+            "x_key": "product_name",
+            "y_keys": ["defect_rate_pct", "defect_qty"],
+            "title": "Lỗi Theo Sản Phẩm",
+            "description": "Bar = tỷ lệ lỗi, line = số lượng lỗi theo SKU.",
+            "colors": ["#ea580c", "#1d4ed8"],
+        },
+        "column_labels": {
+            "product_name": "Sản phẩm",
+            "defect_rate_pct": "Tỷ lệ lỗi",
+            "defect_qty": "Số lỗi",
+            "actual_qty": "Sản lượng thực tế",
+        },
+        "drill_metric": "defect_rate",
     },
     {
         "chart_id": "sales_channel_mom",
@@ -216,27 +327,32 @@ _CHART_SPECS: tuple[dict[str, Any], ...] = (
         "drill_metric": "sales_revenue",
     },
     {
-        "chart_id": "downtime_trend",
-        "title": "Xu hướng Downtime",
-        "description": "Tổng giờ dừng máy theo tháng.",
-        "question": "Xu hướng downtime theo tháng",
+        "chart_id": "revenue_margin_by_sku",
+        "title": "Doanh Thu vs Biên Theo SKU",
+        "description": "Xếp hạng SKU theo doanh thu và biên lợi nhuận gộp từ cùng metric path xác định.",
+        "question": "Doanh thu và biên lợi nhuận theo SKU hiện tại",
         "plan": {
-            "query_mode": "trend",
-            "kpis": ["downtime_hours_by_reason"],
-            "time_grain": "month",
-            "limit": 6,
+            "query_mode": "ranking",
+            "kpis": ["gross_margin_by_sku"],
+            "dimensions": ["product_name"],
+            "limit": 8,
         },
         "chart": {
-            "type": "line",
-            "x_key": "period",
-            "y_keys": ["downtime_hours"],
-            "title": "Xu hướng Downtime",
-            "description": "Theo dõi tổng giờ dừng máy 6 tháng gần nhất.",
-            "colors": ["#b45309"],
-            "brushable": True,
+            "type": "combo",
+            "x_key": "product_name",
+            "y_keys": ["sales_revenue", "gross_margin_pct"],
+            "title": "Doanh Thu vs Biên Theo SKU",
+            "description": "Bar = doanh thu, line = biên lợi nhuận gộp.",
+            "colors": ["#0f766e", "#7c3aed"],
         },
-        "column_labels": {"period": "Tháng", "downtime_hours": "Giờ dừng máy"},
-        "drill_metric": "downtime_hours_by_reason",
+        "column_labels": {
+            "product_name": "SKU / Sản phẩm",
+            "sales_revenue": "Doanh thu",
+            "gross_margin_pct": "Biên lợi nhuận",
+            "gross_profit": "Lợi nhuận gộp",
+            "total_qty": "Số lượng bán",
+        },
+        "drill_metric": "gross_margin_by_sku",
     },
 )
 
@@ -395,6 +511,37 @@ def _build_entity_payload(spec: dict[str, Any], row: dict[str, Any] | None) -> d
     return payload
 
 
+def _downtime_pareto_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    totals: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        reason_code = str(row.get("reason_code") or "unknown").strip() or "unknown"
+        downtime_hours = _numeric(row.get("downtime_hours")) or 0.0
+        incident_count = int(_numeric(row.get("incident_count")) or 0)
+        bucket = totals.setdefault(
+            reason_code,
+            {"reason_code": reason_code, "downtime_hours": 0.0, "incident_count": 0},
+        )
+        bucket["downtime_hours"] += downtime_hours
+        bucket["incident_count"] += incident_count
+
+    ordered = sorted(totals.values(), key=lambda item: float(item["downtime_hours"]), reverse=True)
+    total_hours = sum(float(item["downtime_hours"]) for item in ordered)
+    cumulative_hours = 0.0
+    output: list[dict[str, Any]] = []
+    for index, item in enumerate(ordered, start=1):
+        cumulative_hours += float(item["downtime_hours"])
+        output.append(
+            {
+                "reason_code": item["reason_code"],
+                "downtime_hours": round(float(item["downtime_hours"]), 2),
+                "incident_count": int(item["incident_count"]),
+                "cumulative_share_pct": round((cumulative_hours * 100.0 / total_hours), 2) if total_hours > 0 else None,
+                "reason_rank": index,
+            }
+        )
+    return output
+
+
 def _card_state(
     *,
     value: float | None,
@@ -483,11 +630,26 @@ def _build_chart(spec: dict[str, Any], query: dict[str, Any], *, freshness_ts: s
     metric_id = str(spec.get("drill_metric") or "").strip()
     issue_hits = _metric_issues(metric_id, issues)
     rows = list(query.get("rows") or [])
+    transformed = callable(spec.get("transform_rows"))
+    if transformed:
+        rows = list(spec["transform_rows"](rows))
+    columns = list(spec.get("columns") or [])
+    if not columns and transformed and rows:
+        columns = list(rows[0].keys())
+    if not columns:
+        columns = list(query.get("columns") or [])
+    if not columns and rows:
+        columns = list(rows[0].keys())
+    unit_metadata = build_unit_metadata(rows, columns) if rows and columns else {}
     state = "ok" if rows else "locked"
     state_note = None if rows else "Metric path hiện tại chưa trả dữ liệu để vẽ chart này."
     if rows and issue_hits:
         state = "partial"
         state_note = str(issue_hits[0].get("title") or "").strip() or None
+    if rows and not issue_hits and str(spec.get("chart_id") or "") == "downtime_pareto":
+        top_three = [str(item.get("reason_code") or "").strip() for item in rows[:3] if str(item.get("reason_code") or "").strip()]
+        if top_three:
+            state_note = f"Top 3 nguyên nhân đang chiếm nhiều giờ dừng máy nhất: {', '.join(top_three)}."
     return {
         "chart_id": str(spec.get("chart_id") or ""),
         "title": str(spec.get("title") or ""),
@@ -495,16 +657,13 @@ def _build_chart(spec: dict[str, Any], query: dict[str, Any], *, freshness_ts: s
         "state": state,
         "state_note": state_note,
         "freshness_ts": freshness_ts,
-        "columns": list(query.get("columns") or []),
+        "columns": columns,
         # Spec-provided VN labels win over the humanizer (which leaves half-translated keys
         # like "doanh thu this tháng" for revenue_this_month).
-        "column_labels": {**dict(query.get("column_labels") or {}), **dict(spec.get("column_labels") or {})},
+        "column_labels": {**field_labels(columns), **dict(query.get("column_labels") or {}), **dict(spec.get("column_labels") or {})},
         "rows": rows,
         "charts": [dict(spec.get("chart") or {})] if query.get("rows") else [],
-        "unit_metadata": {
-            key: unit.model_dump()
-            for key, unit in dict(query.get("unit_metadata") or {}).items()
-        },
+        "unit_metadata": {key: unit.model_dump() for key, unit in unit_metadata.items()},
         "drill_context": {
             "metric": metric_id,
             "filters": {},

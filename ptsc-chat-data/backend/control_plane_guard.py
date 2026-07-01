@@ -36,10 +36,24 @@ _EVENT_TRIGGER_FN = "public.orca_block_control_plane_shadow"
 
 
 def _postgres_enabled() -> bool:
-    return (
-        str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres"
-        or str(settings.OPERATIONS_STORE or "").strip().lower() == "postgres"
-    )
+    return bool(_control_plane_database_urls())
+
+
+def _control_plane_database_urls() -> list[str]:
+    urls: list[str] = []
+    seen: set[str] = set()
+    for raw in (
+        settings.DATABASE_URL,
+        settings.LEARNING_DATABASE_URL,
+    ):
+        url = str(raw or "").strip()
+        if not url.startswith("postgres"):
+            continue
+        if url in seen:
+            continue
+        seen.add(url)
+        urls.append(url)
+    return urls
 
 
 def _cp_array_literal() -> str:
@@ -107,18 +121,23 @@ def install_control_plane_shadow_guard() -> None:
         return
     if not _postgres_enabled():
         return
-    database_url = str(settings.DATABASE_URL or "").strip()
-    if not database_url:
-        return
-    try:
-        from postgres_pool import acquire
+    from postgres_pool import acquire
 
-        with acquire(database_url, org_id="default") as conn:
-            conn.execute(_trigger_function_sql())
-            conn.execute(_install_trigger_sql())
-        logger.info("control_plane_guard: shadow-blocking event trigger installed (%d tables)", len(CONTROL_PLANE_TABLES))
-    except Exception:
-        logger.warning("control_plane_guard: trigger install failed (fail-open)", exc_info=True)
+    installed = 0
+    for database_url in _control_plane_database_urls():
+        try:
+            with acquire(database_url, org_id="default") as conn:
+                conn.execute(_trigger_function_sql())
+                conn.execute(_install_trigger_sql())
+            installed += 1
+        except Exception:
+            logger.warning("control_plane_guard: trigger install failed (fail-open)", exc_info=True)
+    if installed:
+        logger.info(
+            "control_plane_guard: shadow-blocking event trigger installed on %d database(s) (%d tables)",
+            installed,
+            len(CONTROL_PLANE_TABLES),
+        )
 
 
 def warn_control_plane_shadows() -> None:
@@ -126,30 +145,29 @@ def warn_control_plane_shadows() -> None:
     schema. Observability only — never blocks startup."""
     if not _postgres_enabled():
         return
-    database_url = str(settings.DATABASE_URL or "").strip()
-    if not database_url:
-        return
-    try:
-        from postgres_pool import acquire
+    from postgres_pool import acquire
 
-        with acquire(database_url, org_id="default") as conn:
-            conn.execute("SET search_path TO public")
-            shadows = detect_control_plane_shadows(conn)
-        if not shadows:
-            return
-        labels = ",".join(f"{schema}.{table}" for schema, table in shadows)
-        logger.warning("control_plane_shadow: %d shadow table(s) in tenant schemas: %s", len(shadows), labels)
+    all_shadows: list[tuple[str, str]] = []
+    for database_url in _control_plane_database_urls():
         try:
-            import sentry_sdk
-
-            sentry_sdk.capture_event(
-                {
-                    "level": "error",
-                    "message": f"control_plane_shadow count={len(shadows)} tables={labels}",
-                    "tags": {"alert_class": "control_plane_shadow"},
-                }
-            )
+            with acquire(database_url, org_id="default") as conn:
+                conn.execute("SET search_path TO public")
+                all_shadows.extend(detect_control_plane_shadows(conn))
         except Exception:
-            pass
+            logger.warning("control_plane_guard: shadow detection failed (fail-open)", exc_info=True)
+    if not all_shadows:
+        return
+    labels = ",".join(f"{schema}.{table}" for schema, table in all_shadows)
+    logger.warning("control_plane_shadow: %d shadow table(s) in tenant schemas: %s", len(all_shadows), labels)
+    try:
+        import sentry_sdk
+
+        sentry_sdk.capture_event(
+            {
+                "level": "error",
+                "message": f"control_plane_shadow count={len(all_shadows)} tables={labels}",
+                "tags": {"alert_class": "control_plane_shadow"},
+            }
+        )
     except Exception:
-        logger.warning("control_plane_guard: shadow detection failed (fail-open)", exc_info=True)
+        pass
