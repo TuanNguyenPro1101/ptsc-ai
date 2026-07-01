@@ -64,6 +64,8 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         "032_org_memory_seed_state",
         # Phase 1 M1 — per-user private memory (capture-only)
         "033_user_memory",
+        "034_org_memory_dictionary",
+        "035_artifact_series",
     ]
     assert run_migrations(db_path) == _ALL
     assert run_migrations(db_path) == []
@@ -134,6 +136,15 @@ def test_sqlite_multi_tenant_migration_is_idempotent(tmp_path) -> None:
         }
         assert _columns(conn, "org_memory_seed_state") >= {
             "tenant_id", "template_slug", "seed_version", "seeded_at",
+        }
+        assert _columns(conn, "org_memory") >= {"formula_expression", "value_type"}
+        assert _columns(conn, "artifact_series") >= {
+            "id", "tenant_id", "kind", "title", "frequency", "enabled",
+            "owner_user_id", "config_json", "created_at", "updated_at",
+        }
+        assert _columns(conn, "artifact_series_run") >= {
+            "id", "series_id", "tenant_id", "period_key", "artifact_id", "status",
+            "data_as_of", "batch_id", "error", "created_at",
         }
 
         # 018 — activation_keys table

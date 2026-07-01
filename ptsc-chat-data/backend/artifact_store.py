@@ -1016,6 +1016,52 @@ def create_series(
     }
 
 
+def list_series(
+    *,
+    enabled_only: bool = False,
+    tenant_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """List recurring artifact series for a tenant."""
+    resolved_tenant = _current_tenant_id(tenant_id)
+    if _is_postgres():
+        with _connect_postgres() as conn:
+            if enabled_only:
+                rows = conn.execute(
+                    """SELECT * FROM public.artifact_series
+                       WHERE tenant_id = %s AND enabled = TRUE
+                       ORDER BY updated_at DESC, created_at DESC""",
+                    (resolved_tenant,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """SELECT * FROM public.artifact_series
+                       WHERE tenant_id = %s
+                       ORDER BY updated_at DESC, created_at DESC""",
+                    (resolved_tenant,),
+                ).fetchall()
+            return [_series_row_to_dict(row) for row in rows]
+    conn = _connect_sqlite()
+    try:
+        _ensure_artifact_tables_sqlite(conn)
+        if enabled_only:
+            rows = conn.execute(
+                """SELECT * FROM artifact_series
+                   WHERE tenant_id = ? AND enabled = 1
+                   ORDER BY updated_at DESC, created_at DESC""",
+                (resolved_tenant,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """SELECT * FROM artifact_series
+                   WHERE tenant_id = ?
+                   ORDER BY updated_at DESC, created_at DESC""",
+                (resolved_tenant,),
+            ).fetchall()
+        return [_series_row_to_dict(row) for row in rows]
+    finally:
+        conn.close()
+
+
 def get_series(series_id: str, *, tenant_id: str | None = None) -> dict[str, Any] | None:
     """Get a single series definition, scoped to tenant."""
     resolved_tenant = _current_tenant_id(tenant_id)
@@ -1034,6 +1080,110 @@ def get_series(series_id: str, *, tenant_id: str | None = None) -> dict[str, Any
             (series_id, resolved_tenant),
         ).fetchone()
         return _series_row_to_dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def update_series(
+    series_id: str,
+    *,
+    title: str | None = None,
+    frequency: str | None = None,
+    enabled: bool | None = None,
+    config: dict[str, Any] | None = None,
+    tenant_id: str | None = None,
+) -> dict[str, Any] | None:
+    resolved_tenant = _current_tenant_id(tenant_id)
+    now = _now_iso()
+    existing = get_series(series_id, tenant_id=resolved_tenant)
+    if not existing:
+        return None
+
+    next_title = str(title or existing["title"]).strip() or str(existing["title"])
+    next_frequency = _validate_series_frequency(frequency or str(existing["frequency"]))
+    next_enabled = bool(existing["enabled"] if enabled is None else enabled)
+    next_config = config if config is not None else dict(existing.get("config") or {})
+    config_str = json.dumps(next_config, ensure_ascii=False)
+
+    if _is_postgres():
+        with _connect_postgres() as conn:
+            conn.execute(
+                """UPDATE public.artifact_series
+                   SET title = %s,
+                       frequency = %s,
+                       enabled = %s,
+                       config_json = %s::jsonb,
+                       updated_at = %s::timestamptz
+                   WHERE id = %s AND tenant_id = %s""",
+                (next_title, next_frequency, next_enabled, config_str, now, series_id, resolved_tenant),
+            )
+    else:
+        conn = _connect_sqlite()
+        try:
+            _ensure_artifact_tables_sqlite(conn)
+            conn.execute(
+                """UPDATE artifact_series
+                   SET title = ?, frequency = ?, enabled = ?, config_json = ?, updated_at = ?
+                   WHERE id = ? AND tenant_id = ?""",
+                (next_title, next_frequency, int(next_enabled), config_str, now, series_id, resolved_tenant),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    return get_series(series_id, tenant_id=resolved_tenant)
+
+
+def delete_series(series_id: str, *, tenant_id: str | None = None) -> bool:
+    resolved_tenant = _current_tenant_id(tenant_id)
+    if _is_postgres():
+        with _connect_postgres() as conn:
+            cur = conn.execute(
+                "DELETE FROM public.artifact_series WHERE id = %s AND tenant_id = %s",
+                (series_id, resolved_tenant),
+            )
+            return cur.rowcount > 0
+    conn = _connect_sqlite()
+    try:
+        _ensure_artifact_tables_sqlite(conn)
+        cur = conn.execute(
+            "DELETE FROM artifact_series WHERE id = ? AND tenant_id = ?",
+            (series_id, resolved_tenant),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+def list_series_runs(
+    *,
+    series_id: str,
+    tenant_id: str | None = None,
+    limit: int = 12,
+) -> list[dict[str, Any]]:
+    resolved_tenant = _current_tenant_id(tenant_id)
+    bounded_limit = max(min(int(limit or 12), 50), 1)
+    if _is_postgres():
+        with _connect_postgres() as conn:
+            rows = conn.execute(
+                """SELECT * FROM public.artifact_series_run
+                   WHERE series_id = %s AND tenant_id = %s
+                   ORDER BY created_at DESC
+                   LIMIT %s""",
+                (series_id, resolved_tenant, bounded_limit),
+            ).fetchall()
+            return [_series_run_row_to_dict(row) for row in rows]
+    conn = _connect_sqlite()
+    try:
+        _ensure_artifact_tables_sqlite(conn)
+        rows = conn.execute(
+            """SELECT * FROM artifact_series_run
+               WHERE series_id = ? AND tenant_id = ?
+               ORDER BY created_at DESC
+               LIMIT ?""",
+            (series_id, resolved_tenant, bounded_limit),
+        ).fetchall()
+        return [_series_run_row_to_dict(row) for row in rows]
     finally:
         conn.close()
 

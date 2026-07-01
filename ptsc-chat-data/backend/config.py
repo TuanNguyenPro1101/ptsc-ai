@@ -207,6 +207,7 @@ class Settings(BaseSettings):
     SUPPORT_PHONE: str = "+84 347 670 303"
     SUPPORT_ADDRESS: str = "ORCA AI · Hồ Chí Minh, Việt Nam"
     EMAIL_BRIEFINGS_ENABLED: bool = False
+    ARTIFACT_SERIES_ENABLED: bool = False
     INTERNAL_CRON_SECRET: str = ""
     # Comma-separated emails with cross-tenant superadmin access (cohort monitor, key management).
     SUPERADMIN_EMAILS: str = ""
