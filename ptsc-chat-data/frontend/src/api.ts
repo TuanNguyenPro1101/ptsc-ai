@@ -1283,6 +1283,8 @@ export async function createOrgMemoryEntry(body: {
   aliases?: string[];
   source?: string;
   confidence?: number;
+  formula_expression?: string;
+  value_type?: string;
 }): Promise<import('./types').OrgMemoryEntry> {
   const res = await apiFetch('/org-memory', {
     method: 'POST',
@@ -1301,6 +1303,8 @@ export async function updateOrgMemoryEntry(id: string, body: {
   source?: string;
   confidence?: number;
   status?: string;
+  formula_expression?: string;
+  value_type?: string;
 }): Promise<import('./types').OrgMemoryEntry> {
   const res = await apiFetch(`/org-memory/${encodeURIComponent(id)}`, {
     method: 'PATCH',

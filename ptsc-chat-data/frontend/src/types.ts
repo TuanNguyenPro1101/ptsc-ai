@@ -922,6 +922,8 @@ export interface OrgMemoryEntry {
   created_by: string;
   approved_by: string;
   created_at: string;
+  formula_expression?: string;
+  value_type?: string;
 }
 
 export interface OrgMemoryListResponse {

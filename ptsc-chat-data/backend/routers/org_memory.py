@@ -31,6 +31,8 @@ class CreateEntryRequest(BaseModel):
     aliases: list[str] | None = None
     source: str = ""
     confidence: float | None = None
+    formula_expression: str = ""
+    value_type: str = "kpi_key"
 
 
 class UpdateEntryRequest(BaseModel):
@@ -41,6 +43,8 @@ class UpdateEntryRequest(BaseModel):
     source: str | None = None
     confidence: float | None = None
     status: str | None = None
+    formula_expression: str | None = None
+    value_type: str | None = None
 
 
 async def _require_member(request: Request) -> dict:
@@ -91,6 +95,8 @@ async def create_entry_endpoint(body: CreateEntryRequest, request: Request):
     await _require_admin(request)
     if body.category not in ("glossary", "entity_alias", "metric_definition"):
         raise HTTPException(status_code=400, detail="Invalid category")
+    if body.value_type not in ("kpi_key", "definition"):
+        raise HTTPException(status_code=400, detail="Invalid value_type")
     entry = create_entry(
         category=body.category,
         key=body.key,
@@ -98,6 +104,8 @@ async def create_entry_endpoint(body: CreateEntryRequest, request: Request):
         aliases=body.aliases,
         source=body.source,
         confidence=body.confidence,
+        formula_expression=body.formula_expression,
+        value_type=body.value_type,
     )
     return entry
 
@@ -110,6 +118,8 @@ async def update_entry_endpoint(entry_id: str, body: UpdateEntryRequest, request
         raise HTTPException(status_code=400, detail="Invalid category")
     if body.status is not None and body.status not in ("proposed", "approved", "deprecated"):
         raise HTTPException(status_code=400, detail="Invalid status")
+    if body.value_type is not None and body.value_type not in ("kpi_key", "definition"):
+        raise HTTPException(status_code=400, detail="Invalid value_type")
     entry = update_entry(
         entry_id,
         category=body.category,
@@ -119,6 +129,8 @@ async def update_entry_endpoint(entry_id: str, body: UpdateEntryRequest, request
         source=body.source,
         confidence=body.confidence,
         status=body.status,
+        formula_expression=body.formula_expression,
+        value_type=body.value_type,
     )
     if not entry:
         raise HTTPException(status_code=404, detail="Entry not found")

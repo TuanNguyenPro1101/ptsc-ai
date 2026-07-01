@@ -46,6 +46,7 @@ export function OrgGlossaryPanel({ isAdmin }: Props) {
   const [formKey, setFormKey] = useState('');
   const [formValue, setFormValue] = useState('');
   const [formAliases, setFormAliases] = useState('');
+  const [formFormula, setFormFormula] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const load = useCallback(async () => {
@@ -72,11 +73,14 @@ export function OrgGlossaryPanel({ isAdmin }: Props) {
         key: formKey.trim(),
         value: formValue.trim(),
         aliases: formAliases ? formAliases.split(',').map((s) => s.trim()).filter(Boolean) : undefined,
+        formula_expression: formCategory === 'metric_definition' ? formFormula.trim() : '',
+        value_type: 'kpi_key',
       });
       setShowForm(false);
       setFormKey('');
       setFormValue('');
       setFormAliases('');
+      setFormFormula('');
       load();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Không thể tạo mục.');
@@ -222,6 +226,21 @@ export function OrgGlossaryPanel({ isAdmin }: Props) {
                 className="w-full px-2 py-1.5 text-sm border border-slate-200 rounded-md focus:outline-none focus:ring-1 focus:ring-cyan-300"
               />
             </div>
+            {formCategory === 'metric_definition' && (
+              <div className="sm:col-span-2">
+                <label className="text-[11px] text-slate-500 block mb-0.5">Công thức (SQL, tùy chọn)</label>
+                <textarea
+                  value={formFormula}
+                  onChange={(e) => setFormFormula(e.target.value)}
+                  placeholder="vd: SUM(ar) / NULLIF(SUM(revenue), 0) * 30"
+                  rows={2}
+                  className="w-full px-2 py-1.5 text-sm border border-slate-200 rounded-md font-mono focus:outline-none focus:ring-1 focus:ring-cyan-300"
+                />
+                <p className="text-[10px] text-slate-400 mt-0.5">
+                  Ưu tiên dùng công thức của bạn khi tính KPI này (gợi ý cho AI, không thay thế cứng).
+                </p>
+              </div>
+            )}
           </div>
           <div className="flex gap-2">
             <button
