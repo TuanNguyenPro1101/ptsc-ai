@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
 from config import settings
 from observability import utcnow_iso
+
+logger = logging.getLogger(__name__)
 
 
 def _yaml_module():
@@ -62,6 +65,25 @@ def save_override_payload(org_id: str, payload: dict[str, Any]) -> Path:
     else:
         serialized = json.dumps(normalized, ensure_ascii=False, indent=2)
     path.write_text(serialized, encoding="utf-8")
+
+    # Observability (moat M1 gate): on the Postgres connector this file lives on
+    # the ephemeral Railway container FS (no volume) → it is wiped on the next
+    # deploy, silently reverting the override to the template default. Make the
+    # non-durable write LOUD until this override class migrates into org_memory.
+    # See docs/audit/durability-class-sweep-2026-07-02.md.
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        logger.warning(
+            "tenant_override_ephemeral_write org_id=%s path=%s — non-durable on Postgres, "
+            "lost on next deploy (see durability-class-sweep-2026-07-02)",
+            normalized["org_id"],
+            path,
+        )
+        try:
+            import sentry_sdk
+
+            sentry_sdk.capture_message("tenant_override_ephemeral_write", level="warning")
+        except Exception:
+            pass
 
     # Invalidate per-org query-cache and template LRU caches so callers see
     # the new override immediately without a process restart.
