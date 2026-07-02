@@ -86,7 +86,7 @@ PTSC AI **khong canh tranh truc tiep** voi Microsoft Copilot/M365. Hai san pham 
 
 **Test & CI**
 - Backend pytest: **421 passed / 0 failed / 18 skipped** (16 demo + 2 Postgres-gated), frontend vitest **36 passed / 9 files**.
-- Demo V4 9-question script: 9/9 PASS ([demo-results/demo-9q-local-verify.json](demo-results/demo-9q-local-verify.json)).
+- Demo V4 9-question script: 9/9 PASS.
 - CI gate ([github workflow](../../.github/workflows/ptsc-chat-data-ci.yml)): backend pytest + frontend vitest + frontend build + Demo V4 9Q matrix (sqlite green, postgres stub).
 
 ### Khoang trong (closed - check off)
@@ -459,7 +459,7 @@ Tech execution co the chay trong **3 ngay**:
 - [fna-data-contract.md](fna-data-contract.md) - F&A Excel import contract
 
 **Demo & validation outputs**
-- [demo-results/demo-9q-local-verify.json](demo-results/demo-9q-local-verify.json) - demo V4 SQLite latest run
+- `demo-9q-local-verify-sqlite.json` - demo V4 SQLite verification output (regenerated)
 - `demo-9q-local-verify-postgres.json` - demo V4 Postgres run (sau khi seed)
 - `fna-validation/<ts>-<connector>.json` - FNA quality reports (C1)
 - `fna-validation/reconciliation-<ts>-<connector>.json` - reconciliation reports (C3)

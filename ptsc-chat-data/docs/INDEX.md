@@ -33,7 +33,7 @@ Navigation hub for everything in `ptsc-chat-data/docs/`. ORCA is a multi-tenant 
 ## I want to test
 
 - [TESTING.md](TESTING.md) — pytest, vitest, demo scripts, eval suite
-- [demo-results/](demo-results/) — captured demo run output (15q, 9q V4)
+- [demo-results/](demo-results/) — output dir for eval/demo scripts (regenerated on run; not a committed baseline)
 - `scripts/check_schema_sync.py` — drift guard between `semantic.py` SCHEMA_DDL and `templates/heavy_industry/schema.sql`
 - `scripts/seed_curated_few_shots.py --all --dry-run` — preview curated few-shot seeding
 
@@ -44,7 +44,6 @@ Navigation hub for everything in `ptsc-chat-data/docs/`. ORCA is a multi-tenant 
 - [RAG.md](RAG.md) — document ingestion/search for contracts, policies, letters, audit reports
 - [rollout-roadmap.md](rollout-roadmap.md) — phased rollout plan + gating decisions (legacy PTSC pilot reference)
 - [runbook/](runbook/) — operational runbooks (secret rotation, etc.)
-- [sprints/](sprints/) — one-time CTO/dev sprint briefs and review packets
 
 ## I need to troubleshoot
 
@@ -66,8 +65,7 @@ docs/
 ├── PUBLIC_DEMO.md                ← public/marketing demo config
 ├── fna-data-contract.md          ← F&A Excel/CSV import contract
 ├── rollout-roadmap.md            ← multi-phase rollout plan (legacy PTSC pilot)
-├── adr/                          ← Architecture Decision Records (10 retroactive)
-├── sprints/                      ← one-time sprint briefs and review packets
+├── adr/                          ← Architecture Decision Records
 ├── template-enrichment/          ← v2 template enrichment design hub
 │   ├── README.md                 ← entry point
 │   ├── phase-a-kpi-lock.md       ← 59-KPI Phase A lock
@@ -83,11 +81,7 @@ docs/
 ├── sample-rag/                   ← VN oil & gas / EPC sample contracts (RAG corpus)
 ├── runbook/                      ← operational runbooks
 ├── legal/                        ← legal / compliance docs
-├── demo-results/
-│   ├── demo-9q-local-verify.json       ← V4 demo
-│   ├── demo-9q-results.json
-│   ├── demo-15q-results.json           ← legacy 15q demo
-│   └── demo-15q-scenarios-results.md
+├── demo-results/                ← eval/demo script output (regenerated on run)
 └── troubleshooting/
     ├── common-errors.md
     ├── database.md
