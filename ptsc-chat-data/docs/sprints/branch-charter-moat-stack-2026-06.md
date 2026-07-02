@@ -86,6 +86,13 @@ the milestone **stays dormant** — do not merge it because it exists.
 | User keeps asking "why did X move?" and wants evidence per driver | **M2** Investigation |
 | User asks for a periodic report / board pack / monthly close | **M3** Artifact cadence |
 
+> **M1 also has a concrete prod-durability driver (2026-07-02 durability sweep).** `tenant_overrides`
+> KPI/label overrides are **ephemeral on prod** (FS, Railway has no volume → wiped every deploy). An
+> interim loud `tenant_override_ephemeral_write` warning already shipped to v7 (`fix/prod-durability-2026-07-02`);
+> **the durable fix IS M1** (migrate `formula_expression` → `org_memory`/Postgres). **Concrete trigger:**
+> a pilot admin edits a definition (`PATCH /api/orgs/current/definitions`) → the warning fires → promote M1.
+> See [../audit/durability-class-sweep-2026-07-02.md](../audit/durability-class-sweep-2026-07-02.md).
+
 Promotion path per milestone: cherry-pick → fresh branch off v7 → full CI (billing fixed) →
 fresh-vol PG lane + 4-template regression → CTO merge → prod verify (Railway serving SHA + FE + health).
 **M1 additionally requires** treating the `sql-v88` cache bump as a query-semantics change (full smoke).
