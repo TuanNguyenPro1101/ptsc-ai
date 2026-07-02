@@ -557,7 +557,6 @@ Execution docs remain useful, but they are subordinate:
 - [03-industry-templates-catalog.md](03-industry-templates-catalog.md) — reusable semantic template direction.
 - [04-execution-todos.md](04-execution-todos.md) — operational task backlog.
 - [06-security-implementation-guide.md](06-security-implementation-guide.md) — governance and trust hardening.
-- [07-ui-scope-freeze-report.md](07-ui-scope-freeze-report.md) — public UI release state.
 
 If a future task improves conversion but weakens trust, semantics, or governance, it is probably not worth doing.
 

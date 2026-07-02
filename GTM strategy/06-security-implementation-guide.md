@@ -16,7 +16,6 @@ Tài liệu này = **security audit + execution plan**. Audit hôm nay tìm th�
 
 **Đọc cùng:**
 - [04-execution-todos.md](04-execution-todos.md) Part E sprint hiện tại
-- [05-ui-design-port-plan.md](05-ui-design-port-plan.md) UI port
 - [01-two-track-roadmap.md](01-two-track-roadmap.md) §C7 + §D6 compliance roadmap (Deep Track)
 
 **Standards reference** (Registry tham chiếu — chi tiết trong [04-execution-todos.md §Standards Registry](04-execution-todos.md)):
