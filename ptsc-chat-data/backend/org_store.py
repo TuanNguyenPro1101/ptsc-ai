@@ -207,6 +207,8 @@ def ensure_org_tables_sqlite(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE org_members ADD COLUMN invited_at TEXT")
     if "welcome_email_sent_at" not in member_columns:
         conn.execute("ALTER TABLE org_members ADD COLUMN welcome_email_sent_at TEXT")
+    if "marketing_opt_in" not in member_columns:
+        conn.execute("ALTER TABLE org_members ADD COLUMN marketing_opt_in INTEGER NOT NULL DEFAULT 1")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_org_members_email_user ON org_members(user_email, user_id)")
     conn.execute(
         """
@@ -310,6 +312,11 @@ def ensure_org_tables_postgres(conn: Any) -> None:
     conn.execute("ALTER TABLE public.org_members ADD COLUMN IF NOT EXISTS invite_token TEXT")
     conn.execute("ALTER TABLE public.org_members ADD COLUMN IF NOT EXISTS invited_at TIMESTAMPTZ")
     conn.execute("ALTER TABLE public.org_members ADD COLUMN IF NOT EXISTS welcome_email_sent_at TIMESTAMPTZ")
+    # marketing_opt_in: INTEGER 0/1 (matches SQLite + the `= 1` reader check in
+    # jobs/email_lifecycle.py). Was absent from Postgres org_members entirely, so
+    # the unsubscribe write silently never persisted on prod. Durability fix —
+    # see docs/audit/durability-class-sweep-2026-07-02.md.
+    conn.execute("ALTER TABLE public.org_members ADD COLUMN IF NOT EXISTS marketing_opt_in INTEGER NOT NULL DEFAULT 1")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_org_members_org_role ON public.org_members(org_id, role)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_org_members_email_user ON public.org_members(user_email, user_id)")
     conn.execute(
@@ -555,6 +562,45 @@ def get_org(org_id: str | None = None, *, include_trial_count: bool = True) -> d
         if include_trial_count:
             result["trial_query_count"] = get_trial_query_count(resolved_org_id)
     return result
+
+
+def set_marketing_opt_in(org_id: str, user_id: str, opt_in: bool) -> int:
+    """Set org_members.marketing_opt_in for one member; return rows updated (0 if
+    the org/user pair does not exist). Durable on both connectors — writes to
+    public.org_members on Postgres, fixing the SQLite-only unsubscribe write that
+    never persisted on prod. See docs/audit/durability-class-sweep-2026-07-02.md."""
+    ensure_org_tables()
+    value = 1 if opt_in else 0
+    safe_org = str(org_id or "").strip()
+    safe_user = str(user_id or "").strip()
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        with _postgres_connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE public.org_members
+                SET marketing_opt_in = %s
+                WHERE user_id = %s AND org_id = %s
+                """,
+                (value, safe_user, safe_org),
+            )
+            rows = getattr(cur, "rowcount", 0)
+    else:
+        conn = _sqlite_connect()
+        try:
+            ensure_org_tables_sqlite(conn)
+            cur = conn.execute(
+                """
+                UPDATE org_members
+                SET marketing_opt_in = ?
+                WHERE user_id = ? AND org_id = ?
+                """,
+                (value, safe_user, safe_org),
+            )
+            rows = getattr(cur, "rowcount", 0)
+            conn.commit()
+        finally:
+            conn.close()
+    return int(rows or 0)
 
 
 def get_org_membership_by_user(user_id: str) -> dict[str, Any] | None:
