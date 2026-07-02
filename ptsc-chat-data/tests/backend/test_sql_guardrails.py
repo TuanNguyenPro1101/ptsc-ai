@@ -238,6 +238,23 @@ def test_postgres_connector_casts_text_date_lhs_against_date_rhs() -> None:
     assert P._adapt_sql("WHERE r.run_date >= '2026-05-01'") == "WHERE r.run_date >= '2026-05-01'"
 
 
+def test_postgres_connector_adapts_relative_date_modifiers() -> None:
+    from data_connector import PostgreSQLConnector as P
+
+    minus_days = P._adapt_sql("SELECT date('now', '-30 days') AS d")
+    assert "(CURRENT_DATE - interval '30 days')::date" in minus_days
+
+    start_of_year = P._adapt_sql("SELECT date('now', 'start of year') AS d")
+    assert "date_trunc('year', CURRENT_DATE)::date" in start_of_year
+
+    column_days = P._adapt_sql("SELECT date(run_date, '-7 days') AS d FROM fact_production_run")
+    assert "((run_date)::date - interval '7 days')::date" in column_days
+
+    comparison = P._adapt_sql("WHERE run_date >= date('now', '-7 days')")
+    assert "(run_date)::date >=" in comparison
+    assert "(CURRENT_DATE - interval '7 days')::date" in comparison
+
+
 def test_postgres_connector_adapts_general_julianday_expressions() -> None:
     """General regression guard: julianday(expr) must adapt even when expr is a
     nested function call (e.g. COALESCE), not only the exact MAX/MIN strings."""
