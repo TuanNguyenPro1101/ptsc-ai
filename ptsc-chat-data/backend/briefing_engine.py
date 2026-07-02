@@ -28,6 +28,7 @@ from operational_store import OperationalStore
 from org_store import get_org, get_org_member, list_org_members
 from routers._deps import _get_user_policy_sync
 from sql_engine import _apply_row_level_filters, _execute_sql_query, _warn_if_heavy_leak
+from units import metric_family_for_column
 from workspace_dataset import resolve_workspace_db_path
 
 
@@ -177,6 +178,21 @@ def _format_value(value: float | int | None) -> str:
             return f"{int(value):,}"
         return f"{value:,.2f}"
     return f"{value:,}"
+
+
+def _format_metric_value(name: str | None, value: float | int | None) -> str:
+    """Format a KPI value for the briefing table. Ratio/percentage metrics render as
+    a percent — briefing KPI SQL emits 0–1 fractions, so without this they showed as
+    "0.7500" while the chat surface showed "75%" (same KPI, two numbers). The ≤1.5
+    guard mirrors units.py's ratio auto-scale so an already-0–100 value is not
+    double-scaled. Currency/count formatting is unchanged. See
+    docs/audit/durability-class-sweep-2026-07-02.md #7c."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+        family = metric_family_for_column(str(name or ""))
+        if family in {"ratio", "percentage"}:
+            pct = value * 100 if abs(value) <= 1.5 else value
+            return f"{pct:,.2f}%"
+    return _format_value(value)
 
 
 async def _fetch_scalar(db_path: str, sql: str, access_context: dict[str, Any]) -> tuple[float | int | None, int]:
@@ -398,7 +414,7 @@ def _kpi_table_markdown(snapshots: list[dict[str, Any]]) -> str:
         delta = item.get("delta_pct")
         delta_text = "N/A" if delta is None else f"{float(delta):+.1%}"
         lines.append(
-            f"| {item['label']} | {_format_value(item.get('value'))} | {_format_value(item.get('prior_value'))} | {delta_text} | {item.get('data_as_of') or 'N/A'} |"
+            f"| {item['label']} | {_format_metric_value(item.get('name'), item.get('value'))} | {_format_metric_value(item.get('name'), item.get('prior_value'))} | {delta_text} | {item.get('data_as_of') or 'N/A'} |"
         )
     return "\n".join(lines)
 
