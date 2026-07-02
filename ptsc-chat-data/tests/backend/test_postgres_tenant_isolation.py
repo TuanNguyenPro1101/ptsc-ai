@@ -18,15 +18,15 @@ from request_context import RequestContext, request_context_scope
 from tenant_provisioner import drop_tenant, provision_tenant
 
 
-pytestmark = pytest.mark.skipif(
-    not os.getenv("PTSC_TEST_POSTGRES_URL"),
-    reason="Postgres integration test requires PTSC_TEST_POSTGRES_URL env var.",
-)
+pytestmark = pytest.mark.postgres
 
 
 @pytest.fixture()
 def pg_url() -> str:
-    return os.environ["PTSC_TEST_POSTGRES_URL"]
+    url = os.getenv("DATABASE_URL") or os.getenv("PTSC_TEST_POSTGRES_URL") or ""
+    if not url.startswith("postgres"):
+        pytest.skip("Postgres lane requires DATABASE_URL/PTSC_TEST_POSTGRES_URL")
+    return url
 
 
 def _raw_connect(pg_url: str):
