@@ -8,7 +8,7 @@ if str(BACKEND_DIR) not in sys.path:
 import insight
 from insight import _sanitize_insight_text_payload
 from semantic import field_labels
-from units import build_unit_metadata, format_value_for_column
+from units import build_metric_unit, build_unit_metadata, format_value_for_column
 
 
 def test_unit_metadata_covers_currency_ratio_and_count() -> None:
@@ -35,6 +35,28 @@ def test_unit_metadata_covers_currency_ratio_and_count() -> None:
     assert metadata["revenue_share_pct"].family == "percentage"
     assert metadata["revenue_share_pct"].display_value == "5,89%"
     assert metadata["revenue_share_pct"].already_scaled is True
+
+
+def test_unit_formatting_handles_percentage_points_and_real_estate_currency_metrics() -> None:
+    otd = build_metric_unit("otd_pct", 75.0)
+    delivery = build_metric_unit("on_time_delivery_pct", 92.3)
+    oee = build_metric_unit("oee", 0.87)
+    revpar = build_metric_unit("revpar", 1_200_000)
+
+    assert otd.family == "percentage"
+    assert otd.display_value == "75,00%"
+    assert otd.already_scaled is True
+
+    assert delivery.family == "percentage"
+    assert delivery.display_value == "92,30%"
+    assert delivery.already_scaled is True
+
+    assert oee.family == "ratio"
+    assert oee.display_value == "87,00%"
+    assert oee.already_scaled is False
+
+    assert revpar.family == "currency_vnd"
+    assert revpar.display_value == "1,20 triệu đồng"
 
 
 def test_insight_sanitizer_rewrites_wrong_currency_unit() -> None:

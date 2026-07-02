@@ -25,6 +25,9 @@ CURRENCY_COLUMNS = {
     "planned_value_to_date",
     "currency_usd_exposure",
     "fx_impact_5pct",
+    "revpar",
+    "adr",
+    "asp",
 }
 
 RATIO_COLUMNS = {
