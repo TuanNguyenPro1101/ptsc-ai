@@ -173,7 +173,7 @@ def _commerce_delivery_performance(
                 "SELECT d.driver_name AS driver_name, "
                 "COUNT(fd.delivery_id) AS total_deliveries, "
                 "SUM(fd.is_on_time) AS on_time_count, "
-                "ROUND(SUM(fd.is_on_time) * 1.0 / NULLIF(COUNT(fd.delivery_id), 0), 4) AS on_time_delivery_pct "
+                "ROUND(SUM(fd.is_on_time) * 100.0 / NULLIF(COUNT(fd.delivery_id), 0), 4) AS on_time_delivery_pct "
                 "FROM fact_delivery fd "
                 "JOIN fact_shipment fs ON fs.shipment_id = fd.shipment_id "
                 "JOIN dim_driver d ON d.driver_id = fs.driver_id"
@@ -191,7 +191,7 @@ def _commerce_delivery_performance(
             sql = (
                 "SELECT r.route_name AS route_name, "
                 "COUNT(fd.delivery_id) AS total_deliveries, "
-                "ROUND(SUM(fd.is_on_time) * 1.0 / NULLIF(COUNT(fd.delivery_id), 0), 4) AS on_time_delivery_pct "
+                "ROUND(SUM(fd.is_on_time) * 100.0 / NULLIF(COUNT(fd.delivery_id), 0), 4) AS on_time_delivery_pct "
                 "FROM fact_delivery fd "
                 "JOIN fact_shipment fs ON fs.shipment_id = fd.shipment_id "
                 "JOIN dim_route r ON r.route_id = fs.route_id"
@@ -978,9 +978,9 @@ def _mechanical_otd(
         f"{date_cast('so.actual_ship_date')} > {date_cast('so.promised_date')} "
         "THEN 1 ELSE 0 END"
     )
-    # 0–1 ratios (not ×100) so they match the RATIO_COLUMNS/`_rate` convention (oee,
-    # defect_rate) — the formatter multiplies by 100 for display ("0,40" → "40%").
-    otd_expr = f"ROUND(SUM({on_time_case}) * 1.0 / NULLIF(COUNT(DISTINCT so.order_id), 0), 4)"
+    # `_pct` columns are percentage points (0–100) on this path so they align with
+    # the rest of the KPI surface and the percentage formatter does not rescale them.
+    otd_expr = f"ROUND(SUM({on_time_case}) * 100.0 / NULLIF(COUNT(DISTINCT so.order_id), 0), 4)"
     late_expr = f"ROUND(SUM({late_case}) * 1.0 / NULLIF(COUNT(DISTINCT so.order_id), 0), 4)"
     lead_expr = f"ROUND(AVG({date_diff_days('so.actual_ship_date', 'so.order_date')}), 2)"
     order_clause = {
