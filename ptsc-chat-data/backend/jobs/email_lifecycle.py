@@ -90,6 +90,18 @@ def _send_for_day(target_day: int, template_id: str, *, dry_run: bool) -> list[d
 
 def run_daily(*, dry_run: bool = False) -> list[dict[str, Any]]:
     """Process all lifecycle emails due today (Day 3, 7, 11, 14)."""
+    if str(settings.DATA_CONNECTOR or "").strip().lower() == "postgres":
+        # This job still reads orgs/org_members (incl. marketing_opt_in) from the
+        # container-local SQLite file. On the Postgres connector that file is empty
+        # and ephemeral, so it would read zero opt-outs and email everyone. Fail
+        # loud until the query is ported to Postgres — the port is signal-gated to
+        # when marketing email (Inngest) is actually enabled (it is dormant today:
+        # no INNGEST_SIGNING_KEY, not mounted). See
+        # docs/audit/durability-class-sweep-2026-07-02.md (latent #3).
+        raise RuntimeError(
+            "email_lifecycle.run_daily is not ported to the Postgres connector; "
+            "refusing to run to avoid emailing opted-out users."
+        )
     all_results: list[dict[str, Any]] = []
     for day, template_id in _SCHEDULE:
         if day == 0:

@@ -1,22 +1,17 @@
 """User-level endpoints: marketing opt-in / unsubscribe."""
 from __future__ import annotations
 
-import sqlite3
+import asyncio
 
 from fastapi import APIRouter, HTTPException, Query
 
+import org_store
 from config import settings
 from notifications import verify_unsubscribe_token
 from observability import utcnow_iso
 from operational_store import OperationalStore
 
 router = APIRouter()
-
-
-def _connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(settings.DB_PATH))
-    conn.row_factory = sqlite3.Row
-    return conn
 
 
 @router.post("/api/users/me/unsubscribe")
@@ -32,17 +27,13 @@ async def unsubscribe(token: str = Query(..., description="HMAC-signed unsubscri
         raise HTTPException(status_code=400, detail="Invalid or expired unsubscribe token.")
     user_id, org_id = result
 
-    conn = _connect()
-    try:
-        conn.execute(
-            "UPDATE org_members SET marketing_opt_in = 0 WHERE user_id = ? AND org_id = ?",
-            (user_id, org_id),
-        )
-        conn.commit()
-        rows_updated = conn.total_changes
-    finally:
-        conn.close()
-
+    # Durable across connectors — writes to public.org_members on Postgres via
+    # org_store. Was a SQLite-only write that never persisted on prod, where the
+    # Postgres org_members had no marketing_opt_in column at all (unsubscribe
+    # 404'd for every real user). See docs/audit/durability-class-sweep-2026-07-02.md.
+    rows_updated = await asyncio.to_thread(
+        org_store.set_marketing_opt_in, org_id, user_id, False
+    )
     if rows_updated == 0:
         raise HTTPException(status_code=404, detail="User/org not found.")
 
