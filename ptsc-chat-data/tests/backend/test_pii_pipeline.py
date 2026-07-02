@@ -59,39 +59,34 @@ class TestPiiMaskPatterns:
 
 class TestLlmPiiMasking:
     def test_generate_sql_masks_user_prompt(self, monkeypatch):
-        """generate_sql must apply _pii_mask to user_prompt before OpenAI call."""
+        """generate_sql must mask the prompt before it reaches the OpenAI wrapper."""
         import llm
-        captured = {}
-
-        async def fake_create(**kwargs):
-            captured["messages"] = kwargs.get("messages", [])
-            raise RuntimeError("stop sentinel")
-
-        monkeypatch.setattr(llm, "_pii_mask", lambda t: t.replace("001234567890", "[ID]"))
-
-        async def run():
-            try:
-                await llm.generate_sql(
-                    system_prompt="You are SQL bot",
-                    user_prompt="CCCD 001234567890 mua gì?",
-                )
-            except RuntimeError:
-                pass
-
-        # We only need to verify _pii_mask was called; since we monkeypatched it,
-        # if the masked string appears anywhere we know the function ran.
-        # Direct attribute check: after monkeypatching, call the real function with
-        # a side-effect tracker.
-        calls = []
-        original_mask = llm._pii_mask
+        captured = {"calls": []}
 
         def tracking_mask(text):
-            calls.append(text)
-            return original_mask(text)
+            captured["calls"].append(text)
+            return text.replace("001234567890", "[ID]")
+
+        async def fake_responses_text_create(**kwargs):
+            captured["user_prompt"] = kwargs["user_prompt"]
+            return "SELECT 1", "fake-model", {}
 
         monkeypatch.setattr(llm, "_pii_mask", tracking_mask)
-        # Can't make actual API call in tests; just verify pii_mask is imported and called
-        assert hasattr(llm, "_pii_mask"), "llm module must import _pii_mask from pii"
+        monkeypatch.setattr(llm, "_resolve_model_and_mode", lambda **kwargs: ("fake-model", "sync"))
+        monkeypatch.setattr(llm, "_responses_text_create", fake_responses_text_create)
+
+        import asyncio
+
+        result = asyncio.run(
+            llm.generate_sql(
+                system_prompt="You are SQL bot",
+                user_prompt="CCCD 001234567890 mua gì?",
+            )
+        )
+
+        assert result == "SELECT 1"
+        assert captured["calls"] == ["CCCD 001234567890 mua gì?"]
+        assert captured["user_prompt"] == "CCCD [ID] mua gì?"
 
     def test_generate_insight_has_pii_mask(self):
         import llm

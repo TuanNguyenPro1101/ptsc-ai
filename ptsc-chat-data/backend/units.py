@@ -25,11 +25,14 @@ CURRENCY_COLUMNS = {
     "planned_value_to_date",
     "currency_usd_exposure",
     "fx_impact_5pct",
+    "revpar",
+    "adr",
+    "asp",
 }
 
 RATIO_COLUMNS = {
     "oee",  # 0–1 ratio; no token match (not "_rate"/"margin"/…) so it fell to "count" → rendered as a bare number instead of a %
-    "otd_pct",  # 0–1 on-time-delivery ratio; "_pct" suffix matches no ratio token → rendered as bare "0,40" instead of "40%"
+    "otd_pct",  # percentage-family via the "_pct" suffix (0–100 points as of sql-v88); this RATIO_COLUMNS entry is now a redundant no-op, kept as a superset guard.
     "margin",
     "contract_progress",
     "project_progress",

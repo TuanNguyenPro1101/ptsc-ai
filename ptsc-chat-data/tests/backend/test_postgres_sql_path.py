@@ -613,8 +613,47 @@ def test_mechanical_otd_acceptance_value_is_40_pct_on_postgres(pg_mode, tenants)
             result = cur.fetchone()
             assert result[0] == 5
             assert result[1] == 2
-            # otd_pct is now a 0–1 ratio (RATIO_COLUMNS formats ×100 → "40%")
-            assert float(result[2]) == pytest.approx(0.40)
+            assert float(result[2]) == pytest.approx(40.0)
+        conn.rollback()
+
+
+def test_postgres_connector_relative_date_modifiers_run_on_postgres(pg_mode, tenants):
+    """A/P1: date(...,'-N days') + start-of-year must adapt to valid Postgres."""
+    import psycopg
+    from data_connector import PostgreSQLConnector
+
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    with psycopg.connect(pg_mode, connect_timeout=10) as conn:
+        with conn.cursor() as cur:
+            cur.execute(f'SET search_path TO "{schema}", public')
+            cur.execute(
+                """
+                INSERT INTO dim_machine (machine_code, machine_name, production_line)
+                VALUES ('MC-DATE-MOD', 'Date modifier fixture', 'LINE-A')
+                RETURNING machine_id
+                """
+            )
+            machine_id = cur.fetchone()[0]
+            cur.execute(
+                """
+                INSERT INTO fact_production_run (
+                    run_id, run_date, machine_id, shift, planned_qty, actual_qty,
+                    defect_qty, downtime_minutes, setup_minutes, run_time_minutes
+                ) VALUES (%s, '2026-05-20', %s, 'A', 12, 10, 1, 5, 3, 60)
+                """
+                ,
+                ("RUN-DATE-MOD", machine_id),
+            )
+            cur.execute(PostgreSQLConnector._adapt_sql("SELECT date('now', '-30 days')"))
+            assert cur.fetchone() is not None
+            cur.execute(PostgreSQLConnector._adapt_sql("SELECT date('now', 'start of year')"))
+            assert cur.fetchone() is not None
+            cur.execute(
+                PostgreSQLConnector._adapt_sql(
+                    "SELECT date(run_date, '-7 days') FROM fact_production_run WHERE run_id = 'RUN-DATE-MOD'"
+                )
+            )
+            assert cur.fetchone()[0] is not None
         conn.rollback()
 
 
@@ -743,3 +782,37 @@ def test_column_coverage_map_survives_bogus_probe(pg_mode, tenants):
     assert isinstance(coverage, dict) and coverage, "coverage map must be populated"
     assert "fact_production_run" in coverage
     assert all(v is False for v in coverage["fact_production_run"].values())
+
+
+def test_readiness_postgres_has_data_marks_populated_fact_table(pg_mode, tenants):
+    import psycopg
+    from readiness import _postgres_has_data
+
+    org_id = tenants["mechanical_manufacturing"]
+    assert _postgres_has_data(org_id=org_id, candidate_tables=("fact_production_run",)) is False
+
+    schema = f"org_{org_id}"
+    with psycopg.connect(pg_mode, connect_timeout=10) as conn:
+        with conn.cursor() as cur:
+            cur.execute(f'SET search_path TO "{schema}", public')
+            cur.execute(
+                """
+                INSERT INTO dim_machine (machine_code, machine_name, production_line)
+                VALUES ('MC-READY-1', 'Readiness fixture', 'LINE-A')
+                RETURNING machine_id
+                """
+            )
+            machine_id = cur.fetchone()[0]
+            cur.execute(
+                """
+                INSERT INTO fact_production_run (
+                    run_id, run_date, machine_id, shift, planned_qty, actual_qty,
+                    defect_qty, downtime_minutes, setup_minutes, run_time_minutes
+                ) VALUES (%s, '2026-05-21', %s, 'A', 12, 11, 1, 3, 2, 60)
+                """
+                ,
+                ("RUN-READY-1", machine_id),
+            )
+        conn.commit()
+
+    assert _postgres_has_data(org_id=org_id, candidate_tables=("fact_production_run",)) is True

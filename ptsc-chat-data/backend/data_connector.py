@@ -188,10 +188,54 @@ class PostgreSQLConnector:
             unit = "month" if count == "1" else "months"
             return f"({base} {op} interval '{count} {unit}')::date"
 
+        def _replace_start_of_year(match: re.Match[str]) -> str:
+            base = f"date_trunc('year', {_pg_date_arg(match.group('expr'))})"
+            sign = str(match.group("sign") or "").strip()
+            count = str(match.group("count") or "").strip()
+            if not count:
+                return f"{base}::date"
+            op = "-" if sign == "-" else "+"
+            unit = "year" if count == "1" else "years"
+            return f"({base} {op} interval '{count} {unit}')::date"
+
+        def _replace_relative_days(match: re.Match[str]) -> str:
+            base = _pg_date_arg(match.group("expr"))
+            sign = str(match.group("sign") or "").strip()
+            count = str(match.group("count") or "").strip()
+            op = "-" if sign == "-" else "+"
+            unit = "day" if count == "1" else "days"
+            return f"({base} {op} interval '{count} {unit}')::date"
+
+        def _replace_relative_months(match: re.Match[str]) -> str:
+            base = _pg_date_arg(match.group("expr"))
+            sign = str(match.group("sign") or "").strip()
+            count = str(match.group("count") or "").strip()
+            op = "-" if sign == "-" else "+"
+            unit = "month" if count == "1" else "months"
+            return f"({base} {op} interval '{count} {unit}')::date"
+
         date_arg_pattern = r"(?P<expr>['\"]now['\"]|CURRENT_DATE|[a-zA-Z_][a-zA-Z0-9_.]*)"
         adapted = re.sub(
             rf"date\(\s*{date_arg_pattern}\s*,\s*'start of month'\s*(?:,\s*'(?P<sign>[+-])(?P<count>\d+)\s+months?'\s*)?\)",
             _replace_start_of_month,
+            adapted,
+            flags=re.IGNORECASE,
+        )
+        adapted = re.sub(
+            rf"date\(\s*{date_arg_pattern}\s*,\s*'start of year'\s*(?:,\s*'(?P<sign>[+-])(?P<count>\d+)\s+years?'\s*)?\)",
+            _replace_start_of_year,
+            adapted,
+            flags=re.IGNORECASE,
+        )
+        adapted = re.sub(
+            rf"date\(\s*{date_arg_pattern}\s*,\s*'(?P<sign>[+-])(?P<count>\d+)\s+days?'\s*\)",
+            _replace_relative_days,
+            adapted,
+            flags=re.IGNORECASE,
+        )
+        adapted = re.sub(
+            rf"date\(\s*{date_arg_pattern}\s*,\s*'(?P<sign>[+-])(?P<count>\d+)\s+months?'\s*\)",
+            _replace_relative_months,
             adapted,
             flags=re.IGNORECASE,
         )

@@ -29,15 +29,15 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 
-pytestmark = pytest.mark.skipif(
-    not os.getenv("PTSC_TEST_POSTGRES_URL"),
-    reason="Postgres integration test requires PTSC_TEST_POSTGRES_URL env var.",
-)
+pytestmark = pytest.mark.postgres
 
 
 @pytest.fixture()
 def pg_url() -> str:
-    return os.environ["PTSC_TEST_POSTGRES_URL"]
+    url = os.getenv("DATABASE_URL") or os.getenv("PTSC_TEST_POSTGRES_URL") or ""
+    if not url.startswith("postgres"):
+        pytest.skip("Postgres lane requires DATABASE_URL/PTSC_TEST_POSTGRES_URL")
+    return url
 
 
 def _seed_pg_with_script(pg_url: str) -> None:
