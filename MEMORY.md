@@ -60,7 +60,7 @@ Prune stale entries; append durable learnings to §10.
 - **Verify gates (must be green before "done"):**
   - `REDIS_URL= .venv/bin/pytest tests/backend -q` (latest baseline: 1238 pass / 33 skip on 2026-05-26) — needs `sqlglot==25.34.1` installed
   - `python scripts/eval_sql_accuracy.py --strict` (SQL accuracy + non-heavy `deterministic_rate`)
-  - `python scripts/verify_demo_9q_local.py` → 9/9 (heavy regression guard) — then `git restore` the `docs/demo-9q-local-verify*.json` artifacts (they get dirtied; do NOT commit them).
+  - `python scripts/verify_demo_9q_local.py` → 9/9 (heavy regression guard) — the `docs/demo-9q-local-verify*.json` artifacts it writes are untracked output; do NOT commit them.
   - `python scripts/check_schema_sync.py`
   - `cd frontend && npm run test:run && npm run build` (latest frontend: 109 pass on 2026-05-26)
   - pg-gated tests: `PTSC_TEST_POSTGRES_URL=postgresql://ptsc:ptsc@localhost:5432/ptsc_ai` (Docker: `docker compose up -d postgres redis`).

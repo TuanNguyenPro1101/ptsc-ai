@@ -1605,7 +1605,7 @@ Acceptance criteria
 
 **Effort summary:** ~20 engineering days + 1 week legal (parallel) = 6–8 calendar weeks with 1.5–2 engineers.
 
-> **UI design spec:** Tất cả task có yếu tố visual (S8/S10/S12 + wizard refactor) reference **[05-ui-design-port-plan.md](05-ui-design-port-plan.md)** — file đó là source of truth cho design system tokens (palette/typography), landing page layout, onboarding 7-step flow, và 8 UI-x locked decisions (palette ORCA Navy, contact info, locale routing, v.v.). Sprint tasks dưới đây chỉ giữ phần **sprint-specific work** (backend wiring, infrastructure, sprint risks) — không duplicate UI detail.
+> **UI design spec (SHIPPED):** Design system tokens (palette/typography), landing page layout, onboarding flow, và 8 UI-x locked decisions (palette ORCA Navy, contact info, locale routing, v.v.) đã được port vào `ptsc-chat-data/frontend/` (tailwind.config.js + components); standalone port-plan doc đã retire. Sprint tasks dưới đây chỉ giữ phần **sprint-specific work** (backend wiring, infrastructure, sprint risks).
 
 ## Status update (May 2026, after audit)
 
@@ -1790,11 +1790,11 @@ How-to
 
 ### S8 — F2.3 template preview modal (minimal)
 **Owner:** Tech (Frontend) **Status:** ✅ Done **Effort:** 1 day
-**Depends on:** F2.1 (template cards exist) + **[05 Phase 1](05-ui-design-port-plan.md#phase-1--design-system-extraction-1-day)** (design tokens applied) **Standards applied:** WCAG
+**Depends on:** F2.1 (template cards exist) + design tokens applied (shipped) **Standards applied:** WCAG
 
 Acceptance criteria
 - [ ] Each template card has `[Preview]` button alongside "Use this template"
-- [ ] Modal content + visual fidelity per **[05 P3.3](05-ui-design-port-plan.md#p33--apply-visual-tokens-to-existing-step-components)** (template step visual spec from `onboarding.jsx:242-280 StepTemplate`)
+- [ ] Modal content + visual fidelity per the shipped design tokens (template step visual spec, ex-`onboarding.jsx:242-280 StepTemplate`)
 - [ ] Functional requirements: full KPI list (12–13), full 10 starter questions, list of corpus docs với link xem full text
 - [ ] Modal closeable X / ESC / backdrop click; focus trap implemented
 - [ ] "Use this template" CTA in modal triggers same ingestion as card-level button
@@ -1832,16 +1832,16 @@ How-to
 **Depends on:** F2.1 **Standards applied:** NĐ13 (sensitive data routing)
 
 Apply on **2 surfaces:**
-1. **Landing page** Industries section → covered by [05 P2.3](05-ui-design-port-plan.md#p23--landingpage-with-6-sections) (executed via S12)
+1. **Landing page** Industries section → covered by the landing page (executed via S12)
 2. **Onboarding wizard** template selection step (this task)
 
 Acceptance criteria
 - [ ] Financial card (wizard) shows badge: **"⚠ Regulated — Contact sales for production use"**
 - [ ] Click "Use this template" on Financial → modal: "Industry này cần triển khai Enterprise. [Contact sales]"
-- [ ] **Contact info per [05 UI-5 locked decision](05-ui-design-port-plan.md#locked-decisions-pm-approved-2026-05-16):** Email `brian.nguyen@thegeng.com` · Phone `+84 347 670 303` (mailto + tel links)
+- [ ] **Contact info (UI-5 locked decision):** Email `brian.nguyen@thegeng.com` · Phone `+84 347 670 303` (mailto + tel links)
 - [ ] Sandbox escape: if user proceeds, uploads auto-tagged `sensitive=true` + PII masking enforced
 - [ ] Production data upload blocked for `org.industry == 'financial_services' AND org.plan != 'enterprise'`
-- [ ] Consistent visual + copy with landing page Financial card (S12 / file 05)
+- [ ] Consistent visual + copy with landing page Financial card (S12)
 
 How-to
 1. Add `regulated: boolean` field to template metadata — `templates/<slug>/metadata.json` or hardcoded list in frontend
@@ -1879,21 +1879,21 @@ How-to
 6. Test: create test org with backdated `created_at`, manually trigger Inngest function, verify email arrives
 7. A/B test 2 subject line variants per email at launch (PostHog feature flag if available, otherwise random 50/50 split)
 
-### S12 — Public signup page (extend Vite app) — execute per file 05
+### S12 — Public signup page (extend Vite app)
 **Owner:** Tech (Frontend) **Status:** ✅ Done — routes, landing, pricing, signup, robots.txt, sitemap.xml **Effort:** 3 days (P1 1d + P2 2d)
 **Depends on:** C2.3 (LoginPage exists) **Standards applied:** WCAG, SEO basics
 
-→ **Full spec in [05-ui-design-port-plan.md](05-ui-design-port-plan.md)** — execute Phase 1 (design system extraction) + Phase 2 (landing/pricing/signup pages). All hero copy, layout, sections, contact info, locale routing, mobile fallback đã được lock trong file 05 (8 UI-x decisions).
+→ **Shipped** — Phase 1 (design system extraction) + Phase 2 (landing/pricing/signup pages) đã port vào `ptsc-chat-data/frontend/`. Hero copy, layout, sections, contact info, locale routing, mobile fallback (8 UI-x decisions) đã lock + shipped.
 
-Sprint-specific deliverables (verification only — design + copy in file 05):
-- [x] [05 Phase 1](05-ui-design-port-plan.md#phase-1--design-system-extraction-1-day) complete: design tokens in `tailwind.config.js`, Google Fonts loaded, logo replaced
-- [x] [05 Phase 2](05-ui-design-port-plan.md#phase-2--landing-page-sprint-s12-2-days) complete: `/`, `/signup`, `/pricing` accessible without auth
+Sprint-specific deliverables (verification only — design + copy shipped in frontend):
+- [x] Phase 1 complete: design tokens in `tailwind.config.js`, Google Fonts loaded, logo replaced
+- [x] Phase 2 complete: `/`, `/signup`, `/pricing` accessible without auth
 - [x] Redirect to `/dashboard` if already logged in
 - [x] Sitemap.xml + robots.txt present in `frontend/public/`
 - [ ] Vercel `vercel.json`: security headers + cache headers for static assets (deferred — nginx config handles in Docker deploy)
 - [ ] PR caveat: Vite SSR limited → Lighthouse SEO will be lower than Next.js. Full SEO blocked on C6 (deferred post-launch)
 
-Nothing else here — open file 05 for exact tasks.
+Nothing else here — UI port shipped into the frontend.
 
 ### S13 — F3 upload wizard polish
 **Owner:** Tech (Frontend) **Status:** ✅ Done — react-dropzone, sample corpus toggle, plan-limit check **Effort:** 2 days
@@ -2324,9 +2324,8 @@ Per CLAUDE.md: NEVER amend or `--no-verify`. If pre-commit hook fails, fix the i
 - Website: [02-fast-track-website-plan.md](02-fast-track-website-plan.md)
 - Templates: [03-industry-templates-catalog.md](03-industry-templates-catalog.md)
 - This todo: [04-execution-todos.md](04-execution-todos.md)
-- **UI design port:** [05-ui-design-port-plan.md](05-ui-design-port-plan.md) — source of truth cho mọi UI work
 - **Security implementation:** [06-security-implementation-guide.md](06-security-implementation-guide.md) — audit + 2-sprint hardening plan
-- Tech rollout: [ptsc-chat-data/docs/ptsc-rollout-roadmap.md](../ptsc-chat-data/docs/ptsc-rollout-roadmap.md)
+- Tech rollout: [ptsc-chat-data/docs/rollout-roadmap.md](../ptsc-chat-data/docs/rollout-roadmap.md)
 
 **Tracker rhythm (suggested):**
 - Daily standup: review In-progress + blockers
