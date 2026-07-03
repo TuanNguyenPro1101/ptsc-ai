@@ -55,7 +55,7 @@ because the app had **no root-logger config** (fixed round 4).
 | **E** ⏸️ | `planner._apply_metric_followup_to_fallback` (planner.py:~360) | `mentioned_kpis` from heavy `KPI_KEYWORDS`; empty for non-heavy KPIs → returns fallback | **Med (UX gap)** | ⏸️ **DEFERRED 2026-06-15** — the naive `TEMPLATE_KPI_KEYWORDS` union was implemented then **reverted**: it grafts the new metric onto the *previous* plan's scope, which (a) broke the round-4 topic-switch (disjoint "OEE theo ngày…" must plan FRESH, not graft onto customer) and (b) is semantically wrong (OEE-by-customer). Needs a metric→compatible-dimension map (Tier 2). Disjoint case already correct via round-4. No regression today. |
 | **F** ✅ | Heavy demo-script plans on the shared planner path (`should_use_demo_script_plan` → `is_strict_demo_script_question` + `is_demo_q1..q9` heavy plans, planner.py:~500–700) | content-gated to exact heavy demo phrasings; **but `settings.DEMO_SCRIPT_MODE` forces it for ALL templates**, and the heavy demo plans sit on the pilot code path | **Med** | ✅ **FIXED 2026-06-15** — `should_use_demo_script_plan` now returns `False` unless `get_current_org_template()=="heavy_industry"`. No-context callers default to heavy → demo 9q + `DEMO_SCRIPT_MODE` unaffected. Demo is demo-only. |
 | **G** ✅ (amplifier) | `sql_engine._required_columns_for_plan` / `_required_tables_for_plan` (the two `STRICT_SCHEMA_INTENTS` early-returns) | derives `required_columns`/`tables` from the heavy `REGISTRY` for any strict-intent detail plan → non-heavy mismatch → regenerate via LLM → heavy SQL | **Med–High** | ✅ **FIXED 2026-06-15** — gated both REGISTRY-derived branches to `heavy_industry` (the customer/project/contract branches were already gated). Non-heavy falls through to the template-aware coverage / `[dimension, metric]`. Defuses the whole class's silent-escalation. |
-| **H** | `INTENT_PATTERN` assigns heavy intents (`customer`/`project`/`contract`) to non-heavy questions | heavy intent pulls heavy baggage (coverage map, dimension map) | **Low–Med** | Still open. Mostly benign (`customer_name` is cross-template) but it's the *entry point* that reaches the heavy defaults. Addressed structurally by Tier 2. |
+| **H** ✅ | `INTENT_PATTERN` assigns heavy intents (`customer`/`project`/`contract`) to non-heavy questions | heavy intent pulls heavy baggage (coverage map, dimension map) | **Low–Med** | ✅ **CLOSED 2026-06-16 (T2-2)** — `detect_intent` ([planner_intent.py:602-614](../../backend/planner_intent.py)) gates every `INTENT_PATTERN` match by `_supported_intents_for_template()` (intents derived from the tenant template's own schema DDL): an intent absent from the mechanical schema (`customer`/`project`/`contract`) is skipped → falls to `generic`; the refinement guard (:786-793) uses the same gate. **Was mis-labelled "Addressed by Tier 2" here until 2026-07-03 — the Fable adversarial audit caught the stale row.** |
 | **I** ✅ (substrate) | tenant Postgres `search_path`; heavy demo dataset in `public` | — | **N/A (already closed)** | ✅ **ALREADY CLOSED — audit overstated this.** Business data-plane uses `include_public=False` (commit `301cc57`, 2026-05-21, in HEAD, ~3 weeks before round-5) → an unqualified heavy table ref **errors loudly**, not silently. **Guarded** by `test_postgres_tenant_isolation.py::test_tenant_data_queries_do_not_fall_through_to_public` (real `build_data_connector` path). The round-5 "search_path = tenant, public" was the *inspector's* psycopg connection, not the runtime. `org_org_<id>` is **not** a code bug (single-prefixed in `postgres_pool.py:140`; the org_id value carries its own `org_`). No prod change made or needed. |
 
 ---
@@ -92,6 +92,15 @@ refactor when **ANY** of these fires — so the deferral is a decision with a de
 2. **The runtime heavy-leak detector fires on prod** for a real customer (a `heavy_leak:` log /
    Sentry event — see the stability net below) — i.e. a new instance actually reached production.
 3. **The next QA / eval round surfaces a new heavy-first instance** (a 7th).
+
+**Trigger status — verified 2026-07-03 (evidence, not assumption):** none has fired.
+(1) No 2nd paid template in pilot yet. (2) **Sentry `alert_class:heavy_leak` query over the
+detector's full life (2026-06-15 → 2026-07-03): the ONLY event is the synthetic self-test**
+(`orca-failloud-selftest: simulated heavy_leak … tables=dim_contract`, 1 event, 2026-06-17 —
+which itself *proves the detector→Sentry path works end-to-end*); **zero real production
+`heavy_leak` events from tenant traffic.** (3) No new instance in QA — the 2026-07-03 Fable
+adversarial review found H **closed** (row above), not a 7th. Deferral of Tier 2 remains valid
+and is now evidenced rather than assumed.
 
 ### Interim stability net (shipped 2026-06-15, instead of Tier 2)
 Rather than vá each remaining instance (whack-a-mole) or refactor now, the class was made
