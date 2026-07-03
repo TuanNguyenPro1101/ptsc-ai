@@ -97,10 +97,11 @@ def test_sqlite_feedback_save_is_idempotent_per_query_user_rating(tmp_path, monk
     assert row == ("Format khó đọc", "document_lookup", 1)
 
 
+@pytest.mark.postgres
 def test_postgres_operational_store_smoke(monkeypatch) -> None:
-    database_url = os.environ.get("PTSC_TEST_POSTGRES_URL")
+    database_url = os.getenv("DATABASE_URL") or os.getenv("PTSC_TEST_POSTGRES_URL")
     if not database_url:
-        pytest.skip("PTSC_TEST_POSTGRES_URL not set")
+        pytest.skip("Postgres lane requires DATABASE_URL/PTSC_TEST_POSTGRES_URL")
 
     monkeypatch.setattr(settings, "OPERATIONS_STORE", "postgres")
     monkeypatch.setattr(settings, "OPERATIONS_DATABASE_URL", database_url)

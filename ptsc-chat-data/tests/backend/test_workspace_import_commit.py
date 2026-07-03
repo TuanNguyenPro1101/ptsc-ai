@@ -951,12 +951,11 @@ def test_workspace_import_route_creates_pending_data_health_artifact(tmp_path, m
         main.settings.TENANT_DATASET_DIR = original_dataset_dir
 
 
-@pytest.mark.skipif(
-    not os.getenv("PTSC_TEST_POSTGRES_URL"),
-    reason="Postgres integration test requires PTSC_TEST_POSTGRES_URL env var.",
-)
+@pytest.mark.postgres
 def test_workspace_import_commit_loads_postgres_tenant_schema_and_replaces(tmp_path) -> None:
-    pg_url = os.environ["PTSC_TEST_POSTGRES_URL"]
+    pg_url = os.getenv("DATABASE_URL") or os.getenv("PTSC_TEST_POSTGRES_URL")
+    if not pg_url:
+        pytest.skip("Postgres lane requires DATABASE_URL/PTSC_TEST_POSTGRES_URL")
     org_id = "pg-import-org"
 
     original_db_path = main.DB_PATH
@@ -1045,12 +1044,11 @@ def test_workspace_import_commit_loads_postgres_tenant_schema_and_replaces(tmp_p
         main.settings.DATABASE_URL = original_database_url
 
 
-@pytest.mark.skipif(
-    not os.getenv("PTSC_TEST_POSTGRES_URL"),
-    reason="Postgres integration test requires PTSC_TEST_POSTGRES_URL env var.",
-)
+@pytest.mark.postgres
 def test_workspace_import_commit_loads_mechanical_postgres_facts_after_dimensions(tmp_path) -> None:
-    pg_url = os.environ["PTSC_TEST_POSTGRES_URL"]
+    pg_url = os.getenv("DATABASE_URL") or os.getenv("PTSC_TEST_POSTGRES_URL")
+    if not pg_url:
+        pytest.skip("Postgres lane requires DATABASE_URL/PTSC_TEST_POSTGRES_URL")
     org_id = "pg-mechanical-import-org"
 
     original_db_path = main.DB_PATH
