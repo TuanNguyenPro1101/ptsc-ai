@@ -969,12 +969,33 @@ def _axis_family_for_metric(column: str) -> str:
 
 
 def _pick_dimension_column(columns: list[str], rows: list[dict[str, Any]], numeric_cols: list[str]) -> str:
+  candidates: list[str] = []
+  time_like = {
+    "period",
+    "date",
+    "day",
+    "month",
+    "quarter",
+    "year",
+    "run_date",
+    "order_date",
+    "snapshot_date",
+    "incident_date",
+    "invoice_date",
+  }
   for column in columns:
     if column in numeric_cols or column.endswith("_id"):
       continue
     if any(isinstance(row.get(column), str) and str(row.get(column)).strip() for row in rows):
+      candidates.append(column)
+  if not candidates:
+    return columns[0] if columns else ""
+  if len(candidates) == 1:
+    return candidates[0]
+  for column in candidates:
+    if str(column).strip().lower() not in time_like:
       return column
-  return columns[0] if columns else ""
+  return candidates[0]
 
 
 def _pick_target_id(row: dict[str, Any], dimension_column: str) -> str | None:
@@ -1000,6 +1021,8 @@ def _pick_target_id(row: dict[str, Any], dimension_column: str) -> str | None:
 
 def _metric_preferences_from_question(question: str | None) -> list[str]:
   normalized = str(question or "").lower()
+  if re.search(r"(tỷ\s*lệ\s*lỗi|ty\s*le\s*loi|defect|phế\s*phẩm|phe\s*pham|scrap)", normalized, flags=re.IGNORECASE):
+    return ["defect_rate_pct", "defect_rate", "defect_qty", "yield_rate", "actual_qty"]
   # Delivery-risk / downtime concern is checked BEFORE revenue so the insight
   # ranks the same driver the fusion headline does (mirrors
   # fusion._CONCERN_METRIC_HINTS ordering). A question like "...giảm rủi ro giao

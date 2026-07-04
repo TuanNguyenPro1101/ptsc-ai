@@ -21,6 +21,7 @@ from typing import Any
 
 from metric_registry import get_current_org_template
 from planner_sql import (
+    apply_rank_direction_to_order,
     apply_where_clause,
     build_followup_where_clause,
 )
@@ -39,6 +40,14 @@ def _is_commerce() -> bool:
 
 def _is_real_estate() -> bool:
     return get_current_org_template() == "real_estate_services"
+
+
+def _relative_window_from_plan(plan: QueryPlan) -> tuple[str, int] | None:
+    rationale = str(getattr(plan, "rationale", "") or "")
+    match = re.search(r"relative_window=(\d+)_(month|day)", rationale, flags=re.IGNORECASE)
+    if not match:
+        return None
+    return (match.group(2).lower(), max(1, int(match.group(1))))
 
 
 def _is_mechanical() -> bool:
@@ -315,6 +324,7 @@ def _mechanical_production_ranking(
 
     # OEE by machine — Availability × Performance × Quality per metrics.yml
     if dimension in ("machine_name", "") and metric == "oee":
+        trailing_window = _relative_window_from_plan(plan)
         sql = (
             "SELECT m.machine_name AS machine_name, "
             "m.production_line AS production_line, "
@@ -330,6 +340,12 @@ def _mechanical_production_ranking(
             "FROM fact_production_run pr "
             "JOIN dim_machine m ON m.machine_id = pr.machine_id"
         )
+        if trailing_window is not None:
+            window_unit, window_count = trailing_window
+            if window_unit == "month":
+                sql = apply_where_clause(sql, f"{date_cast('pr.run_date')} >= {month_offset('CURRENT_DATE', window_count)}")
+            elif window_unit == "day":
+                sql = apply_where_clause(sql, f"{date_cast('pr.run_date')} >= date('now', '-{window_count} days')")
         sql = apply_where_clause(
             sql,
             build_followup_where_clause(
@@ -337,10 +353,36 @@ def _mechanical_production_ranking(
                 {"machine_name": "m.machine_name", "production_line": "m.production_line"},
             ),
         )
-        return f"{sql} GROUP BY m.machine_name, m.production_line ORDER BY oee DESC LIMIT {limit}"
+        return apply_rank_direction_to_order(
+            f"{sql} GROUP BY m.machine_name, m.production_line ORDER BY oee DESC LIMIT {limit}",
+            plan,
+        )
 
     # Production output / yield / defect by machine
-    if dimension in ("machine_name", "") and metric in ("production_output", "yield_rate", "production_yield", "defect_rate", ""):
+    if dimension in ("machine_name", "") and metric == "defect_rate":
+        sql = (
+            "SELECT m.machine_name AS machine_name, "
+            "m.production_line AS production_line, "
+            "ROUND(SUM(pr.defect_qty) * 100.0 / NULLIF(SUM(pr.actual_qty), 0), 2) AS defect_rate_pct, "
+            "SUM(pr.defect_qty) AS defect_qty, "
+            "SUM(pr.actual_qty) AS actual_qty, "
+            "ROUND((SUM(pr.actual_qty) - SUM(pr.defect_qty)) * 1.0 / NULLIF(SUM(pr.actual_qty), 0), 4) AS yield_rate "
+            "FROM fact_production_run pr "
+            "JOIN dim_machine m ON m.machine_id = pr.machine_id"
+        )
+        sql = apply_where_clause(
+            sql,
+            build_followup_where_clause(
+                conversation_context,
+                {"machine_name": "m.machine_name", "production_line": "m.production_line"},
+            ),
+        )
+        return apply_rank_direction_to_order(
+            f"{sql} GROUP BY m.machine_name, m.production_line ORDER BY defect_rate_pct DESC LIMIT {limit}",
+            plan,
+        )
+
+    if dimension in ("machine_name", "") and metric in ("production_output", "yield_rate", "production_yield", ""):
         sql = (
             "SELECT m.machine_name AS machine_name, "
             "m.production_line AS production_line, "
@@ -361,7 +403,10 @@ def _mechanical_production_ranking(
                 {"machine_name": "m.machine_name", "production_line": "m.production_line"},
             ),
         )
-        return f"{sql} GROUP BY m.machine_name, m.production_line ORDER BY actual_qty DESC LIMIT {limit}"
+        return apply_rank_direction_to_order(
+            f"{sql} GROUP BY m.machine_name, m.production_line ORDER BY actual_qty DESC LIMIT {limit}",
+            plan,
+        )
 
     # Sales revenue / gross margin allocated by machine + product.
     #
@@ -849,21 +894,38 @@ def _mechanical_inventory(
         if metric == "":
             return None
         sql = (
+            "WITH latest_snapshot AS ("
+            "SELECT MAX(snapshot_date) AS snapshot_date FROM fact_inventory_on_hand"
+            "), sales_90d AS ("
+            "SELECT so.product_id AS product_id, SUM(so.qty) AS sold_qty_90d "
+            "FROM fact_sales_order so "
+            "CROSS JOIN latest_snapshot ls "
+            "WHERE so.status NOT IN ('cancelled', 'draft') "
+            "AND date(so.order_date) >= date(ls.snapshot_date, '-90 days') "
+            "AND date(so.order_date) <= date(ls.snapshot_date) "
+            "GROUP BY so.product_id"
+            ") "
             "SELECT p.product_name AS product_name, "
             "p.category AS category, "
+            "ROUND(SUM(i.qty_on_hand) * 90.0 / NULLIF(MAX(s90.sold_qty_90d), 0), 2) AS inventory_days, "
             "SUM(i.qty_on_hand) AS qty_on_hand, "
             "SUM(i.qty_wip) AS qty_wip, "
             "SUM(i.qty_reserved) AS qty_reserved, "
             "ROUND(SUM(i.qty_on_hand * i.unit_cost), 0) AS inventory_value "
             "FROM fact_inventory_on_hand i "
             "JOIN dim_product p ON p.product_id = i.product_id "
-            "WHERE i.snapshot_date = (SELECT MAX(snapshot_date) FROM fact_inventory_on_hand)"
+            "LEFT JOIN sales_90d s90 ON s90.product_id = i.product_id "
+            "WHERE i.snapshot_date = (SELECT snapshot_date FROM latest_snapshot)"
         )
         sql = apply_where_clause(
             sql,
             build_followup_where_clause(conversation_context, {"product_name": "p.product_name", "category": "p.category"}),
         )
-        return f"{sql} GROUP BY p.product_name, p.category ORDER BY qty_on_hand DESC LIMIT {limit}"
+        return (
+            f"{sql} GROUP BY p.product_name, p.category "
+            "ORDER BY CASE WHEN inventory_days IS NULL THEN 1 ELSE 0 END, inventory_days DESC LIMIT "
+            f"{limit}"
+        )
 
     return None
 
@@ -1352,7 +1414,7 @@ def _mechanical_trend_6m(
             f"GROUP BY {mb} ORDER BY period ASC LIMIT {period_limit}"
         )
 
-    if metric in ("oee", "defect_rate"):
+    if metric == "oee":
         dc = date_cast("pr.run_date")
         mb = bucket("pr.run_date")
         return (
@@ -1363,6 +1425,24 @@ def _mechanical_trend_6m(
             "* ((pr.actual_qty - pr.defect_qty) / NULLIF(pr.actual_qty, 0)) END), 4) AS oee, "
             "ROUND(SUM(pr.defect_qty) * 100.0 / NULLIF(SUM(pr.actual_qty), 0), 2) AS defect_rate_pct, "
             "SUM(pr.actual_qty) AS actual_qty "
+            "FROM fact_production_run pr "
+            "JOIN dim_machine m ON m.machine_id = pr.machine_id "
+            f"WHERE {dc} >= {window_start} "
+            f"GROUP BY {mb} ORDER BY period ASC LIMIT {period_limit}"
+        )
+
+    if metric == "defect_rate":
+        dc = date_cast("pr.run_date")
+        mb = bucket("pr.run_date")
+        return (
+            f"SELECT {mb} AS period, "
+            "ROUND(SUM(pr.defect_qty) * 100.0 / NULLIF(SUM(pr.actual_qty), 0), 2) AS defect_rate_pct, "
+            "SUM(pr.defect_qty) AS defect_qty, "
+            "SUM(pr.actual_qty) AS actual_qty, "
+            "ROUND(AVG(CASE WHEN pr.run_time_minutes > 0 AND m.capacity_per_hour > 0 THEN "
+            "((pr.run_time_minutes - pr.downtime_minutes) / NULLIF(pr.run_time_minutes, 0)) "
+            "* (CASE WHEN pr.actual_qty > (m.capacity_per_hour * pr.run_time_minutes / 60.0) THEN 1.0 ELSE pr.actual_qty / NULLIF(m.capacity_per_hour * pr.run_time_minutes / 60.0, 0) END) "
+            "* ((pr.actual_qty - pr.defect_qty) / NULLIF(pr.actual_qty, 0)) END), 4) AS oee "
             "FROM fact_production_run pr "
             "JOIN dim_machine m ON m.machine_id = pr.machine_id "
             f"WHERE {dc} >= {window_start} "

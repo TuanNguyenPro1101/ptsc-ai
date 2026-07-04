@@ -140,33 +140,32 @@ class PostgreSQLConnector:
     @staticmethod
     def _adapt_sql(sql: str) -> str:
         adapted = str(sql or "")
-        # Longest format first in the alternation: '%Y-%m-%d' must be tried
-        # before '%Y-%m' or the shorter token matches the prefix and strands '-%d'.
+        strftime_format_map = {
+            "%Y-%m-%d": "YYYY-MM-DD",
+            "%Y-%m": "YYYY-MM",
+            "%Y%m": "YYYYMM",
+            "%m-%Y": "MM-YYYY",
+            "%Y": "YYYY",
+            "%m": "MM",
+            "%d": "DD",
+        }
+
+        def _adapt_strftime(match: re.Match[str]) -> str:
+            fmt = str(match.group("fmt") or "").strip()
+            if fmt not in strftime_format_map:
+                raise ValueError(f"Unsupported SQLite strftime format on Postgres: {fmt}")
+            raw_expr = str(match.group("expr") or "").strip()
+            if re.fullmatch(r"['\"]now['\"]", raw_expr, flags=re.IGNORECASE) or raw_expr.upper() == "CURRENT_DATE":
+                expr = "CURRENT_DATE"
+            else:
+                expr = f"({raw_expr})::date"
+            return f"to_char({expr}, '{strftime_format_map[fmt]}')"
+
+        # General balanced-paren adapter: handles bare columns, MAX(col), CASE
+        # expressions, and nested date_exprs from the LLM path.
         adapted = re.sub(
-            r"strftime\(\s*'(%Y-%m-%d|%Y-%m|%Y|%m|%d)'\s*,\s*['\"]now['\"]\s*\)",
-            lambda match: (
-                "to_char(CURRENT_DATE, '"
-                + {"%Y-%m-%d": "YYYY-MM-DD", "%Y-%m": "YYYY-MM", "%Y": "YYYY", "%m": "MM", "%d": "DD"}[match.group(1)]
-                + "')"
-            ),
-            adapted,
-            flags=re.IGNORECASE,
-        )
-        adapted = re.sub(
-            r"strftime\(\s*'%Y-%m'\s*,\s*MAX\(\s*([a-zA-Z_][a-zA-Z0-9_.]*)\s*\)\s*\)",
-            r"to_char(MAX(\1)::date, 'YYYY-MM')",
-            adapted,
-            flags=re.IGNORECASE,
-        )
-        adapted = re.sub(
-            r"strftime\(\s*'(%Y-%m-%d|%Y-%m|%Y|%m|%d)'\s*,\s*([a-zA-Z_][a-zA-Z0-9_.]*)\s*\)",
-            lambda match: (
-                "to_char(("
-                + match.group(2).strip()
-                + ")::date, '"
-                + {"%Y-%m-%d": "YYYY-MM-DD", "%Y-%m": "YYYY-MM", "%Y": "YYYY", "%m": "MM", "%d": "DD"}[match.group(1)]
-                + "')"
-            ),
+            r"strftime\(\s*'(?P<fmt>%Y-%m-%d|%Y-%m|%Y%m|%m-%Y|%Y|%m|%d)'\s*,\s*(?P<expr>(?:[^()]|\([^()]*\))+?)\s*\)",
+            _adapt_strftime,
             adapted,
             flags=re.IGNORECASE,
         )
@@ -257,6 +256,8 @@ class PostgreSQLConnector:
             r"(\1)::date \2 ",
             adapted,
         )
+        if re.search(r"strftime\s*\(", adapted, flags=re.IGNORECASE):
+            raise ValueError(f"Unsupported SQLite strftime expression on Postgres: {adapted}")
         adapted = re.sub(
             r"GROUP_CONCAT\(\s*DISTINCT\s+([^)]+?)\s*\)",
             lambda match: f"STRING_AGG(DISTINCT {match.group(1).strip()}::text, ', ')",

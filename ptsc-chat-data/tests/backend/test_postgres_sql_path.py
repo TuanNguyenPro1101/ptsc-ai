@@ -292,6 +292,33 @@ def test_day_grain_strftime_runs_on_postgres(pg_mode, tenants):
     assert isinstance(rows, list)
 
 
+def test_nested_case_strftime_runs_on_postgres(pg_mode, tenants):
+    """Regression for month-over-month CASE SQL where strftime's 2nd argument is
+    a nested expression rather than a bare column."""
+    import psycopg
+    from data_connector import PostgreSQLConnector
+
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    raw = (
+        "SELECT SUM(CASE "
+        "WHEN strftime('%Y-%m', COALESCE(order_date, promised_date)) = strftime('%Y-%m', 'now') "
+        "THEN revenue ELSE 0 END) AS current_revenue "
+        "FROM fact_sales_order"
+    )
+
+    with psycopg.connect(pg_mode, connect_timeout=10) as conn:
+        with conn.cursor() as cur:
+            cur.execute(f'SET search_path TO "{schema}", public')
+            with pytest.raises(psycopg.errors.UndefinedFunction):
+                cur.execute(raw)
+
+    adapted = PostgreSQLConnector._adapt_sql(raw)
+    assert "strftime" not in adapted.lower()
+    assert "to_char((COALESCE(order_date, promised_date))::date, 'YYYY-MM')" in adapted
+    rows = _exec(pg_mode, schema, raw)
+    assert len(rows) == 1
+
+
 def test_sqlite_start_of_month_modifiers_run_on_postgres(pg_mode, tenants):
     """Regression for live date('now','start of month', '-1 month') crashes.
 
