@@ -212,6 +212,27 @@ def test_postgres_connector_adapts_day_grain_strftime_now() -> None:
     assert "to_char(CURRENT_DATE, 'YYYY-MM-DD')" in adapted
 
 
+def test_postgres_connector_adapts_nested_strftime_expressions() -> None:
+    from data_connector import PostgreSQLConnector
+
+    adapted = PostgreSQLConnector._adapt_sql(
+        "SELECT SUM(CASE WHEN period = strftime('%Y-%m', COALESCE(order_date, promised_date)) "
+        "THEN revenue ELSE 0 END) AS current_revenue "
+        "FROM fact_sales_order"
+    )
+
+    assert "strftime" not in adapted.lower()
+    assert "to_char((COALESCE(order_date, promised_date))::date, 'YYYY-MM')" in adapted
+
+
+def test_postgres_connector_rejects_unsupported_strftime_formats() -> None:
+    import pytest
+    from data_connector import PostgreSQLConnector
+
+    with pytest.raises(ValueError, match="Unsupported SQLite strftime"):
+        PostgreSQLConnector._adapt_sql("SELECT strftime('%H:%M', run_date) AS hm FROM fact_production_run")
+
+
 def test_postgres_connector_casts_text_date_lhs_against_date_rhs() -> None:
     """Regression for the prod OEE-theo-ngày crash 'operator does not exist:
     text >= date'. After date('now',…) converts the RHS to a real DATE, a bare
