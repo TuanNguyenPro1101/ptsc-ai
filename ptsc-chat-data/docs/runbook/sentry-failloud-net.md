@@ -27,11 +27,24 @@ There is currently **one** Sentry project (no separate `orca-frontend`). The FE
 |---|---|---|---|---|
 | Unhandled exceptions | `main.py` global handler (`capture_exception`) | `error` | **high** | ✅ yes |
 | **heavy_leak** (non-heavy tenant SQL touches a heavy-only table) | [`_warn_if_heavy_leak`](../../backend/sql_engine.py) | **`error`** (tag `alert_class=heavy_leak`) | **high** | ✅ yes *(after 2026-06-17 fix)* |
+| **deterministic_builder_failed** (a deterministic builder's SQL raised a schema/dialect error → silent LLM fallback) | [`_warn_if_deterministic_builder_failed`](../../backend/sql_engine.py) | **`error`** (tag `alert_class=deterministic_builder_failed`) | **high** | ✅ yes |
 | Workspace import failure | [`_capture_import_warning`](../../backend/routers/orgs.py) (tag `surface=workspace_import`) | `warning` | medium | ❌ **no** — see gap below |
 
 `heavy_leak` is the observability half of the "heavy-first" bug class (see
 [../audit/heavy-first-default-class-2026-06-14.md](../audit/heavy-first-default-class-2026-06-14.md)).
 It is **detection only — it never raises into the query path.**
+
+`deterministic_builder_failed` is the **runtime** half of the "SQLite-valid /
+Postgres-invalid builder SQL" class (the #4 DIO ORDER-BY-alias bug). A deterministic
+builder is meant to emit dialect-safe SQL for both engines; when its SQL raises a
+schema/dialect error at execution the pipeline silently falls back to the LLM path
+(only a buried `schema_mismatch` in `correction_reasons`). This signal makes that
+degradation loud the first time a real user hits it. Its **CI complement** is
+`tests/backend/test_postgres_sql_path.py::test_nonheavy_deterministic_builders_run_on_postgres`,
+which executes every deterministic builder on real Postgres pre-merge — the two
+together mirror the heavy_leak net (CI guard + runtime Sentry). Detection only —
+never raises; the LLM fallback is unchanged. Note it can also fire on tenant-schema
+drift (a builder assuming a column the tenant's import lacks) — still worth a look.
 
 ## The structural gap (and why it mattered)
 
@@ -125,7 +138,9 @@ unset SENTRY_DSN
 
 - `backend/main.py` — Sentry init + `capture_exception` + `org_id`/user tagging
 - `backend/sql_engine.py` `_warn_if_heavy_leak` / `detect_heavy_leak` — the heavy-leak net
+- `backend/sql_engine.py` `_warn_if_deterministic_builder_failed` — the builder-failure net
 - `backend/routers/orgs.py` `_capture_import_warning` — import-failure net
 - `backend/config.py` — `SENTRY_DSN` / `SENTRY_ENVIRONMENT` / `SENTRY_TRACES_SAMPLE_RATE`
 - Tests: `tests/backend/test_heavy_leak_detector.py`,
-  `test_heavy_leak_observability_paths.py`, `test_no_heavy_leak_nonheavy.py`
+  `test_heavy_leak_observability_paths.py`, `test_no_heavy_leak_nonheavy.py`,
+  `test_deterministic_builder_failure_observability.py`
