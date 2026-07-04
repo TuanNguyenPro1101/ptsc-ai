@@ -453,6 +453,64 @@ def _warn_if_heavy_leak(sql: str) -> None:
         pass
 
 
+def _clamp_oee_rows(rows: list[dict[str, Any]], columns: list[str], plan: QueryPlan | None) -> list[dict[str, Any]]:
+    """Hard guard: OEE must stay within [0,1] regardless of which SQL path produced it."""
+    if "oee" not in columns:
+        return rows
+    clamped = rows
+    mutated = False
+    out_of_range: list[float] = []
+    for index, row in enumerate(rows):
+        value = row.get("oee")
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            continue
+        numeric = float(value)
+        if 0.0 <= numeric <= 1.05:
+            continue
+        bounded = min(max(numeric, 0.0), 1.0)
+        if not mutated:
+            clamped = [dict(item) for item in rows]
+            mutated = True
+        clamped[index]["oee"] = bounded
+        out_of_range.append(numeric)
+    if not mutated:
+        return rows
+    try:
+        org_id = "?"
+        try:
+            from request_context import get_current_org_id
+
+            org_id = get_current_org_id() or "?"
+        except Exception:
+            pass
+        logger.warning(
+            "oee_out_of_range: org=%s values=%s rationale=%s",
+            org_id,
+            ",".join(f"{value:.4f}" for value in out_of_range[:5]),
+            str(getattr(plan, "rationale", "") or ""),
+        )
+        try:
+            import sentry_sdk
+
+            sentry_sdk.capture_event(
+                {
+                    "level": "error",
+                    "message": "oee_out_of_range_clamped",
+                    "tags": {"alert_class": "oee_out_of_range"},
+                    "extra": {
+                        "values": out_of_range[:10],
+                        "kpis": list(getattr(plan, "kpis", []) or []),
+                        "rationale": str(getattr(plan, "rationale", "") or ""),
+                    },
+                }
+            )
+        except Exception:
+            pass
+    except Exception:
+        pass
+    return clamped
+
+
 def _extract_subquery_aliases(sql: str) -> set[str]:
     aliases: set[str] = set()
     pattern = re.compile(r"\b(?:from|join)\s*\([^\)]*\)\s*(?:as\s+)?([a-zA-Z_][a-zA-Z0-9_]*)", flags=re.IGNORECASE)
@@ -1149,7 +1207,7 @@ def _metric_alias_candidates(metric: str) -> set[str]:
         "downtime_hours_by_reason": {"downtime_hours", "incident_count", "duration_minutes"},
         "mtbf_hours": {"mtbf_hours", "runtime_hours", "unplanned_incident_count"},
         "mttr_hours": {"mttr_hours", "repair_hours", "unplanned_incident_count"},
-        "inventory_on_hand_days": {"qty_on_hand", "inventory_value", "qty_wip"},
+        "inventory_on_hand_days": {"inventory_days", "inventory_on_hand_days", "qty_on_hand", "inventory_value", "qty_wip"},
         "wip_value": {"wip_value", "qty_wip"},
         "ar_days_outstanding": {"outstanding_amount", "max_days_outstanding", "days_outstanding"},
         "gross_margin_by_sku": {"gross_margin_pct", "gross_profit", "sales_revenue", "revenue"},
@@ -2028,14 +2086,19 @@ async def run_pipeline(
 
     has_previous_planner = bool(isinstance(conversation_context, dict) and conversation_context.get("previous_planner"))
     temporal_refinement_followup = has_previous_planner and _is_temporal_refinement_followup(question)
+    planner_rationale = str(getattr(planner, "rationale", "") or "").lower()
+    preserve_deterministic_refinement = (
+        planner.strategy == "deterministic"
+        and ("implicit-metric-followup" in planner_rationale or "refinement-followup" in planner_rationale)
+    )
 
-    if temporal_refinement_followup or (isinstance(conversation_context, dict) and conversation_context.get("enforce_scope") is False):
+    if (temporal_refinement_followup or (isinstance(conversation_context, dict) and conversation_context.get("enforce_scope") is False)) and not preserve_deterministic_refinement:
         planner = planner.model_copy(deep=True)
         planner.strategy = "llm"
 
-    refinement_force_llm = temporal_refinement_followup or (
+    refinement_force_llm = (temporal_refinement_followup or (
         isinstance(conversation_context, dict) and conversation_context.get("enforce_scope") is False
-    )
+    )) and not preserve_deterministic_refinement
 
     if planner.intent in STRICT_SCHEMA_INTENTS and planner.complexity != "hard" and not refinement_force_llm:
         planner.strategy = "deterministic"
@@ -2313,6 +2376,7 @@ async def run_pipeline(
 
     rows = await _enrich_rows_with_memory_ids(db_path, rows, columns)
     rows = _json_safe(rows)
+    rows = _clamp_oee_rows(rows, columns, planner)
 
     # ── T2: Self-verify loop (SELF_VERIFY_ENABLED flag, fail-open) ───────────
     # Run post-execute sanity checks on the LLM path only. If an anomaly is

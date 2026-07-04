@@ -13,6 +13,7 @@ from planner_intent import (
     INTENT_PATTERN,
     KPI_KEYWORDS,
     SUPPORTED_INTENTS,
+    TEMPLATE_KPI_KEYWORDS,
     default_kpi_for_intent,
     detect_detail_level,
     detect_intent,
@@ -339,8 +340,21 @@ def _apply_refinement_followup_to_fallback(
             updated.requested_fields = requested
             updated.coverage_profile = requested
 
-        # Temporal refinement should preserve previous shape, so prefer LLM over generic deterministic templates.
-        updated.strategy = "llm"
+        inherited_metric = str(updated.ranking_metric or (updated.kpis[0] if updated.kpis else "")).strip().lower()
+        if get_current_org_template() == "mechanical_manufacturing" and inherited_metric in {
+            "oee",
+            "defect_rate",
+            "sales_revenue",
+            "otd_pct",
+            "late_order_rate",
+            "order_lead_time_days",
+            "downtime_hours_by_reason",
+        }:
+            updated.query_mode = "trend"
+            updated.strategy = "deterministic"
+        else:
+            # Temporal refinement should preserve previous shape, so prefer LLM over generic deterministic templates.
+            updated.strategy = "llm"
 
     updated.rationale = f"{previous_plan.rationale}|refinement-followup" if previous_plan.rationale else "refinement-followup"
 
@@ -410,6 +424,101 @@ def _apply_metric_followup_to_fallback(
         updated.requested_fields = requested
         updated.coverage_profile = requested
     updated.rationale = f"{previous_plan.rationale}|metric-followup" if previous_plan.rationale else "metric-followup"
+    return _sanitize_plan(updated)
+
+
+def _apply_context_metric_inheritance_to_fallback(
+    question: str,
+    fallback: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+) -> QueryPlan:
+    if not isinstance(conversation_context, dict):
+        return fallback
+
+    previous_plan_payload = conversation_context.get("previous_planner") or {}
+    if not isinstance(previous_plan_payload, dict) or not previous_plan_payload:
+        return fallback
+
+    try:
+        previous_plan = QueryPlan.model_validate(previous_plan_payload)
+    except Exception:
+        return fallback
+
+    search_text = match_text(question)
+    mentioned_kpis = {
+        kpi_name for kpi_name, pattern in KPI_KEYWORDS.items() if pattern.search(search_text)
+    }
+    for kpi_name, pattern in TEMPLATE_KPI_KEYWORDS.get(get_current_org_template(), []):
+        if pattern.search(search_text):
+            mentioned_kpis.add(kpi_name)
+    if mentioned_kpis:
+        return fallback
+
+    explicit_intents = {
+        intent for intent, pattern in INTENT_PATTERN.items() if pattern.search(search_text)
+        if intent in SUPPORTED_INTENTS
+    }
+    if explicit_intents and previous_plan.intent not in explicit_intents:
+        return fallback
+
+    if fallback.dimensions and previous_plan.dimensions and set(fallback.dimensions) != set(previous_plan.dimensions):
+        return fallback
+
+    detected_grain = detect_time_grain(question)
+    relative_window = _extract_relative_time_window(question)
+    if (
+        not is_refinement_candidate(question)
+        and detected_grain == "none"
+        and relative_window is None
+        and fallback.query_mode not in {"ranking", "breakdown"}
+    ):
+        return fallback
+
+    inherited_metric = str(previous_plan.ranking_metric or (previous_plan.kpis[0] if previous_plan.kpis else "")).strip()
+    if not inherited_metric:
+        return fallback
+
+    updated = fallback.model_copy(deep=True)
+    updated.kpis = list(previous_plan.kpis or [inherited_metric])
+    updated.ranking_metric = inherited_metric
+    updated.intent = previous_plan.intent
+    if not updated.dimensions:
+        updated.dimensions = list(previous_plan.dimensions or [])
+
+    if detected_grain != "none":
+        updated.time_grain = detected_grain
+        if fallback.query_mode not in {"ranking", "risk"}:
+            updated.query_mode = "trend"
+    elif updated.query_mode == "generic":
+        updated.query_mode = previous_plan.query_mode
+
+    requested = normalize_fields(
+        [
+            *(updated.requested_fields or []),
+            *updated.kpis,
+            *updated.dimensions,
+            *([] if detected_grain == "none" else ["period"]),
+        ]
+    )
+    if requested:
+        updated.requested_fields = requested
+        updated.coverage_profile = requested
+
+    if get_current_org_template() == "mechanical_manufacturing" and inherited_metric.lower() in {
+        "oee",
+        "defect_rate",
+        "sales_revenue",
+        "otd_pct",
+        "late_order_rate",
+        "order_lead_time_days",
+        "downtime_hours_by_reason",
+    }:
+        updated.strategy = "deterministic"
+
+    base_rationale = fallback.rationale or previous_plan.rationale or "heuristic-planner"
+    updated.rationale = f"{base_rationale}|implicit-metric-followup"
+    if relative_window is not None:
+        updated.rationale = f"{updated.rationale}|relative_window={relative_window[1]}_{relative_window[0]}"
     return _sanitize_plan(updated)
 
 
@@ -489,6 +598,27 @@ def _extract_explicit_month(question: str) -> str | None:
     if month < 1 or month > 12:
         return None
     return f"{match.group(2)}-{month:02d}"
+
+
+def _extract_relative_time_window(question: str) -> tuple[str, int] | None:
+    text = match_text(question)
+    month_match = re.search(
+        r"\b(\d{1,2})\s*(?:thang|tháng|months?)\s*(?:gan\s*day|gần\s*đây|gần\s*nhất|gan\s*nhat|qua|trở\s*lại|tro\s*lai)\b",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if month_match:
+        return ("month", max(1, int(month_match.group(1))))
+
+    day_match = re.search(
+        r"\b(\d{1,3})\s*(?:ngay|ngày|days?)\s*(?:gan\s*day|gần\s*đây|gần\s*nhất|gan\s*nhat|qua|trở\s*lại|tro\s*lai)\b",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if day_match:
+        return ("day", max(1, int(day_match.group(1))))
+
+    return None
 
 
 def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPlan:
@@ -822,8 +952,11 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
     if _current_tpl == "mechanical_manufacturing" and _is_mechanical_total_revenue_question(question):
         rationale = f"{rationale}|total_aggregate"
     explicit_month = _extract_explicit_month(question)
+    relative_window = _extract_relative_time_window(question)
     if explicit_month:
         rationale = f"{rationale}|explicit_month={explicit_month}"
+    if relative_window is not None:
+        rationale = f"{rationale}|relative_window={relative_window[1]}_{relative_window[0]}"
 
     # An explicit month ("trong tháng 5/2026") on an entity-ranking/aggregate
     # question is a time FILTER, not a grouping grain. Keep time_grain="none" so
@@ -840,7 +973,7 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
     # plan keeps grain=month, _validate_sql_result_against_plan demands a period
     # column, and the LLM re-buckets the machine breakdown into period grain
     # (prod E2E F5). Bare time comparisons (no entity dim) keep their grain.
-    if explicit_month and (
+    if (explicit_month or relative_window is not None) and (
         query_mode in {"ranking", "risk", "generic"}
         or (query_mode == "comparison" and _has_entity_dim)
     ):
@@ -975,6 +1108,7 @@ async def build_query_plan(
             fallback = heuristic_plan("Neu hom nay la ngay hop giao ban cuoi thang, cau hoi nao ban giam doc thuong hoi ban tai chinh nhat - va cau tra loi hien tai la gi?")
     fallback = _apply_refinement_followup_to_fallback(question, fallback, conversation_context)
     fallback = _apply_metric_followup_to_fallback(question, fallback, conversation_context)
+    fallback = _apply_context_metric_inheritance_to_fallback(question, fallback, conversation_context)
     fallback = _apply_resolved_reference_to_fallback(fallback, conversation_context)
     heuristic_confidence = _heuristic_confidence(fallback, question)
 
