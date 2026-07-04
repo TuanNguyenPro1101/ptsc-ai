@@ -1976,11 +1976,41 @@ def _dataset_cache_meta(access_context: dict[str, Any] | None) -> dict[str, str]
     return {"org_id": org_id, "dataset_version": dataset_version}
 
 
+# ── #7: current-period empty → latest-period fallback ───────────────────────
+# "tháng này / quý này / năm nay / tuần này / hôm nay" scope a query to the
+# current calendar period. On freshly-imported historical data that period is
+# usually empty → an honest-but-useless "no data" panel. When such a query
+# returns 0 rows we re-run it once with the current-period phrase stripped (→
+# the latest available data) and attach a notice so the number is never silently
+# presented as if it were the current period.
+_CURRENT_PERIOD_NOTICE = "Kỳ hiện tại chưa có dữ liệu — đang hiển thị số liệu gần nhất có sẵn."
+_CURRENT_PERIOD_RE = re.compile(
+    r"(?:\b(?:trong|vào|vao|của|cua|theo)\s+)?"
+    r"\b(?:"
+    r"(?:tháng|thang|quý|quy|tuần|tuan)\s+(?:này|nay)"
+    r"|(?:năm|nam)\s+(?:nay|này)"
+    r"|(?:hôm|hom)\s+nay"
+    r")\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _is_current_period_question(question: str) -> bool:
+    return bool(_CURRENT_PERIOD_RE.search(str(question or "")))
+
+
+def _strip_current_period_phrase(question: str) -> str:
+    stripped = _CURRENT_PERIOD_RE.sub(" ", str(question or ""))
+    stripped = re.sub(r"\s+([,.;])", r"\1", stripped)
+    return re.sub(r"\s{2,}", " ", stripped).strip()
+
+
 async def run_pipeline(
     question: str,
     db_path: str = "./ptsc_demo.db",
     conversation_context: dict[str, Any] | None = None,
     access_context: dict[str, Any] | None = None,
+    _period_fallback: bool = False,
 ):
     primary_intent = _detect_primary_dimension_intent(question)
     heuristic = heuristic_plan(question, primary_intent=primary_intent)
@@ -2522,7 +2552,28 @@ async def run_pipeline(
         "abstained": _is_abstain_response,
         "abstain_message": _abstain_message,
         "ast_enforced": _ast_enforce_active,
+        "data_period_notice": None,
     })
+
+    # #7: a current-period question ("... tháng này") that returned nothing on
+    # historical data → retry once with the period phrase stripped so the user
+    # sees the latest available data instead of an empty panel, with a notice.
+    if not _period_fallback and not rows and _is_current_period_question(question):
+        stripped_q = _strip_current_period_phrase(question)
+        if stripped_q and stripped_q != question.strip():
+            try:
+                fallback = await run_pipeline(
+                    stripped_q, db_path, conversation_context, access_context,
+                    _period_fallback=True,
+                )
+            except Exception as fb_err:
+                logger.debug("current-period fallback failed (fail-open): %s", fb_err)
+                fallback = None
+            if isinstance(fallback, dict) and fallback.get("rows"):
+                fallback = dict(fallback)
+                fallback["data_period_notice"] = _CURRENT_PERIOD_NOTICE
+                fallback["cached"] = False
+                return fallback
 
     if (
         settings.ENABLE_SEMANTIC_SQL_CACHE
