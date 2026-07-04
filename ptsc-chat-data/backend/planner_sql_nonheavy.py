@@ -292,7 +292,7 @@ def _mechanical_production_ranking(
             "SELECT pr.machine_id, "
             "ROUND(AVG(CASE WHEN pr.run_time_minutes > 0 AND m.capacity_per_hour > 0 THEN "
             "((pr.run_time_minutes - pr.downtime_minutes) / NULLIF(pr.run_time_minutes, 0)) "
-            "* (pr.actual_qty / NULLIF(m.capacity_per_hour * pr.run_time_minutes / 60.0, 0)) "
+            "* (CASE WHEN pr.actual_qty > (m.capacity_per_hour * pr.run_time_minutes / 60.0) THEN 1.0 ELSE pr.actual_qty / NULLIF(m.capacity_per_hour * pr.run_time_minutes / 60.0, 0) END) "
             "* ((pr.actual_qty - pr.defect_qty) / NULLIF(pr.actual_qty, 0)) END), 4) AS oee, "
             "ROUND(SUM(pr.defect_qty) * 1.0 / NULLIF(SUM(pr.actual_qty), 0), 4) AS defect_rate "
             "FROM fact_production_run pr "
@@ -321,7 +321,7 @@ def _mechanical_production_ranking(
             "ROUND(AVG("
             "  CASE WHEN pr.run_time_minutes > 0 AND m.capacity_per_hour > 0 THEN "
             "    ((pr.run_time_minutes - pr.downtime_minutes) / NULLIF(pr.run_time_minutes, 0)) "
-            "    * (pr.actual_qty / NULLIF(m.capacity_per_hour * pr.run_time_minutes / 60.0, 0)) "
+            "    * (CASE WHEN pr.actual_qty > (m.capacity_per_hour * pr.run_time_minutes / 60.0) THEN 1.0 ELSE pr.actual_qty / NULLIF(m.capacity_per_hour * pr.run_time_minutes / 60.0, 0) END) "
             "    * ((pr.actual_qty - pr.defect_qty) / NULLIF(pr.actual_qty, 0)) "
             "  END"
             "), 4) AS oee, "
@@ -1320,6 +1320,22 @@ def _mechanical_trend_6m(
             f"GROUP BY {mb} ORDER BY period ASC LIMIT {period_limit}"
         )
 
+    if metric in ("otd_pct", "on_time_delivery_pct", "late_order_rate", "order_lead_time_days"):
+        dc = date_cast("so.order_date")
+        mb = bucket("so.order_date")
+        on_time = f"{date_cast('so.actual_ship_date')} <= {date_cast('so.promised_date')}"
+        # `otd_pct` is percentage points (0–100) so the percentage formatter does not
+        # rescale it — mirrors the by-dimension OTD builder (otd_expr, ~:983).
+        return (
+            f"SELECT {mb} AS period, "
+            f"ROUND(SUM(CASE WHEN {on_time} THEN 1 ELSE 0 END) * 100.0 / NULLIF(COUNT(DISTINCT so.order_id), 0), 4) AS otd_pct, "
+            "COUNT(DISTINCT so.order_id) AS shipped_order_count "
+            "FROM fact_sales_order so "
+            f"WHERE {dc} >= {window_start} "
+            "AND so.status = 'shipped' AND so.actual_ship_date IS NOT NULL AND so.promised_date IS NOT NULL "
+            f"GROUP BY {mb} ORDER BY period ASC LIMIT {period_limit}"
+        )
+
     # "Sản lượng / khối lượng sản xuất" is production VOLUME → lead with
     # SUM(actual_qty); do NOT route it through the OEE formula (a ratio), which
     # would chart OEE under a "sản lượng" question (prod E2E D2 finding).
@@ -1343,7 +1359,7 @@ def _mechanical_trend_6m(
             f"SELECT {mb} AS period, "
             "ROUND(AVG(CASE WHEN pr.run_time_minutes > 0 AND m.capacity_per_hour > 0 THEN "
             "((pr.run_time_minutes - pr.downtime_minutes) / NULLIF(pr.run_time_minutes, 0)) "
-            "* (pr.actual_qty / NULLIF(m.capacity_per_hour * pr.run_time_minutes / 60.0, 0)) "
+            "* (CASE WHEN pr.actual_qty > (m.capacity_per_hour * pr.run_time_minutes / 60.0) THEN 1.0 ELSE pr.actual_qty / NULLIF(m.capacity_per_hour * pr.run_time_minutes / 60.0, 0) END) "
             "* ((pr.actual_qty - pr.defect_qty) / NULLIF(pr.actual_qty, 0)) END), 4) AS oee, "
             "ROUND(SUM(pr.defect_qty) * 100.0 / NULLIF(SUM(pr.actual_qty), 0), 2) AS defect_rate_pct, "
             "SUM(pr.actual_qty) AS actual_qty "

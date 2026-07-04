@@ -1016,7 +1016,7 @@ def _metric_preferences_from_question(question: str | None) -> list[str]:
   if re.search(r"(doanh\s*thu|revenue|sales)", normalized, flags=re.IGNORECASE):
     return ["sales_revenue", "revenue", "revenue_net", "recognized_revenue", "booking_revenue", "room_revenue"]
   if re.search(r"(loi\s*nhuan|lợi\s*nhuận|bien\s*loi|biên\s*lợi|margin|profit)", normalized, flags=re.IGNORECASE):
-    return ["gross_margin_pct", "margin_pct", "gross_profit", "profit", "margin"]
+    return ["gross_margin_pct", "margin_pct", "gross_profit", "profit", "margin", "gross_margin_by_sku"]
   if re.search(r"\boee\b|hieu\s*suat|hiệu\s*suất", normalized, flags=re.IGNORECASE):
     return ["oee", "availability", "performance", "quality_rate"]
   if re.search(r"(san\s*luong|sản\s*lượng|output|yield)", normalized, flags=re.IGNORECASE):
