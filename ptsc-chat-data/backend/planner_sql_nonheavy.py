@@ -921,10 +921,14 @@ def _mechanical_inventory(
             sql,
             build_followup_where_clause(conversation_context, {"product_name": "p.product_name", "category": "p.category"}),
         )
+        # NULLS LAST keeps no-recent-sales SKUs (inventory_days IS NULL) at the
+        # bottom. A bare alias in ORDER BY is legal on both dialects; a SELECT
+        # alias INSIDE an expression (e.g. CASE WHEN inventory_days …) is NOT —
+        # Postgres raises "column inventory_days does not exist" while SQLite
+        # allows it, so the builder silently fell back to the LLM path on prod.
         return (
             f"{sql} GROUP BY p.product_name, p.category "
-            "ORDER BY CASE WHEN inventory_days IS NULL THEN 1 ELSE 0 END, inventory_days DESC LIMIT "
-            f"{limit}"
+            f"ORDER BY inventory_days DESC NULLS LAST LIMIT {limit}"
         )
 
     return None
