@@ -430,7 +430,9 @@ def test_investigation_surface_contract_abstains_on_degenerate_windows_and_retur
         conn.execute("UPDATE fact_sales_order SET revenue = NULL WHERE order_id IN ('SO-CURR-1', 'SO-CURR-2')")
         conn.commit()
         conn.close()
-        no_data = run_investigation(
+        # Rows exist in the current window, but the metric column is all-NULL:
+        # investigation must abstain rather than fabricating 0.0%.
+        all_null_current_window = run_investigation(
             metric="sales_revenue",
             period="05/2026",
             db_path=db_path,
@@ -465,7 +467,7 @@ def test_investigation_surface_contract_abstains_on_degenerate_windows_and_retur
         )
 
     _assert_investigation_abstained(unsupported)
-    _assert_investigation_abstained(no_data)
+    _assert_investigation_abstained(all_null_current_window)
     _assert_investigation_abstained(no_prior)
     create_artifact.assert_not_called()
     assert "error" not in valid
