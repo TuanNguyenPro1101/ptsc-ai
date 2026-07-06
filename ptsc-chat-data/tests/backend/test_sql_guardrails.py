@@ -276,6 +276,20 @@ def test_postgres_connector_adapts_relative_date_modifiers() -> None:
     assert "(CURRENT_DATE - interval '7 days')::date" in comparison
 
 
+def test_postgres_connector_adapts_balanced_date_modifier_expressions() -> None:
+    from data_connector import PostgreSQLConnector as P
+
+    max_days = P._adapt_sql("SELECT date(MAX(run_date), '-7 days') AS d FROM fact_production_run")
+    assert "date(MAX(run_date), '-7 days')" not in max_days
+    assert "((MAX(run_date))::date - interval '7 days')::date" in max_days
+
+    coalesce_months = P._adapt_sql(
+        "SELECT date(COALESCE(actual_ship_date, promised_date), '-1 month') AS d FROM fact_sales_order"
+    )
+    assert "date(COALESCE(actual_ship_date, promised_date), '-1 month')" not in coalesce_months
+    assert "((COALESCE(actual_ship_date, promised_date))::date - interval '1 month')::date" in coalesce_months
+
+
 def test_postgres_connector_adapts_general_julianday_expressions() -> None:
     """General regression guard: julianday(expr) must adapt even when expr is a
     nested function call (e.g. COALESCE), not only the exact MAX/MIN strings."""
@@ -333,7 +347,7 @@ def test_validate_sql_rejects_unknown_qualified_column() -> None:
         validate_sql_or_raise("SELECT p.no_such_col FROM dim_project p")
 
 
-def test_validate_sql_accepts_cte_shadowing_a_real_table_name() -> None:
+def test_validate_sql_rejects_cte_alias_colliding_with_physical_table() -> None:
     sql = (
         "WITH fact_sales_order AS ("
         "SELECT customer_id, SUM(revenue) AS rev "
@@ -344,7 +358,39 @@ def test_validate_sql_accepts_cte_shadowing_a_real_table_name() -> None:
         "FROM fact_sales_order f "
         "ORDER BY f.rev DESC"
     )
-    assert validate_sql_or_raise(sql).lower().startswith("with fact_sales_order as")
+    with pytest.raises(ValueError, match="CTE alias collides with physical table name"):
+        validate_sql_or_raise(sql)
+
+
+def test_validate_sql_accepts_non_colliding_cte_alias() -> None:
+    sql = (
+        "WITH ranked_sales AS ("
+        "SELECT customer_id, SUM(revenue) AS rev "
+        "FROM fact_sales_order "
+        "GROUP BY customer_id"
+        ") "
+        "SELECT r.customer_id, r.rev "
+        "FROM ranked_sales r "
+        "ORDER BY r.rev DESC"
+    )
+    assert validate_sql_or_raise(sql).lower().startswith("with ranked_sales as")
+
+
+def test_execute_sql_query_normalizes_postgres_window_alias_filter_hint(monkeypatch) -> None:
+    class _FakeConnector:
+        async def execute(self, _sql: str):
+            raise RuntimeError('column "rn" does not exist')
+
+    monkeypatch.setattr("sql_engine.build_data_connector", lambda *args, **kwargs: _FakeConnector())
+
+    with pytest.raises(ValueError, match="Không dùng alias của window function trực tiếp trong WHERE"):
+        asyncio.run(
+            _execute_sql_query(
+                "/tmp/fake.db",
+                "SELECT order_id, ROW_NUMBER() OVER (ORDER BY order_id) AS rn "
+                "FROM fact_sales_order WHERE rn <= 1",
+            )
+        )
 
 
 def test_validate_sql_still_rejects_unknown_column_on_real_table() -> None:

@@ -686,7 +686,30 @@ def test_postgres_connector_relative_date_modifiers_run_on_postgres(pg_mode, ten
                 )
             )
             assert cur.fetchone()[0] is not None
+            cur.execute(
+                PostgreSQLConnector._adapt_sql(
+                    "SELECT date(MAX(run_date), '-7 days') FROM fact_production_run WHERE machine_id = %s"
+                ),
+                (machine_id,),
+            )
+            assert cur.fetchone()[0] is not None
         conn.rollback()
+
+
+def test_postgres_window_alias_filter_error_surfaces_cte_hint(pg_mode, tenants):
+    import asyncio
+    from request_context import RequestContext, request_context_scope
+    from sql_engine import _execute_sql_query
+
+    org_id = tenants["mechanical_manufacturing"]
+    sql = (
+        "SELECT order_id, ROW_NUMBER() OVER (ORDER BY order_id) AS rn "
+        "FROM fact_sales_order WHERE rn <= 1"
+    )
+
+    with request_context_scope(RequestContext(org_id=org_id)):
+        with pytest.raises(ValueError, match="Không dùng alias của window function trực tiếp trong WHERE"):
+            asyncio.run(_execute_sql_query(pg_mode, sql))
 
 
 def test_mechanical_investigation_uses_tenant_postgres_and_creates_artifact(
