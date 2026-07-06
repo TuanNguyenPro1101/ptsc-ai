@@ -98,6 +98,65 @@ def _seed_mechanical_db(db_path: str):
     conn.close()
 
 
+def _seed_empty_org_db(db_path: str, *, org_id: str, industry: str):
+    conn = sqlite3.connect(db_path)
+    conn.executescript(f"""
+        CREATE TABLE IF NOT EXISTS orgs (
+            org_id TEXT PRIMARY KEY,
+            org_name TEXT NOT NULL,
+            industry TEXT NOT NULL DEFAULT '{industry}',
+            plan TEXT NOT NULL DEFAULT 'trial',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        INSERT OR IGNORE INTO orgs (org_id, org_name, industry) VALUES ('{org_id}', 'Empty Org', '{industry}');
+    """)
+    conn.commit()
+    conn.close()
+
+
+def _seed_real_estate_amount_db(db_path: str, *, missing_amount: bool = False):
+    conn = sqlite3.connect(db_path)
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS orgs (
+            org_id TEXT PRIMARY KEY,
+            org_name TEXT NOT NULL,
+            industry TEXT NOT NULL DEFAULT 'real_estate_services',
+            plan TEXT NOT NULL DEFAULT 'trial',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        INSERT OR IGNORE INTO orgs (org_id, org_name, industry) VALUES ('re_org', 'Real Estate Test', 'real_estate_services');
+    """)
+    if missing_amount:
+        conn.executescript("""
+            CREATE TABLE fact_revenue (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                period_date TEXT NOT NULL,
+                revenue_type TEXT NOT NULL DEFAULT 'service',
+                cogs REAL
+            );
+        """)
+        conn.execute(
+            "INSERT INTO fact_revenue (period_date, revenue_type, cogs) VALUES ('2026-05-01', 'service', 200)"
+        )
+    else:
+        conn.executescript("""
+            CREATE TABLE fact_revenue (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                period_date TEXT NOT NULL,
+                amount REAL,
+                revenue_type TEXT NOT NULL DEFAULT 'service',
+                cogs REAL
+            );
+        """)
+        conn.execute(
+            "INSERT INTO fact_revenue (period_date, amount, revenue_type, cogs) VALUES ('2026-05-01', -500, 'service', 200)"
+        )
+    conn.commit()
+    conn.close()
+
+
 @pytest.fixture
 def heavy_db(tmp_path):
     db_path = str(tmp_path / "test_agents.db")
@@ -109,6 +168,27 @@ def heavy_db(tmp_path):
 def mechanical_db(tmp_path):
     db_path = str(tmp_path / "test_mechanical_agents.db")
     _seed_mechanical_db(db_path)
+    return db_path
+
+
+@pytest.fixture
+def empty_real_estate_db(tmp_path):
+    db_path = str(tmp_path / "empty_real_estate.db")
+    _seed_empty_org_db(db_path, org_id="empty_re", industry="real_estate_services")
+    return db_path
+
+
+@pytest.fixture
+def real_estate_amount_db(tmp_path):
+    db_path = str(tmp_path / "real_estate_amount.db")
+    _seed_real_estate_amount_db(db_path)
+    return db_path
+
+
+@pytest.fixture
+def real_estate_missing_amount_db(tmp_path):
+    db_path = str(tmp_path / "real_estate_missing_amount.db")
+    _seed_real_estate_amount_db(db_path, missing_amount=True)
     return db_path
 
 
@@ -179,6 +259,63 @@ class TestDataQualityAgent:
             results = run_data_quality_checks(db_path=heavy_db, tenant_id="test_org")
         # If we get here without error, no LLM was called
         assert results["checks_run"] > 0
+
+    def test_empty_workspace_returns_insufficient_data_not_healthy(self, empty_real_estate_db):
+        with patch("agents.data_quality.settings") as mock_settings, \
+             patch("artifact_store.settings") as art_settings, \
+             patch("artifact_store.get_current_org_id", return_value="empty_re"), \
+             patch("artifact_store.get_current_user_id", return_value="agent:dq"):
+            mock_settings.DB_PATH = empty_real_estate_db
+            mock_settings.DATA_CONNECTOR = "sqlite"
+            mock_settings.DATABASE_URL = ""
+            art_settings.DB_PATH = empty_real_estate_db
+            art_settings.DATA_CONNECTOR = "sqlite"
+            art_settings.DATABASE_URL = ""
+            from agents.data_quality import run_and_create_artifact
+            result = run_and_create_artifact(
+                db_path=empty_real_estate_db,
+                tenant_id="empty_re",
+                template_slug="real_estate_services",
+            )
+
+        assert result["type"] == "data_health"
+        assert result["content"]["issues_found"] == 0
+        assert result["content"]["checks_run"] == 0
+        assert result["content"]["readiness_status"] == "insufficient_data"
+        assert "chưa đủ dữ liệu" in str(result["summary"]).lower()
+
+    def test_real_estate_kpi_sanity_uses_amount_alias(self, real_estate_amount_db):
+        with patch("agents.data_quality.settings") as mock_settings:
+            mock_settings.DB_PATH = real_estate_amount_db
+            mock_settings.DATA_CONNECTOR = "sqlite"
+            mock_settings.DATABASE_URL = ""
+            from agents.data_quality import run_data_quality_checks
+            results = run_data_quality_checks(
+                db_path=real_estate_amount_db,
+                tenant_id="re_org",
+                template_slug="real_estate_services",
+            )
+
+        neg_findings = [f for f in results["findings"] if f.get("check") == "negative_revenue"]
+        assert neg_findings
+        assert results["skipped_checks"] == []
+
+    def test_missing_kpi_column_reports_coverage_gap_honestly(self, real_estate_missing_amount_db):
+        with patch("agents.data_quality.settings") as mock_settings:
+            mock_settings.DB_PATH = real_estate_missing_amount_db
+            mock_settings.DATA_CONNECTOR = "sqlite"
+            mock_settings.DATABASE_URL = ""
+            from agents.data_quality import run_data_quality_checks
+            results = run_data_quality_checks(
+                db_path=real_estate_missing_amount_db,
+                tenant_id="re_org",
+                template_slug="real_estate_services",
+            )
+
+        assert results["issues_found"] == 0
+        assert results["readiness_status"] == "usable_with_warnings"
+        assert results["coverage_status"] == "partial"
+        assert any("doanh thu" in str(item.get("reason_vi") or "").lower() for item in results["skipped_checks"])
 
 
 class TestInvestigationAgent:

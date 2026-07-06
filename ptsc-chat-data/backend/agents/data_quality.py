@@ -61,6 +61,31 @@ _READINESS_LABELS = {
     "ready": "Sẵn sàng phân tích",
     "usable_with_warnings": "Dùng được nhưng cần rà soát",
     "needs_fix": "Cần sửa trước khi tin cậy",
+    "insufficient_data": "Chưa đủ dữ liệu để kiểm tra",
+}
+
+_COVERAGE_LABELS = {
+    "complete": "Đã chạy đủ phạm vi kiểm tra",
+    "partial": "Một phần kiểm tra chưa chạy được",
+    "insufficient_data": "Chưa đủ dữ liệu để kiểm tra",
+}
+
+_KPI_SANITY_COLUMNS: dict[str, dict[str, tuple[str, ...]]] = {
+    "fact_project_finance": {
+        "revenue": ("revenue",),
+    },
+    "fact_sales": {
+        "revenue": ("revenue", "recognized_revenue"),
+        "cogs": ("cogs",),
+    },
+    "fact_sales_order": {
+        "revenue": ("revenue",),
+        "cogs": ("cogs",),
+    },
+    "fact_revenue": {
+        "revenue": ("amount",),
+        "cogs": ("cogs",),
+    },
 }
 
 _SEVERITY_LABELS = {
@@ -220,6 +245,18 @@ def _evidence(sql: str, description: str) -> dict[str, Any]:
     return {"sql": sql, "description": description}
 
 
+def _coverage_gap(*, check: str, table: str, reason: str, column: str | None = None) -> dict[str, Any]:
+    payload = {
+        "check": check,
+        "table": table,
+        "reason": reason,
+        "reason_vi": reason,
+    }
+    if column:
+        payload["column"] = column
+    return payload
+
+
 def _make_finding(
     *,
     check: str,
@@ -348,11 +385,14 @@ def _check_row_counts(conn: Any, specs: tuple[ImportTableSpec, ...], *, connecto
     findings: list[dict[str, Any]] = []
     evidence: list[dict[str, Any]] = []
     checks = 0
+    tables_checked = 0
+    non_empty_tables = 0
 
     for spec in specs:
         if not _table_exists(conn, spec.table_name, connector=connector):
             continue
         checks += 1
+        tables_checked += 1
         sql = f"SELECT COUNT(*) AS cnt FROM {_quote_ident(spec.table_name)}"
         row = conn.execute(sql).fetchone()
         count = int(_row_to_value(row, "cnt") or 0)
@@ -365,9 +405,17 @@ def _check_row_counts(conn: Any, specs: tuple[ImportTableSpec, ...], *, connecto
                     "message": f"Table '{spec.table_name}' is empty (0 rows)",
                 }
             )
+        else:
+            non_empty_tables += 1
         evidence.append(_evidence(sql, f"{spec.table_name}: {count} rows"))
 
-    return {"findings": findings, "evidence": evidence, "checks": checks}
+    return {
+        "findings": findings,
+        "evidence": evidence,
+        "checks": checks,
+        "tables_checked": tables_checked,
+        "non_empty_tables": non_empty_tables,
+    }
 
 
 def _check_null_rates(conn: Any, specs: tuple[ImportTableSpec, ...], *, connector: str) -> dict[str, Any]:
@@ -558,17 +606,35 @@ def _check_date_ranges(conn: Any, specs: tuple[ImportTableSpec, ...], *, connect
 def _check_kpi_sanity(conn: Any, specs: tuple[ImportTableSpec, ...], *, connector: str) -> dict[str, Any]:
     findings: list[dict[str, Any]] = []
     evidence: list[dict[str, Any]] = []
+    skipped_checks: list[dict[str, Any]] = []
     checks = 0
+
+    def _resolve_alias(columns: set[str], candidates: tuple[str, ...]) -> str | None:
+        return next((candidate for candidate in candidates if candidate in columns), None)
 
     for spec in specs:
         if not _table_exists(conn, spec.table_name, connector=connector):
             continue
         columns = set(_get_columns(conn, spec.table_name, connector=connector))
         quoted_table = _quote_ident(spec.table_name)
+        sanity_columns = _KPI_SANITY_COLUMNS.get(spec.table_name, {})
+        revenue_column = _resolve_alias(columns, sanity_columns.get("revenue", ()))
+        cogs_column = _resolve_alias(columns, sanity_columns.get("cogs", ()))
 
-        if "revenue" in columns:
+        if sanity_columns.get("revenue") and revenue_column is None:
+            skipped_checks.append(
+                _coverage_gap(
+                    check="kpi_sanity_negative_revenue",
+                    table=spec.table_name,
+                    reason=(
+                        "Bỏ qua kiểm tra doanh thu âm vì bảng này không có cột doanh thu phù hợp "
+                        f"({', '.join(sanity_columns['revenue'])})."
+                    ),
+                )
+            )
+        elif revenue_column is not None:
             checks += 1
-            sql = f"SELECT COUNT(*) AS issue_count FROM {quoted_table} WHERE {_quote_ident('revenue')} < 0"
+            sql = f"SELECT COUNT(*) AS issue_count FROM {quoted_table} WHERE {_quote_ident(revenue_column)} < 0"
             row = conn.execute(sql).fetchone()
             issue_count = int(_row_to_value(row, "issue_count") or 0)
             if issue_count > 0:
@@ -581,15 +647,26 @@ def _check_kpi_sanity(conn: Any, specs: tuple[ImportTableSpec, ...], *, connecto
                         "count": issue_count,
                     }
                 )
-            evidence.append(_evidence(sql, f"{spec.table_name}: {issue_count} negative revenue rows"))
+            evidence.append(_evidence(sql, f"{spec.table_name}.{revenue_column}: {issue_count} negative revenue rows"))
 
-        if {"revenue", "cogs"}.issubset(columns):
+        if sanity_columns.get("cogs") and cogs_column is None and revenue_column is not None:
+            skipped_checks.append(
+                _coverage_gap(
+                    check="kpi_sanity_cogs_gt_revenue",
+                    table=spec.table_name,
+                    reason=(
+                        "Bỏ qua kiểm tra giá vốn lớn hơn doanh thu vì bảng này không có cột giá vốn phù hợp "
+                        f"({', '.join(sanity_columns['cogs'])})."
+                    ),
+                )
+            )
+        elif revenue_column is not None and cogs_column is not None:
             checks += 1
             sql = (
                 f"SELECT COUNT(*) AS issue_count FROM {quoted_table} "
-                f"WHERE {_quote_ident('revenue')} IS NOT NULL "
-                f"AND {_quote_ident('cogs')} IS NOT NULL "
-                f"AND {_quote_ident('cogs')} > {_quote_ident('revenue')}"
+                f"WHERE {_quote_ident(revenue_column)} IS NOT NULL "
+                f"AND {_quote_ident(cogs_column)} IS NOT NULL "
+                f"AND {_quote_ident(cogs_column)} > {_quote_ident(revenue_column)}"
             )
             row = conn.execute(sql).fetchone()
             issue_count = int(_row_to_value(row, "issue_count") or 0)
@@ -603,7 +680,7 @@ def _check_kpi_sanity(conn: Any, specs: tuple[ImportTableSpec, ...], *, connecto
                         "count": issue_count,
                     }
                 )
-            evidence.append(_evidence(sql, f"{spec.table_name}: {issue_count} COGS > revenue rows"))
+            evidence.append(_evidence(sql, f"{spec.table_name}.{cogs_column}: {issue_count} COGS > revenue rows"))
 
         for quantity_column in ("qty", "quantity", "actual_qty", "planned_qty"):
             if quantity_column not in columns:
@@ -628,7 +705,7 @@ def _check_kpi_sanity(conn: Any, specs: tuple[ImportTableSpec, ...], *, connecto
                 )
             evidence.append(_evidence(sql, f"{spec.table_name}.{quantity_column}: {issue_count} non-positive rows"))
 
-    return {"findings": findings, "evidence": evidence, "checks": checks}
+    return {"findings": findings, "evidence": evidence, "checks": checks, "skipped_checks": skipped_checks}
 
 
 def _check_mechanical_sanity(conn: Any, specs: tuple[ImportTableSpec, ...], *, connector: str) -> dict[str, Any]:
@@ -734,24 +811,27 @@ def _check_mechanical_sanity(conn: Any, specs: tuple[ImportTableSpec, ...], *, c
     return {"findings": findings, "evidence": evidence, "checks": checks}
 
 
-def _health_score(*, severity_counts: dict[str, int], checks_run: int) -> int:
+def _health_score(*, severity_counts: dict[str, int], checks_run: int, skipped_checks: int) -> int:
     if checks_run <= 0:
         return 0
     score = 100
     score -= int(severity_counts.get("critical") or 0) * 14
     score -= int(severity_counts.get("warning") or 0) * 5
+    score -= int(skipped_checks or 0) * 3
     return max(0, min(100, score))
 
 
-def _readiness_status(*, severity_counts: dict[str, int]) -> str:
+def _readiness_status(*, severity_counts: dict[str, int], checks_run: int, skipped_checks: int) -> str:
+    if checks_run <= 0:
+        return "insufficient_data"
     if int(severity_counts.get("critical") or 0) > 0:
         return "needs_fix"
-    if int(severity_counts.get("warning") or 0) > 0:
+    if int(severity_counts.get("warning") or 0) > 0 or skipped_checks > 0:
         return "usable_with_warnings"
     return "ready"
 
 
-def _recommended_actions(findings: list[dict[str, Any]]) -> list[str]:
+def _recommended_actions(findings: list[dict[str, Any]], *, checks_run: int, skipped_checks: list[dict[str, Any]]) -> list[str]:
     actions: list[str] = []
     seen: set[str] = set()
     for finding in findings:
@@ -762,6 +842,10 @@ def _recommended_actions(findings: list[dict[str, Any]]) -> list[str]:
         actions.append(action)
         if len(actions) >= 5:
             break
+    if checks_run <= 0:
+        actions.append("Import dữ liệu cho workspace rồi chạy lại Data Health để ORCA có cơ sở kiểm tra.")
+    elif skipped_checks:
+        actions.append("Rà soát các bảng/cột bị thiếu trong coverage gap trước khi coi báo cáo này là đầy đủ.")
     if not actions:
         actions.append("Không có hành động bắt buộc. Có thể bắt đầu hỏi KPI và theo dõi kết quả.")
     return actions
@@ -805,7 +889,10 @@ def run_data_quality_checks(
 
     findings: list[dict[str, Any]] = []
     evidence: list[dict[str, Any]] = []
+    skipped_checks: list[dict[str, Any]] = []
     checks_run = 0
+    tables_checked = 0
+    non_empty_tables = 0
 
     if connector == "postgres":
         with context_manager as conn:
@@ -822,6 +909,10 @@ def run_data_quality_checks(
                 findings.extend(payload["findings"])
                 evidence.extend(payload["evidence"])
                 checks_run += int(payload["checks"] or 0)
+                skipped_checks.extend(payload.get("skipped_checks", []))
+                if runner is _check_row_counts:
+                    tables_checked = int(payload.get("tables_checked") or 0)
+                    non_empty_tables = int(payload.get("non_empty_tables") or 0)
     else:
         conn = context_manager
         try:
@@ -838,8 +929,16 @@ def run_data_quality_checks(
                 findings.extend(payload["findings"])
                 evidence.extend(payload["evidence"])
                 checks_run += int(payload["checks"] or 0)
+                skipped_checks.extend(payload.get("skipped_checks", []))
+                if runner is _check_row_counts:
+                    tables_checked = int(payload.get("tables_checked") or 0)
+                    non_empty_tables = int(payload.get("non_empty_tables") or 0)
         finally:
             conn.close()
+
+    if tables_checked > 0 and non_empty_tables == 0:
+        findings = [finding for finding in findings if str(finding.get("check") or "") != "row_count"]
+        checks_run = 0
 
     findings = [_localize_finding(finding) for finding in findings]
     severity_counts = {
@@ -847,13 +946,27 @@ def run_data_quality_checks(
         "warning": sum(1 for finding in findings if str(finding.get("severity") or "") != "critical"),
     }
     issues_found = len(findings)
-    health_score = _health_score(severity_counts=severity_counts, checks_run=checks_run)
-    readiness_status = _readiness_status(severity_counts=severity_counts)
-    summary = (
-        f"Đã kiểm tra {checks_run} quy tắc dữ liệu. "
-        f"Điểm sức khỏe dữ liệu {health_score}/100 — {_READINESS_LABELS[readiness_status]}. "
-        f"Phát hiện {issues_found} vấn đề ({severity_counts['critical']} nghiêm trọng, {severity_counts['warning']} cảnh báo)."
+    skipped_count = len(skipped_checks)
+    coverage_status = "insufficient_data" if checks_run <= 0 else ("partial" if skipped_count > 0 else "complete")
+    health_score = _health_score(severity_counts=severity_counts, checks_run=checks_run, skipped_checks=skipped_count)
+    readiness_status = _readiness_status(
+        severity_counts=severity_counts,
+        checks_run=checks_run,
+        skipped_checks=skipped_count,
     )
+    if checks_run <= 0:
+        summary = (
+            "Chưa đủ dữ liệu để kiểm tra. "
+            "ORCA chưa tìm thấy đủ bảng/cột dữ liệu để chạy các quy tắc Data Health cho workspace này."
+        )
+    else:
+        summary = (
+            f"Đã kiểm tra {checks_run} quy tắc dữ liệu. "
+            f"Điểm sức khỏe dữ liệu {health_score}/100 — {_READINESS_LABELS[readiness_status]}. "
+            f"Phát hiện {issues_found} vấn đề ({severity_counts['critical']} nghiêm trọng, {severity_counts['warning']} cảnh báo)."
+        )
+        if skipped_count > 0:
+            summary += f" Bỏ qua {skipped_count} kiểm tra do thiếu bảng/cột nên coverage chưa đầy đủ."
 
     return {
         "findings": findings,
@@ -865,7 +978,10 @@ def run_data_quality_checks(
         "health_score": health_score,
         "readiness_status": readiness_status,
         "readiness_label": _READINESS_LABELS[readiness_status],
-        "recommended_actions": _recommended_actions(findings),
+        "coverage_status": coverage_status,
+        "coverage_label": _COVERAGE_LABELS[coverage_status],
+        "skipped_checks": skipped_checks,
+        "recommended_actions": _recommended_actions(findings, checks_run=checks_run, skipped_checks=skipped_checks),
         "impacted_questions": _impacted_questions(resolved_template, findings),
         "template": resolved_template,
         "tenant_id": resolved_tenant,
@@ -899,6 +1015,9 @@ def _artifact_payload(results: dict[str, Any]) -> dict[str, Any]:
         "checks_run": int(results.get("checks_run") or 0),
         "issues_found": int(results.get("issues_found") or 0),
         "severity_counts": results.get("severity_counts", {}),
+        "coverage_status": results.get("coverage_status", ""),
+        "coverage_label": results.get("coverage_label", ""),
+        "skipped_checks": results.get("skipped_checks", []),
         "recommended_actions": results.get("recommended_actions", []),
         "impacted_questions": results.get("impacted_questions", []),
         "template": results.get("template", ""),

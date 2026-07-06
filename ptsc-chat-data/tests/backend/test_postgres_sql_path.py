@@ -797,6 +797,20 @@ def test_mechanical_investigation_abstains_on_empty_current_window_in_postgres(
     assert "chưa có dữ liệu" in result["message"].lower()
 
 
+def test_data_quality_empty_tenant_reports_insufficient_data_on_postgres(pg_mode, tenants):
+    from agents.data_quality import run_data_quality_checks
+
+    results = run_data_quality_checks(
+        tenant_id=tenants["real_estate_services"],
+        template_slug="real_estate_services",
+    )
+
+    assert results["checks_run"] == 0
+    assert results["issues_found"] == 0
+    assert results["readiness_status"] == "insufficient_data"
+    assert "chưa đủ dữ liệu" in str(results["summary"]).lower()
+
+
 def test_mechanical_mtbf_mttr_runs_on_postgres(pg_mode, tenants):
     """P1b: reliability builder must run on a real Postgres tenant."""
     from planner_sql_nonheavy import _mechanical_mtbf_mttr

@@ -48,6 +48,9 @@ export function DataHealthCard({ autoRun = false, onResult }: Props) {
   const impactedQuestions = result && Array.isArray(result.content?.impacted_questions)
     ? (result.content.impacted_questions as unknown[])
     : [];
+  const skippedChecks = result && Array.isArray(result.content?.skipped_checks)
+    ? (result.content.skipped_checks as Array<Record<string, unknown>>)
+    : [];
   const healthScore = typeof result?.content?.health_score === 'number'
     ? result.content.health_score
     : null;
@@ -57,6 +60,8 @@ export function DataHealthCard({ autoRun = false, onResult }: Props) {
   const readinessStatus = String(result?.content?.readiness_status || '');
   const scoreTone = readinessStatus === 'needs_fix'
     ? 'border-rose-200 bg-rose-50 text-rose-800'
+    : readinessStatus === 'insufficient_data'
+      ? 'border-slate-200 bg-slate-100 text-slate-700'
     : readinessStatus === 'usable_with_warnings'
       ? 'border-amber-200 bg-amber-50 text-amber-900'
       : 'border-emerald-200 bg-emerald-50 text-emerald-800';
@@ -103,9 +108,25 @@ export function DataHealthCard({ autoRun = false, onResult }: Props) {
               <p className="mt-1 text-xs leading-relaxed opacity-85">
                 {String(result.content?.checks_run ?? 0)} checks · {String(result.content?.issues_found ?? findings.length)} vấn đề
               </p>
+              {skippedChecks.length > 0 && (
+                <p className="mt-1 text-xs leading-relaxed opacity-80">
+                  {skippedChecks.length} kiểm tra chưa chạy được do thiếu bảng/cột.
+                </p>
+              )}
             </div>
           </div>
           <p className="text-sm text-slate-700">{result.summary || 'Quét hoàn tất.'}</p>
+
+          {skippedChecks.length > 0 && (
+            <div className="rounded-lg border border-amber-100 bg-amber-50 p-3">
+              <p className="text-xs font-semibold text-amber-900">Coverage gap</p>
+              <ul className="mt-2 space-y-1 text-xs text-amber-800">
+                {skippedChecks.slice(0, 3).map((item, index) => (
+                  <li key={index}>• {String(item.reason_vi || item.reason || '')}</li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {impactedQuestions.length > 0 && (
             <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">

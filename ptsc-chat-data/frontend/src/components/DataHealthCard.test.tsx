@@ -82,4 +82,24 @@ describe('DataHealthCard', () => {
       expect(screen.getByText('Đang quét dữ liệu...')).toBeInTheDocument();
     });
   });
+
+  it('shows an honest insufficient-data state instead of a healthy-looking summary', async () => {
+    mockRun.mockResolvedValue({
+      ...dq('Chưa đủ dữ liệu để kiểm tra.'),
+      content: {
+        findings: [],
+        checks_run: 0,
+        issues_found: 0,
+        health_score: 0,
+        readiness_status: 'insufficient_data',
+        readiness_label: 'Chưa đủ dữ liệu để kiểm tra',
+        skipped_checks: [{ reason_vi: 'Thiếu bảng dữ liệu để chạy coverage đầy đủ.' }],
+      },
+    });
+    render(<DataHealthCard autoRun={true} />);
+    await waitFor(() => {
+      expect(screen.getByText('Chưa đủ dữ liệu để kiểm tra')).toBeInTheDocument();
+      expect(screen.getByText('1 kiểm tra chưa chạy được do thiếu bảng/cột.')).toBeInTheDocument();
+    });
+  });
 });
