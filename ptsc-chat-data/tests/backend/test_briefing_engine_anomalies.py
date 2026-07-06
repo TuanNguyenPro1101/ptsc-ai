@@ -99,3 +99,39 @@ def test_detect_anomalies_keeps_real_zero_with_contributing_rows_as_signal() -> 
     assert "missing_rows" not in anomaly_types
     assert "delta_threshold" in anomaly_types
     assert "below_target" in anomaly_types
+
+
+def test_every_briefing_metric_has_a_contributing_count_query() -> None:
+    # A metric in METRIC_SPECS without a contributing-count query resolves to
+    # contributing_count=0 -> detect_anomalies would falsely flag it missing_rows even
+    # with a real value. Keep the two in sync so a newly added metric fails CI here.
+    from briefing_defaults import METRIC_SPECS
+
+    missing = sorted(set(METRIC_SPECS.keys()) - set(briefing_engine._CONTRIBUTING_COUNT_SQL.keys()))
+    assert not missing, f"briefing metrics missing a contributing-count query: {missing}"
+
+
+def test_contributing_count_query_failure_degrades_to_row_presence(tmp_path: Path) -> None:
+    # A drifted/invalid contributing-count query must not break the briefing nor falsely
+    # flag a metric-with-a-value as missing. It degrades to the value-query row presence.
+    db_path = str(tmp_path / "briefing-bad-count.db")
+    _seed_sales_revenue_window(db_path, current_revenues=[1500.0], prior_revenues=[1200.0])
+
+    with patch.object(briefing_engine, "resolve_workspace_db_path", return_value=db_path), patch.object(
+        briefing_engine,
+        "_render_contributing_count_sql",
+        return_value="SELECT no_such_column AS contributing_count FROM fact_sales_order",
+    ):
+        snapshot = asyncio.run(
+            briefing_engine.build_metric_snapshot(
+                metric_name="sales_revenue",
+                org={"org_id": "org-briefing", "industry": "mechanical_manufacturing"},
+                access_context={"org_id": "org-briefing", "role": "admin"},
+            )
+        )
+
+    anomalies = briefing_engine.detect_anomalies(snapshots=[asdict(snapshot)], stale_threshold_days=2)
+
+    assert snapshot.value == 1500
+    assert snapshot.contributing_count == snapshot.row_count >= 1
+    assert all(item["type"] != "missing_rows" for item in anomalies)

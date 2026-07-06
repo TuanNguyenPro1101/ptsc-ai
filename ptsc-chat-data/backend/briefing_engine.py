@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 import re
 from dataclasses import asdict, dataclass
@@ -30,6 +31,8 @@ from routers._deps import _get_user_policy_sync
 from sql_engine import _apply_row_level_filters, _execute_sql_query, _warn_if_heavy_leak
 from units import metric_family_for_column
 from workspace_dataset import resolve_workspace_db_path
+
+logger = logging.getLogger(__name__)
 
 
 class BriefingError(ValueError):
@@ -351,14 +354,19 @@ async def _fetch_scalar(
     value = first_row.get("value")
     contributing_count = 0
     if contributing_count_sql:
-        filtered_count_sql, _ = _apply_row_level_filters(contributing_count_sql, access_context)
-        _warn_if_heavy_leak(filtered_count_sql)
-        count_rows, _count_columns = await _execute_sql_query(db_path, filtered_count_sql)
-        if count_rows and count_rows[0]:
-            try:
-                contributing_count = int(count_rows[0].get("contributing_count") or 0)
-            except Exception:
-                contributing_count = 0
+        try:
+            filtered_count_sql, _ = _apply_row_level_filters(contributing_count_sql, access_context)
+            _warn_if_heavy_leak(filtered_count_sql)
+            count_rows, _count_columns = await _execute_sql_query(db_path, filtered_count_sql)
+            contributing_count = int(
+                (count_rows[0].get("contributing_count") if count_rows and count_rows[0] else 0) or 0
+            )
+        except Exception as exc:
+            # A drifted/invalid contributing-count query must never break the briefing
+            # or falsely flag a metric-with-a-value as missing data. Degrade to the
+            # value-query's row presence (>=1 here — we returned early on no rows).
+            logger.warning("briefing contributing-count query failed (degrading to row presence): %s", exc)
+            contributing_count = len(rows)
     return value, len(rows), contributing_count
 
 
