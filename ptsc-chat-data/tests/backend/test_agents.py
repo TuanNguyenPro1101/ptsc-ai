@@ -69,10 +69,46 @@ def _seed_heavy_industry_db(db_path: str):
     conn.close()
 
 
+def _seed_mechanical_db(db_path: str):
+    conn = sqlite3.connect(db_path)
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS orgs (
+            org_id TEXT PRIMARY KEY,
+            org_name TEXT NOT NULL,
+            industry TEXT NOT NULL DEFAULT 'mechanical_manufacturing',
+            plan TEXT NOT NULL DEFAULT 'trial',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        INSERT OR IGNORE INTO orgs (org_id, org_name, industry) VALUES ('mech_org', 'Mechanical Test', 'mechanical_manufacturing');
+
+        CREATE TABLE IF NOT EXISTS fact_sales_order (
+            order_id TEXT PRIMARY KEY,
+            order_date TEXT,
+            revenue REAL,
+            status TEXT
+        );
+
+        INSERT INTO fact_sales_order (order_id, order_date, revenue, status) VALUES
+            ('SO-PREV-1', '2026-04-10', 1200, 'shipped'),
+            ('SO-CURR-1', '2026-05-10', 1500, 'shipped'),
+            ('SO-CURR-2', '2026-05-18', 900, 'shipped');
+    """)
+    conn.commit()
+    conn.close()
+
+
 @pytest.fixture
 def heavy_db(tmp_path):
     db_path = str(tmp_path / "test_agents.db")
     _seed_heavy_industry_db(db_path)
+    return db_path
+
+
+@pytest.fixture
+def mechanical_db(tmp_path):
+    db_path = str(tmp_path / "test_mechanical_agents.db")
+    _seed_mechanical_db(db_path)
     return db_path
 
 
@@ -238,3 +274,87 @@ class TestInvestigationAgent:
         assert len(results["contributors"]) > 0
         assert results["contributors"][0].get("dimension")
         assert results["contributors"][0].get("value")
+
+    def test_mechanical_allowlist_abstains_for_unsupported_dashboard_metrics(self, mechanical_db):
+        with patch("agents.investigation.settings") as mock_settings, \
+             patch("artifact_store.create_artifact") as create_artifact:
+            mock_settings.DB_PATH = mechanical_db
+            mock_settings.DATA_CONNECTOR = "sqlite"
+            mock_settings.DATABASE_URL = ""
+            mock_settings.ENABLE_RAG = False
+            from agents.investigation import run_and_create_artifact
+            for metric in (
+                "oee",
+                "otd_pct",
+                "gross_margin_by_sku",
+                "defect_rate",
+                "production_yield",
+                "ar_days_outstanding",
+                "inventory_on_hand_days",
+            ):
+                result = run_and_create_artifact(
+                    metric=metric,
+                    period="05/2026",
+                    db_path=mechanical_db,
+                    tenant_id="mech_org",
+                    template_slug="mechanical_manufacturing",
+                )
+                assert result["error"] == "unsupported_metric"
+                assert "chưa hỗ trợ" in result["message"].lower()
+            create_artifact.assert_not_called()
+
+    def test_mechanical_dashboard_card_metric_ids_stay_in_sync_with_investigation_allowlist(self):
+        from agents.investigation import investigation_supported, resolve_investigation_metric_source
+        from dashboard import _CARD_SPECS
+
+        expected_supported = {"sales_revenue", "downtime_hours_by_reason"}
+        for spec in _CARD_SPECS:
+            metric_id = str(spec.get("metric_id") or "")
+            if metric_id in expected_supported:
+                assert investigation_supported("mechanical_manufacturing", metric_id) is True
+                assert resolve_investigation_metric_source("mechanical_manufacturing", metric_id) is not None
+            else:
+                assert investigation_supported("mechanical_manufacturing", metric_id) is False
+                assert resolve_investigation_metric_source("mechanical_manufacturing", metric_id) is None
+
+    def test_investigation_abstains_when_current_window_has_no_contributing_rows(self, mechanical_db):
+        conn = sqlite3.connect(mechanical_db)
+        conn.execute("UPDATE fact_sales_order SET revenue = NULL WHERE order_id IN ('SO-CURR-1', 'SO-CURR-2')")
+        conn.commit()
+        conn.close()
+
+        with patch("agents.investigation.settings") as mock_settings:
+            mock_settings.DB_PATH = mechanical_db
+            mock_settings.DATA_CONNECTOR = "sqlite"
+            mock_settings.DATABASE_URL = ""
+            mock_settings.ENABLE_RAG = False
+            from agents.investigation import run_investigation
+            result = run_investigation(
+                metric="sales_revenue",
+                period="05/2026",
+                db_path=mechanical_db,
+                tenant_id="mech_org",
+                template_slug="mechanical_manufacturing",
+            )
+
+        assert result["error"] == "no_data"
+        assert "chưa có dữ liệu" in result["message"].lower()
+
+    def test_investigation_returns_numeric_variance_when_current_window_has_data(self, mechanical_db):
+        with patch("agents.investigation.settings") as mock_settings:
+            mock_settings.DB_PATH = mechanical_db
+            mock_settings.DATA_CONNECTOR = "sqlite"
+            mock_settings.DATABASE_URL = ""
+            mock_settings.ENABLE_RAG = False
+            from agents.investigation import run_investigation
+            result = run_investigation(
+                metric="sales_revenue",
+                period="05/2026",
+                db_path=mechanical_db,
+                tenant_id="mech_org",
+                template_slug="mechanical_manufacturing",
+            )
+
+        assert "error" not in result
+        assert result["variance"]["current_value"] == pytest.approx(2400.0)
+        assert result["variance"]["previous_value"] == pytest.approx(1200.0)

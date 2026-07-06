@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from agents.investigation import investigation_supported
 from artifact_store import get_artifact, list_artifacts
 from config import settings
 from dashboard_summary import resolve_dashboard_summary
@@ -569,6 +570,7 @@ def _card_state(
 def _build_card(
     *,
     org: dict[str, Any],
+    template: str,
     access_context: dict[str, Any],
     readiness_ready: bool,
     freshness_ts: str | None,
@@ -617,6 +619,7 @@ def _build_card(
         "change_abs": change_abs,
         "change_pct": change_pct,
         "freshness_ts": freshness_ts,
+        "investigation_supported": investigation_supported(template, metric_id),
         "drill_context": {
             "metric": metric_id,
             "filters": {},
@@ -709,6 +712,7 @@ def build_dashboard(org: dict[str, Any], access_context: dict[str, Any]) -> dict
     cards = [
         _build_card(
             org=org,
+            template=template,
             access_context=access_context,
             readiness_ready=readiness_ready,
             freshness_ts=freshness_ts,

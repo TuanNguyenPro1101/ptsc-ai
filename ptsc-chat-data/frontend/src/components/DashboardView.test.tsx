@@ -55,6 +55,7 @@ const DASHBOARD_FIXTURE: OrgDashboardResponse = {
       change_abs: 530,
       change_pct: 0.26,
       freshness_ts: '2026-06-20T07:55:00Z',
+      investigation_supported: true,
       drill_context: { metric: 'sales_revenue', filters: {}, period: { current: '2026-05' }, entity: {} },
       state: 'partial',
       state_note: 'Một phần doanh thu có thể thiếu do import drop.',
@@ -155,5 +156,30 @@ describe('DashboardView', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Chạy recheck' }));
     expect(onRunRecheck).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides the Investigate button for unsupported metrics', () => {
+    const unsupported = {
+      ...DASHBOARD_FIXTURE,
+      cards: [
+        {
+          ...DASHBOARD_FIXTURE.cards[0],
+          metric_id: 'oee',
+          label: 'OEE',
+          investigation_supported: false,
+        },
+      ],
+    };
+
+    render(
+      <DashboardView
+        data={unsupported}
+        onAskOrca={vi.fn()}
+        onInvestigate={vi.fn()}
+        onRunRecheck={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: /điều tra/i })).not.toBeInTheDocument();
   });
 });

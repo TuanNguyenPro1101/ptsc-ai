@@ -1414,6 +1414,7 @@ class DashboardMetricCard(BaseModel):
     change_abs: Optional[float] = None
     change_pct: Optional[float] = None
     freshness_ts: Optional[str] = None
+    investigation_supported: bool = True
     drill_context: DashboardDrillContext
     state: Literal["ok", "partial", "locked"] = "locked"
     state_note: Optional[str] = None

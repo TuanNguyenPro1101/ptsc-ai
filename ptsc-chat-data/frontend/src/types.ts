@@ -979,6 +979,7 @@ export interface DashboardMetricCard {
   change_abs?: number | null;
   change_pct?: number | null;
   freshness_ts?: string | null;
+  investigation_supported: boolean;
   drill_context: DashboardDrillContext;
   state: 'ok' | 'partial' | 'locked';
   state_note?: string | null;
