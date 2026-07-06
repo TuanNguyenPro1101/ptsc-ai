@@ -333,6 +333,25 @@ def test_validate_sql_rejects_unknown_qualified_column() -> None:
         validate_sql_or_raise("SELECT p.no_such_col FROM dim_project p")
 
 
+def test_validate_sql_accepts_cte_shadowing_a_real_table_name() -> None:
+    sql = (
+        "WITH fact_sales_order AS ("
+        "SELECT customer_id, SUM(revenue) AS rev "
+        "FROM fact_sales_order "
+        "GROUP BY customer_id"
+        ") "
+        "SELECT f.customer_id, f.rev "
+        "FROM fact_sales_order f "
+        "ORDER BY f.rev DESC"
+    )
+    assert validate_sql_or_raise(sql).lower().startswith("with fact_sales_order as")
+
+
+def test_validate_sql_still_rejects_unknown_column_on_real_table() -> None:
+    with pytest.raises(ValueError, match="Unknown column reference"):
+        validate_sql_or_raise("SELECT f.not_a_col FROM fact_project_finance f")
+
+
 def test_validate_sql_accepts_business_unit_multi_kpi_compiler_sql() -> None:
     sql = (
         "SELECT bu.unit_name AS unit_name, SUM(fp.revenue) AS revenue, SUM(fp.cost) AS cost, "
