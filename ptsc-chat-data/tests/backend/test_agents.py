@@ -340,6 +340,33 @@ class TestInvestigationAgent:
         assert result["error"] == "no_data"
         assert "chưa có dữ liệu" in result["message"].lower()
 
+    def test_investigation_abstains_when_prior_window_has_no_baseline(self, mechanical_db):
+        # Current window (May 2026) keeps its data; the prior window (April) loses its
+        # only contributing row -> no baseline -> abstain, NOT a fabricated "giảm 0.0%".
+        conn = sqlite3.connect(mechanical_db)
+        conn.execute("UPDATE fact_sales_order SET revenue = NULL WHERE order_id = 'SO-PREV-1'")
+        conn.commit()
+        conn.close()
+
+        with patch("agents.investigation.settings") as mock_settings:
+            mock_settings.DB_PATH = mechanical_db
+            mock_settings.DATA_CONNECTOR = "sqlite"
+            mock_settings.DATABASE_URL = ""
+            mock_settings.ENABLE_RAG = False
+            from agents.investigation import run_and_create_artifact
+            with patch("agents.investigation.create_artifact") as create_artifact:
+                result = run_and_create_artifact(
+                    metric="sales_revenue",
+                    period="05/2026",
+                    db_path=mechanical_db,
+                    tenant_id="mech_org",
+                    template_slug="mechanical_manufacturing",
+                )
+
+        assert result["error"] == "no_prior_baseline"
+        assert "kỳ trước" in result["message"].lower()
+        create_artifact.assert_not_called()
+
     def test_investigation_returns_numeric_variance_when_current_window_has_data(self, mechanical_db):
         with patch("agents.investigation.settings") as mock_settings:
             mock_settings.DB_PATH = mechanical_db

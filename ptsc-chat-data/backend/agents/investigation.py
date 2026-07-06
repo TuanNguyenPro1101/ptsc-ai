@@ -262,6 +262,18 @@ def _compute_variance(conn: Any, table: str, value_col: str, date_col: str,
                 "current_contributing_rows": current_contributing_rows,
                 "previous_contributing_rows": previous_contributing_rows,
             }
+        if previous_contributing_rows == 0:
+            # Current window has data but there is no prior-period baseline, so a
+            # period-over-period variance is undefined. Abstain instead of emitting a
+            # misleading "giảm 0.0% — kỳ trước: 0" (the same fail-open F2 targets, on
+            # the first period of imported data / a sparse prior window).
+            return {
+                "error": "no_prior_baseline",
+                "message": "Kỳ trước chưa có dữ liệu để so sánh biến động cho chỉ số này.",
+                "sql": sql,
+                "current_contributing_rows": current_contributing_rows,
+                "previous_contributing_rows": previous_contributing_rows,
+            }
         current = float(row["current_value"] or 0)
         previous = float(row["previous_value"] or 0)
         abs_change = current - previous
