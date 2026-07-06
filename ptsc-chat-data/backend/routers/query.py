@@ -331,13 +331,27 @@ def _resolve_followup_context(
     session_id: str,
     question: str,
     clarification_entity_set_id: str | None,
+    access_context: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
+    from sql_engine import resolve_dataset_cache_state
+
+    dataset_meta, dataset_cache_safe = resolve_dataset_cache_state(access_context)
+    current_dataset_version = dataset_meta.get("dataset_version") if dataset_cache_safe else None
     selected_scope_id = str(clarification_entity_set_id or "").strip()
     if selected_scope_id and hasattr(session_store, "resolve_clarification_context"):
-        structured_context = session_store.resolve_clarification_context(session_id, question, selected_scope_id)
+        structured_context = session_store.resolve_clarification_context(
+            session_id,
+            question,
+            selected_scope_id,
+            current_dataset_version=current_dataset_version,
+        )
         if structured_context:
             return structured_context
-    return session_store.get_followup_context(session_id, question)
+    return session_store.get_followup_context(
+        session_id,
+        question,
+        current_dataset_version=current_dataset_version,
+    )
 
 
 def _build_stream_table_payload(
@@ -512,6 +526,7 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
             req.session_id,
             req.question,
             req.clarification_entity_set_id,
+            access_context,
         )
 
         # C5.2: Hybrid mode — run SQL + RAG in parallel when intent straddles both
@@ -673,6 +688,8 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
         except Exception:
             logger.debug("user_memory capture skipped", exc_info=True)
 
+        from sql_engine import resolve_dataset_cache_state
+        dataset_meta, _dataset_cache_safe = resolve_dataset_cache_state(access_context)
         _main.session_context_store.record_turn(
             session_id=req.session_id,
             question=res["question"],
@@ -681,6 +698,7 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
             rows=res["rows"],
             resolved_reference=(followup_context or {}).get("resolved_reference") if followup_context else None,
             planner=res.get("planner") or {},
+            dataset_version=dataset_meta.get("dataset_version", "") if _dataset_cache_safe else "",
         )
 
         _append_query_log(
@@ -800,6 +818,7 @@ async def query_stream(req: QueryRequest, request: Request):
                 req.session_id,
                 req.question,
                 req.clarification_entity_set_id,
+                access_context,
             )
 
             # C5.2: Hybrid mode — parallel SQL+RAG via SSE done envelope
@@ -981,6 +1000,8 @@ async def query_stream(req: QueryRequest, request: Request):
                     response_type="analytics",
                     data_period_notice=res.get("data_period_notice"),
                 )
+                from sql_engine import resolve_dataset_cache_state
+                dataset_meta, _dataset_cache_safe = resolve_dataset_cache_state(access_context)
                 _main.session_context_store.record_turn(
                     session_id=req.session_id,
                     question=res["question"],
@@ -989,6 +1010,7 @@ async def query_stream(req: QueryRequest, request: Request):
                     rows=res["rows"],
                     resolved_reference=(followup_context or {}).get("resolved_reference") if followup_context else None,
                     planner=res.get("planner") or {},
+                    dataset_version=dataset_meta.get("dataset_version", "") if _dataset_cache_safe else "",
                 )
                 _append_query_log(
                     req,
@@ -1184,12 +1206,15 @@ async def query_stream(req: QueryRequest, request: Request):
             sql_stage_latency = int((time.time() - start) * 1000)
             record_stage_latency("time_to_table", sql_stage_latency)
 
+            from sql_engine import resolve_dataset_cache_state
+            dataset_meta, _dataset_cache_safe = resolve_dataset_cache_state(access_context)
             _main.session_context_store.record_turn(
                 session_id=req.session_id,
                 question=res["question"], sql=res["sql"],
                 columns=res["columns"], rows=res["rows"],
                 resolved_reference=(followup_context or {}).get("resolved_reference") if followup_context else None,
                 planner=res.get("planner") or {},
+                dataset_version=dataset_meta.get("dataset_version", "") if _dataset_cache_safe else "",
             )
 
             table_payload = _build_stream_table_payload(

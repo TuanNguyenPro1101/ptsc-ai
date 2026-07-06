@@ -1398,11 +1398,13 @@ async def _handle_hybrid_query(
     except Exception:
         logger.debug("user_memory capture skipped", exc_info=True)
 
+    dataset_meta, _dataset_cache_safe = sql_engine.resolve_dataset_cache_state(access_context)
     session_context_store.record_turn(
         session_id=req.session_id, question=res["question"], sql=res["sql"],
         columns=res["columns"], rows=res["rows"],
         resolved_reference=(followup_context or {}).get("resolved_reference") if followup_context else None,
         planner=res.get("planner") or {},
+        dataset_version=dataset_meta.get("dataset_version", "") if _dataset_cache_safe else "",
     )
     _append_query_log(req, res.get("tables_used", []), latency, res.get("cached", False),
                       query_id=query_id, sql=res.get("sql", ""), query_mode="hybrid_sql_rag",
