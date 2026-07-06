@@ -457,6 +457,9 @@ class QueryResponse(BaseModel):
     response_type: Literal["analytics", "rag", "direct", "web_fusion"] = "analytics"
     web_search_status: Optional[Literal["enabled", "off", "locked", "failed"]] = None
     web_search_notice: Optional[str] = None
+    # #7: set when a current-period query ("... tháng này") was empty and the
+    # result shown is the latest available period instead. Rendered as a banner.
+    data_period_notice: Optional[str] = None
     evidence: Optional[EvidencePackage] = None
 
 
@@ -497,6 +500,7 @@ class PublicQueryResponse(BaseModel):
     response_type: Literal["analytics", "rag", "direct", "web_fusion"] = "analytics"
     web_search_status: Optional[Literal["enabled", "off", "locked", "failed"]] = None
     web_search_notice: Optional[str] = None
+    data_period_notice: Optional[str] = None
 
 
 class StreamEnvelope(BaseModel):

@@ -174,6 +174,7 @@ def _to_public_query_response(response: QueryResponse) -> PublicQueryResponse:
         response_type=response.response_type,
         web_search_status=response.web_search_status,
         web_search_notice=response.web_search_notice,
+        data_period_notice=response.data_period_notice,
     )
 
 

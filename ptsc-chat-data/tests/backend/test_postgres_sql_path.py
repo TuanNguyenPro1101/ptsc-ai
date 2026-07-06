@@ -843,3 +843,80 @@ def test_readiness_postgres_has_data_marks_populated_fact_table(pg_mode, tenants
         conn.commit()
 
     assert _postgres_has_data(org_id=org_id, candidate_tables=("fact_production_run",)) is True
+
+
+def _mech_ctx(org_id: str):
+    from unittest.mock import patch
+    from request_context import RequestContext, request_context_scope
+    return (
+        patch("org_store.get_org", return_value={"org_id": org_id, "industry": "mechanical_manufacturing", "plan": "growth"}),
+        request_context_scope(RequestContext(org_id=org_id)),
+    )
+
+
+def test_inventory_dio_builder_runs_on_postgres(pg_mode, tenants):
+    """#4 regression: the DIO builder used ``ORDER BY CASE WHEN <alias> …`` which
+    Postgres rejects (a SELECT alias inside an ORDER BY expression) while SQLite
+    allows it → the builder silently fell back to the LLM path on prod. A SQL-
+    string assertion passed while the real PG execution failed, so this lane
+    executes the built SQL end-to-end."""
+    from planner import heuristic_plan
+    from planner_sql_nonheavy import build_nonheavy_deterministic_sql
+
+    org_id = tenants["mechanical_manufacturing"]
+    schema = f"org_{org_id}"
+    org_patch, ctx = _mech_ctx(org_id)
+    with org_patch, ctx:
+        sql = build_nonheavy_deterministic_sql(heuristic_plan("Số ngày tồn kho của top 10 SKU"), None)
+    assert sql and "AS inventory_days" in sql
+    assert "NULLS LAST" in sql  # PG-safe null ordering, not the alias-in-CASE form
+    rows = _exec(pg_mode, schema, sql)  # must not raise on Postgres
+    assert isinstance(rows, list)
+
+
+def test_nonheavy_deterministic_builders_run_on_postgres(pg_mode, tenants):
+    """#4-class guard: every deterministic non-heavy builder's SQL must EXECUTE
+    on real Postgres, not just contain the right string. A string-only test lets
+    a SQLite-valid / Postgres-invalid builder ship green while it silently falls
+    back to the LLM path in prod (exactly how the #4 inventory-DIO bug shipped)."""
+    import json
+    from pathlib import Path
+    from unittest.mock import patch
+    from planner import heuristic_plan
+    from planner_sql_nonheavy import build_nonheavy_deterministic_sql
+    from request_context import RequestContext, request_context_scope
+
+    templates_dir = Path(__file__).resolve().parents[2] / "templates"
+    failures: list[str] = []
+    checked = 0
+    for template in ("commerce_logistics", "real_estate_services", "mechanical_manufacturing"):
+        org_id = tenants[template]
+        schema = f"org_{org_id}"
+        org = {"org_id": org_id, "industry": template, "plan": "growth"}
+        questions: list[str] = []
+        starter = templates_dir / template / "starter_questions.json"
+        if starter.exists():
+            for item in json.loads(starter.read_text()).get("questions", []):
+                questions.append(item.get("text") or item.get("q") or "")
+        golden = templates_dir / template / "eval_golden_set.jsonl"
+        if golden.exists():
+            for line in golden.read_text().splitlines():
+                line = line.strip()
+                if line:
+                    row = json.loads(line)
+                    questions.append(row.get("q") or row.get("question") or "")
+        for question in [q for q in questions if q]:
+            with patch("org_store.get_org", return_value=org), request_context_scope(RequestContext(org_id=org_id)):
+                try:
+                    sql = build_nonheavy_deterministic_sql(heuristic_plan(question), None)
+                except Exception:
+                    sql = None
+            if not sql:
+                continue  # routes to the LLM path — out of scope for this deterministic guard
+            checked += 1
+            try:
+                _exec(pg_mode, schema, sql)
+            except Exception as exc:  # noqa: BLE001
+                failures.append(f"[{template}] {question[:55]}: {str(exc).splitlines()[0]}")
+    assert checked >= 40, f"expected broad deterministic-builder coverage, only executed {checked}"
+    assert not failures, "deterministic builders failed on Postgres:\n" + "\n".join(failures)

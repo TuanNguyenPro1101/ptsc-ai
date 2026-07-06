@@ -267,6 +267,7 @@ export interface QueryResponse {
   response_type?: "analytics" | "rag" | "direct" | "web_fusion";
   web_search_status?: "enabled" | "off" | "locked" | "failed" | null;
   web_search_notice?: string | null;
+  data_period_notice?: string | null;
   evidence?: EvidencePackage;
 }
 

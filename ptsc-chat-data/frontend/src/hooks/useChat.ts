@@ -585,6 +585,7 @@ export function useChat(options: UseChatOptions = {}) {
         external_sources: event.data.external_sources || base.external_sources || [],
         web_search_status: event.data.web_search_status ?? base.web_search_status,
         web_search_notice: event.data.web_search_notice ?? base.web_search_notice,
+        data_period_notice: event.data.data_period_notice ?? base.data_period_notice,
         latency_ms: event.data.latency_ms ?? base.latency_ms,
       } as QueryResponse;
     }

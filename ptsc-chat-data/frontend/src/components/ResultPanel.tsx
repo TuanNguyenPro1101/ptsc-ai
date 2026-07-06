@@ -376,6 +376,12 @@ export function ResultPanel({ data, isAdmin = false, onDrillClick, onBrushDrill 
             </div>
           )}
 
+          {data.data_period_notice && (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">
+              {data.data_period_notice}
+            </div>
+          )}
+
           <div className="rounded-2xl border border-sky-200 bg-[linear-gradient(180deg,#f6fbff_0%,#eef7ff_100%)] p-5 shadow-card">
             <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-sky-700">Nguồn Ngoài Workspace</p>
             <h2 className="mt-2 text-lg font-bold text-slate-900">Thông tin web đã được tách riêng khỏi dữ liệu nội bộ</h2>

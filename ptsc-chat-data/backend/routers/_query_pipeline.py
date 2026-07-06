@@ -1390,6 +1390,7 @@ async def _handle_hybrid_query(
         ),
     )
     response.observability = ObservabilitySummary(**observability) if isinstance(observability, dict) else observability
+    response.data_period_notice = res.get("data_period_notice")
 
     # Fail-open user memory capture — must not affect response
     try:

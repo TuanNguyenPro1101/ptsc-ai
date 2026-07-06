@@ -67,7 +67,10 @@ def test_inventory_days_builder_emits_days_metric() -> None:
     assert sql
     assert "AS inventory_days" in sql
     assert "sold_qty_90d" in sql
-    assert "ORDER BY CASE WHEN inventory_days IS NULL THEN 1 ELSE 0 END, inventory_days DESC" in sql
+    # PG-safe null ordering (a bare alias + NULLS LAST) — NOT the alias-in-CASE
+    # form, which Postgres rejects (#4). NULLS LAST keeps no-recent-sales SKUs last.
+    assert "ORDER BY inventory_days DESC NULLS LAST" in sql
+    assert "ORDER BY CASE WHEN inventory_days" not in sql
 
 
 def test_pick_dimension_prefers_entity_over_period_when_both_exist() -> None:

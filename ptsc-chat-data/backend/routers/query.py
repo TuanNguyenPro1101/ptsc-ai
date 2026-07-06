@@ -664,6 +664,7 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
             user_role=str(access_context.get("role") or ""),
             rbac_filters_applied=res.get("rbac_filters_applied", []),
             decision=res.get("decision"),
+            data_period_notice=res.get("data_period_notice"),
         )
 
         # Fail-open user memory capture — must not affect response
@@ -978,6 +979,7 @@ async def query_stream(req: QueryRequest, request: Request):
                     decision=res.get("decision"),
                     rag_hits=rag_hit_models,
                     response_type="analytics",
+                    data_period_notice=res.get("data_period_notice"),
                 )
                 _main.session_context_store.record_turn(
                     session_id=req.session_id,
@@ -1318,6 +1320,7 @@ async def query_stream(req: QueryRequest, request: Request):
                 user_role=str(access_context.get("role") or ""),
                 rbac_filters_applied=res.get("rbac_filters_applied", []),
                 decision=res.get("decision"),
+                data_period_notice=res.get("data_period_notice"),
             )
             # Fail-open user memory capture — must not affect response
             try:
