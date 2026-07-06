@@ -507,6 +507,12 @@ async def activate_current_org(req: OrgActivationRequest, request: Request):
     except Exception:
         pass
 
+    try:
+        await asyncio.to_thread(reset_org_dataset_state, org_id=org_id)
+    except Exception:
+        pass
+    bump_org_cache_version(org_id)
+
     # Subscription detail email (transactional, best-effort — never block activation).
     if user_email:
         try:

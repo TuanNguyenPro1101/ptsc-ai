@@ -71,7 +71,8 @@ export function InvestigationCard({ defaultMetric, defaultPeriod, autoRunBlocked
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : '';
       if (msg.includes('404') || msg.includes('Not Found')) {
-        setError('Chưa đủ dữ liệu để điều tra kỳ này.');
+        const detail = msg.replace(/^404[:\s-]*/i, '').trim();
+        setError(!detail || /^api 404$/i.test(detail) ? 'Chưa đủ dữ liệu để điều tra kỳ này.' : detail);
       } else {
         setError(msg || 'Không thể chạy điều tra. Vui lòng thử lại.');
       }

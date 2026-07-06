@@ -566,6 +566,18 @@ def _extract_subquery_aliases(sql: str) -> set[str]:
     return aliases
 
 
+def _extract_cte_names(sql: str) -> set[str]:
+    names = {
+        m.lower()
+        for m in re.findall(r"\bwith\s+([a-zA-Z_][a-zA-Z0-9_]*)\s+as\s*\(", sql, flags=re.IGNORECASE)
+    }
+    names |= {
+        m.lower()
+        for m in re.findall(r",\s*([a-zA-Z_][a-zA-Z0-9_]*)\s+as\s*\(", sql, flags=re.IGNORECASE)
+    }
+    return names
+
+
 def _extract_table_aliases(sql: str) -> dict[str, str]:
     aliases: dict[str, str] = {}
     pattern = re.compile(
@@ -858,18 +870,50 @@ def _split_select_items(select_clause: str) -> list[str]:
 
 def _extract_select_clause(sql: str) -> str:
     lowered = sql.lower()
-    select_idx = lowered.find("select")
-    if select_idx < 0:
+
+    def _keyword_at(index: int, keyword: str) -> bool:
+        if not lowered.startswith(keyword, index):
+            return False
+        before = lowered[index - 1] if index > 0 else " "
+        after_index = index + len(keyword)
+        after = lowered[after_index] if after_index < len(lowered) else " "
+        return not (before.isalnum() or before == "_") and not (after.isalnum() or after == "_")
+
+    depth = 0
+    select_idx: int | None = None
+    for index, ch in enumerate(sql):
+        if ch == "(":
+            depth += 1
+            continue
+        if ch == ")":
+            depth = max(0, depth - 1)
+            continue
+        if depth == 0 and _keyword_at(index, "select"):
+            select_idx = index
+            break
+
+    if select_idx is None:
         return ""
-    from_idx = lowered.find(" from ", select_idx)
-    if from_idx < 0:
-        return ""
-    return sql[select_idx + len("select"):from_idx].strip()
+
+    depth = 0
+    start = select_idx + len("select")
+    for index in range(start, len(sql)):
+        ch = sql[index]
+        if ch == "(":
+            depth += 1
+            continue
+        if ch == ")":
+            depth = max(0, depth - 1)
+            continue
+        if depth == 0 and _keyword_at(index, "from"):
+            return sql[start:index].strip()
+    return ""
 
 
-def _validate_sql_column_references(sql: str) -> None:
+def _validate_sql_column_references(sql: str, *, cte_names: set[str] | None = None) -> None:
     aliases = _extract_table_aliases(sql)
     subquery_aliases = _extract_subquery_aliases(sql)
+    cte_aliases = {name.lower() for name in (cte_names or set())}
     schema_columns, known_field_names = _current_validation_sets()
 
     for alias_name, column_name in re.findall(r"\b([a-zA-Z_][a-zA-Z0-9_]*)\.([a-zA-Z_][a-zA-Z0-9_]*)\b", sql):
@@ -881,10 +925,15 @@ def _validate_sql_column_references(sql: str) -> None:
 
         resolved_table = aliases.get(alias)
         if not resolved_table:
+            if alias in cte_aliases:
+                continue
             if alias in schema_columns:
                 resolved_table = alias
             else:
                 continue
+
+        if resolved_table in cte_aliases:
+            continue
 
         table_columns = schema_columns.get(resolved_table, frozenset())
         if table_columns and column not in table_columns:
@@ -905,7 +954,7 @@ def _validate_sql_column_references(sql: str) -> None:
             continue
 
         col = candidate.lower()
-        if col in SQL_RESERVED_KEYWORDS:
+        if col in SQL_RESERVED_KEYWORDS or col in {"null", "true", "false"}:
             continue
 
         if col not in known_field_names and not re.search(rf"\bas\s+{re.escape(candidate)}\b", sql, flags=re.IGNORECASE):
@@ -951,15 +1000,7 @@ def validate_sql_or_raise(sql: str, strategy: str | None = None) -> str:
     used_tables = extract_tables(sql_no_trailing)
     # CTE names defined in WITH clauses are virtual and must be excluded from the
     # real-table allowlist check (they never map to a physical table).
-    cte_names = {
-        m.lower()
-        for m in re.findall(r"\bwith\s+([a-zA-Z_][a-zA-Z0-9_]*)\s+as\s*\(", sql_no_trailing, flags=re.IGNORECASE)
-    }
-    # Also capture comma-separated CTEs: WITH a AS (...), b AS (...)
-    cte_names |= {
-        m.lower()
-        for m in re.findall(r",\s*([a-zA-Z_][a-zA-Z0-9_]*)\s+as\s*\(", sql_no_trailing, flags=re.IGNORECASE)
-    }
+    cte_names = _extract_cte_names(sql_no_trailing)
     # Subquery aliases (FROM (...) alias) are also virtual
     cte_names |= {a.lower() for a in _extract_subquery_aliases(sql_no_trailing)}
     allowed = {t.lower() for t in ALLOWED_TABLES} | cte_names
@@ -967,7 +1008,7 @@ def validate_sql_or_raise(sql: str, strategy: str | None = None) -> str:
     if disallowed_tables:
         raise ValueError(f"Disallowed table access: {', '.join(disallowed_tables)}")
 
-    _validate_sql_column_references(sql_no_trailing)
+    _validate_sql_column_references(sql_no_trailing, cte_names=cte_names)
 
     # AST validation (strategy-scoped: enforce on llm path, shadow on deterministic)
     try:

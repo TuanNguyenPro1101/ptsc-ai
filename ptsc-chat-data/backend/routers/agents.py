@@ -63,5 +63,5 @@ async def run_investigation(body: InvestigationRequest, request: Request):
         template_slug=template_slug,
     )
     if "error" in result:
-        raise HTTPException(status_code=404, detail=result["error"])
+        raise HTTPException(status_code=404, detail=result.get("message") or result["error"])
     return result

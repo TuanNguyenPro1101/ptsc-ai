@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 import re
 from dataclasses import asdict, dataclass
@@ -31,6 +32,8 @@ from sql_engine import _apply_row_level_filters, _execute_sql_query, _warn_if_he
 from units import metric_family_for_column
 from workspace_dataset import resolve_workspace_db_path
 
+logger = logging.getLogger(__name__)
+
 
 class BriefingError(ValueError):
     pass
@@ -49,6 +52,7 @@ class SnapshotMetric:
     target_mode: str | None = None
     higher_is_better: bool | None = None
     row_count: int = 0
+    contributing_count: int = 0
 
 
 def _normalized_role(value: Any) -> str:
@@ -195,17 +199,175 @@ def _format_metric_value(name: str | None, value: float | int | None) -> str:
     return _format_value(value)
 
 
-async def _fetch_scalar(db_path: str, sql: str, access_context: dict[str, Any]) -> tuple[float | int | None, int]:
+_CONTRIBUTING_COUNT_SQL = {
+    "revenue_recognized": (
+        "SELECT COUNT(*) AS contributing_count "
+        "FROM fact_project_finance f "
+        "JOIN dim_project ON dim_project.project_id = f.project_id "
+        "WHERE f.date >= '{start_date}' AND f.date < '{end_date}' "
+        "AND f.revenue IS NOT NULL"
+    ),
+    "margin": (
+        "SELECT COUNT(*) AS contributing_count "
+        "FROM fact_project_finance f "
+        "JOIN dim_project ON dim_project.project_id = f.project_id "
+        "WHERE f.date >= '{start_date}' AND f.date < '{end_date}' "
+        "AND f.revenue IS NOT NULL AND f.cost IS NOT NULL"
+    ),
+    "billing_realization_rate": (
+        "SELECT COUNT(*) AS contributing_count "
+        "FROM fact_project_finance f "
+        "JOIN dim_project ON dim_project.project_id = f.project_id "
+        "WHERE f.date >= '{start_date}' AND f.date < '{end_date}' "
+        "AND f.revenue IS NOT NULL"
+    ),
+    "cpi": (
+        "SELECT COUNT(*) AS contributing_count "
+        "FROM fact_project_finance f "
+        "WHERE f.date >= '{start_date}' AND f.date < '{end_date}' "
+        "AND f.cost IS NOT NULL"
+    ),
+    "projects_high_risk": (
+        "SELECT COUNT(DISTINCT dim_project.project_id) AS contributing_count "
+        "FROM dim_project "
+        "WHERE dim_project.start_date <= '{anchor_date}' "
+        "AND (dim_project.end_date IS NULL OR dim_project.end_date >= '{anchor_date}')"
+    ),
+    "revenue_net": (
+        "SELECT COUNT(*) AS contributing_count "
+        "FROM fact_sales s "
+        "WHERE s.order_date >= '{start_date}' AND s.order_date < '{end_date}' "
+        "AND s.revenue IS NOT NULL"
+    ),
+    "gross_margin_pct": (
+        "SELECT COUNT(*) AS contributing_count "
+        "FROM fact_sales s "
+        "WHERE s.order_date >= '{start_date}' AND s.order_date < '{end_date}' "
+        "AND s.revenue IS NOT NULL AND s.cogs IS NOT NULL"
+    ),
+    "stockout_rate": (
+        "SELECT COUNT(*) AS contributing_count "
+        "FROM fact_inventory i "
+        "WHERE i.snapshot_date >= '{start_date}' AND i.snapshot_date < '{end_date}'"
+    ),
+    "on_time_delivery_pct": (
+        "SELECT COUNT(*) AS contributing_count "
+        "FROM fact_delivery d "
+        "WHERE d.delivered_at >= '{start_date}' AND d.delivered_at < '{end_date}' "
+        "AND d.is_on_time IS NOT NULL"
+    ),
+    "aov": (
+        "SELECT COUNT(DISTINCT s.order_id) AS contributing_count "
+        "FROM fact_sales s "
+        "WHERE s.order_date >= '{start_date}' AND s.order_date < '{end_date}' "
+        "AND s.revenue IS NOT NULL"
+    ),
+    "units_sold": (
+        "SELECT COUNT(DISTINCT s.sale_id) AS contributing_count "
+        "FROM fact_sales s "
+        "WHERE s.contract_date >= '{start_date}' AND s.contract_date < '{end_date}'"
+    ),
+    "sell_through_rate": "SELECT COUNT(*) AS contributing_count FROM dim_unit",
+    "revpar": (
+        "SELECT COUNT(*) AS contributing_count "
+        "FROM fact_occupancy o "
+        "WHERE o.date >= '{start_date}' AND o.date < '{end_date}' "
+        "AND o.available_rooms > 0 AND o.room_revenue IS NOT NULL"
+    ),
+    "sss_growth": (
+        "SELECT COUNT(*) AS contributing_count "
+        "FROM fact_revenue r "
+        "WHERE r.is_same_store = 1 "
+        "AND r.period_date >= '{start_date}' AND r.period_date < '{end_date}' "
+        "AND r.amount IS NOT NULL"
+    ),
+    "conversion_rate": (
+        "SELECT COUNT(DISTINCT b.booking_id) AS contributing_count "
+        "FROM fact_booking b "
+        "WHERE b.booking_date >= '{start_date}' AND b.booking_date < '{end_date}' "
+        "AND b.status IN ('confirmed', 'cancelled')"
+    ),
+    "oee": (
+        "SELECT COUNT(*) AS contributing_count "
+        "FROM fact_production_run r "
+        "JOIN dim_machine m ON m.machine_id = r.machine_id "
+        "WHERE r.run_date >= '{start_date}' AND r.run_date < '{end_date}' "
+        "AND r.run_time_minutes > 0 "
+        "AND m.capacity_per_hour > 0 "
+        "AND r.actual_qty > 0 "
+        "AND r.defect_qty IS NOT NULL "
+        "AND r.downtime_minutes IS NOT NULL"
+    ),
+    "defect_rate": (
+        "SELECT COUNT(*) AS contributing_count "
+        "FROM fact_production_run r "
+        "WHERE r.run_date >= '{start_date}' AND r.run_date < '{end_date}' "
+        "AND r.actual_qty > 0 "
+        "AND r.defect_qty IS NOT NULL"
+    ),
+    "production_yield": (
+        "SELECT COUNT(*) AS contributing_count "
+        "FROM fact_production_run r "
+        "WHERE r.run_date >= '{start_date}' AND r.run_date < '{end_date}' "
+        "AND r.actual_qty IS NOT NULL "
+        "AND r.defect_qty IS NOT NULL"
+    ),
+    "sales_revenue": (
+        "SELECT COUNT(*) AS contributing_count "
+        "FROM fact_sales_order o "
+        "WHERE o.status NOT IN ('cancelled', 'draft') "
+        "AND o.order_date >= '{start_date}' AND o.order_date < '{end_date}' "
+        "AND o.revenue IS NOT NULL"
+    ),
+    "ar_days_outstanding": (
+        "SELECT COUNT(*) AS contributing_count "
+        "FROM fact_ar_aging a "
+        "WHERE a.outstanding_amount > 0 "
+        "AND a.snapshot_date >= '{start_date}' AND a.snapshot_date < '{end_date}' "
+        "AND a.days_outstanding IS NOT NULL"
+    ),
+}
+
+
+def _render_contributing_count_sql(metric_name: str, payload: dict[str, Any]) -> str | None:
+    template = _CONTRIBUTING_COUNT_SQL.get(metric_name)
+    if not template:
+        return None
+    return render_sql(template, payload)
+
+
+async def _fetch_scalar(
+    db_path: str,
+    sql: str,
+    access_context: dict[str, Any],
+    *,
+    contributing_count_sql: str | None = None,
+) -> tuple[float | int | None, int, int]:
     filtered_sql, _ = _apply_row_level_filters(sql, access_context)
     _warn_if_heavy_leak(filtered_sql)
     rows, _columns = await _execute_sql_query(db_path, filtered_sql)
     if not rows:
-        return None, 0
+        return None, 0, 0
     first_row = rows[0]
     if not first_row:
-        return None, len(rows)
+        return None, len(rows), 0
     value = first_row.get("value")
-    return value, len(rows)
+    contributing_count = 0
+    if contributing_count_sql:
+        try:
+            filtered_count_sql, _ = _apply_row_level_filters(contributing_count_sql, access_context)
+            _warn_if_heavy_leak(filtered_count_sql)
+            count_rows, _count_columns = await _execute_sql_query(db_path, filtered_count_sql)
+            contributing_count = int(
+                (count_rows[0].get("contributing_count") if count_rows and count_rows[0] else 0) or 0
+            )
+        except Exception as exc:
+            # A drifted/invalid contributing-count query must never break the briefing
+            # or falsely flag a metric-with-a-value as missing data. Degrade to the
+            # value-query's row presence (>=1 here — we returned early on no rows).
+            logger.warning("briefing contributing-count query failed (degrading to row presence): %s", exc)
+            contributing_count = len(rows)
+    return value, len(rows), contributing_count
 
 
 async def _fetch_data_as_of(db_path: str, sql: str, access_context: dict[str, Any]) -> date | None:
@@ -286,7 +448,13 @@ async def build_metric_snapshot(
         "comparison_start": prior_start,
         "comparison_end": prior_end,
     }
-    current_value, row_count = await _fetch_scalar(db_path, render_sql(spec.value_sql, sql_payload), access_context)
+    current_value_sql = render_sql(spec.value_sql, sql_payload)
+    current_value, row_count, contributing_count = await _fetch_scalar(
+        db_path,
+        current_value_sql,
+        access_context,
+        contributing_count_sql=_render_contributing_count_sql(spec.name, sql_payload),
+    )
     prior_payload = {
         "start_date": prior_start,
         "end_date": prior_end,
@@ -294,7 +462,12 @@ async def build_metric_snapshot(
         "comparison_start": prior_start - (prior_end - prior_start),
         "comparison_end": prior_start,
     }
-    prior_value, _prior_row_count = await _fetch_scalar(db_path, render_sql(spec.value_sql, prior_payload), access_context)
+    prior_value, _prior_row_count, _prior_contributing_count = await _fetch_scalar(
+        db_path,
+        render_sql(spec.value_sql, prior_payload),
+        access_context,
+        contributing_count_sql=_render_contributing_count_sql(spec.name, prior_payload),
+    )
     current_num = _coerce_numeric(current_value)
     prior_num = _coerce_numeric(prior_value)
     return SnapshotMetric(
@@ -309,6 +482,7 @@ async def build_metric_snapshot(
         target_mode=spec.target_mode,
         higher_is_better=spec.higher_is_better,
         row_count=row_count,
+        contributing_count=contributing_count,
     )
 
 
@@ -341,8 +515,9 @@ def detect_anomalies(
         target = item.get("target")
         target_mode = str(item.get("target_mode") or "").strip()
         row_count = int(item.get("row_count") or 0)
+        contributing_count = int(item.get("contributing_count") or 0)
 
-        if value is None or row_count == 0:
+        if value is None or row_count == 0 or contributing_count == 0:
             anomalies.append(
                 {
                     "metric": name,

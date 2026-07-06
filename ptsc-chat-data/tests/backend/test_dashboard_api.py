@@ -246,6 +246,10 @@ def test_dashboard_endpoint_returns_mechanical_cards_and_matches_canonical_sql(t
         revenue_card = _card(payload, "sales_revenue")
         assert revenue_card["state"] == "ok"
         assert revenue_card["comparison_period"] == "So với 2026-04"
+        assert revenue_card["investigation_supported"] is True
+
+        oee_card = _card(payload, "oee")
+        assert oee_card["investigation_supported"] is False
 
         plan = QueryPlan(
             intent="generic",

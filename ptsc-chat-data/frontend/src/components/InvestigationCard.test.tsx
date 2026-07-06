@@ -69,6 +69,14 @@ describe('InvestigationCard', () => {
     });
   });
 
+  it('surfaces an honest unsupported-metric message from the backend 404 detail', async () => {
+    mockRun.mockRejectedValue(new Error("404: Investigation chưa hỗ trợ chỉ số 'oee'."));
+    render(<InvestigationCard defaultMetric="oee" defaultPeriod="05/2026" />);
+    await waitFor(() => {
+      expect(screen.getByText("Investigation chưa hỗ trợ chỉ số 'oee'.")).toBeInTheDocument();
+    });
+  });
+
   it('shows the honest manual gate instead of auto-running when the card lacks a valid comparison window', () => {
     render(
       <InvestigationCard

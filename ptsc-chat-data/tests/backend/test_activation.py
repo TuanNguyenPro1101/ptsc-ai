@@ -308,6 +308,38 @@ def test_activate_key_is_source_of_truth_for_tier(tmp_path: Path) -> None:
         _restore_settings(originals)
 
 
+def test_activate_resets_dataset_state_and_bumps_org_cache(tmp_path: Path, monkeypatch) -> None:
+    originals, db_path = _patch_settings(tmp_path)
+    try:
+        run_migrations(db_path)
+        org_id = "org-activate-cache"
+        user_id = "cache@example.com"
+        key = generate_key("growth")
+        _seed_org_and_key(db_path, org_id=org_id, user_id=user_id, user_email=user_id, key=key, tier="growth")
+
+        import routers.orgs as orgs_router
+
+        reset_calls: list[str] = []
+        bump_calls: list[str] = []
+
+        def fake_reset_org_dataset_state(*, org_id: str):
+            reset_calls.append(org_id)
+            return {"org_id": org_id}
+
+        monkeypatch.setattr(orgs_router, "reset_org_dataset_state", fake_reset_org_dataset_state)
+        monkeypatch.setattr(orgs_router, "bump_org_cache_version", lambda safe_org_id: bump_calls.append(safe_org_id))
+
+        headers = _auth_headers(secret="super-secret", org_id=org_id, email=user_id, role="trial")
+        with TestClient(main.app) as client:
+            resp = client.post("/api/orgs/current/activate", json={"key": key}, headers=headers)
+
+        assert resp.status_code == 200, resp.text
+        assert reset_calls == [org_id]
+        assert bump_calls == [org_id]
+    finally:
+        _restore_settings(originals)
+
+
 def test_activate_unauthenticated_returns_4xx(tmp_path: Path) -> None:
     originals, db_path = _patch_settings(tmp_path)
     try:

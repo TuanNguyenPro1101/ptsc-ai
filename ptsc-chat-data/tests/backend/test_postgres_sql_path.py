@@ -137,12 +137,17 @@ def test_default_briefing_metric_runs_on_postgres(pg_mode, tenants, template, me
     """Every default briefing metric must execute on Postgres without a
     function-resolution / dialect error (empty tables are enough — ROUND's bad
     signature fails at plan time). Regression for revenue_net/aov/revpar."""
+    import briefing_engine
     from briefing_defaults import METRIC_SPECS, render_sql
 
     schema = f"org_{tenants[template]}"
     sql = render_sql(METRIC_SPECS[metric].value_sql, _RENDER_PAYLOAD)
     rows = _exec(pg_mode, schema, sql)
     assert len(rows) == 1  # single aggregate row
+    contributing_sql = briefing_engine._render_contributing_count_sql(metric, _RENDER_PAYLOAD)
+    if contributing_sql:
+        contributing_rows = _exec(pg_mode, schema, contributing_sql)
+        assert len(contributing_rows) == 1
 
 
 def test_round_over_double_precision_needs_adapt(pg_mode, tenants):
@@ -735,6 +740,75 @@ def test_mechanical_investigation_uses_tenant_postgres_and_creates_artifact(
     assert artifact["content"]["variance"]["current_value"] == pytest.approx(120.0)
     assert artifact["content"]["variance"]["previous_value"] == pytest.approx(60.0)
     assert artifact["content"]["contributors"]
+
+
+def test_mechanical_investigation_abstains_on_empty_current_window_in_postgres(
+    pg_mode,
+    tenants,
+    monkeypatch,
+):
+    """F2: no current-window rows on Postgres must abstain instead of fabricating 0%."""
+    import psycopg
+    from agents.investigation import run_and_create_artifact
+    from config import settings
+
+    org_id = tenants["mechanical_manufacturing"]
+    schema = f"org_{org_id}"
+    monkeypatch.setattr(settings, "ENABLE_RAG", False)
+
+    with psycopg.connect(pg_mode, connect_timeout=10) as conn:
+        with conn.cursor() as cur:
+            cur.execute(f'SET search_path TO "{schema}", public')
+            cur.execute(
+                """
+                INSERT INTO dim_product (sku, product_name, category, unit_cost, unit_price)
+                VALUES ('SKU-INV-NODATA', 'No-data fixture', 'finished_good', 1, 2)
+                RETURNING product_id
+                """
+            )
+            product_id = cur.fetchone()[0]
+            cur.execute(
+                """
+                INSERT INTO dim_customer (customer_code, customer_name)
+                VALUES ('CUS-INV-NODATA', 'Investigation no-data customer')
+                RETURNING customer_id
+                """
+            )
+            customer_id = cur.fetchone()[0]
+            cur.execute(
+                """
+                INSERT INTO fact_sales_order (
+                    order_id, product_id, customer_id, order_date,
+                    qty, unit_price, revenue, status
+                ) VALUES (%s, %s, %s, '2026-04-15', 10, 50, 500, 'shipped')
+                """,
+                ("SO-INV-PRIOR", product_id, customer_id),
+            )
+        conn.commit()
+
+    result = run_and_create_artifact(
+        metric="sales_revenue",
+        period="05/2026",
+        tenant_id=org_id,
+        template_slug="mechanical_manufacturing",
+    )
+
+    assert result["error"] == "no_data"
+    assert "chưa có dữ liệu" in result["message"].lower()
+
+
+def test_data_quality_empty_tenant_reports_insufficient_data_on_postgres(pg_mode, tenants):
+    from agents.data_quality import run_data_quality_checks
+
+    results = run_data_quality_checks(
+        tenant_id=tenants["real_estate_services"],
+        template_slug="real_estate_services",
+    )
+
+    assert results["checks_run"] == 0
+    assert results["issues_found"] == 0
+    assert results["readiness_status"] == "insufficient_data"
+    assert "chưa đủ dữ liệu" in str(results["summary"]).lower()
 
 
 def test_mechanical_mtbf_mttr_runs_on_postgres(pg_mode, tenants):

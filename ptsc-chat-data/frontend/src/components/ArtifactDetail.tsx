@@ -20,6 +20,9 @@ export function ArtifactDetailView({ artifact, onBack, onExport, onArchive }: Pr
   const impactedQuestions = Array.isArray(content.impacted_questions)
     ? (content.impacted_questions as unknown[])
     : [];
+  const skippedChecks = Array.isArray(content.skipped_checks)
+    ? (content.skipped_checks as Array<Record<string, any>>)
+    : [];
 
   const typeLabel =
     artifact.type === 'data_health'
@@ -99,8 +102,22 @@ export function ArtifactDetailView({ artifact, onBack, onExport, onArchive }: Pr
                 <p className="mt-1 text-xs text-slate-500">
                   {String(content.checks_run ?? 0)} checks · {String(content.issues_found ?? 0)} vấn đề
                 </p>
+                {skippedChecks.length > 0 && (
+                  <p className="mt-1 text-xs text-slate-500">
+                    {skippedChecks.length} kiểm tra chưa chạy được do thiếu bảng/cột.
+                  </p>
+                )}
               </div>
             </div>
+
+            {skippedChecks.length > 0 && (
+              <div className="rounded-xl border border-amber-100 bg-amber-50 p-4">
+                <h3 className="text-sm font-semibold text-amber-900">Coverage gap</h3>
+                <ul className="mt-2 space-y-1 text-sm text-amber-800">
+                  {skippedChecks.map((item, index) => <li key={index}>• {String(item.reason_vi || item.reason || '')}</li>)}
+                </ul>
+              </div>
+            )}
 
             {impactedQuestions.length > 0 && (
               <div className="rounded-xl border border-amber-100 bg-amber-50 p-4">

@@ -66,7 +66,7 @@ def test_briefing_fetch_scalar_warns_on_heavy_leak_sql(monkeypatch) -> None:
     monkeypatch.setattr(briefing_engine, "_execute_sql_query", fake_execute)
     monkeypatch.setattr(briefing_engine, "_warn_if_heavy_leak", warned.append)
 
-    value, row_count = asyncio.run(
+    value, row_count, contributing_count = asyncio.run(
         briefing_engine._fetch_scalar(
             ":memory:",
             "SELECT 1 FROM dim_contract",
@@ -76,4 +76,5 @@ def test_briefing_fetch_scalar_warns_on_heavy_leak_sql(monkeypatch) -> None:
 
     assert value == 1
     assert row_count == 1
+    assert contributing_count == 0
     assert warned == ["SELECT 1 FROM dim_contract"]

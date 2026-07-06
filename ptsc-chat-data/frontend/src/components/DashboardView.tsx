@@ -295,15 +295,17 @@ function MetricCard({
           <MessageSquareText className="h-4 w-4" />
           Hỏi ORCA
         </button>
-        <button
-          type="button"
-          onClick={() => onInvestigate(card.drill_context)}
-          disabled={investigating}
-          className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition-all hover:border-slate-300 hover:bg-slate-50 disabled:opacity-50"
-        >
-          <Search className="h-4 w-4" />
-          {investigating ? 'Đang điều tra…' : investigateCtaLabel(card.metric_id)}
-        </button>
+        {card.investigation_supported ? (
+          <button
+            type="button"
+            onClick={() => onInvestigate(card.drill_context)}
+            disabled={investigating}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition-all hover:border-slate-300 hover:bg-slate-50 disabled:opacity-50"
+          >
+            <Search className="h-4 w-4" />
+            {investigating ? 'Đang điều tra…' : investigateCtaLabel(card.metric_id)}
+          </button>
+        ) : null}
       </div>
     </article>
   );
