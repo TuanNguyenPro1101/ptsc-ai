@@ -45,10 +45,13 @@ def test_strips_current_period_phrase_cleanly() -> None:
 def test_current_period_empty_falls_back_with_notice(tmp_path: Path, monkeypatch) -> None:
     db_path = str(tmp_path / "ptsc_demo.db")
     _run(init_db(db_path))
-    # In the SQLite test env the LLM path is off, so heavy does not itself scope
-    # "tháng này" to an empty month. Force the PRIMARY pass to return 0 rows (the
-    # real prod symptom on historical data) and let the phrase-stripped fallback
-    # recursion run normally — this exercises the real recursion + notice wiring.
+    # Force the PRIMARY pass to return 0 rows (the real prod symptom on historical data)
+    # and let the phrase-stripped fallback recursion run normally — this exercises the
+    # real recursion + notice wiring. The primary question ("... tháng này") routes to
+    # the LLM SQL path (the current-month temporal isn't deterministic), so stub
+    # generate_sql to a valid deterministic SQL — otherwise CI (OPENAI_API_KEY=test-key)
+    # 401s. Kept hermetic: no real LLM call. The stripped fallback ("doanh thu theo dự
+    # án") is deterministic and returns real rows.
     from cache import cache as _qcache
     _qcache.clear()
     real_exec = sql_engine._execute_sql_query
@@ -64,8 +67,20 @@ def test_current_period_empty_falls_back_with_notice(tmp_path: Path, monkeypatch
             phase["in_fallback"] = True
         return await real_rp(question, *args, **kwargs)
 
+    async def fake_generate_sql(_prompt, _payload):
+        # A real revenue-by-project query — exec_wrap forces it empty on the primary
+        # pass and returns real rows on the fallback recursion. Treated as an external
+        # generator (module != "llm") so the plan/intent validation gates are skipped;
+        # the real deterministic fallback path is covered by the sibling test below.
+        return (
+            "SELECT p.project_name, SUM(f.revenue) AS revenue "
+            "FROM fact_project_finance f JOIN dim_project p ON p.project_id = f.project_id "
+            "GROUP BY p.project_name ORDER BY revenue DESC"
+        )
+
     monkeypatch.setattr(sql_engine, "_execute_sql_query", exec_wrap)
     monkeypatch.setattr(sql_engine, "run_pipeline", rp_wrap)
+    monkeypatch.setattr(sql_engine, "generate_sql", fake_generate_sql)
 
     res = _run(sql_engine.run_pipeline("doanh thu theo dự án tháng này", db_path))
     assert res.get("rows"), "fallback should surface the latest available data, not an empty panel"
