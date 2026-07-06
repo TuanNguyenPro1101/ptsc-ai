@@ -39,6 +39,12 @@ class BriefingError(ValueError):
     pass
 
 
+def _canonical_daily_briefing_slot(now: datetime) -> str:
+    current = now.astimezone(UTC) if now.tzinfo else now.replace(tzinfo=UTC)
+    slot = current.replace(hour=0, minute=0, second=0, microsecond=0)
+    return slot.isoformat().replace("+00:00", "Z")
+
+
 @dataclass(frozen=True)
 class SnapshotMetric:
     name: str
@@ -785,8 +791,7 @@ async def send_schedule_run(
 
 async def run_daily_briefings_impl(*, dry_run: bool = False) -> list[dict[str, Any]]:
     store = BriefingStore()
-    now = datetime.now(UTC).replace(second=0, microsecond=0)
-    scheduled_at = now.isoformat().replace("+00:00", "Z")
+    scheduled_at = _canonical_daily_briefing_slot(datetime.now(UTC))
     results: list[dict[str, Any]] = []
     for org_id in store.list_enabled_org_ids():
         org = get_org(org_id)

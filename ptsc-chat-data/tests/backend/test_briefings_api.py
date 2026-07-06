@@ -9,6 +9,7 @@ import shutil
 import sqlite3
 import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -258,6 +259,69 @@ def test_send_test_uses_self_email_and_records_history(tmp_path: Path, monkeypat
         assert any(row["recipient_email"] == "admin@example.com" for row in delivery_rows)
     finally:
         _restore_settings(originals)
+
+
+def test_daily_briefings_retry_same_day_is_idempotent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from briefing_store import BriefingStore
+
+    originals, db_path = _patch_settings(tmp_path)
+    try:
+        _seed_org(db_path, org_id="org-growth", tier="growth", admin_email="admin@example.com")
+        store = BriefingStore()
+        org = briefing_engine.get_org("org-growth")
+        schedule = store.create_schedule(
+            briefing_engine.default_schedule_payload(
+                org=org,
+                owner_user_id="admin@example.com",
+                created_by="admin@example.com",
+            )
+        )
+
+        async def _fake_build_snapshot_bundle(**_kwargs):
+            return []
+
+        monkeypatch.setattr(briefing_engine, "build_snapshot_bundle", _fake_build_snapshot_bundle)
+        monkeypatch.setattr(briefing_engine, "detect_anomalies", lambda **_: [])
+        monkeypatch.setattr(
+            briefing_engine,
+            "render_briefing_email",
+            lambda **_: {"subject": "ORCA Daily Brief", "body_html": "<p>OK</p>"},
+        )
+        monkeypatch.setattr(briefing_engine, "append_briefing_audit", lambda **_: None)
+
+        sent_calls: list[dict[str, object]] = []
+
+        def _fake_send_email(**kwargs):
+            sent_calls.append(kwargs)
+            return {"id": f"briefing-{len(sent_calls)}"}
+
+        monkeypatch.setattr(briefing_engine, "_send_email", _fake_send_email)
+
+        class _FirstRunDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 7, 6, 0, 30, tzinfo=UTC)
+
+        class _RetryRunDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 7, 6, 0, 31, tzinfo=UTC)
+
+        monkeypatch.setattr(briefing_engine, "datetime", _FirstRunDateTime)
+        first = asyncio.run(briefing_engine.run_daily_briefings_impl(dry_run=False))
+
+        monkeypatch.setattr(briefing_engine, "datetime", _RetryRunDateTime)
+        second = asyncio.run(briefing_engine.run_daily_briefings_impl(dry_run=False))
+
+        history = store.list_history(org_id="org-growth", owner_user_id="admin@example.com")
+    finally:
+        _restore_settings(originals)
+
+    assert first == [{"org_id": "org-growth", "briefing_id": schedule["id"], "status": "sent", "delivery_count": 1, "sent": 1, "failed": 0}]
+    assert second == [{"org_id": "org-growth", "briefing_id": schedule["id"], "status": "skipped", "reason": "already_ran", "delivery_count": 1}]
+    assert len(sent_calls) == 1
+    assert len(history) == 1
+    assert history[0]["scheduled_at"] == "2026-07-06T00:00:00Z"
 
 
 def test_snapshot_respects_recipient_rbac_scope(tmp_path: Path) -> None:
