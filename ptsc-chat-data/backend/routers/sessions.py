@@ -198,6 +198,36 @@ def _upsert_session_sync(org_id: str, user_id: str, req: ChatSessionUpsertReques
 
     if _is_postgres():
         with _connect_postgres() as conn:
+            existing = conn.execute(
+                "SELECT created_at, messages, message_count FROM public.chat_sessions WHERE org_id = %s AND user_id = %s AND id = %s",
+                (org_id, user_id, req.id),
+            ).fetchone()
+            if existing and int(existing["message_count"] or 0) > message_count:
+                stored = _detail_from_row(
+                    {
+                        "id": req.id,
+                        "title": req.title,
+                        "first_question": req.first_question or "",
+                        "messages": existing["messages"],
+                        "created_at": existing["created_at"],
+                        "updated_at": now,
+                        "message_count": existing["message_count"],
+                    }
+                )
+                conn.execute(
+                    "UPDATE public.chat_sessions SET title = %s, first_question = COALESCE(%s, public.chat_sessions.first_question), updated_at = %s "
+                    "WHERE org_id = %s AND user_id = %s AND id = %s",
+                    (req.title, req.first_question, now, org_id, user_id, req.id),
+                )
+                return ChatSessionDetail(
+                    id=stored.id,
+                    title=req.title,
+                    first_question=req.first_question or stored.first_question,
+                    created_at=stored.created_at,
+                    updated_at=now,
+                    message_count=stored.message_count,
+                    messages=stored.messages,
+                )
             row = conn.execute(
                 "INSERT INTO public.chat_sessions "
                 "(org_id, user_id, id, title, first_question, messages, created_at, updated_at, message_count) "
@@ -231,6 +261,26 @@ def _upsert_session_sync(org_id: str, user_id: str, req: ChatSessionUpsertReques
         )
         existing = cur.fetchone()
         if existing:
+            existing_count = conn.execute(
+                "SELECT messages, message_count FROM chat_sessions WHERE org_id = ? AND user_id = ? AND id = ?",
+                (org_id, user_id, req.id),
+            ).fetchone()
+            if existing_count and int(existing_count["message_count"] or 0) > message_count:
+                conn.execute(
+                    "UPDATE chat_sessions SET title = ?, first_question = COALESCE(?, first_question), updated_at = ? "
+                    "WHERE org_id = ? AND user_id = ? AND id = ?",
+                    (req.title, req.first_question, now, org_id, user_id, req.id),
+                )
+                conn.commit()
+                return ChatSessionDetail(
+                    id=req.id,
+                    title=req.title,
+                    first_question=req.first_question,
+                    created_at=existing["created_at"],
+                    updated_at=now,
+                    message_count=int(existing_count["message_count"] or 0),
+                    messages=json.loads(existing_count["messages"]) if existing_count["messages"] else [],
+                )
             conn.execute(
                 "UPDATE chat_sessions SET title = ?, first_question = COALESCE(?, first_question), "
                 "messages = ?, updated_at = ?, message_count = ? "

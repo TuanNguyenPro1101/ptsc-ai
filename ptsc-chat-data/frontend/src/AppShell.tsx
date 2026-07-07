@@ -165,7 +165,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
     !workspaceOrg?.payment_method_added_at && daysSinceCreated(workspaceOrg?.created_at) >= 11;
   const isTrialQueryBlocked =
     workspaceOrg?.plan === 'trial' && !hasPilotBypass &&
-    Number(workspaceOrg?.trial_query_count || 0) >= 49;
+    Number(workspaceOrg?.trial_query_count || 0) >= 50;
   const isTrialExpiredNoKey =
     isTrialRole && !workspaceOrg?.activation_key && daysSinceCreated(workspaceOrg?.created_at) >= 14;
 
@@ -205,9 +205,36 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
         parent_metric: yKey,
         parent_metric_label: yLabel,
       });
+      if (resp.error) {
+        setDrillResponse({
+          ...resp,
+          abstained: true,
+          abstain_message: resp.error,
+        });
+        return;
+      }
       setDrillResponse(resp);
-    } catch {
-      setDrillResponse(null);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Không thể tải drill lúc này. Vui lòng thử lại.';
+      setDrillResponse({
+        query_id: '',
+        drill_question: 'Chi tiết biểu đồ',
+        sql: '',
+        columns: [],
+        column_labels: {},
+        rows: [],
+        charts: [],
+        insight: null,
+        latency_ms: 0,
+        lineage: { parent_query_id: effectiveLatestData.query_id || 'parent', drill_dimension: dimension, drill_value: value || null },
+        abstained: true,
+        abstain_message: message,
+        self_verify_passed: null,
+        ast_enforced: false,
+        cached: false,
+        parent_metric: yKey || null,
+        parent_metric_label: yLabel || null,
+      });
     } finally {
       setDrillLoading(false);
     }
@@ -231,9 +258,43 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
         parent_metric: yKey,
         parent_metric_label: yLabel,
       });
+      if (resp.error) {
+        setDrillResponse({
+          ...resp,
+          abstained: true,
+          abstain_message: resp.error,
+        });
+        return;
+      }
       setDrillResponse(resp);
-    } catch {
-      setDrillResponse(null);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Không thể tải drill lúc này. Vui lòng thử lại.';
+      setDrillResponse({
+        query_id: '',
+        drill_question: 'Chi tiết biểu đồ',
+        sql: '',
+        columns: [],
+        column_labels: {},
+        rows: [],
+        charts: [],
+        insight: null,
+        latency_ms: 0,
+        lineage: {
+          parent_query_id: effectiveLatestData.query_id || 'parent',
+          drill_dimension: dimension,
+          drill_value: null,
+          date_from: dateFrom,
+          date_to: dateTo,
+          target_grain: dimension,
+        },
+        abstained: true,
+        abstain_message: message,
+        self_verify_passed: null,
+        ast_enforced: false,
+        cached: false,
+        parent_metric: yKey || null,
+        parent_metric_label: yLabel || null,
+      });
     } finally {
       setDrillLoading(false);
     }
@@ -247,6 +308,12 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const effectiveLockReason = isOffline
     ? 'Backend tạm thời không khả dụng — Đang thử kết nối lại...'
     : lockedReason;
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('tab') === 'briefings') {
+      setShowHub(true);
+    }
+  }, []);
   // Web search is opt-in: the toggle starts OFF and activates on a manual click or a
   // web-intent keyword (see handleSendMessage). When ON, every query searches the web.
   const defaultWebSearchMode: WebSearchMode = 'off';
@@ -657,6 +724,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
                     usage={workspaceUsage}
                     aiExcelImportState={workspaceFeatures?.ai_excel_import}
                     onWorkspaceRefresh={loadWorkspaceState}
+                    onAskQuestion={(question) => { if (question) handleSendMessage(question); }}
                     onExit={() => navigateWithinApp('/dashboard')}
                   />
                 </div>

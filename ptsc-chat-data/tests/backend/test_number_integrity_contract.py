@@ -370,7 +370,7 @@ def test_dashboard_surface_contract_locks_card_when_metric_has_no_data_and_shows
     main.settings.APP_API_KEY = "local-secret"
     main.settings.DATA_CONNECTOR = "sqlite"
     main.settings.ENABLE_RAG = False
-    monkeypatch.setattr(dashboard, "resolve_dashboard_summary", lambda **kwargs: "Tóm tắt thử nghiệm.")
+    monkeypatch.setattr(dashboard, "resolve_dashboard_summary", lambda **kwargs: ("Tóm tắt thử nghiệm.", "ai"))
 
     try:
         with TestClient(main.app) as client:

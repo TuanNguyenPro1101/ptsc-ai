@@ -1453,4 +1453,5 @@ class OrgDashboardResponse(BaseModel):
     cards: list[DashboardMetricCard] = Field(default_factory=list)
     charts: list[DashboardChartPanel] = Field(default_factory=list)
     ai_summary: Optional[str] = None
+    ai_summary_source: Literal["ai", "deterministic"] = "deterministic"
     note: Optional[str] = None

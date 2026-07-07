@@ -504,10 +504,10 @@ export function useChat(options: UseChatOptions = {}) {
 
   const finalizePartialResponse = (data: QueryResponse, error: unknown): QueryResponse => {
     const message = getErrorMessage(error).toLowerCase();
-    const timedOut = message.includes('thời gian chờ') || message.includes('thá»i gian chá»');
+    const timedOut = (error instanceof DOMException && error.name === 'AbortError') || message.includes('thời gian chờ');
     const summary = timedOut
-      ? 'Da co bang du lieu, nhung insight va bieu do chua hoan tat truoc thoi gian cho.'
-      : 'Da co bang du lieu, nhung phan insight hoac bieu do chua hoan tat.';
+      ? 'Đã có bảng dữ liệu, nhưng insight và biểu đồ chưa hoàn tất trước thời gian chờ.'
+      : 'Đã có bảng dữ liệu, nhưng phần insight hoặc biểu đồ chưa hoàn tất.';
 
     return {
       ...data,
@@ -744,7 +744,7 @@ export function useChat(options: UseChatOptions = {}) {
           isLoading: false,
           error: undefined,
           data: partialData,
-          content: 'Da co bang du lieu; phan phan tich nang cao chua hoan tat.',
+          content: 'Đã có bảng dữ liệu; phần phân tích nâng cao chưa hoàn tất.',
         }));
         markFirstResponseVisible();
         await persistSession(undefined, messagesToPersist);

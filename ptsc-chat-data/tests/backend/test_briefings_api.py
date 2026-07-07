@@ -317,7 +317,7 @@ def test_daily_briefings_retry_same_day_is_idempotent(tmp_path: Path, monkeypatc
     finally:
         _restore_settings(originals)
 
-    assert first == [{"org_id": "org-growth", "briefing_id": schedule["id"], "status": "sent", "delivery_count": 1, "sent": 1, "failed": 0}]
+    assert first == [{"org_id": "org-growth", "briefing_id": schedule["id"], "status": "sent", "delivery_count": 1, "sent": 1, "failed": 0, "previewed": 0}]
     assert second == [{"org_id": "org-growth", "briefing_id": schedule["id"], "status": "skipped", "reason": "already_ran", "delivery_count": 1}]
     assert len(sent_calls) == 1
     assert len(history) == 1
@@ -408,8 +408,8 @@ def test_daily_briefing_allows_same_day_rerun_after_reimport(tmp_path: Path, mon
     finally:
         _restore_settings(originals)
 
-    assert first == [{"org_id": "org-growth", "briefing_id": schedule["id"], "status": "sent", "delivery_count": 1, "sent": 1, "failed": 0}]
-    assert second == [{"org_id": "org-growth", "briefing_id": schedule["id"], "status": "sent", "delivery_count": 1, "sent": 1, "failed": 0}]
+    assert first == [{"org_id": "org-growth", "briefing_id": schedule["id"], "status": "sent", "delivery_count": 1, "sent": 1, "failed": 0, "previewed": 0}]
+    assert second == [{"org_id": "org-growth", "briefing_id": schedule["id"], "status": "sent", "delivery_count": 1, "sent": 1, "failed": 0, "previewed": 0}]
     assert len(sent_calls) == 2
     assert len(history) == 2
 

@@ -756,27 +756,35 @@ async def send_schedule_run(
             anomalies = detect_anomalies(snapshots=snapshots, stale_threshold_days=stale_threshold_days_for_industry(str(org.get("industry") or "")))
             rendered = render_briefing_email(org=org, schedule=schedule, snapshots=snapshots, anomalies=anomalies, recipient_user_id=user_id, run_id=int(run["id"]))
             email = _recipient_email_for_user(str(org.get("org_id") or "default"), user_id)
-            if dry_run or not str(settings.RESEND_API_KEY or "").strip():  # type: ignore[name-defined]
+            if dry_run:
                 provider_id = f"dry-run-briefing-{run['id']}-{user_id}"
+                delivery_status = "dry_run"
+            elif not str(settings.RESEND_API_KEY or "").strip():  # type: ignore[name-defined]
+                provider_id = f"provider-not-configured-{run['id']}-{user_id}"
+                delivery_status = "provider_not_configured"
             else:
                 result = await asyncio.to_thread(_send_email, to=email, subject=rendered["subject"], html=rendered["body_html"])
                 provider_id = str(result.get("id") or "")
+                delivery_status = "sent"
             store.create_delivery(
                 briefing_run_id=int(run["id"]),
                 recipient_email=email,
                 recipient_user_id=user_id,
-                status="sent",
+                status=delivery_status,
                 provider_message_id=provider_id,
             )
             append_briefing_audit(
                 org_id=str(org.get("org_id") or "default"),
                 user_id=user_id,
-                action="briefing.sent",
+                action="briefing.sent" if delivery_status == "sent" else "briefing.preview",
                 source="briefing_scheduler",
                 template_id="briefing_daily",
                 query_id=provider_id,
             )
-            sent += 1
+            if delivery_status == "sent":
+                sent += 1
+            else:
+                previewed = int(locals().get("previewed", 0)) + 1
         except Exception as exc:
             failed += 1
             try:
@@ -799,7 +807,15 @@ async def send_schedule_run(
                 query_id=str(run["id"]),
             )
             last_error = str(exc)
-    status = "failed" if sent == 0 and failed > 0 else ("partial" if failed > 0 else "sent")
+    previewed = int(locals().get("previewed", 0))
+    if sent == 0 and previewed > 0 and failed == 0:
+        status = "provider_not_configured"
+    elif sent == 0 and failed > 0:
+        status = "failed"
+    elif failed > 0:
+        status = "partial"
+    else:
+        status = "sent"
     generated_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
     store.finalize_run(
         run_id=int(run["id"]),
@@ -808,7 +824,7 @@ async def send_schedule_run(
         error=locals().get("last_error"),
         generated_at=generated_at,
     )
-    return {"status": status, "delivery_count": sent + failed, "sent": sent, "failed": failed}
+    return {"status": status, "delivery_count": sent + failed + previewed, "sent": sent, "failed": failed, "previewed": previewed}
 
 
 async def run_daily_briefings_impl(*, dry_run: bool = False) -> list[dict[str, Any]]:

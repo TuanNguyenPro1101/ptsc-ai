@@ -1,9 +1,11 @@
 export function SuggestionChips({
   suggestions,
   onSelect,
+  disabled = false,
 }: {
   suggestions: string[];
   onSelect: (val: string) => void;
+  disabled?: boolean;
 }) {
   if (!suggestions.length) return null;
 
@@ -18,8 +20,9 @@ export function SuggestionChips({
             type="button"
             key={i}
             onClick={() => onSelect(text)}
+            disabled={disabled}
             aria-label={`Gửi gợi ý: ${text}`}
-            className="text-xs px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg hover:border-cyan-400 hover:bg-cyan-50 hover:text-cyan-800 text-slate-600 active:scale-95 transition-all text-left break-words min-w-0 shadow-sm hover:shadow"
+            className="text-xs px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg hover:border-cyan-400 hover:bg-cyan-50 hover:text-cyan-800 text-slate-600 active:scale-95 transition-all text-left break-words min-w-0 shadow-sm hover:shadow disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-slate-200 disabled:hover:bg-white disabled:hover:text-slate-600"
           >
             <span className="inline-flex items-center gap-1.5">
               <span aria-hidden="true" className="text-[10px]">✦</span>

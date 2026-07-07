@@ -88,6 +88,7 @@ export interface ChartDrillResponse {
   cached: boolean;
   parent_metric?: string | null;
   parent_metric_label?: string | null;
+  error?: string | null;
 }
 
 export interface RequestIntentDecision {
@@ -1017,5 +1018,6 @@ export interface OrgDashboardResponse {
   cards: DashboardMetricCard[];
   charts: DashboardChartPanel[];
   ai_summary?: string | null;
+  ai_summary_source?: 'ai' | 'deterministic';
   note?: string | null;
 }

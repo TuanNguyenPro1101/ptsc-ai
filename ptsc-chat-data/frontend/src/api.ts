@@ -121,6 +121,9 @@ function absoluteApiBaseCandidates(locationOverride?: ApiLocationLike): string[]
 }
 
 function connectionError(lastError?: unknown): Error {
+  if (lastError instanceof DOMException && lastError.name === 'AbortError') {
+    return new Error('Máy chủ phản hồi chậm hơn dự kiến. Vui lòng thử lại sau ít phút.');
+  }
   const detail = lastError instanceof Error && lastError.message ? ` (${lastError.message})` : '';
   return new Error(`Không thể kết nối tới máy chủ API. Đã thử: ${apiBaseCandidates().join(', ')}${detail}`);
 }
@@ -917,6 +920,7 @@ export async function sendTestBriefing(scheduleId: number): Promise<{
   delivery_count?: number;
   sent?: number;
   failed?: number;
+  previewed?: number;
 }> {
   const res = await apiFetch(`/briefings/${scheduleId}/send-test`, {
     method: 'POST',

@@ -181,7 +181,7 @@ def _stub_dashboard_summary(monkeypatch):
     # call on a cache miss, which would hit the network with the fake test key.
     import dashboard
 
-    monkeypatch.setattr(dashboard, "resolve_dashboard_summary", lambda **kwargs: "Tóm tắt thử nghiệm.")
+    monkeypatch.setattr(dashboard, "resolve_dashboard_summary", lambda **kwargs: ("Tóm tắt thử nghiệm.", "ai"))
     monkeypatch.setattr(main.settings, "ENABLE_RAG", False)
 
 

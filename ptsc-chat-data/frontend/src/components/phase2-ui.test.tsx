@@ -12,7 +12,7 @@ afterEach(() => {
 const NOW = new Date().toISOString();
 
 describe('Phase 2 UI fixes', () => {
-  it('renders KPI summary cards in overview for ranking mode', async () => {
+  it('renders scoped KPI summary cards in overview for ranking mode', async () => {
     render(
       <ResultPanel
         data={{
@@ -51,8 +51,8 @@ describe('Phase 2 UI fixes', () => {
       />
     );
 
-    expect(screen.getByText('Tổng doanh thu')).toBeInTheDocument();
-    expect(screen.getByText('Tổng chi phí')).toBeInTheDocument();
+    expect(screen.getByText('Tổng doanh thu của 2 dòng hiển thị')).toBeInTheDocument();
+    expect(screen.getByText('Tổng chi phí của 2 dòng hiển thị')).toBeInTheDocument();
     expect(screen.getByText('Lợi nhuận')).toBeInTheDocument();
   });
 
@@ -110,6 +110,30 @@ describe('Phase 2 UI fixes', () => {
     expect(screen.getByText('Gợi ý')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Gửi gợi ý: Gợi ý 1' })).toBeInTheDocument();
     expect(screen.queryByText('Live')).not.toBeInTheDocument();
+  });
+
+  it('disables suggestion chips while a response is streaming', () => {
+    render(
+      <ChatPanel
+        messages={[
+          { id: '1', role: 'user', content: 'hello', createdAt: NOW },
+          { id: '2', role: 'assistant', content: 'đang xử lý', createdAt: NOW, isLoading: true },
+        ]}
+        suggestions={['Gợi ý 1', 'Gợi ý 2']}
+        onSendMessage={() => {}}
+        onRetryMessage={() => {}}
+        sessionTitle="Test session"
+        sessions={[]}
+        currentSessionId="test-id"
+        onRenameCurrentSession={() => {}}
+        onLoadSession={() => {}}
+        onRenameSession={() => {}}
+        onDeleteSession={() => {}}
+        onNewChat={() => {}}
+      />
+    );
+
+    expect(screen.getByRole('button', { name: 'Gửi gợi ý: Gợi ý 1' })).toBeDisabled();
   });
 
   it('shows fallback instead of crashing when y_keys is empty', () => {

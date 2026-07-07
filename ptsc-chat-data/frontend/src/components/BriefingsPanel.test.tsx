@@ -168,6 +168,26 @@ describe('BriefingsPanel', () => {
     expect(await screen.findByText((content) => content.includes('Run #55'))).toBeInTheDocument();
   });
 
+  it('shows preview-only notice when email provider is not configured', async () => {
+    mockSendTestBriefing.mockResolvedValue({ ok: true, status: 'provider_not_configured' });
+    mockListBriefings.mockResolvedValue({
+      items: [SCHEDULE],
+      history: [],
+      org_tier: 'starter',
+      flag_enabled: true,
+    });
+
+    const user = userEvent.setup();
+    render(<BriefingsPanel org={MEMBER_ORG} userEmail="member@example.com" />);
+
+    await user.click(await screen.findByRole('button', { name: 'Send test' }));
+
+    await waitFor(() => {
+      expect(mockSendTestBriefing).toHaveBeenCalledWith(7);
+    });
+    expect(await screen.findByText(/chưa gửi email vì nhà cung cấp email chưa được cấu hình/i)).toBeInTheDocument();
+  });
+
   it('highlights the panel on briefing deep link and hides it when the user route returns 404', async () => {
     window.history.pushState({}, '', '/workspace?tab=briefings');
     mockListBriefings.mockResolvedValueOnce({

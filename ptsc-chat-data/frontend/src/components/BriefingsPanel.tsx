@@ -232,7 +232,11 @@ export function BriefingsPanel({ org, userEmail }: BriefingsPanelProps) {
     setNotice('');
     try {
       const result = await sendTestBriefing(selectedSchedule.id);
-      setNotice(`Đã gửi test tới chính bạn. Trạng thái: ${result.status}.`);
+      if (result.status === 'provider_not_configured') {
+        setNotice('Đã tạo bản xem trước test nhưng chưa gửi email vì nhà cung cấp email chưa được cấu hình.');
+      } else {
+        setNotice(`Đã gửi test tới chính bạn. Trạng thái: ${result.status}.`);
+      }
       await refreshData();
     } catch (sendError) {
       setError(sendError instanceof Error ? sendError.message : 'Không thể gửi test email.');

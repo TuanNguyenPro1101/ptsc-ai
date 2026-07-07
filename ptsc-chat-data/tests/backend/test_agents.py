@@ -334,7 +334,7 @@ class TestInvestigationAgent:
         assert results["variance"]["previous_value"] > 0
         assert results["variance"]["percent_change"] != 0
         assert results["narrative"]
-        assert "revenue" in results["narrative"].lower() or "Revenue" in results["narrative"]
+        assert "doanh thu" in results["narrative"].lower()
 
     def test_variance_matches_manual_sql(self, heavy_db):
         """Verify variance numbers match a manual SQL calculation."""
@@ -363,6 +363,50 @@ class TestInvestigationAgent:
 
         assert results["variance"]["current_value"] == q1_actual
         assert results["variance"]["previous_value"] == q4_actual
+
+    def test_investigation_accepts_vietnamese_quarter_format(self, heavy_db):
+        with patch("agents.investigation.settings") as mock_settings:
+            mock_settings.DB_PATH = heavy_db
+            mock_settings.DATA_CONNECTOR = "sqlite"
+            mock_settings.DATABASE_URL = ""
+            mock_settings.ENABLE_RAG = False
+            from agents.investigation import run_investigation
+            result = run_investigation(metric="revenue", period="Quý 1 2024", db_path=heavy_db, tenant_id="test_org")
+
+        assert "error" not in result
+        assert result["variance"]["current_value"] > 0
+
+    def test_investigation_abstains_on_unrecognized_period_instead_of_defaulting_to_now(self, heavy_db):
+        with patch("agents.investigation.settings") as mock_settings:
+            mock_settings.DB_PATH = heavy_db
+            mock_settings.DATA_CONNECTOR = "sqlite"
+            mock_settings.DATABASE_URL = ""
+            mock_settings.ENABLE_RAG = False
+            from agents.investigation import run_investigation
+            result = run_investigation(metric="revenue", period="gần đây nha", db_path=heavy_db, tenant_id="test_org")
+
+        assert result["error"] == "unrecognized_period"
+        assert "định dạng kỳ" in result["message"].lower()
+
+    def test_investigation_month_window_includes_february_29(self, heavy_db):
+        conn = sqlite3.connect(heavy_db)
+        conn.execute(
+            "INSERT INTO fact_project_finance (project_id, period_date, revenue, cost, profit) VALUES (?, ?, ?, ?, ?)",
+            ("P001", "2024-02-29", 290000.0, 100000.0, 190000.0),
+        )
+        conn.commit()
+        conn.close()
+
+        with patch("agents.investigation.settings") as mock_settings:
+            mock_settings.DB_PATH = heavy_db
+            mock_settings.DATA_CONNECTOR = "sqlite"
+            mock_settings.DATABASE_URL = ""
+            mock_settings.ENABLE_RAG = False
+            from agents.investigation import run_investigation
+            result = run_investigation(metric="revenue", period="02/2024", db_path=heavy_db, tenant_id="test_org")
+
+        assert "error" not in result
+        assert result["variance"]["current_value"] >= 290000.0
 
     def test_creates_artifact(self, heavy_db):
         with patch("agents.investigation.settings") as mock_settings, \

@@ -56,3 +56,41 @@ def test_chat_sessions_sqlite_roundtrip(tmp_path, monkeypatch):
     assert S._get_session_sync(org, "other-user", sid) is None
     assert S._delete_session_sync(org, user, sid) is True
     assert S._get_session_sync(org, user, sid) is None
+
+
+def test_chat_session_upsert_does_not_shrink_existing_history(tmp_path, monkeypatch):
+    import main as _main
+    import routers.sessions as S
+
+    monkeypatch.setattr(_main, "DB_PATH", str(tmp_path / "sess_guard.db"))
+    monkeypatch.setattr(settings, "DATA_CONNECTOR", "sqlite")
+
+    org, user, sid = "o1", "u1", "s1"
+    S._upsert_session_sync(
+        org,
+        user,
+        ChatSessionUpsertRequest(
+            id=sid,
+            title="T1",
+            first_question="câu hỏi đầu?",
+            messages=[
+                {"role": "user", "content": "xin chào"},
+                {"role": "assistant", "content": "chào bạn"},
+            ],
+        ),
+    )
+
+    shrunk = S._upsert_session_sync(
+        org,
+        user,
+        ChatSessionUpsertRequest(
+            id=sid,
+            title="T2",
+            first_question="câu hỏi đầu?",
+            messages=[{"role": "user", "content": "xin chào"}],
+        ),
+    )
+
+    assert shrunk.message_count == 2
+    assert len(shrunk.messages) == 2
+    assert shrunk.messages[-1]["content"] == "chào bạn"

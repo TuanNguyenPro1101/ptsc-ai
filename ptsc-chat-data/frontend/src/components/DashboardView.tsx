@@ -387,10 +387,16 @@ export function DashboardView({
               </h2>
               {data.ai_summary ? (
                 <div className="mt-2 max-w-2xl">
-                  <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.16em] text-teal-700">
-                    <Sparkles className="h-3.5 w-3.5" />
-                    Tóm tắt bởi AI
-                  </div>
+                  {data.ai_summary_source === 'ai' ? (
+                    <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.16em] text-teal-700">
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Tóm tắt bởi AI
+                    </div>
+                  ) : (
+                    <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">
+                      Tóm tắt nhanh
+                    </div>
+                  )}
                   <p className="mt-1.5 text-sm leading-relaxed text-slate-700">{data.ai_summary}</p>
                 </div>
               ) : (
