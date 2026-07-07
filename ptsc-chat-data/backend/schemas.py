@@ -457,9 +457,12 @@ class QueryResponse(BaseModel):
     response_type: Literal["analytics", "rag", "direct", "web_fusion"] = "analytics"
     web_search_status: Optional[Literal["enabled", "off", "locked", "failed"]] = None
     web_search_notice: Optional[str] = None
+    dataset_version: str = ""
     # #7: set when a current-period query ("... tháng này") was empty and the
     # result shown is the latest available period instead. Rendered as a banner.
     data_period_notice: Optional[str] = None
+    investigation_supported: Optional[bool] = None
+    investigation_period: Optional[str] = None
     evidence: Optional[EvidencePackage] = None
 
 
@@ -500,6 +503,7 @@ class PublicQueryResponse(BaseModel):
     response_type: Literal["analytics", "rag", "direct", "web_fusion"] = "analytics"
     web_search_status: Optional[Literal["enabled", "off", "locked", "failed"]] = None
     web_search_notice: Optional[str] = None
+    dataset_version: str = ""
     data_period_notice: Optional[str] = None
 
 
@@ -1315,6 +1319,7 @@ class ChartDrillRequest(BaseModel):
     parent_query_id: str = Field(..., min_length=1, max_length=100)
     parent_question: str = Field(..., min_length=1, max_length=500)
     session_id: str = Field(..., min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")
+    parent_dataset_version: Optional[str] = Field(default=None, max_length=500)
 
     # Drill target: the clicked dimension value (bar/segment) or date range (brush)
     dimension: str = Field(..., min_length=1, max_length=100,

@@ -464,6 +464,39 @@ def test_drill_endpoint_flag_on_runs_guard_preamble_without_crashing(monkeypatch
     assert body["lineage"]["parent_query_id"] == "p1"
 
 
+def test_drill_endpoint_abstains_when_parent_dataset_version_is_stale(monkeypatch):
+    import main
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(main.settings, "CHART_DRILL_ENABLED", True)
+    monkeypatch.setattr(main.settings, "OPENAI_API_KEY", "sk-test-key")
+    monkeypatch.setattr(main.settings, "AUTH_ENABLED", False)
+    monkeypatch.setattr(main.settings, "RATE_LIMIT_ENABLED", False)
+    monkeypatch.setattr(
+        "sql_engine.resolve_dataset_cache_state",
+        lambda _access_context: ({"dataset_version": "batch-current"}, True),
+    )
+
+    with TestClient(main.app) as client:
+        res = client.post(
+            "/api/query/drill",
+            json={
+                "parent_query_id": "p1",
+                "parent_question": "Top khách hàng theo doanh thu",
+                "parent_dataset_version": "batch-old",
+                "session_id": "s1",
+                "dimension": "customer_name",
+                "value": "ACME",
+            },
+        )
+
+    assert res.status_code == 200, res.text
+    payload = res.json()
+    assert payload["abstained"] is True
+    assert "phiên dữ liệu cũ" in payload["abstain_message"].lower()
+    assert payload["rows"] == []
+
+
 def test_drill_response_carries_unit_metadata_so_ratio_is_not_a_count(monkeypatch):
     """T0-1 regression: the drill ChartDrillResponse must carry unit_metadata
     (parity with the main result panel) so the modal's ChartView formats OEE as a

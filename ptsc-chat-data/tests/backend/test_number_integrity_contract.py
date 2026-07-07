@@ -474,6 +474,37 @@ def test_investigation_surface_contract_abstains_on_degenerate_windows_and_retur
     assert valid["variance"]["current_value"] == pytest.approx(2400.0)
 
 
+def test_investigation_surface_contract_keeps_zero_baseline_as_absolute_only(tmp_path) -> None:
+    from agents.investigation import run_investigation
+
+    db_path = str(tmp_path / "contract_investigation_zero_baseline.db")
+    _seed_mechanical_investigation_db(db_path)
+
+    conn = sqlite3.connect(db_path)
+    conn.execute("UPDATE fact_sales_order SET revenue = 0 WHERE order_id = 'SO-PREV-1'")
+    conn.commit()
+    conn.close()
+
+    with patch("agents.investigation.settings") as mock_settings:
+        mock_settings.DB_PATH = db_path
+        mock_settings.DATA_CONNECTOR = "sqlite"
+        mock_settings.DATABASE_URL = ""
+        mock_settings.ENABLE_RAG = False
+
+        result = run_investigation(
+            metric="sales_revenue",
+            period="05/2026",
+            db_path=db_path,
+            tenant_id="mech_contract",
+            template_slug="mechanical_manufacturing",
+        )
+
+    assert "error" not in result
+    assert result["variance"]["previous_value"] == pytest.approx(0.0)
+    assert result["variance"]["percent_change"] is None
+    assert "không thể tính phần trăm" in result["narrative"].lower()
+
+
 def test_briefing_surface_contract_marks_all_null_measurement_missing_and_keeps_real_value_path(tmp_path) -> None:
     import briefing_engine
     from dataclasses import asdict

@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 const {
   mockApplyCurrentOrgTemplate,
   mockCommitCurrentOrgImport,
+  mockGetCurrentOrg,
   mockGetCurrentOrgSetupState,
   mockInviteCurrentOrgMember,
   mockListCurrentOrgMembers,
@@ -20,6 +21,7 @@ const {
 } = vi.hoisted(() => ({
   mockApplyCurrentOrgTemplate: vi.fn(),
   mockCommitCurrentOrgImport: vi.fn(),
+  mockGetCurrentOrg: vi.fn(),
   mockGetCurrentOrgSetupState: vi.fn(),
   mockInviteCurrentOrgMember: vi.fn(),
   mockListCurrentOrgMembers: vi.fn(),
@@ -38,6 +40,7 @@ vi.mock('../api', () => ({
   applyCurrentOrgTemplate: mockApplyCurrentOrgTemplate,
   buildAbsoluteApiUrl: (path: string) => `http://127.0.0.1:8010/api${path.startsWith('/') ? path : `/${path}`}`,
   commitCurrentOrgImport: mockCommitCurrentOrgImport,
+  getCurrentOrg: mockGetCurrentOrg,
   getCurrentOrgSetupState: mockGetCurrentOrgSetupState,
   getCurrentOrgDataCoverage: mockGetCurrentOrgDataCoverage,
   getOrgDocuments: mockGetOrgDocuments,
@@ -108,6 +111,7 @@ describe('SetupWizard', () => {
       setup_updated_at: null,
       onboarding_completed_at: null,
     });
+    mockGetCurrentOrg.mockResolvedValue({ ...ORG_FIXTURE });
     mockUpdateCurrentOrgProfile.mockResolvedValue({ ...ORG_FIXTURE });
     mockListCurrentOrgMembers.mockResolvedValue([]);
     mockInviteCurrentOrgMember.mockResolvedValue({ invite_id: 'invite_test', invited_at: '', expires_at: '' });

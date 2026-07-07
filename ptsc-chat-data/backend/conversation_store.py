@@ -58,6 +58,9 @@ class ConversationStateStore(Protocol):
     def get_last_rag_chunk_ids(self, session_id: str) -> list[str]:
         ...
 
+    def consume_pending_notice(self, session_id: str) -> str | None:
+        ...
+
     def clear_session(self, session_id: str) -> None:
         ...
 
@@ -300,6 +303,14 @@ class RedisConversationStateStore:
         values = self._store.get_last_rag_chunk_ids(session_id)
         self._save_session(session_id)
         return values
+
+    def consume_pending_notice(self, session_id: str) -> str | None:
+        if not session_id:
+            return None
+        self._load_session(session_id)
+        notice = self._store.consume_pending_notice(session_id)
+        self._save_session(session_id)
+        return notice
 
     def clear_session(self, session_id: str) -> None:
         if not session_id:

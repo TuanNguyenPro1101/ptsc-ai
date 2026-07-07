@@ -446,11 +446,69 @@ def _coerce_issue_records(items: list[dict[str, Any]] | None) -> list[dict[str, 
     return out
 
 
+def _finding_severity_to_issue_severity(value: str) -> str:
+    normalized = str(value or "").strip().lower()
+    if normalized == "critical":
+        return "critical"
+    if normalized == "warning":
+        return "medium"
+    return "low"
+
+
+def _affected_kpis_for_finding(finding: dict[str, Any]) -> list[str]:
+    table = str(finding.get("table") or "").strip().lower()
+    mapping = {
+        "fact_sales_order": ["sales_revenue", "gross_margin_by_sku", "otd_pct"],
+        "fact_downtime": ["downtime_hours_by_reason"],
+        "fact_production_run": ["oee", "production_yield", "defect_rate"],
+        "fact_ar_aging": ["ar_days_outstanding"],
+        "fact_invoice": ["ar_days_outstanding"],
+        "fact_inventory_on_hand": ["inventory_on_hand_days"],
+    }
+    return list(mapping.get(table, []))
+
+
+def _data_issue_from_finding(finding: dict[str, Any], *, index: int) -> dict[str, Any]:
+    table = str(finding.get("table") or "").strip()
+    column = str(finding.get("column") or "").strip()
+    issue_id = str(finding.get("id") or "").strip() or f"dq_{str(finding.get('check') or 'issue').strip()}_{index}"
+    sample_values = [str(item).strip() for item in (finding.get("sample_values") or []) if str(item).strip()]
+    return {
+        "id": issue_id,
+        "title": str(finding.get("message_vi") or finding.get("message") or "Phát hiện vấn đề dữ liệu.").strip(),
+        "severity": _finding_severity_to_issue_severity(str(finding.get("severity") or "")),
+        "scope": {
+            "table": table or None,
+            "field": column or None,
+        },
+        "impacted": {},
+        "sample_values": sample_values,
+        "affected_kpis": _affected_kpis_for_finding(finding),
+        "business_impact": str(finding.get("impact_vi") or "").strip() or None,
+        "likely_cause": "",
+        "remediation_steps": [str(finding.get("suggested_fix_vi") or "").strip()] if str(finding.get("suggested_fix_vi") or "").strip() else [],
+        "actions": [],
+        "owner": None,
+        "status": "open",
+        "source_batch_id": None,
+        "created_at": str(finding.get("created_at") or utcnow_iso()),
+        "resolved_at": None,
+        "evidence": [],
+    }
+
+
 def _current_issues(org: dict[str, Any]) -> list[dict[str, Any]]:
     org_id = str(org.get("org_id") or "default")
     artifact = _latest_data_health_artifact(org_id)
     artifact_content = dict(getattr(artifact, "content", None) or {})
     current_issues = _coerce_issue_records(list(artifact_content.get("data_issues") or []))
+    if not current_issues:
+        fallback_findings = list(artifact_content.get("detailed_findings") or [])
+        current_issues = _coerce_issue_records([
+            _data_issue_from_finding(finding, index=index)
+            for index, finding in enumerate(fallback_findings, start=1)
+            if isinstance(finding, dict)
+        ])
     # Readiness→DataIssue conversion (build_readiness_data_issues) belongs to the C bucket — the
     # shared DataIssue contract — which is a deferred fast-follow. The dashboard's honest locked/
     # partial states already come from readiness_ready + value-presence, so here we surface only the

@@ -71,6 +71,7 @@ class SessionContextStore:
         # CTO-compliant). Used to bias follow-up RAG queries toward the
         # documents the user already saw.
         self._rag_state: dict[str, dict[str, list[str]]] = {}
+        self._pending_notices: dict[str, str] = {}
         self._max_rows = max_rows
         self._max_values = max_values
         self._max_sessions = max(1, int(max_sessions))
@@ -178,6 +179,8 @@ class SessionContextStore:
         self._scope_stack.pop(session_id, None)
         self._root_anchor.pop(session_id, None)
         self._current_focus.pop(session_id, None)
+        self._rag_state.pop(session_id, None)
+        self._pending_notices.pop(session_id, None)
         self._last_access.pop(session_id, None)
 
     def _touch_session(self, session_id: str) -> None:
@@ -560,6 +563,7 @@ class SessionContextStore:
             return None
         latest_dataset_version = str((history[-1] if history else {}).get("dataset_version") or "").strip()
         if current_dataset_version is not None and latest_dataset_version != str(current_dataset_version or "").strip():
+            self._pending_notices[session_id] = "Ngữ cảnh hội thoại đã được đặt lại vì dữ liệu vừa được import lại."
             return None
 
         source_set = self._find_entity_set_by_id(history, entity_set_id)
@@ -820,6 +824,13 @@ class SessionContextStore:
         state = self._rag_state.get(sid) or {}
         return list(state.get("chunk_ids") or [])
 
+    def consume_pending_notice(self, session_id: str) -> str | None:
+        sid = str(session_id or "").strip()
+        if not sid:
+            return None
+        notice = str(self._pending_notices.pop(sid, "") or "").strip()
+        return notice or None
+
     def get_followup_context(
         self,
         session_id: str,
@@ -845,6 +856,7 @@ class SessionContextStore:
             return None
         latest_dataset_version = str((history[-1] if history else {}).get("dataset_version") or "").strip()
         if current_dataset_version is not None and latest_dataset_version != str(current_dataset_version or "").strip():
+            self._pending_notices[session_id] = "Ngữ cảnh hội thoại đã được đặt lại vì dữ liệu vừa được import lại."
             return None
 
         # Implicit KPI-topic switch (e.g. "OEE theo ngày…" after a customer/

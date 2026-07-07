@@ -5,6 +5,7 @@ import {
   commitCurrentOrgImport,
   deleteOrgDocument,
   getCurrentOrgDataCoverage,
+  getCurrentOrg,
   getCurrentOrgSetupState,
   getOrgDocuments,
   listTemplates,
@@ -149,6 +150,12 @@ function hasImportOptions(options: {
     || options.mappingPlanId?.trim()
     || options.mappingPlanJson,
   );
+}
+
+function waitMs(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, ms);
+  });
 }
 
 function confidenceBadge(score: number): { label: string; className: string } {
@@ -600,6 +607,7 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
     setStepLoading('commit');
     setActionError('');
     setActionMessage('');
+    const previousBatchId = String(org.active_import_batch_id || importCommitBatchId || '').trim();
     try {
       const commitArgs = files.length === 1 ? files[0] : files;
       const draftCommitOptions = {
@@ -633,6 +641,37 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
       }
       setCurrentStep(STEP_INDEX_BY_ID.done);
     } catch (error) {
+      let acceptedBatchId = '';
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        if (attempt > 0) {
+          await waitMs(1500);
+        }
+        try {
+          const currentOrg = await getCurrentOrg();
+          const nextBatchId = String(currentOrg.active_import_batch_id || '').trim();
+          if (nextBatchId && nextBatchId !== previousBatchId) {
+            acceptedBatchId = nextBatchId;
+            break;
+          }
+        } catch {
+          // best-effort status probe only
+        }
+      }
+
+      if (acceptedBatchId) {
+        setImportCommitBatchId(acceptedBatchId);
+        setImportPreview(null);
+        setEditedMappingPlan(null);
+        setImportFilesAndRef([]);
+        setReplaceConfirmed(false);
+        safeWritePreview(org.org_id, null);
+        await Promise.resolve(onWorkspaceRefresh());
+        await persistSetupStep('done', true);
+        setCurrentStep(STEP_INDEX_BY_ID.done);
+        setActionMessage('Commit vẫn đang xử lý ở máy chủ. ORCA đã nhận batch mới nên chưa cần retry; workspace sẽ tự cập nhật khi hoàn tất.');
+        return;
+      }
+
       setActionError(error instanceof Error ? error.message : 'Không thể commit import.');
     } finally {
       setStepLoading('');

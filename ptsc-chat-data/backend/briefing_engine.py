@@ -45,6 +45,18 @@ def _canonical_daily_briefing_slot(now: datetime) -> str:
     return slot.isoformat().replace("+00:00", "Z")
 
 
+def _parse_utc_timestamp(value: Any) -> datetime | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    normalized = raw.replace("Z", "+00:00") if raw.endswith("Z") else raw
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
+    return parsed.astimezone(UTC) if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
 @dataclass(frozen=True)
 class SnapshotMetric:
     name: str
@@ -729,7 +741,10 @@ async def send_schedule_run(
 ) -> dict[str, Any]:
     existing = store.find_run_for_slot(briefing_id=int(schedule["id"]), scheduled_at=scheduled_at)
     if existing:
-        return {"status": "skipped", "reason": "already_ran", "delivery_count": int(existing.get("delivery_count") or 0)}
+        latest_imported_at = _parse_utc_timestamp(org.get("active_imported_at"))
+        existing_generated_at = _parse_utc_timestamp(existing.get("generated_at"))
+        if not latest_imported_at or (existing_generated_at and existing_generated_at >= latest_imported_at):
+            return {"status": "skipped", "reason": "already_ran", "delivery_count": int(existing.get("delivery_count") or 0)}
 
     run = store.create_run(briefing_id=int(schedule["id"]), org_id=str(org.get("org_id") or "default"), scheduled_at=scheduled_at)
     sent = 0
@@ -785,7 +800,14 @@ async def send_schedule_run(
             )
             last_error = str(exc)
     status = "failed" if sent == 0 and failed > 0 else ("partial" if failed > 0 else "sent")
-    store.finalize_run(run_id=int(run["id"]), status=status, delivery_count=sent + failed, error=locals().get("last_error"))
+    generated_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    store.finalize_run(
+        run_id=int(run["id"]),
+        status=status,
+        delivery_count=sent + failed,
+        error=locals().get("last_error"),
+        generated_at=generated_at,
+    )
     return {"status": status, "delivery_count": sent + failed, "sent": sent, "failed": failed}
 
 

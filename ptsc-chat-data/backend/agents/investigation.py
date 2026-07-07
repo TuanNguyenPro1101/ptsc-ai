@@ -277,12 +277,12 @@ def _compute_variance(conn: Any, table: str, value_col: str, date_col: str,
         current = float(row["current_value"] or 0)
         previous = float(row["previous_value"] or 0)
         abs_change = current - previous
-        pct_change = ((abs_change / previous) * 100) if previous != 0 else 0.0
+        pct_change = ((abs_change / previous) * 100) if previous != 0 else None
         return {
             "current_value": current,
             "previous_value": previous,
             "absolute_change": abs_change,
-            "percent_change": round(pct_change, 2),
+            "percent_change": round(pct_change, 2) if pct_change is not None else None,
             "sql": sql,
             "current_contributing_rows": current_contributing_rows,
             "previous_contributing_rows": previous_contributing_rows,
@@ -437,19 +437,27 @@ def run_investigation(
     rag_evidence = _fetch_rag_evidence(metric, period)
 
     # 4. Build narrative
-    direction = "tăng" if variance["percent_change"] > 0 else "giảm"
-    narrative = (
-        f"{metric.capitalize()} {direction} {abs(variance['percent_change']):.1f}% "
-        f"so với kỳ trước ({prev_start} → {prev_end}). "
-        f"Giá trị kỳ hiện tại: {variance['current_value']:,.0f}, kỳ trước: {variance['previous_value']:,.0f}."
-    )
+    pct_change = variance.get("percent_change")
+    direction = "tăng" if (pct_change or 0) > 0 else "giảm"
+    if pct_change is None:
+        narrative = (
+            f"{metric.capitalize()} thay đổi {variance['absolute_change']:,.0f} "
+            f"so với kỳ trước ({prev_start} → {prev_end}), nhưng không thể tính phần trăm vì kỳ trước có giá trị gốc bằng 0. "
+            f"Giá trị kỳ hiện tại: {variance['current_value']:,.0f}, kỳ trước: {variance['previous_value']:,.0f}."
+        )
+    else:
+        narrative = (
+            f"{metric.capitalize()} {direction} {abs(pct_change):.1f}% "
+            f"so với kỳ trước ({prev_start} → {prev_end}). "
+            f"Giá trị kỳ hiện tại: {variance['current_value']:,.0f}, kỳ trước: {variance['previous_value']:,.0f}."
+        )
     if contributors:
         top = contributors[0]
         narrative += f" Yếu tố đóng góp lớn nhất: {top['value']} ({top['dimension']}) với biến động {top['change']:,.0f}."
 
     # Recommendations
     recommendations = []
-    if variance["percent_change"] < -10:
+    if pct_change is not None and pct_change < -10:
         recommendations.append(f"Xem xét nguyên nhân {metric} giảm mạnh trong kỳ {period}")
     if contributors:
         recommendations.append(f"Phân tích chi tiết {contributors[0]['dimension']} = '{contributors[0]['value']}'")
@@ -512,16 +520,21 @@ def run_and_create_artifact(
         "prompt_version": "investigation-v1",
     }
 
+    finding_headline = (
+        f"{results['metric']} thay đổi {results['variance']['absolute_change']:,.0f} so với kỳ trước; không tính % vì kỳ trước bằng 0"
+        if results["variance"].get("percent_change") is None
+        else (
+            f"{results['metric']} {'tăng' if results['variance']['percent_change'] > 0 else 'giảm'} "
+            f"{abs(results['variance']['percent_change']):.1f}% so với kỳ trước"
+        )
+    )
     artifact = create_artifact(
         type="investigation",
         title=f"Investigation: {results['metric']} — {results['period']}",
         summary=results["narrative"],
         content_json={
             "narrative": results["narrative"],
-            "findings": [
-                f"{results['metric']} {'tăng' if results['variance']['percent_change'] > 0 else 'giảm'} "
-                f"{abs(results['variance']['percent_change']):.1f}% so với kỳ trước",
-            ] + [
+            "findings": [finding_headline] + [
                 f"Top contributor: {c['value']} ({c['dimension']}), change: {c['change']:,.0f}"
                 for c in results.get("contributors", [])[:3]
             ],

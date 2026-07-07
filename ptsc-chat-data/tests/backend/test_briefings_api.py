@@ -324,6 +324,96 @@ def test_daily_briefings_retry_same_day_is_idempotent(tmp_path: Path, monkeypatc
     assert history[0]["scheduled_at"] == "2026-07-06T00:00:00Z"
 
 
+def test_daily_briefing_allows_same_day_rerun_after_reimport(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    originals, db_path = _patch_settings(tmp_path)
+    try:
+        _seed_org(db_path, org_id="org-growth", tier="growth", admin_email="admin@example.com")
+        conn = sqlite3.connect(db_path)
+        try:
+            conn.execute(
+                """
+                UPDATE orgs
+                SET active_import_batch_id = ?, active_imported_at = ?
+                WHERE org_id = ?
+                """,
+                ("batch-a", "2026-07-06T00:10:00Z", "org-growth"),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        store = briefing_engine.BriefingStore(db_path)
+        schedule = store.create_schedule(
+            {
+                "org_id": "org-growth",
+                "owner_user_id": "admin@example.com",
+                "name": "Executive daily briefing",
+                "enabled": True,
+                "kpi_set": [],
+                "sections": {},
+                "recipients": ["admin@example.com"],
+                "created_by": "admin@example.com",
+            }
+        )
+
+        async def _fake_build_snapshot_bundle(**_kwargs):
+            return []
+
+        sent_calls: list[dict[str, object]] = []
+
+        def _fake_send_email(**kwargs):
+            sent_calls.append(kwargs)
+            return {"id": f"briefing-{len(sent_calls)}"}
+
+        monkeypatch.setattr(briefing_engine, "build_snapshot_bundle", _fake_build_snapshot_bundle)
+        monkeypatch.setattr(briefing_engine, "detect_anomalies", lambda **_: [])
+        monkeypatch.setattr(
+            briefing_engine,
+            "render_briefing_email",
+            lambda **_: {"subject": "ORCA Daily Brief", "body_html": "<p>OK</p>"},
+        )
+        monkeypatch.setattr(briefing_engine, "append_briefing_audit", lambda **_: None)
+        monkeypatch.setattr(briefing_engine, "_send_email", _fake_send_email)
+
+        class _FirstRunDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 7, 6, 0, 30, tzinfo=UTC)
+
+        class _SecondRunDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 7, 6, 0, 40, tzinfo=UTC)
+
+        monkeypatch.setattr(briefing_engine, "datetime", _FirstRunDateTime)
+        first = asyncio.run(briefing_engine.run_daily_briefings_impl(dry_run=False))
+
+        conn = sqlite3.connect(db_path)
+        try:
+            conn.execute(
+                """
+                UPDATE orgs
+                SET active_import_batch_id = ?, active_imported_at = ?
+                WHERE org_id = ?
+                """,
+                ("batch-b", "2026-07-06T00:35:00Z", "org-growth"),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        monkeypatch.setattr(briefing_engine, "datetime", _SecondRunDateTime)
+        second = asyncio.run(briefing_engine.run_daily_briefings_impl(dry_run=False))
+        history = store.list_history(org_id="org-growth", owner_user_id="admin@example.com")
+    finally:
+        _restore_settings(originals)
+
+    assert first == [{"org_id": "org-growth", "briefing_id": schedule["id"], "status": "sent", "delivery_count": 1, "sent": 1, "failed": 0}]
+    assert second == [{"org_id": "org-growth", "briefing_id": schedule["id"], "status": "sent", "delivery_count": 1, "sent": 1, "failed": 0}]
+    assert len(sent_calls) == 2
+    assert len(history) == 2
+
+
 def test_snapshot_respects_recipient_rbac_scope(tmp_path: Path) -> None:
     originals, db_path = _patch_settings(tmp_path)
     try:

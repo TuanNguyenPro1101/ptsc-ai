@@ -89,6 +89,32 @@ function formatMetric(value: number): string {
   return value.toLocaleString('vi-VN', { maximumFractionDigits: 2 });
 }
 
+function deriveInvestigationPeriod(data: QueryResponse): string {
+  const explicit = String(data.investigation_period || '').trim();
+  if (explicit) return explicit;
+  const rows = Array.isArray(data.rows) ? data.rows : [];
+  if (!rows.length) return '';
+  const columns = Array.isArray(data.columns) ? data.columns : [];
+  const candidateColumn = columns.find((column) => {
+    const normalized = String(column || '').trim().toLowerCase();
+    return normalized === 'period'
+      || ['date', 'run_date', 'order_date', 'invoice_date', 'snapshot_date', 'incident_date'].includes(normalized);
+  });
+  if (!candidateColumn) return '';
+  const values = rows
+    .map((row) => String(row?.[candidateColumn] ?? '').trim())
+    .filter(Boolean)
+    .sort();
+  const latest = values[values.length - 1] || '';
+  const monthMatch = latest.match(/^(\d{4})-(\d{2})(?:-\d{2})?$/);
+  if (monthMatch) return `${monthMatch[2]}/${monthMatch[1]}`;
+  const quarterMatch = latest.match(/^(\d{4})-Q([1-4])$/i);
+  if (quarterMatch) return `Q${quarterMatch[2]} ${quarterMatch[1]}`;
+  const yearMatch = latest.match(/^(\d{4})$/);
+  if (yearMatch) return yearMatch[1];
+  return '';
+}
+
 function formatWithUnit(value: number, unit?: MetricUnit): string {
   if (unit?.family === 'currency_vnd') {
     const scale = unit.scale || 1;
@@ -232,6 +258,12 @@ export function ResultPanel({ data, isAdmin = false, onDrillClick, onBrushDrill 
     }
     return maxDate ? maxDate.slice(0, 10) : null;
   }, [data.rows, data.columns]);
+  const investigationMetric = String(data.planner?.kpis?.[0] || '').trim();
+  const investigationSupported = Boolean(data.investigation_supported && investigationMetric);
+  const investigationPeriod = deriveInvestigationPeriod(data);
+  const investigationBlockedMessage = investigationSupported && !investigationPeriod
+    ? 'Cần ít nhất một kỳ dữ liệu rõ ràng trong kết quả hiện tại để điều tra biến động.'
+    : null;
   const handleExportPdf = () => {
     document.body.style.overflow = '';
     window.dispatchEvent(new CustomEvent('orca:before-print'));
@@ -653,10 +685,11 @@ export function ResultPanel({ data, isAdmin = false, onDrillClick, onBrushDrill 
             )}
 
             {/* F3: Investigation trigger — shown on analytics results when fully loaded */}
-            {data.planner && (
+            {data.planner && investigationSupported && (
               <InvestigationTrigger
-                metric={data.planner.kpis?.[0] || ''}
-                period={data.planner.time_grain || ''}
+                metric={investigationMetric}
+                period={investigationPeriod}
+                autoRunBlockedMessage={investigationBlockedMessage}
                 ready={data.latency_ms > 0}
               />
             )}

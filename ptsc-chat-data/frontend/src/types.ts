@@ -45,6 +45,7 @@ export interface ChartDrillRequest {
   parent_query_id: string;
   parent_question: string;
   session_id: string;
+  parent_dataset_version?: string | null;
   dimension: string;
   value?: string | null;
   date_from?: string | null;
@@ -267,7 +268,10 @@ export interface QueryResponse {
   response_type?: "analytics" | "rag" | "direct" | "web_fusion";
   web_search_status?: "enabled" | "off" | "locked" | "failed" | null;
   web_search_notice?: string | null;
+  dataset_version?: string;
   data_period_notice?: string | null;
+  investigation_supported?: boolean | null;
+  investigation_period?: string | null;
   evidence?: EvidencePackage;
 }
 
