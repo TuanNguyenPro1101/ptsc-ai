@@ -21,6 +21,7 @@ interface Props {
   onRenameSession: (id: string, title: string) => void;
   onDeleteSession: (id: string) => void;
   onNewChat: () => void;
+  sessionHistoryNotice?: string | null;
   lockedReason?: string;
   placeholder?: string;
   isOffline?: boolean;
@@ -44,6 +45,7 @@ export function ChatPanel({
   onRenameSession,
   onDeleteSession,
   onNewChat,
+  sessionHistoryNotice,
   lockedReason,
   placeholder,
   isOffline = false,
@@ -122,6 +124,11 @@ export function ChatPanel({
             onDelete={onDeleteSession}
             onClose={() => setShowHistory(false)}
           />
+        )}
+        {sessionHistoryNotice && (
+          <div className="border-t border-amber-100 bg-amber-50 px-4 py-2 text-xs text-amber-800">
+            {sessionHistoryNotice}
+          </div>
         )}
       </div>
 

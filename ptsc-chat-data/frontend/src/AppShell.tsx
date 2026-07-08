@@ -149,7 +149,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const {
     messages, suggestions, sendMessage, retryMessage, clarifyMessage,
     sessionTitle, sessions, currentSessionId, newChat, loadSession,
-    renameCurrentSession, renameSession, deleteSession, isAwaitingFirstResponse,
+    renameCurrentSession, renameSession, deleteSession, isAwaitingFirstResponse, sessionHistoryNotice,
   } = useChat({ personaStorageKey, seedSuggestions: starterCards.map((c) => c.text) });
 
   const latestData = [...messages].reverse().find((m) => m.role === 'assistant' && m.data)?.data;
@@ -489,6 +489,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
               onRenameSession={renameSession}
               onDeleteSession={deleteSession}
               onNewChat={newChat}
+              sessionHistoryNotice={sessionHistoryNotice}
               lockedReason={effectiveLockReason}
               placeholder={TEMPLATE_INPUT_PLACEHOLDERS[String(workspaceOrg?.industry || '')]}
               isOffline={isOffline}
@@ -525,6 +526,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
               onRenameSession={renameSession}
               onDeleteSession={deleteSession}
               onNewChat={newChat}
+              sessionHistoryNotice={sessionHistoryNotice}
               lockedReason={effectiveLockReason}
               placeholder={TEMPLATE_INPUT_PLACEHOLDERS[String(workspaceOrg?.industry || '')]}
               isOffline={isOffline}

@@ -330,6 +330,113 @@ def test_api_query_greeting_or_help_uses_workspace_template_examples() -> None:
         main.settings.AUTH_ENABLED = original_auth_enabled
 
 
+def test_api_query_zero_rows_uses_empty_table_insight(monkeypatch) -> None:
+    from routers import query as query_router
+
+    async def fake_run_pipeline(_question: str, _db_path: str, conversation_context=None, access_context=None):
+        return {
+            "question": "Doanh thu theo khách hàng",
+            "sql": "SELECT customer_name, revenue FROM fact_sales_order WHERE 1 = 0",
+            "columns": ["customer_name", "revenue"],
+            "rows": [],
+            "entity_resolutions": [],
+            "cached": False,
+            "tables_used": ["fact_sales_order"],
+            "query_mode": "ranking",
+            "planner": {"intent": "customer", "query_mode": "ranking"},
+            "decision": {"mode": "auto", "confidence": 0.9, "explanation": "ranking", "options": []},
+        }
+
+    async def fake_empty_insight(*, res, query_db_path, access_context):
+        return query_router.InsightResponse(
+            summary="Câu hỏi này cần sheet 'Đơn hàng' chưa có dữ liệu. Vui lòng import thêm dữ liệu trong Setup để ORCA trả lời chính xác.",
+            trends=[],
+            anomalies=[],
+            causes=[],
+            actions=[],
+            confidence=0.0,
+            data_sources=[],
+        )
+
+    async def should_not_postprocess(**_kwargs):
+        raise AssertionError("postprocess should be skipped when empty-table guidance is available")
+
+    monkeypatch.setattr(main, "_run_pipeline_with_access", fake_run_pipeline)
+    monkeypatch.setattr(query_router, "_resolve_empty_table_insight", fake_empty_insight)
+    monkeypatch.setattr(main, "_resolve_postprocess_results", should_not_postprocess)
+    monkeypatch.setattr(main.settings, "OPENAI_API_KEY", "sk-test-key")
+    monkeypatch.setattr(main.settings, "AUTH_ENABLED", False)
+
+    with TestClient(main.app) as client:
+        response = client.post(
+            "/api/query",
+            json={"question": "Doanh thu theo khách hàng", "session_id": "session_zero_rows_guidance"},
+        )
+
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert "sheet 'Đơn hàng' chưa có dữ liệu" in payload["insight"]["summary"]
+    assert payload["rows"] == []
+    assert payload["charts"] == []
+
+
+def test_api_query_stream_partial_does_not_record_followup_turn(monkeypatch) -> None:
+    async def fake_run_pipeline(_question: str, _db_path: str, conversation_context=None, access_context=None):
+        return {
+            "question": "Top khách hàng theo doanh thu",
+            "sql": "SELECT customer_name, revenue FROM fact_sales_order LIMIT 2",
+            "columns": ["customer_name", "revenue"],
+            "rows": [{"customer_name": "ACME", "revenue": 1200}],
+            "entity_resolutions": [],
+            "cached": False,
+            "tables_used": ["fact_sales_order"],
+            "query_mode": "ranking",
+            "planner": {"intent": "customer", "query_mode": "ranking"},
+            "decision": {"mode": "auto", "confidence": 0.9, "explanation": "ranking", "options": []},
+        }
+
+    async def fake_postprocess(**_kwargs):
+        raise RuntimeError("postprocess exploded after table")
+
+    recorded_turns: list[dict[str, object]] = []
+
+    class _Store:
+        def clear_session(self, _session_id: str) -> None:
+            return None
+
+        def get_followup_context(self, _session_id: str, _question: str, current_dataset_version=None):
+            return None
+
+        def consume_pending_notice(self, _session_id: str):
+            return None
+
+        def record_turn(self, **kwargs):
+            recorded_turns.append(kwargs)
+
+    monkeypatch.setattr(main, "_run_pipeline_with_access", fake_run_pipeline)
+    monkeypatch.setattr(main, "_resolve_postprocess_results", fake_postprocess)
+    monkeypatch.setattr(main, "session_context_store", _Store())
+    monkeypatch.setattr(main.settings, "OPENAI_API_KEY", "sk-test-key")
+    monkeypatch.setattr(main.settings, "AUTH_ENABLED", False)
+
+    with TestClient(main.app) as client:
+        response = client.post(
+            "/api/query/stream",
+            json={"question": "Top khách hàng theo doanh thu", "session_id": "session_partial_stream"},
+        )
+
+    assert response.status_code == 200, response.text
+    events = []
+    for raw_line in response.text.splitlines():
+        if not raw_line.startswith("data: "):
+            continue
+        events.append(main.json.loads(raw_line[6:]))
+
+    assert any(item["event"] == "table" for item in events)
+    assert any(item["event"] == "error" for item in events)
+    assert recorded_turns == []
+
+
 def test_api_query_out_of_scope_bypasses_pipeline() -> None:
     original_run_pipeline = sql_engine.run_pipeline
     original_api_key = main.settings.OPENAI_API_KEY

@@ -61,6 +61,7 @@ from routers._query_pipeline import (
     _build_direct_query_response,
     _build_rag_sources_payload,
     _build_missing_data_insight,
+    _maybe_empty_table_insight,
     _capture_user_memory_signal,
     _clarification_detail_from_ambiguity,
     _clarification_prompt_from_ambiguity,
@@ -356,6 +357,33 @@ def _resolve_followup_context(
     if hasattr(session_store, "consume_pending_notice"):
         notice = session_store.consume_pending_notice(session_id)
     return followup_context, notice
+
+
+async def _resolve_empty_table_insight(
+    *,
+    res: dict[str, Any],
+    query_db_path: str,
+    access_context: dict[str, Any],
+) -> InsightResponse | None:
+    if res.get("rows"):
+        return None
+    if isinstance(res.get("data_gap"), dict):
+        return None
+
+    org: dict[str, Any] | None = None
+    org_id = str((access_context or {}).get("org_id") or "").strip()
+    if org_id:
+        try:
+            org = await asyncio.to_thread(get_org, org_id)
+        except Exception:
+            org = None
+
+    return await _maybe_empty_table_insight(
+        list(res.get("tables_used") or []),
+        query_db_path,
+        access_context,
+        org,
+    )
 
 
 def _merge_user_notice(*parts: str | None) -> str | None:
@@ -725,15 +753,23 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
             raise RuntimeError("sql_pipeline_timeout") from exc
         record_stage_latency("sql_pipeline", int((time.perf_counter() - sql_started) * 1000))
 
-        insight, charts = await _main._resolve_postprocess_results(
-            question=req.question,
-            sql=res["sql"],
-            rows=res["rows"],
-            columns=res["columns"],
-            tables_used=res.get("tables_used", []),
-            planner=res.get("planner"),
-        )
         data_gap = res.get("data_gap") if isinstance(res.get("data_gap"), dict) else None
+        empty_insight = await _resolve_empty_table_insight(
+            res=res,
+            query_db_path=query_db_path,
+            access_context=access_context,
+        )
+        if empty_insight:
+            insight, charts = empty_insight, []
+        else:
+            insight, charts = await _main._resolve_postprocess_results(
+                question=req.question,
+                sql=res["sql"],
+                rows=res["rows"],
+                columns=res["columns"],
+                tables_used=res.get("tables_used", []),
+                planner=res.get("planner"),
+            )
         if data_gap:
             insight = _build_missing_data_insight(data_gap)
             charts = []
@@ -1312,14 +1348,6 @@ async def query_stream(req: QueryRequest, request: Request):
 
             from sql_engine import resolve_dataset_cache_state
             dataset_meta, _dataset_cache_safe = resolve_dataset_cache_state(access_context)
-            _main.session_context_store.record_turn(
-                session_id=req.session_id,
-                question=res["question"], sql=res["sql"],
-                columns=res["columns"], rows=res["rows"],
-                resolved_reference=(followup_context or {}).get("resolved_reference") if followup_context else None,
-                planner=res.get("planner") or {},
-                dataset_version=dataset_meta.get("dataset_version", "") if _dataset_cache_safe else "",
-            )
 
             table_payload = _build_stream_table_payload(
                 query_id=query_id,
@@ -1342,6 +1370,11 @@ async def query_stream(req: QueryRequest, request: Request):
             # Contract: insight_summary_delta events carry {"delta": "<token>"}.
             # FE renders summary incrementally; full InsightResponse replaces it at "insight" event.
             data_gap = res.get("data_gap") if isinstance(res.get("data_gap"), dict) else None
+            empty_insight = await _resolve_empty_table_insight(
+                res=res,
+                query_db_path=query_db_path,
+                access_context=access_context,
+            )
 
             # Fast-path: deterministic postprocess — no streaming needed, emit directly
             planner_payload = res.get("planner") or {}
@@ -1352,7 +1385,9 @@ async def query_stream(req: QueryRequest, request: Request):
                 and len(res.get("rows") or []) <= int(getattr(settings, "FAST_POSTPROCESS_MAX_ROWS", 25) or 25)
             )
 
-            if not fast_postprocess and not data_gap and getattr(settings, "ENABLE_INSIGHT_STREAM", True):
+            if empty_insight:
+                insight, charts = empty_insight, []
+            elif not fast_postprocess and not data_gap and getattr(settings, "ENABLE_INSIGHT_STREAM", True):
                 # Start full postprocess in background
                 postprocess_task = asyncio.create_task(
                     _main._resolve_postprocess_results(
@@ -1460,6 +1495,16 @@ async def query_stream(req: QueryRequest, request: Request):
                 data_period_notice=_merge_user_notice(followup_notice, res.get("data_period_notice")),
                 investigation_supported=investigation_ok,
                 investigation_period=investigation_period,
+            )
+            _main.session_context_store.record_turn(
+                session_id=req.session_id,
+                question=res["question"],
+                sql=res["sql"],
+                columns=res["columns"],
+                rows=res["rows"],
+                resolved_reference=(followup_context or {}).get("resolved_reference") if followup_context else None,
+                planner=res.get("planner") or {},
+                dataset_version=dataset_meta.get("dataset_version", "") if _dataset_cache_safe else "",
             )
             # Fail-open user memory capture — must not affect response
             try:

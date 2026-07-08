@@ -561,14 +561,10 @@ export async function listSessions(): Promise<ChatSessionSummary[]> {
   if (PUBLIC_DEMO_MODE) {
     return [];
   }
-  try {
-    const res = await apiFetch('/sessions', { headers: pilotHeaders() });
-    if (!res.ok) return [];
-    const data = await res.json();
-    return data.sessions || [];
-  } catch {
-    return [];
-  }
+  const res = await apiFetch('/sessions', { headers: pilotHeaders() });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  const data = await res.json();
+  return data.sessions || [];
 }
 
 export async function getSession(id: string): Promise<ChatSessionDetail> {

@@ -24,6 +24,7 @@ const DEFAULT_SUGGESTIONS = [
   'Top 5 dự án có lợi nhuận cao nhất',
   'Hợp đồng nào có tiến độ billing chậm?',
 ];
+const SESSION_HISTORY_NOTICE = 'Lịch sử tạm thời không tải được. ORCA đang giữ nguyên danh sách hiện tại.';
 
 const ENABLE_REQUEST_DEDUP = String(import.meta.env.VITE_ENABLE_REQUEST_DEDUP || '').toLowerCase() === 'true';
 const EMPTY_INSIGHT_SUMMARY = 'Đang phân tích dữ liệu...';
@@ -399,6 +400,7 @@ export function useChat(options: UseChatOptions = {}) {
   });
   const [sessionTitle, setSessionTitle] = useState<string>('');
   const [sessions, setSessions] = useState<ChatSessionSummary[]>([]);
+  const [sessionHistoryNotice, setSessionHistoryNotice] = useState('');
   const firstQuestionRef = useRef<string>('');
   const sessionTitleRef = useRef<string>('');
   const messagesRef = useRef<Message[]>([]);
@@ -413,9 +415,15 @@ export function useChat(options: UseChatOptions = {}) {
   }, [sessionTitle]);
 
   const refreshSessions = useCallback(async () => {
-    const list = await listSessions();
-    setSessions(list);
-    return list;
+    try {
+      const list = await listSessions();
+      setSessions(list);
+      setSessionHistoryNotice('');
+      return list;
+    } catch (error) {
+      setSessionHistoryNotice(SESSION_HISTORY_NOTICE);
+      throw error;
+    }
   }, []);
 
   const persistSession = useCallback(
@@ -512,6 +520,7 @@ export function useChat(options: UseChatOptions = {}) {
     return {
       ...data,
       charts: data.charts || [],
+      partial: true,
       insight:
         !data.insight.summary || data.insight.summary === emptyInsight.summary
           ? { ...data.insight, summary }
@@ -924,6 +933,7 @@ export function useChat(options: UseChatOptions = {}) {
         setLastUserQuestion(detail.first_question || '');
       } catch (error) {
         console.error('Failed to load session', error);
+        setSessionHistoryNotice(SESSION_HISTORY_NOTICE);
       }
     },
     [persistSession, sessionId],
@@ -1003,6 +1013,7 @@ export function useChat(options: UseChatOptions = {}) {
     sessionTitle,
     sessions,
     currentSessionId: sessionId,
+    sessionHistoryNotice,
     newChat,
     loadSession,
     renameCurrentSession,

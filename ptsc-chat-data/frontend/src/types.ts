@@ -274,6 +274,7 @@ export interface QueryResponse {
   investigation_supported?: boolean | null;
   investigation_period?: string | null;
   evidence?: EvidencePackage;
+  partial?: boolean;
 }
 
 export interface ExternalSourceHit {

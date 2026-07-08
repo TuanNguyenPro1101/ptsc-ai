@@ -155,6 +155,15 @@ function sanitizeDisplayText(text: string, columnLabels: Record<string, string>)
   return output;
 }
 
+function isMissingWorkspaceDataSummary(summary: string): boolean {
+  const normalized = String(summary || '').toLowerCase();
+  return (
+    normalized.includes('import thêm dữ liệu')
+    || (normalized.includes('sheet') && normalized.includes('chưa có dữ liệu'))
+    || normalized.includes('chưa có giá trị hợp lệ')
+  );
+}
+
 function buildFallbackChartDescription(
   chart: ChartConfig,
   rows: Record<string, unknown>[],
@@ -237,6 +246,7 @@ function ReadonlyActionCard({ action }: { action: ActionItem }) {
 export function ResultPanel({ data, isAdmin = false, onDrillClick, onBrushDrill }: { data: QueryResponse; isAdmin?: boolean; onDrillClick?: (dimension: string, value: string, yKey?: string, yLabel?: string) => void; onBrushDrill?: (dimension: string, dateFrom: string, dateTo: string, yKey?: string, yLabel?: string) => void }) {
   const [activeTab, setActiveTab] = useState<'overview' | 'data'>('overview');
   const publicDemoMode = PUBLIC_DEMO_MODE;
+  const emptyStateNeedsImport = isMissingWorkspaceDataSummary(data.insight?.summary || '');
 
   // Task 4: Compute data freshness from result rows (max date column value)
   const dataFreshness = useMemo(() => {
@@ -544,9 +554,19 @@ export function ResultPanel({ data, isAdmin = false, onDrillClick, onBrushDrill 
 
         {(!data.rows || data.rows.length === 0) && !data.rag_hits?.length && activeTab === 'overview' && data.latency_ms > 0 && (
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-center space-y-2">
-            <p className="text-sm font-semibold text-amber-800">Không tìm thấy dữ liệu cho truy vấn này</p>
+            <p className="text-sm font-semibold text-amber-800">
+              {emptyStateNeedsImport ? 'Workspace chưa có đủ dữ liệu cho truy vấn này' : 'Không có bản ghi nào khớp bộ lọc hiện tại'}
+            </p>
             <p className="text-xs text-amber-700 leading-relaxed">
-              Bạn có thể chưa tải lên dữ liệu cho chủ đề này. Hãy vào <strong>Quản lý workspace → Thiết lập</strong> để tải dữ liệu Excel hoặc kiểm tra template đã chọn.
+              {emptyStateNeedsImport ? (
+                <>
+                  Bạn có thể chưa tải lên dữ liệu cho chủ đề này. Hãy vào <strong>Quản lý workspace → Thiết lập</strong> để tải dữ liệu Excel hoặc kiểm tra template đã chọn.
+                </>
+              ) : (
+                <>
+                  Câu hỏi đã chạy hợp lệ nhưng không có dòng nào thỏa điều kiện hiện tại. Thử nới thời gian, bỏ bớt bộ lọc hoặc đổi chiều phân tích để xem thêm dữ liệu.
+                </>
+              )}
             </p>
           </div>
         )}
