@@ -107,3 +107,31 @@ def test_session_store_evicts_lru_when_max_sessions_exceeded() -> None:
     assert "s1" not in store._history
     assert "s2" in store._history
     assert "s3" in store._history
+
+
+def test_followup_context_drops_when_dataset_version_changes() -> None:
+    store = SessionContextStore()
+    store.record_turn(
+        session_id="dataset_guard",
+        question="top khách hàng theo doanh thu",
+        sql="SELECT customer_id, customer_name FROM dim_customer",
+        columns=["customer_id", "customer_name"],
+        rows=[{"customer_id": "C001", "customer_name": "Customer A"}],
+        planner={"intent": "customer", "dimensions": ["customer_name"]},
+        dataset_version="batch-a",
+    )
+
+    same_dataset = store.get_followup_context(
+        "dataset_guard",
+        "các khách hàng này có doanh thu bao nhiêu",
+        current_dataset_version="batch-a",
+    )
+    assert same_dataset is not None
+    assert same_dataset.get("dataset_version") == "batch-a"
+
+    stale_dataset = store.get_followup_context(
+        "dataset_guard",
+        "các khách hàng này có doanh thu bao nhiêu",
+        current_dataset_version="batch-b",
+    )
+    assert stale_dataset is None

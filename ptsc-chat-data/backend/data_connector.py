@@ -213,7 +213,7 @@ class PostgreSQLConnector:
             unit = "month" if count == "1" else "months"
             return f"({base} {op} interval '{count} {unit}')::date"
 
-        date_arg_pattern = r"(?P<expr>['\"]now['\"]|CURRENT_DATE|[a-zA-Z_][a-zA-Z0-9_.]*)"
+        date_arg_pattern = r"(?P<expr>(?:[^()]|\([^()]*\))+?)"
         adapted = re.sub(
             rf"date\(\s*{date_arg_pattern}\s*,\s*'start of month'\s*(?:,\s*'(?P<sign>[+-])(?P<count>\d+)\s+months?'\s*)?\)",
             _replace_start_of_month,
@@ -239,7 +239,7 @@ class PostgreSQLConnector:
             flags=re.IGNORECASE,
         )
         adapted = re.sub(
-            r"date\(\s*([^,()]+?)\s*\)",
+            r"date\(\s*((?:[^()]|\([^()]*\))+?)\s*\)",
             lambda match: _pg_date_arg(match.group(1)),
             adapted,
             flags=re.IGNORECASE,

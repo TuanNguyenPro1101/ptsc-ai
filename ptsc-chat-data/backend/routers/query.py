@@ -61,6 +61,7 @@ from routers._query_pipeline import (
     _build_direct_query_response,
     _build_rag_sources_payload,
     _build_missing_data_insight,
+    _maybe_empty_table_insight,
     _capture_user_memory_signal,
     _clarification_detail_from_ambiguity,
     _clarification_prompt_from_ambiguity,
@@ -331,13 +332,121 @@ def _resolve_followup_context(
     session_id: str,
     question: str,
     clarification_entity_set_id: str | None,
-) -> dict[str, Any] | None:
+    access_context: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    from sql_engine import resolve_dataset_cache_state
+
+    dataset_meta, dataset_cache_safe = resolve_dataset_cache_state(access_context)
+    current_dataset_version = dataset_meta.get("dataset_version") if dataset_cache_safe else None
     selected_scope_id = str(clarification_entity_set_id or "").strip()
     if selected_scope_id and hasattr(session_store, "resolve_clarification_context"):
-        structured_context = session_store.resolve_clarification_context(session_id, question, selected_scope_id)
+        structured_context = session_store.resolve_clarification_context(
+            session_id,
+            question,
+            selected_scope_id,
+            current_dataset_version=current_dataset_version,
+        )
         if structured_context:
-            return structured_context
-    return session_store.get_followup_context(session_id, question)
+            return structured_context, None
+    followup_context = session_store.get_followup_context(
+        session_id,
+        question,
+        current_dataset_version=current_dataset_version,
+    )
+    notice = None
+    if hasattr(session_store, "consume_pending_notice"):
+        notice = session_store.consume_pending_notice(session_id)
+    return followup_context, notice
+
+
+async def _resolve_empty_table_insight(
+    *,
+    res: dict[str, Any],
+    query_db_path: str,
+    access_context: dict[str, Any],
+) -> InsightResponse | None:
+    if res.get("rows"):
+        return None
+    if isinstance(res.get("data_gap"), dict):
+        return None
+
+    org: dict[str, Any] | None = None
+    org_id = str((access_context or {}).get("org_id") or "").strip()
+    if org_id:
+        try:
+            org = await asyncio.to_thread(get_org, org_id)
+        except Exception:
+            org = None
+
+    return await _maybe_empty_table_insight(
+        list(res.get("tables_used") or []),
+        query_db_path,
+        access_context,
+        org,
+    )
+
+
+def _merge_user_notice(*parts: str | None) -> str | None:
+    cleaned = [str(part or "").strip() for part in parts if str(part or "").strip()]
+    if not cleaned:
+        return None
+    return " ".join(cleaned)
+
+
+def _derive_investigation_period(rows: list[dict[str, Any]], columns: list[str]) -> str | None:
+    if not rows:
+        return None
+    candidate_column = ""
+    for name in columns:
+        normalized = str(name or "").strip().lower()
+        if normalized == "period":
+            candidate_column = name
+            break
+        if normalized in {"date", "run_date", "order_date", "invoice_date", "snapshot_date", "incident_date"}:
+            candidate_column = name
+            break
+    if not candidate_column:
+        return None
+    values = [
+        str(row.get(candidate_column) or "").strip()
+        for row in rows
+        if str(row.get(candidate_column) or "").strip()
+    ]
+    if not values:
+        return None
+    latest = max(values)
+    month_match = re.match(r"^(\d{4})-(\d{2})(?:-\d{2})?$", latest)
+    if month_match:
+        return f"{month_match.group(2)}/{month_match.group(1)}"
+    quarter_match = re.match(r"^(\d{4})-Q([1-4])$", latest, re.IGNORECASE)
+    if quarter_match:
+        return f"Q{quarter_match.group(2)} {quarter_match.group(1)}"
+    year_match = re.match(r"^(\d{4})$", latest)
+    if year_match:
+        return year_match.group(1)
+    return None
+
+
+def _resolve_investigation_metadata(
+    *,
+    rows: list[dict[str, Any]],
+    columns: list[str],
+    planner: dict[str, Any] | None,
+    access_context: dict[str, Any],
+) -> tuple[bool | None, str | None]:
+    from agents.investigation import investigation_supported
+
+    kpis = list((planner or {}).get("kpis") or [])
+    metric_id = str((kpis[0] if kpis else "") or "").strip()
+    if not metric_id:
+        return None, None
+    template_slug = _resolve_workspace_template_slug(access_context)
+    if not template_slug:
+        return None, None
+    supported = investigation_supported(template_slug, metric_id)
+    if not supported:
+        return False, None
+    return True, _derive_investigation_period(rows, columns)
 
 
 def _build_stream_table_payload(
@@ -347,10 +456,20 @@ def _build_stream_table_payload(
     request_intent: Any,
     sanitized_request_intent: Any,
     followup_context: dict[str, Any] | None,
+    followup_notice: str | None,
     access_context: dict[str, Any],
     latency_ms: int,
     trace_id: str | None = None,
 ) -> dict[str, Any]:
+    from sql_engine import resolve_dataset_cache_state
+
+    dataset_meta, dataset_cache_safe = resolve_dataset_cache_state(access_context)
+    investigation_ok, investigation_period = _resolve_investigation_metadata(
+        rows=res["rows"],
+        columns=res["columns"],
+        planner=res.get("planner") or {},
+        access_context=access_context,
+    )
     if settings.PUBLIC_DEMO_MODE:
         return {
             "query_id": query_id,
@@ -363,6 +482,10 @@ def _build_stream_table_payload(
             "query_mode": res.get("query_mode"),
             "request_intent": sanitized_request_intent.model_dump() if sanitized_request_intent else request_intent.model_dump(),
             "response_type": "analytics",
+            "dataset_version": dataset_meta.get("dataset_version", "") if dataset_cache_safe else "",
+            "data_period_notice": _merge_user_notice(followup_notice, res.get("data_period_notice")),
+            "investigation_supported": investigation_ok,
+            "investigation_period": investigation_period,
         }
 
     payload = {
@@ -374,9 +497,13 @@ def _build_stream_table_payload(
         "cached": res.get("cached", False),
         "latency_ms": latency_ms,
         "query_mode": res.get("query_mode"),
-        "request_intent": request_intent.model_dump(),
-        "response_type": "analytics",
-    }
+            "request_intent": request_intent.model_dump(),
+            "response_type": "analytics",
+            "dataset_version": dataset_meta.get("dataset_version", "") if dataset_cache_safe else "",
+            "data_period_notice": _merge_user_notice(followup_notice, res.get("data_period_notice")),
+            "investigation_supported": investigation_ok,
+            "investigation_period": investigation_period,
+        }
     payload.update(
         {
             "sql": res["sql"],
@@ -507,11 +634,12 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
         request_intent = _apply_web_search_intent_override(req, request_intent, access_context)
         request_intent = _apply_sql_rag_fusion_tier_gate(request_intent, access_context)
         request_intent = _apply_user_memory_suggestion_ranking(request_intent, access_context)
-        followup_context = _resolve_followup_context(
+        followup_context, followup_notice = _resolve_followup_context(
             _main.session_context_store,
             req.session_id,
             req.question,
             req.clarification_entity_set_id,
+            access_context,
         )
 
         # C5.2: Hybrid mode — run SQL + RAG in parallel when intent straddles both
@@ -625,21 +753,38 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
             raise RuntimeError("sql_pipeline_timeout") from exc
         record_stage_latency("sql_pipeline", int((time.perf_counter() - sql_started) * 1000))
 
-        insight, charts = await _main._resolve_postprocess_results(
-            question=req.question,
-            sql=res["sql"],
-            rows=res["rows"],
-            columns=res["columns"],
-            tables_used=res.get("tables_used", []),
-            planner=res.get("planner"),
-        )
         data_gap = res.get("data_gap") if isinstance(res.get("data_gap"), dict) else None
+        empty_insight = await _resolve_empty_table_insight(
+            res=res,
+            query_db_path=query_db_path,
+            access_context=access_context,
+        )
+        if empty_insight:
+            insight, charts = empty_insight, []
+        else:
+            insight, charts = await _main._resolve_postprocess_results(
+                question=req.question,
+                sql=res["sql"],
+                rows=res["rows"],
+                columns=res["columns"],
+                tables_used=res.get("tables_used", []),
+                planner=res.get("planner"),
+            )
         if data_gap:
             insight = _build_missing_data_insight(data_gap)
             charts = []
 
         latency = int((time.time() - start) * 1000)
         observability = finalize_trace(trace_id, total_latency_ms=latency)
+
+        from sql_engine import resolve_dataset_cache_state
+        dataset_meta, _dataset_cache_safe = resolve_dataset_cache_state(access_context)
+        investigation_ok, investigation_period = _resolve_investigation_metadata(
+            rows=res["rows"],
+            columns=res["columns"],
+            planner=res.get("planner") or {},
+            access_context=access_context,
+        )
 
         response = QueryResponse(
             query_id=query_id,
@@ -664,7 +809,10 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
             user_role=str(access_context.get("role") or ""),
             rbac_filters_applied=res.get("rbac_filters_applied", []),
             decision=res.get("decision"),
-            data_period_notice=res.get("data_period_notice"),
+            dataset_version=dataset_meta.get("dataset_version", "") if _dataset_cache_safe else "",
+            data_period_notice=_merge_user_notice(followup_notice, res.get("data_period_notice")),
+            investigation_supported=investigation_ok,
+            investigation_period=investigation_period,
         )
 
         # Fail-open user memory capture — must not affect response
@@ -681,6 +829,7 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
             rows=res["rows"],
             resolved_reference=(followup_context or {}).get("resolved_reference") if followup_context else None,
             planner=res.get("planner") or {},
+            dataset_version=dataset_meta.get("dataset_version", "") if _dataset_cache_safe else "",
         )
 
         _append_query_log(
@@ -795,11 +944,12 @@ async def query_stream(req: QueryRequest, request: Request):
                     )
                 },
             )
-            followup_context = _resolve_followup_context(
+            followup_context, followup_notice = _resolve_followup_context(
                 _main.session_context_store,
                 req.session_id,
                 req.question,
                 req.clarification_entity_set_id,
+                access_context,
             )
 
             # C5.2: Hybrid mode — parallel SQL+RAG via SSE done envelope
@@ -954,6 +1104,14 @@ async def query_stream(req: QueryRequest, request: Request):
                 latency = int((time.time() - start) * 1000)
                 record_stage_latency("time_to_final_answer", latency)
                 observability = finalize_trace(trace_id, total_latency_ms=latency)
+                from sql_engine import resolve_dataset_cache_state
+                dataset_meta, _dataset_cache_safe = resolve_dataset_cache_state(access_context)
+                investigation_ok, investigation_period = _resolve_investigation_metadata(
+                    rows=res["rows"],
+                    columns=res["columns"],
+                    planner=res.get("planner") or {},
+                    access_context=access_context,
+                )
                 response = QueryResponse(
                     query_id=query_id,
                     question=res["question"],
@@ -979,7 +1137,10 @@ async def query_stream(req: QueryRequest, request: Request):
                     decision=res.get("decision"),
                     rag_hits=rag_hit_models,
                     response_type="analytics",
-                    data_period_notice=res.get("data_period_notice"),
+                    dataset_version=dataset_meta.get("dataset_version", "") if _dataset_cache_safe else "",
+                    data_period_notice=_merge_user_notice(followup_notice, res.get("data_period_notice")),
+                    investigation_supported=investigation_ok,
+                    investigation_period=investigation_period,
                 )
                 _main.session_context_store.record_turn(
                     session_id=req.session_id,
@@ -989,6 +1150,7 @@ async def query_stream(req: QueryRequest, request: Request):
                     rows=res["rows"],
                     resolved_reference=(followup_context or {}).get("resolved_reference") if followup_context else None,
                     planner=res.get("planner") or {},
+                    dataset_version=dataset_meta.get("dataset_version", "") if _dataset_cache_safe else "",
                 )
                 _append_query_log(
                     req,
@@ -1184,13 +1346,8 @@ async def query_stream(req: QueryRequest, request: Request):
             sql_stage_latency = int((time.time() - start) * 1000)
             record_stage_latency("time_to_table", sql_stage_latency)
 
-            _main.session_context_store.record_turn(
-                session_id=req.session_id,
-                question=res["question"], sql=res["sql"],
-                columns=res["columns"], rows=res["rows"],
-                resolved_reference=(followup_context or {}).get("resolved_reference") if followup_context else None,
-                planner=res.get("planner") or {},
-            )
+            from sql_engine import resolve_dataset_cache_state
+            dataset_meta, _dataset_cache_safe = resolve_dataset_cache_state(access_context)
 
             table_payload = _build_stream_table_payload(
                 query_id=query_id,
@@ -1198,6 +1355,7 @@ async def query_stream(req: QueryRequest, request: Request):
                 request_intent=request_intent,
                 sanitized_request_intent=sanitized_request_intent,
                 followup_context=followup_context,
+                followup_notice=followup_notice,
                 access_context=access_context,
                 latency_ms=sql_stage_latency,
                 trace_id=trace_id,
@@ -1212,6 +1370,11 @@ async def query_stream(req: QueryRequest, request: Request):
             # Contract: insight_summary_delta events carry {"delta": "<token>"}.
             # FE renders summary incrementally; full InsightResponse replaces it at "insight" event.
             data_gap = res.get("data_gap") if isinstance(res.get("data_gap"), dict) else None
+            empty_insight = await _resolve_empty_table_insight(
+                res=res,
+                query_db_path=query_db_path,
+                access_context=access_context,
+            )
 
             # Fast-path: deterministic postprocess — no streaming needed, emit directly
             planner_payload = res.get("planner") or {}
@@ -1222,7 +1385,9 @@ async def query_stream(req: QueryRequest, request: Request):
                 and len(res.get("rows") or []) <= int(getattr(settings, "FAST_POSTPROCESS_MAX_ROWS", 25) or 25)
             )
 
-            if not fast_postprocess and not data_gap and getattr(settings, "ENABLE_INSIGHT_STREAM", True):
+            if empty_insight:
+                insight, charts = empty_insight, []
+            elif not fast_postprocess and not data_gap and getattr(settings, "ENABLE_INSIGHT_STREAM", True):
                 # Start full postprocess in background
                 postprocess_task = asyncio.create_task(
                     _main._resolve_postprocess_results(
@@ -1301,6 +1466,12 @@ async def query_stream(req: QueryRequest, request: Request):
             )
             await asyncio.to_thread(_record_trial_query_success, access_context, trial_snapshot)
 
+            investigation_ok, investigation_period = _resolve_investigation_metadata(
+                rows=res["rows"],
+                columns=res["columns"],
+                planner=res.get("planner") or {},
+                access_context=access_context,
+            )
             done_response = QueryResponse(
                 query_id=query_id,
                 question=res["question"], sql=res["sql"],
@@ -1320,7 +1491,20 @@ async def query_stream(req: QueryRequest, request: Request):
                 user_role=str(access_context.get("role") or ""),
                 rbac_filters_applied=res.get("rbac_filters_applied", []),
                 decision=res.get("decision"),
-                data_period_notice=res.get("data_period_notice"),
+                dataset_version=dataset_meta.get("dataset_version", "") if _dataset_cache_safe else "",
+                data_period_notice=_merge_user_notice(followup_notice, res.get("data_period_notice")),
+                investigation_supported=investigation_ok,
+                investigation_period=investigation_period,
+            )
+            _main.session_context_store.record_turn(
+                session_id=req.session_id,
+                question=res["question"],
+                sql=res["sql"],
+                columns=res["columns"],
+                rows=res["rows"],
+                resolved_reference=(followup_context or {}).get("resolved_reference") if followup_context else None,
+                planner=res.get("planner") or {},
+                dataset_version=dataset_meta.get("dataset_version", "") if _dataset_cache_safe else "",
             )
             # Fail-open user memory capture — must not affect response
             try:
@@ -1409,6 +1593,7 @@ async def chart_drill(req: ChartDrillRequest, request: Request):
     drill_result = await execute_drill(
         parent_query_id=req.parent_query_id,
         parent_question=req.parent_question,
+        parent_dataset_version=req.parent_dataset_version,
         dimension=req.dimension,
         value=req.value,
         date_from=req.date_from,

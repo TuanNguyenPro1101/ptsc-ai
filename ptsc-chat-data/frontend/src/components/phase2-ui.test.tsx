@@ -12,7 +12,7 @@ afterEach(() => {
 const NOW = new Date().toISOString();
 
 describe('Phase 2 UI fixes', () => {
-  it('renders KPI summary cards in overview for ranking mode', async () => {
+  it('renders scoped KPI summary cards in overview for ranking mode', async () => {
     render(
       <ResultPanel
         data={{
@@ -51,8 +51,8 @@ describe('Phase 2 UI fixes', () => {
       />
     );
 
-    expect(screen.getByText('Tổng doanh thu')).toBeInTheDocument();
-    expect(screen.getByText('Tổng chi phí')).toBeInTheDocument();
+    expect(screen.getByText('Tổng doanh thu của 2 dòng hiển thị')).toBeInTheDocument();
+    expect(screen.getByText('Tổng chi phí của 2 dòng hiển thị')).toBeInTheDocument();
     expect(screen.getByText('Lợi nhuận')).toBeInTheDocument();
   });
 
@@ -112,6 +112,52 @@ describe('Phase 2 UI fixes', () => {
     expect(screen.queryByText('Live')).not.toBeInTheDocument();
   });
 
+  it('shows a recoverable history banner when session restore fails', () => {
+    render(
+      <ChatPanel
+        messages={[]}
+        suggestions={['Gợi ý 1']}
+        onSendMessage={() => {}}
+        onRetryMessage={() => {}}
+        sessionTitle="Test session"
+        sessions={[]}
+        currentSessionId="test-id"
+        onRenameCurrentSession={() => {}}
+        onLoadSession={() => {}}
+        onRenameSession={() => {}}
+        onDeleteSession={() => {}}
+        onNewChat={() => {}}
+        sessionHistoryNotice="Lịch sử tạm thời không tải được. ORCA đang giữ nguyên danh sách hiện tại."
+      />
+    );
+
+    expect(screen.getByText(/Lịch sử tạm thời không tải được/i)).toBeInTheDocument();
+  });
+
+  it('disables suggestion chips while a response is streaming', () => {
+    render(
+      <ChatPanel
+        messages={[
+          { id: '1', role: 'user', content: 'hello', createdAt: NOW },
+          { id: '2', role: 'assistant', content: 'đang xử lý', createdAt: NOW, isLoading: true },
+        ]}
+        suggestions={['Gợi ý 1', 'Gợi ý 2']}
+        onSendMessage={() => {}}
+        onRetryMessage={() => {}}
+        sessionTitle="Test session"
+        sessions={[]}
+        currentSessionId="test-id"
+        onRenameCurrentSession={() => {}}
+        onLoadSession={() => {}}
+        onRenameSession={() => {}}
+        onDeleteSession={() => {}}
+        onNewChat={() => {}}
+      />
+    );
+
+    expect(screen.getByRole('button', { name: 'Gửi gợi ý: Gợi ý 1' })).toBeDisabled();
+  });
+
   it('shows fallback instead of crashing when y_keys is empty', () => {
     render(
       <ChartView
@@ -128,6 +174,68 @@ describe('Phase 2 UI fixes', () => {
     );
 
     expect(screen.getByText('Không đủ dữ liệu để vẽ biểu đồ')).toBeInTheDocument();
+  });
+
+  it('distinguishes a valid empty filter result from a missing-data workspace', () => {
+    render(
+      <ResultPanel
+        data={{
+          question: 'Doanh thu khách hàng tại miền Trung',
+          sql: 'SELECT customer_name, revenue FROM fact_sales_order WHERE region = \'Central\'',
+          columns: ['customer_name', 'revenue'],
+          column_labels: {},
+          rows: [],
+          charts: [],
+          insight: {
+            summary: 'Truy vấn đã chạy thành công nhưng không có dữ liệu để phân tích.',
+            trends: [],
+            anomalies: [],
+            causes: [],
+            actions: [],
+            confidence: 0.9,
+            data_sources: [],
+          },
+          entity_resolutions: [],
+          cached: false,
+          latency_ms: 1,
+          query_mode: 'ranking',
+        }}
+      />
+    );
+
+    expect(screen.getByText('Không có bản ghi nào khớp bộ lọc hiện tại')).toBeInTheDocument();
+    expect(screen.getByText(/không có dòng nào thỏa điều kiện hiện tại/i)).toBeInTheDocument();
+  });
+
+  it('keeps the upload guidance when backend marks the workspace as missing data', () => {
+    render(
+      <ResultPanel
+        data={{
+          question: 'Doanh thu khách hàng',
+          sql: 'SELECT customer_name, revenue FROM fact_sales_order',
+          columns: ['customer_name', 'revenue'],
+          column_labels: {},
+          rows: [],
+          charts: [],
+          insight: {
+            summary: "Câu hỏi này cần sheet 'Đơn hàng' chưa có dữ liệu. Vui lòng import thêm dữ liệu trong Setup để ORCA trả lời chính xác.",
+            trends: [],
+            anomalies: [],
+            causes: [],
+            actions: [],
+            confidence: 0,
+            data_sources: [],
+          },
+          entity_resolutions: [],
+          cached: false,
+          latency_ms: 1,
+          query_mode: 'ranking',
+        }}
+      />
+    );
+
+    expect(screen.getByText('Workspace chưa có đủ dữ liệu cho truy vấn này')).toBeInTheDocument();
+    expect(screen.getByText(/hãy vào/i)).toBeInTheDocument();
   });
 
   it('sanitizes technical field names in chart title and description', () => {

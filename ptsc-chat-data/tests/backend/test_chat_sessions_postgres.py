@@ -59,6 +59,25 @@ def test_chat_sessions_persist_in_postgres_across_pool_reset():
         assert got is not None, "chat history did NOT survive a pool reset — would be lost on deploy"
         assert got.messages == [{"role": "user", "content": "xin chào"}]
 
+        grown = S._upsert_session_sync(
+            org,
+            user,
+            ChatSessionUpsertRequest(
+                id=sid,
+                title="T2",
+                first_question="câu hỏi đầu?",
+                messages=[
+                    {"role": "user", "content": "xin chào"},
+                    {"role": "assistant", "content": "chào bạn"},
+                ],
+            ),
+        )
+        assert grown.message_count == 2
+
+        shrunk = S._upsert_session_sync(org, user, _req(sid))
+        assert shrunk.message_count == 2
+        assert len(shrunk.messages) == 2
+
         # tenant isolation + rename + delete on the PG path
         assert S._get_session_sync(org, "other-user", sid) is None
         assert S._rename_session_sync(org, user, sid, "Renamed").title == "Renamed"

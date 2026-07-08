@@ -129,6 +129,7 @@ async def execute_drill(
     *,
     parent_query_id: str,
     parent_question: str,
+    parent_dataset_version: str | None = None,
     dimension: str,
     value: str | None,
     date_from: str | None,
@@ -174,6 +175,38 @@ async def execute_drill(
         }
 
     t_start = time.monotonic()
+
+    from sql_engine import resolve_dataset_cache_state
+
+    current_dataset_meta, dataset_cache_safe = resolve_dataset_cache_state(access_context)
+    current_dataset_version = str(current_dataset_meta.get("dataset_version") or "").strip() if dataset_cache_safe else ""
+    parent_version = str(parent_dataset_version or "").strip()
+    if parent_version and current_dataset_version and parent_version != current_dataset_version:
+        return {
+            "drill_question": "",
+            "sql": "",
+            "columns": [],
+            "column_labels": {},
+            "rows": [],
+            "charts": [],
+            "insight": None,
+            "latency_ms": int((time.monotonic() - t_start) * 1000),
+            "lineage": {
+                "parent_query_id": parent_query_id,
+                "drill_dimension": dimension,
+                "drill_value": value,
+                "date_from": date_from,
+                "date_to": date_to,
+                "target_grain": target_grain,
+                "artifact_id": None,
+            },
+            "abstained": True,
+            "abstain_message": "Biểu đồ này thuộc phiên dữ liệu cũ. Vui lòng chạy lại truy vấn trên dữ liệu mới nhất trước khi drill.",
+            "self_verify_passed": None,
+            "ast_enforced": False,
+            "cached": False,
+            "query_id": _generate_query_id(),
+        }
 
     drill_question = _synthesise_drill_question(
         parent_question=parent_question,

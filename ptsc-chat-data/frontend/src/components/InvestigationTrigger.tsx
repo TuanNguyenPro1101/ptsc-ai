@@ -5,11 +5,12 @@ import { InvestigationCard } from './InvestigationCard';
 interface Props {
   metric: string;
   period: string;
+  autoRunBlockedMessage?: string | null;
   /** Only render when the result is fully loaded (latency_ms > 0). */
   ready?: boolean;
 }
 
-export function InvestigationTrigger({ metric, period, ready = true }: Props) {
+export function InvestigationTrigger({ metric, period, autoRunBlockedMessage, ready = true }: Props) {
   const [open, setOpen] = useState(false);
 
   // Close on Escape or before-print event
@@ -87,7 +88,11 @@ export function InvestigationTrigger({ metric, period, ready = true }: Props) {
 
             {/* Content */}
             <div className="p-5">
-              <InvestigationCard defaultMetric={metric} defaultPeriod={period} />
+              <InvestigationCard
+                defaultMetric={metric}
+                defaultPeriod={period}
+                autoRunBlockedMessage={autoRunBlockedMessage}
+              />
             </div>
           </div>
         </div>

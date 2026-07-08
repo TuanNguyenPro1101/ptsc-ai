@@ -38,7 +38,7 @@ const DEFAULT_API_TIMEOUT_MS = 20_000;
 const DEFAULT_STREAM_TIMEOUT_MS = 90_000;
 const IMPORT_PREVIEW_TIMEOUT_MS = 60_000;
 const IMPORT_AI_MAP_TIMEOUT_MS = 90_000;
-const IMPORT_COMMIT_TIMEOUT_MS = 60_000;
+const IMPORT_COMMIT_TIMEOUT_MS = 180_000;
 const ORG_ID_STORAGE_KEY = 'orca_org_id';
 const ORG_ROLE_STORAGE_KEY = 'orca_org_role';
 const WINDOWS_1252_REVERSE_MAP = new Map<string, number>([
@@ -121,6 +121,9 @@ function absoluteApiBaseCandidates(locationOverride?: ApiLocationLike): string[]
 }
 
 function connectionError(lastError?: unknown): Error {
+  if (lastError instanceof DOMException && lastError.name === 'AbortError') {
+    return new Error('Máy chủ phản hồi chậm hơn dự kiến. Vui lòng thử lại sau ít phút.');
+  }
   const detail = lastError instanceof Error && lastError.message ? ` (${lastError.message})` : '';
   return new Error(`Không thể kết nối tới máy chủ API. Đã thử: ${apiBaseCandidates().join(', ')}${detail}`);
 }
@@ -558,14 +561,10 @@ export async function listSessions(): Promise<ChatSessionSummary[]> {
   if (PUBLIC_DEMO_MODE) {
     return [];
   }
-  try {
-    const res = await apiFetch('/sessions', { headers: pilotHeaders() });
-    if (!res.ok) return [];
-    const data = await res.json();
-    return data.sessions || [];
-  } catch {
-    return [];
-  }
+  const res = await apiFetch('/sessions', { headers: pilotHeaders() });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  const data = await res.json();
+  return data.sessions || [];
 }
 
 export async function getSession(id: string): Promise<ChatSessionDetail> {
@@ -917,6 +916,7 @@ export async function sendTestBriefing(scheduleId: number): Promise<{
   delivery_count?: number;
   sent?: number;
   failed?: number;
+  previewed?: number;
 }> {
   const res = await apiFetch(`/briefings/${scheduleId}/send-test`, {
     method: 'POST',

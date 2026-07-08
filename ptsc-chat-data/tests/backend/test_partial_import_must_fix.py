@@ -7,6 +7,7 @@ M5: fact line-level tables (fact_sales, fact_sales_order) not demoted for multi-
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 import sys
 import tempfile
@@ -272,7 +273,10 @@ def test_m3_capability_gap_when_dim_product_missing():
     assert result is not None
     assert result["query_mode"] == "capability_gap"
     assert "danh mục sản phẩm" in result["capability_gap"]["message_vi"]
-    assert "dim_product" in result["capability_gap"]["missing_tables"]
+    serialized_gap = json.dumps(result["capability_gap"], ensure_ascii=False)
+    assert "dim_product" not in serialized_gap
+    assert "fact_" not in serialized_gap
+    assert "dim_" not in serialized_gap
     # Must carry the full run_pipeline result shape, else the /api/query[/stream]
     # handlers raise KeyError on res["question"] / res["entity_resolutions"].
     for required_key in ("question", "sql", "columns", "rows", "entity_resolutions", "data_gap"):
@@ -357,7 +361,10 @@ def test_m3_mechanical_mtbf_gap_when_unplanned_downtime_missing():
 
     assert result is not None
     assert result["query_mode"] == "capability_gap"
-    assert "fact_downtime" in result["capability_gap"]["missing_tables"]
+    serialized_gap = json.dumps(result["capability_gap"], ensure_ascii=False)
+    assert "fact_downtime" not in serialized_gap
+    assert "fact_" not in serialized_gap
+    assert "dim_" not in serialized_gap
 
 
 def test_m3_heavy_industry_bypasses_guard():
@@ -510,7 +517,10 @@ def test_m3_integration_real_db_commerce_gap(tmp_path):
     )
     assert result is not None
     assert result["query_mode"] == "capability_gap"
-    assert "dim_product" in result["capability_gap"]["missing_tables"]
+    serialized_gap = json.dumps(result["capability_gap"], ensure_ascii=False)
+    assert "dim_product" not in serialized_gap
+    assert "fact_" not in serialized_gap
+    assert "dim_" not in serialized_gap
     assert result["question"] == "top sản phẩm theo doanh thu"
     for required_key in ("sql", "columns", "rows", "entity_resolutions", "data_gap"):
         assert required_key in result

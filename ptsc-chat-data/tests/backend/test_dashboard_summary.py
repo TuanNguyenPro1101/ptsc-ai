@@ -86,15 +86,16 @@ def test_resolve_caches_and_regenerates_on_reimport(monkeypatch, tmp_path) -> No
 
     def fake_gen(cards, *, template):
         calls["n"] += 1
-        return f"Tóm tắt số {calls['n']}."
+        return {"summary": f"Tóm tắt số {calls['n']}.", "source": "ai"}
 
-    monkeypatch.setattr(dashboard_summary, "generate_summary_text", fake_gen)
+    monkeypatch.setattr(dashboard_summary, "generate_summary_payload", fake_gen)
     cards = [_oee_card()]
 
     s1 = dashboard_summary.resolve_dashboard_summary(
         org_id="org-cache", import_key="imp-1", cards=cards, template="mechanical_manufacturing"
     )
     assert calls["n"] == 1
+    assert s1 == ("Tóm tắt số 1.", "ai")
 
     # Same import_key → cache hit, no regeneration.
     s2 = dashboard_summary.resolve_dashboard_summary(
@@ -109,3 +110,26 @@ def test_resolve_caches_and_regenerates_on_reimport(monkeypatch, tmp_path) -> No
     )
     assert calls["n"] == 2
     assert s3 != s1
+
+
+def test_deterministic_fallback_is_not_cached(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(settings, "DB_PATH", str(tmp_path / "summary.db"))
+
+    calls = {"n": 0}
+
+    def fake_gen(cards, *, template):
+        calls["n"] += 1
+        return {"summary": f"Tóm tắt nhanh {calls['n']}.", "source": "deterministic"}
+
+    monkeypatch.setattr(dashboard_summary, "generate_summary_payload", fake_gen)
+
+    first = dashboard_summary.resolve_dashboard_summary(
+        org_id="org-fallback", import_key="imp-1", cards=[_oee_card()], template="mechanical_manufacturing"
+    )
+    second = dashboard_summary.resolve_dashboard_summary(
+        org_id="org-fallback", import_key="imp-1", cards=[_oee_card()], template="mechanical_manufacturing"
+    )
+
+    assert first == ("Tóm tắt nhanh 1.", "deterministic")
+    assert second == ("Tóm tắt nhanh 2.", "deterministic")
+    assert calls["n"] == 2

@@ -163,9 +163,13 @@ def _has_unsupported_causal_claim(summary: str, *, cards: list[dict[str, Any]]) 
 
 
 def generate_summary_text(cards: list[dict[str, Any]], *, template: str) -> str:
+    return generate_summary_payload(cards, template=template)["summary"]
+
+
+def generate_summary_payload(cards: list[dict[str, Any]], *, template: str) -> dict[str, str]:
     valued = [c for c in cards if c.get("value") is not None]
     if not valued:
-        return _fallback_summary(cards)
+        return {"summary": _fallback_summary(cards), "source": "deterministic"}
 
     user_prompt = json.dumps({"template": template, "cards": _card_payload(cards)}, ensure_ascii=False)
     try:
@@ -179,22 +183,22 @@ def generate_summary_text(cards: list[dict[str, Any]], *, template: str) -> str:
         )
     except Exception as exc:  # fail-open: never block the dashboard
         logger.warning("dashboard_summary LLM failed; using deterministic fallback: %s", exc)
-        return _fallback_summary(cards)
+        return {"summary": _fallback_summary(cards), "source": "deterministic"}
 
     cleaned = _clean(raw)
     if not cleaned:
-        return _fallback_summary(cards)
+        return {"summary": _fallback_summary(cards), "source": "deterministic"}
     fabricated = _fabricated_number(cleaned, _allowed_digit_parts(cards))
     if fabricated:
         logger.warning(
             "dashboard_summary rejected (fabricated number %s not in card values); using fallback",
             fabricated,
         )
-        return _fallback_summary(cards)
+        return {"summary": _fallback_summary(cards), "source": "deterministic"}
     if _has_unsupported_causal_claim(cleaned, cards=cards):
         logger.warning("dashboard_summary rejected (unsupported causal claim without entity support); using fallback")
-        return _fallback_summary(cards)
-    return cleaned
+        return {"summary": _fallback_summary(cards), "source": "deterministic"}
+    return {"summary": cleaned, "source": "ai"}
 
 
 def resolve_dashboard_summary(
@@ -203,7 +207,7 @@ def resolve_dashboard_summary(
     import_key: str | None,
     cards: list[dict[str, Any]],
     template: str,
-) -> str:
+) -> tuple[str, str]:
     # Fold the prompt version into the cache key so a prompt change regenerates.
     cache_key = f"{DASHBOARD_SUMMARY_PROMPT_VERSION}|{str(import_key or 'no-import')}"
     try:
@@ -212,11 +216,14 @@ def resolve_dashboard_summary(
         logger.warning("dashboard_summary cache read failed: %s", exc)
         cached = None
     if cached and cached.get("import_key") == cache_key and str(cached.get("summary") or "").strip():
-        return str(cached["summary"])
+        return str(cached["summary"]), "ai"
 
-    summary = generate_summary_text(cards, template=template)
-    try:
-        dashboard_summary_store.upsert_summary(org_id, import_key=cache_key, summary=summary)
-    except Exception as exc:
-        logger.warning("dashboard_summary cache write failed: %s", exc)
-    return summary
+    payload = generate_summary_payload(cards, template=template)
+    summary = str(payload.get("summary") or "")
+    source = str(payload.get("source") or "deterministic")
+    if source == "ai":
+        try:
+            dashboard_summary_store.upsert_summary(org_id, import_key=cache_key, summary=summary)
+        except Exception as exc:
+            logger.warning("dashboard_summary cache write failed: %s", exc)
+    return summary, source

@@ -370,7 +370,7 @@ def test_dashboard_surface_contract_locks_card_when_metric_has_no_data_and_shows
     main.settings.APP_API_KEY = "local-secret"
     main.settings.DATA_CONNECTOR = "sqlite"
     main.settings.ENABLE_RAG = False
-    monkeypatch.setattr(dashboard, "resolve_dashboard_summary", lambda **kwargs: "Tóm tắt thử nghiệm.")
+    monkeypatch.setattr(dashboard, "resolve_dashboard_summary", lambda **kwargs: ("Tóm tắt thử nghiệm.", "ai"))
 
     try:
         with TestClient(main.app) as client:
@@ -430,7 +430,9 @@ def test_investigation_surface_contract_abstains_on_degenerate_windows_and_retur
         conn.execute("UPDATE fact_sales_order SET revenue = NULL WHERE order_id IN ('SO-CURR-1', 'SO-CURR-2')")
         conn.commit()
         conn.close()
-        no_data = run_investigation(
+        # Rows exist in the current window, but the metric column is all-NULL:
+        # investigation must abstain rather than fabricating 0.0%.
+        all_null_current_window = run_investigation(
             metric="sales_revenue",
             period="05/2026",
             db_path=db_path,
@@ -465,11 +467,42 @@ def test_investigation_surface_contract_abstains_on_degenerate_windows_and_retur
         )
 
     _assert_investigation_abstained(unsupported)
-    _assert_investigation_abstained(no_data)
+    _assert_investigation_abstained(all_null_current_window)
     _assert_investigation_abstained(no_prior)
     create_artifact.assert_not_called()
     assert "error" not in valid
     assert valid["variance"]["current_value"] == pytest.approx(2400.0)
+
+
+def test_investigation_surface_contract_keeps_zero_baseline_as_absolute_only(tmp_path) -> None:
+    from agents.investigation import run_investigation
+
+    db_path = str(tmp_path / "contract_investigation_zero_baseline.db")
+    _seed_mechanical_investigation_db(db_path)
+
+    conn = sqlite3.connect(db_path)
+    conn.execute("UPDATE fact_sales_order SET revenue = 0 WHERE order_id = 'SO-PREV-1'")
+    conn.commit()
+    conn.close()
+
+    with patch("agents.investigation.settings") as mock_settings:
+        mock_settings.DB_PATH = db_path
+        mock_settings.DATA_CONNECTOR = "sqlite"
+        mock_settings.DATABASE_URL = ""
+        mock_settings.ENABLE_RAG = False
+
+        result = run_investigation(
+            metric="sales_revenue",
+            period="05/2026",
+            db_path=db_path,
+            tenant_id="mech_contract",
+            template_slug="mechanical_manufacturing",
+        )
+
+    assert "error" not in result
+    assert result["variance"]["previous_value"] == pytest.approx(0.0)
+    assert result["variance"]["percent_change"] is None
+    assert "không thể tính phần trăm" in result["narrative"].lower()
 
 
 def test_briefing_surface_contract_marks_all_null_measurement_missing_and_keeps_real_value_path(tmp_path) -> None:

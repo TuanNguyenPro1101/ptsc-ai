@@ -9,7 +9,12 @@ from conversation_context import SessionContextStore
 
 
 class ConversationStateStore(Protocol):
-    def get_followup_context(self, session_id: str, question: str) -> dict[str, Any] | None:
+    def get_followup_context(
+        self,
+        session_id: str,
+        question: str,
+        current_dataset_version: str | None = None,
+    ) -> dict[str, Any] | None:
         ...
 
     def resolve_clarification_context(
@@ -17,6 +22,7 @@ class ConversationStateStore(Protocol):
         session_id: str,
         question: str,
         entity_set_id: str,
+        current_dataset_version: str | None = None,
     ) -> dict[str, Any] | None:
         ...
 
@@ -32,6 +38,7 @@ class ConversationStateStore(Protocol):
         rows: list[dict[str, Any]],
         resolved_reference: dict[str, Any] | None = None,
         planner: dict[str, Any] | None = None,
+        dataset_version: str = "",
     ) -> None:
         ...
 
@@ -49,6 +56,9 @@ class ConversationStateStore(Protocol):
         ...
 
     def get_last_rag_chunk_ids(self, session_id: str) -> list[str]:
+        ...
+
+    def consume_pending_notice(self, session_id: str) -> str | None:
         ...
 
     def clear_session(self, session_id: str) -> None:
@@ -189,11 +199,20 @@ class RedisConversationStateStore:
         serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         self._redis.set(self._key(session_id), serialized, ex=self._ttl)
 
-    def get_followup_context(self, session_id: str, question: str) -> dict[str, Any] | None:
+    def get_followup_context(
+        self,
+        session_id: str,
+        question: str,
+        current_dataset_version: str | None = None,
+    ) -> dict[str, Any] | None:
         if not session_id:
             return None
         self._load_session(session_id)
-        context = self._store.get_followup_context(session_id, question)
+        context = self._store.get_followup_context(
+            session_id,
+            question,
+            current_dataset_version=current_dataset_version,
+        )
         self._save_session(session_id)
         return context
 
@@ -202,11 +221,17 @@ class RedisConversationStateStore:
         session_id: str,
         question: str,
         entity_set_id: str,
+        current_dataset_version: str | None = None,
     ) -> dict[str, Any] | None:
         if not session_id:
             return None
         self._load_session(session_id)
-        context = self._store.resolve_clarification_context(session_id, question, entity_set_id)
+        context = self._store.resolve_clarification_context(
+            session_id,
+            question,
+            entity_set_id,
+            current_dataset_version=current_dataset_version,
+        )
         self._save_session(session_id)
         return context
 
@@ -227,6 +252,7 @@ class RedisConversationStateStore:
         rows: list[dict[str, Any]],
         resolved_reference: dict[str, Any] | None = None,
         planner: dict[str, Any] | None = None,
+        dataset_version: str = "",
     ) -> None:
         if not session_id:
             return
@@ -239,6 +265,7 @@ class RedisConversationStateStore:
             rows=rows,
             resolved_reference=resolved_reference,
             planner=planner,
+            dataset_version=dataset_version,
         )
         self._save_session(session_id)
 
@@ -276,6 +303,14 @@ class RedisConversationStateStore:
         values = self._store.get_last_rag_chunk_ids(session_id)
         self._save_session(session_id)
         return values
+
+    def consume_pending_notice(self, session_id: str) -> str | None:
+        if not session_id:
+            return None
+        self._load_session(session_id)
+        notice = self._store.consume_pending_notice(session_id)
+        self._save_session(session_id)
+        return notice
 
     def clear_session(self, session_id: str) -> None:
         if not session_id:

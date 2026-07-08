@@ -271,6 +271,11 @@ export function MessageBubble({
                   {message.data.decision.explanation}
                 </div>
               )}
+              {message.data?.partial && (
+                <div className="mt-2 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-800">
+                  Kết quả tạm thời: bảng dữ liệu đã có, phần insight hoặc biểu đồ chưa hoàn tất.
+                </div>
+              )}
             </div>
           )}
         </div>

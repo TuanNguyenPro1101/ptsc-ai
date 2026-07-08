@@ -12,6 +12,7 @@ Workflow (NO multi-hop/decomposer):
 from __future__ import annotations
 
 import sqlite3
+from calendar import monthrange
 from datetime import datetime, timezone
 from typing import Any
 
@@ -19,6 +20,7 @@ from artifact_store import create_artifact
 from cache import CACHE_KEY_VERSION
 from config import settings
 from request_context import get_current_org_id
+from semantic import field_label
 from workspace_dataset import resolve_workspace_db_path
 
 _INVESTIGATION_METRIC_SOURCES: dict[str, dict[str, tuple[str, str, str]]] = {
@@ -144,6 +146,11 @@ def investigation_supported(template: str, metric: str) -> bool:
     return resolve_investigation_metric_source(template, metric) is not None
 
 
+def _month_bounds(year: int, month: int) -> tuple[str, str]:
+    last_day = monthrange(year, month)[1]
+    return f"{year}-{month:02d}-01", f"{year}-{month:02d}-{last_day:02d}"
+
+
 def _parse_period(period: str) -> tuple[str, str, str, str]:
     """Parse period string and return (current_start, current_end, prev_start, prev_end).
 
@@ -155,7 +162,8 @@ def _parse_period(period: str) -> tuple[str, str, str, str]:
 
     # Quarter patterns
     q_match = re.match(r"Q(\d)\s*(\d{4})", period, re.IGNORECASE) or \
-              re.match(r"(\d{4})[-\s]*Q(\d)", period, re.IGNORECASE)
+              re.match(r"(\d{4})[-\s]*Q(\d)", period, re.IGNORECASE) or \
+              re.match(r"quý\s*(\d)\s*(\d{4})", period, re.IGNORECASE)
     if q_match:
         groups = q_match.groups()
         if groups[0].isdigit() and len(groups[0]) == 4:
@@ -165,12 +173,7 @@ def _parse_period(period: str) -> tuple[str, str, str, str]:
         q_start_month = (quarter - 1) * 3 + 1
         q_end_month = q_start_month + 2
         curr_start = f"{year}-{q_start_month:02d}-01"
-        if q_end_month in (1, 3, 5, 7, 8, 10, 12):
-            curr_end = f"{year}-{q_end_month:02d}-31"
-        elif q_end_month in (4, 6, 9, 11):
-            curr_end = f"{year}-{q_end_month:02d}-30"
-        else:
-            curr_end = f"{year}-{q_end_month:02d}-28"
+        _, curr_end = _month_bounds(year, q_end_month)
 
         # Previous quarter
         prev_q = quarter - 1 if quarter > 1 else 4
@@ -178,12 +181,7 @@ def _parse_period(period: str) -> tuple[str, str, str, str]:
         prev_start_month = (prev_q - 1) * 3 + 1
         prev_end_month = prev_start_month + 2
         prev_start = f"{prev_year}-{prev_start_month:02d}-01"
-        if prev_end_month in (1, 3, 5, 7, 8, 10, 12):
-            prev_end = f"{prev_year}-{prev_end_month:02d}-31"
-        elif prev_end_month in (4, 6, 9, 11):
-            prev_end = f"{prev_year}-{prev_end_month:02d}-30"
-        else:
-            prev_end = f"{prev_year}-{prev_end_month:02d}-28"
+        _, prev_end = _month_bounds(prev_year, prev_end_month)
 
         return curr_start, curr_end, prev_start, prev_end
 
@@ -196,23 +194,11 @@ def _parse_period(period: str) -> tuple[str, str, str, str]:
             year, month = int(groups[0]), int(groups[1])
         else:
             month, year = int(groups[0]), int(groups[1])
-        curr_start = f"{year}-{month:02d}-01"
-        if month in (1, 3, 5, 7, 8, 10, 12):
-            curr_end = f"{year}-{month:02d}-31"
-        elif month in (4, 6, 9, 11):
-            curr_end = f"{year}-{month:02d}-30"
-        else:
-            curr_end = f"{year}-{month:02d}-28"
+        curr_start, curr_end = _month_bounds(year, month)
 
         prev_month = month - 1 if month > 1 else 12
         prev_year = year if month > 1 else year - 1
-        prev_start = f"{prev_year}-{prev_month:02d}-01"
-        if prev_month in (1, 3, 5, 7, 8, 10, 12):
-            prev_end = f"{prev_year}-{prev_month:02d}-31"
-        elif prev_month in (4, 6, 9, 11):
-            prev_end = f"{prev_year}-{prev_month:02d}-30"
-        else:
-            prev_end = f"{prev_year}-{prev_month:02d}-28"
+        prev_start, prev_end = _month_bounds(prev_year, prev_month)
 
         return curr_start, curr_end, prev_start, prev_end
 
@@ -222,17 +208,7 @@ def _parse_period(period: str) -> tuple[str, str, str, str]:
         year = int(y_match.group(1))
         return f"{year}-01-01", f"{year}-12-31", f"{year-1}-01-01", f"{year-1}-12-31"
 
-    # Default: last 30 days vs previous 30 days
-    now = datetime.now(timezone.utc)
-    from datetime import timedelta
-    curr_end_dt = now
-    curr_start_dt = now - timedelta(days=30)
-    prev_end_dt = curr_start_dt - timedelta(days=1)
-    prev_start_dt = prev_end_dt - timedelta(days=30)
-    return (
-        curr_start_dt.strftime("%Y-%m-%d"), curr_end_dt.strftime("%Y-%m-%d"),
-        prev_start_dt.strftime("%Y-%m-%d"), prev_end_dt.strftime("%Y-%m-%d"),
-    )
+    raise ValueError("unrecognized_period")
 
 
 def _compute_variance(conn: Any, table: str, value_col: str, date_col: str,
@@ -277,12 +253,12 @@ def _compute_variance(conn: Any, table: str, value_col: str, date_col: str,
         current = float(row["current_value"] or 0)
         previous = float(row["previous_value"] or 0)
         abs_change = current - previous
-        pct_change = ((abs_change / previous) * 100) if previous != 0 else 0.0
+        pct_change = ((abs_change / previous) * 100) if previous != 0 else None
         return {
             "current_value": current,
             "previous_value": previous,
             "absolute_change": abs_change,
-            "percent_change": round(pct_change, 2),
+            "percent_change": round(pct_change, 2) if pct_change is not None else None,
             "sql": sql,
             "current_contributing_rows": current_contributing_rows,
             "previous_contributing_rows": previous_contributing_rows,
@@ -325,7 +301,19 @@ def _top_contributors(conn: Any, table: str, value_col: str, date_col: str,
     if not dim_candidates:
         return []
 
-    dim_col = dim_candidates[0]
+    def _dimension_rank(col: str) -> tuple[int, int, str]:
+        lowered = col.lower()
+        if lowered.endswith("_name") or lowered == "name":
+            return (0, 0, lowered)
+        if lowered.endswith("_label"):
+            return (0, 1, lowered)
+        if lowered.endswith("_code"):
+            return (1, 0, lowered)
+        if lowered.endswith("_id"):
+            return (2, 0, lowered)
+        return (1, 1, lowered)
+
+    dim_col = sorted(dim_candidates, key=_dimension_rank)[0]
     quoted_table = _quote_ident(table)
     quoted_date = _quote_ident(date_col)
     quoted_value = _quote_ident(value_col)
@@ -351,6 +339,7 @@ def _top_contributors(conn: Any, table: str, value_col: str, date_col: str,
         return [
             {
                 "dimension": dim_col,
+                "dimension_label": field_label(dim_col),
                 "value": row["dimension_value"],
                 "current": float(row["current_val"] or 0),
                 "previous": float(row["previous_val"] or 0),
@@ -404,7 +393,13 @@ def run_investigation(
         if not _table_exists(conn, table, connector=connector):
             return template, {"error": f"Table '{table}' not found for metric '{metric}' in template '{template}'"}, [], "", ""
 
-        curr_start, curr_end, prev_start, prev_end = _parse_period(period)
+        try:
+            curr_start, curr_end, prev_start, prev_end = _parse_period(period)
+        except ValueError:
+            return template, {
+                "error": "unrecognized_period",
+                "message": "Định dạng kỳ chưa được nhận diện. Vui lòng nhập theo dạng Quý 1 2024, 05/2026 hoặc 2026.",
+            }, [], "", ""
         variance = _compute_variance(conn, table, value_col, date_col, curr_start, curr_end, prev_start, prev_end)
         contributors = _top_contributors(
             conn,
@@ -437,19 +432,30 @@ def run_investigation(
     rag_evidence = _fetch_rag_evidence(metric, period)
 
     # 4. Build narrative
-    direction = "tăng" if variance["percent_change"] > 0 else "giảm"
-    narrative = (
-        f"{metric.capitalize()} {direction} {abs(variance['percent_change']):.1f}% "
-        f"so với kỳ trước ({prev_start} → {prev_end}). "
-        f"Giá trị kỳ hiện tại: {variance['current_value']:,.0f}, kỳ trước: {variance['previous_value']:,.0f}."
-    )
+    metric_label = field_label(metric)
+    metric_headline = metric_label[:1].upper() + metric_label[1:] if metric_label else metric
+    pct_change = variance.get("percent_change")
+    direction = "tăng" if (pct_change or 0) > 0 else "giảm"
+    if pct_change is None:
+        narrative = (
+            f"{metric_headline} thay đổi {variance['absolute_change']:,.0f} "
+            f"so với kỳ trước ({prev_start} → {prev_end}), nhưng không thể tính phần trăm vì kỳ trước có giá trị gốc bằng 0. "
+            f"Giá trị kỳ hiện tại: {variance['current_value']:,.0f}, kỳ trước: {variance['previous_value']:,.0f}."
+        )
+    else:
+        narrative = (
+            f"{metric_headline} {direction} {abs(pct_change):.1f}% "
+            f"so với kỳ trước ({prev_start} → {prev_end}). "
+            f"Giá trị kỳ hiện tại: {variance['current_value']:,.0f}, kỳ trước: {variance['previous_value']:,.0f}."
+        )
     if contributors:
         top = contributors[0]
-        narrative += f" Yếu tố đóng góp lớn nhất: {top['value']} ({top['dimension']}) với biến động {top['change']:,.0f}."
+        dimension_label = str(top.get("dimension_label") or field_label(str(top.get("dimension") or ""))).strip()
+        narrative += f" Yếu tố đóng góp lớn nhất: {top['value']} ({dimension_label}) với biến động {top['change']:,.0f}."
 
     # Recommendations
     recommendations = []
-    if variance["percent_change"] < -10:
+    if pct_change is not None and pct_change < -10:
         recommendations.append(f"Xem xét nguyên nhân {metric} giảm mạnh trong kỳ {period}")
     if contributors:
         recommendations.append(f"Phân tích chi tiết {contributors[0]['dimension']} = '{contributors[0]['value']}'")
@@ -512,17 +518,22 @@ def run_and_create_artifact(
         "prompt_version": "investigation-v1",
     }
 
+    finding_headline = (
+        f"{field_label(results['metric'])} thay đổi {results['variance']['absolute_change']:,.0f} so với kỳ trước; không tính % vì kỳ trước bằng 0"
+        if results["variance"].get("percent_change") is None
+        else (
+            f"{field_label(results['metric'])} {'tăng' if results['variance']['percent_change'] > 0 else 'giảm'} "
+            f"{abs(results['variance']['percent_change']):.1f}% so với kỳ trước"
+        )
+    )
     artifact = create_artifact(
         type="investigation",
         title=f"Investigation: {results['metric']} — {results['period']}",
         summary=results["narrative"],
         content_json={
             "narrative": results["narrative"],
-            "findings": [
-                f"{results['metric']} {'tăng' if results['variance']['percent_change'] > 0 else 'giảm'} "
-                f"{abs(results['variance']['percent_change']):.1f}% so với kỳ trước",
-            ] + [
-                f"Top contributor: {c['value']} ({c['dimension']}), change: {c['change']:,.0f}"
+            "findings": [finding_headline] + [
+                f"Top contributor: {c['value']} ({str(c.get('dimension_label') or field_label(str(c.get('dimension') or '')))}), change: {c['change']:,.0f}"
                 for c in results.get("contributors", [])[:3]
             ],
             "recommendations": results.get("recommendations", []),

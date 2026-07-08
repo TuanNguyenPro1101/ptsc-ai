@@ -24,6 +24,7 @@ const DEFAULT_SUGGESTIONS = [
   'Top 5 dự án có lợi nhuận cao nhất',
   'Hợp đồng nào có tiến độ billing chậm?',
 ];
+const SESSION_HISTORY_NOTICE = 'Lịch sử tạm thời không tải được. ORCA đang giữ nguyên danh sách hiện tại.';
 
 const ENABLE_REQUEST_DEDUP = String(import.meta.env.VITE_ENABLE_REQUEST_DEDUP || '').toLowerCase() === 'true';
 const EMPTY_INSIGHT_SUMMARY = 'Đang phân tích dữ liệu...';
@@ -399,6 +400,7 @@ export function useChat(options: UseChatOptions = {}) {
   });
   const [sessionTitle, setSessionTitle] = useState<string>('');
   const [sessions, setSessions] = useState<ChatSessionSummary[]>([]);
+  const [sessionHistoryNotice, setSessionHistoryNotice] = useState('');
   const firstQuestionRef = useRef<string>('');
   const sessionTitleRef = useRef<string>('');
   const messagesRef = useRef<Message[]>([]);
@@ -413,9 +415,15 @@ export function useChat(options: UseChatOptions = {}) {
   }, [sessionTitle]);
 
   const refreshSessions = useCallback(async () => {
-    const list = await listSessions();
-    setSessions(list);
-    return list;
+    try {
+      const list = await listSessions();
+      setSessions(list);
+      setSessionHistoryNotice('');
+      return list;
+    } catch (error) {
+      setSessionHistoryNotice(SESSION_HISTORY_NOTICE);
+      throw error;
+    }
   }, []);
 
   const persistSession = useCallback(
@@ -504,14 +512,15 @@ export function useChat(options: UseChatOptions = {}) {
 
   const finalizePartialResponse = (data: QueryResponse, error: unknown): QueryResponse => {
     const message = getErrorMessage(error).toLowerCase();
-    const timedOut = message.includes('thời gian chờ') || message.includes('thá»i gian chá»');
+    const timedOut = (error instanceof DOMException && error.name === 'AbortError') || message.includes('thời gian chờ');
     const summary = timedOut
-      ? 'Da co bang du lieu, nhung insight va bieu do chua hoan tat truoc thoi gian cho.'
-      : 'Da co bang du lieu, nhung phan insight hoac bieu do chua hoan tat.';
+      ? 'Đã có bảng dữ liệu, nhưng insight và biểu đồ chưa hoàn tất trước thời gian chờ.'
+      : 'Đã có bảng dữ liệu, nhưng phần insight hoặc biểu đồ chưa hoàn tất.';
 
     return {
       ...data,
       charts: data.charts || [],
+      partial: true,
       insight:
         !data.insight.summary || data.insight.summary === emptyInsight.summary
           ? { ...data.insight, summary }
@@ -744,7 +753,7 @@ export function useChat(options: UseChatOptions = {}) {
           isLoading: false,
           error: undefined,
           data: partialData,
-          content: 'Da co bang du lieu; phan phan tich nang cao chua hoan tat.',
+          content: 'Đã có bảng dữ liệu; phần phân tích nâng cao chưa hoàn tất.',
         }));
         markFirstResponseVisible();
         await persistSession(undefined, messagesToPersist);
@@ -924,6 +933,7 @@ export function useChat(options: UseChatOptions = {}) {
         setLastUserQuestion(detail.first_question || '');
       } catch (error) {
         console.error('Failed to load session', error);
+        setSessionHistoryNotice(SESSION_HISTORY_NOTICE);
       }
     },
     [persistSession, sessionId],
@@ -1003,6 +1013,7 @@ export function useChat(options: UseChatOptions = {}) {
     sessionTitle,
     sessions,
     currentSessionId: sessionId,
+    sessionHistoryNotice,
     newChat,
     loadSession,
     renameCurrentSession,

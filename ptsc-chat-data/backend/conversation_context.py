@@ -71,6 +71,7 @@ class SessionContextStore:
         # CTO-compliant). Used to bias follow-up RAG queries toward the
         # documents the user already saw.
         self._rag_state: dict[str, dict[str, list[str]]] = {}
+        self._pending_notices: dict[str, str] = {}
         self._max_rows = max_rows
         self._max_values = max_values
         self._max_sessions = max(1, int(max_sessions))
@@ -178,6 +179,8 @@ class SessionContextStore:
         self._scope_stack.pop(session_id, None)
         self._root_anchor.pop(session_id, None)
         self._current_focus.pop(session_id, None)
+        self._rag_state.pop(session_id, None)
+        self._pending_notices.pop(session_id, None)
         self._last_access.pop(session_id, None)
 
     def _touch_session(self, session_id: str) -> None:
@@ -549,6 +552,7 @@ class SessionContextStore:
         session_id: str,
         question: str,
         entity_set_id: str,
+        current_dataset_version: str | None = None,
     ) -> dict[str, Any] | None:
         if not session_id or not entity_set_id:
             return None
@@ -556,6 +560,10 @@ class SessionContextStore:
 
         history = self._history.get(session_id)
         if not history:
+            return None
+        latest_dataset_version = str((history[-1] if history else {}).get("dataset_version") or "").strip()
+        if current_dataset_version is not None and latest_dataset_version != str(current_dataset_version or "").strip():
+            self._pending_notices[session_id] = "Ngữ cảnh hội thoại đã được đặt lại vì dữ liệu vừa được import lại."
             return None
 
         source_set = self._find_entity_set_by_id(history, entity_set_id)
@@ -590,6 +598,7 @@ class SessionContextStore:
             "previous_sql": previous.get("sql", ""),
             "previous_columns": list(previous.get("columns", []) or []),
             "previous_planner": previous.get("planner") or {},
+            "dataset_version": previous.get("dataset_version", ""),
             "focus_dimension": str(source_scope.get("key_field", "")).strip().lower()
             or str(resolved_reference.get("source_key_field", "")).strip().lower(),
             "focus_values": source_values,
@@ -718,6 +727,7 @@ class SessionContextStore:
         rows: list[dict[str, Any]],
         resolved_reference: dict[str, Any] | None = None,
         planner: dict[str, Any] | None = None,
+        dataset_version: str = "",
     ) -> None:
         if not session_id:
             return
@@ -740,6 +750,7 @@ class SessionContextStore:
             "columns": list(columns),
             "rows": trimmed_rows,
             "planner": planner or {},
+            "dataset_version": str(dataset_version or "").strip(),
             "entity_sets": entity_sets,
             "active_focus": entity_sets[-1] if entity_sets else None,
         }
@@ -813,7 +824,19 @@ class SessionContextStore:
         state = self._rag_state.get(sid) or {}
         return list(state.get("chunk_ids") or [])
 
-    def get_followup_context(self, session_id: str, question: str) -> dict[str, Any] | None:
+    def consume_pending_notice(self, session_id: str) -> str | None:
+        sid = str(session_id or "").strip()
+        if not sid:
+            return None
+        notice = str(self._pending_notices.pop(sid, "") or "").strip()
+        return notice or None
+
+    def get_followup_context(
+        self,
+        session_id: str,
+        question: str,
+        current_dataset_version: str | None = None,
+    ) -> dict[str, Any] | None:
         if not session_id:
             return None
         self._prepare_session_access(session_id)
@@ -830,6 +853,10 @@ class SessionContextStore:
 
         history = self._history.get(session_id)
         if not history:
+            return None
+        latest_dataset_version = str((history[-1] if history else {}).get("dataset_version") or "").strip()
+        if current_dataset_version is not None and latest_dataset_version != str(current_dataset_version or "").strip():
+            self._pending_notices[session_id] = "Ngữ cảnh hội thoại đã được đặt lại vì dữ liệu vừa được import lại."
             return None
 
         # Implicit KPI-topic switch (e.g. "OEE theo ngày…" after a customer/
@@ -870,6 +897,7 @@ class SessionContextStore:
                         "previous_sql": (history[-1] if history else {}).get("sql", ""),
                         "previous_columns": list((history[-1] if history else {}).get("columns", []) or []),
                         "previous_planner": (history[-1] if history else {}).get("planner") or {},
+                        "dataset_version": (history[-1] if history else {}).get("dataset_version", ""),
                         "focus_dimension": str(backtrack_scope.get("key_field", "")).strip().lower(),
                         "focus_values": focus_values,
                         "preview_focus_values": backtrack_scope.get("preview") or focus_values[: self._max_values],
@@ -935,6 +963,7 @@ class SessionContextStore:
                 "previous_sql": latest.get("sql", ""),
                 "previous_columns": list(latest.get("columns", []) or []),
                 "previous_planner": latest.get("planner") or {},
+                "dataset_version": latest.get("dataset_version", ""),
                 "focus_dimension": focus_dimension,
                 "focus_values": focus_values,
                 "scope_size": len(focus_values),
@@ -963,6 +992,7 @@ class SessionContextStore:
             "previous_sql": previous.get("sql", ""),
             "previous_columns": list(previous.get("columns", []) or []),
             "previous_planner": previous.get("planner") or {},
+            "dataset_version": previous.get("dataset_version", ""),
             "focus_dimension": focus_dimension,
             "focus_values": source_values,
             "preview_focus_values": source_scope.get("preview") or resolved_reference.get("preview_source_values", []) or source_values[: self._max_values],

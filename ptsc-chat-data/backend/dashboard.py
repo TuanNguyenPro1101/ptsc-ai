@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import re
+from calendar import monthrange
+from datetime import datetime
 from typing import Any
 
 from agents.investigation import investigation_supported
@@ -446,11 +449,69 @@ def _coerce_issue_records(items: list[dict[str, Any]] | None) -> list[dict[str, 
     return out
 
 
+def _finding_severity_to_issue_severity(value: str) -> str:
+    normalized = str(value or "").strip().lower()
+    if normalized == "critical":
+        return "critical"
+    if normalized == "warning":
+        return "medium"
+    return "low"
+
+
+def _affected_kpis_for_finding(finding: dict[str, Any]) -> list[str]:
+    table = str(finding.get("table") or "").strip().lower()
+    mapping = {
+        "fact_sales_order": ["sales_revenue", "gross_margin_by_sku", "otd_pct"],
+        "fact_downtime": ["downtime_hours_by_reason"],
+        "fact_production_run": ["oee", "production_yield", "defect_rate"],
+        "fact_ar_aging": ["ar_days_outstanding"],
+        "fact_invoice": ["ar_days_outstanding"],
+        "fact_inventory_on_hand": ["inventory_on_hand_days"],
+    }
+    return list(mapping.get(table, []))
+
+
+def _data_issue_from_finding(finding: dict[str, Any], *, index: int) -> dict[str, Any]:
+    table = str(finding.get("table") or "").strip()
+    column = str(finding.get("column") or "").strip()
+    issue_id = str(finding.get("id") or "").strip() or f"dq_{str(finding.get('check') or 'issue').strip()}_{index}"
+    sample_values = [str(item).strip() for item in (finding.get("sample_values") or []) if str(item).strip()]
+    return {
+        "id": issue_id,
+        "title": str(finding.get("message_vi") or finding.get("message") or "Phát hiện vấn đề dữ liệu.").strip(),
+        "severity": _finding_severity_to_issue_severity(str(finding.get("severity") or "")),
+        "scope": {
+            "table": table or None,
+            "field": column or None,
+        },
+        "impacted": {},
+        "sample_values": sample_values,
+        "affected_kpis": _affected_kpis_for_finding(finding),
+        "business_impact": str(finding.get("impact_vi") or "").strip() or None,
+        "likely_cause": "",
+        "remediation_steps": [str(finding.get("suggested_fix_vi") or "").strip()] if str(finding.get("suggested_fix_vi") or "").strip() else [],
+        "actions": [],
+        "owner": None,
+        "status": "open",
+        "source_batch_id": None,
+        "created_at": str(finding.get("created_at") or utcnow_iso()),
+        "resolved_at": None,
+        "evidence": [],
+    }
+
+
 def _current_issues(org: dict[str, Any]) -> list[dict[str, Any]]:
     org_id = str(org.get("org_id") or "default")
     artifact = _latest_data_health_artifact(org_id)
     artifact_content = dict(getattr(artifact, "content", None) or {})
     current_issues = _coerce_issue_records(list(artifact_content.get("data_issues") or []))
+    if not current_issues:
+        fallback_findings = list(artifact_content.get("detailed_findings") or [])
+        current_issues = _coerce_issue_records([
+            _data_issue_from_finding(finding, index=index)
+            for index, finding in enumerate(fallback_findings, start=1)
+            if isinstance(finding, dict)
+        ])
     # Readiness→DataIssue conversion (build_readiness_data_issues) belongs to the C bucket — the
     # shared DataIssue contract — which is a deferred fast-follow. The dashboard's honest locked/
     # partial states already come from readiness_ready + value-presence, so here we surface only the
@@ -496,6 +557,39 @@ def _trend_change(rows: list[dict[str, Any]], value_column: str) -> tuple[float 
     change_pct = None if previous_value == 0 else (change_abs / abs(previous_value))
     comparison_period = f"So với {previous_period}" if previous_period else None
     return change_abs, change_pct, comparison_period, comparison_scope
+
+
+def _mark_partial_latest_period(
+    *,
+    freshness_ts: str | None,
+    comparison_kind: str,
+    change_abs: float | None,
+    change_pct: float | None,
+    comparison_period: str | None,
+    period_payload: dict[str, Any],
+) -> tuple[float | None, float | None, str | None, dict[str, Any], str | None]:
+    if str(comparison_kind or "") != "trend":
+        return change_abs, change_pct, comparison_period, period_payload, None
+    latest_period = str(period_payload.get("current") or "").strip()
+    if not latest_period or not re.fullmatch(r"\d{4}-\d{2}", latest_period):
+        return change_abs, change_pct, comparison_period, period_payload, None
+    if not freshness_ts:
+        return change_abs, change_pct, comparison_period, period_payload, None
+    try:
+        freshness_dt = datetime.fromisoformat(str(freshness_ts).replace("Z", "+00:00"))
+    except ValueError:
+        return change_abs, change_pct, comparison_period, period_payload, None
+
+    period_year, period_month = [int(part) for part in latest_period.split("-")]
+    if freshness_dt.year != period_year or freshness_dt.month != period_month:
+        return change_abs, change_pct, comparison_period, period_payload, None
+    if freshness_dt.day >= monthrange(period_year, period_month)[1]:
+        return change_abs, change_pct, comparison_period, period_payload, None
+
+    next_payload = dict(period_payload)
+    next_payload["incomplete_current_period"] = True
+    note = "Kỳ hiện tại chưa trọn nên ORCA tạm ẩn delta để tránh so sánh lệch với kỳ đầy đủ trước đó."
+    return None, None, "Kỳ hiện tại chưa trọn", next_payload, note
 
 
 def _build_entity_payload(spec: dict[str, Any], row: dict[str, Any] | None) -> dict[str, Any]:
@@ -600,6 +694,14 @@ def _build_card(
         change_abs, change_pct, comparison_period, period_payload = _trend_change(rows, value_column)
     else:
         period_payload = {"kind": "snapshot"}
+    change_abs, change_pct, comparison_period, period_payload, partial_period_note = _mark_partial_latest_period(
+        freshness_ts=freshness_ts,
+        comparison_kind=str(spec.get("comparison_kind") or ""),
+        change_abs=change_abs,
+        change_pct=change_pct,
+        comparison_period=comparison_period,
+        period_payload=period_payload,
+    )
     issue_hits = _metric_issues(metric_id, issues)
     state, state_note = _card_state(
         value=value,
@@ -627,7 +729,7 @@ def _build_card(
             "entity": _build_entity_payload(spec, row),
         },
         "state": state,
-        "state_note": state_note,
+        "state_note": partial_period_note or state_note,
         "ask_orca_question": str(spec.get("question") or "").strip(),
     }
 
@@ -729,7 +831,7 @@ def build_dashboard(org: dict[str, Any], access_context: dict[str, Any]) -> dict
 
     # AI overview: regenerated once per import (cached on active_imported_at),
     # fail-open to a deterministic summary on any LLM/cache error.
-    ai_summary = resolve_dashboard_summary(
+    ai_summary, ai_summary_source = resolve_dashboard_summary(
         org_id=org_id,
         import_key=freshness_ts,
         cards=cards,
@@ -747,5 +849,6 @@ def build_dashboard(org: dict[str, Any], access_context: dict[str, Any]) -> dict
         "cards": cards,
         "charts": charts,
         "ai_summary": ai_summary,
+        "ai_summary_source": ai_summary_source,
         "note": None,
     }

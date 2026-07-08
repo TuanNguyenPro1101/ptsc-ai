@@ -970,6 +970,47 @@ def _validate_sql_column_references(sql: str, *, cte_names: set[str] | None = No
         raise ValueError(f"Unknown selected column: {candidate}")
 
 
+def _window_alias_filter_error(sql: str, raw_message: str) -> str | None:
+    lowered_message = raw_message.lower()
+    if "misuse of aliased window function" in lowered_message or "window functions are not allowed in where" in lowered_message:
+        return (
+            "SQL không tương thích cú pháp runtime: "
+            f"{raw_message}. Không dùng alias của window function trực tiếp trong WHERE; "
+            "hãy bọc bằng CTE/subquery rồi lọc ở SELECT ngoài."
+        )
+
+    aliases = {
+        alias.lower()
+        for alias in re.findall(
+            r"\bover\s*\([^)]*\)\s+as\s+([a-zA-Z_][a-zA-Z0-9_]*)\b",
+            sql,
+            flags=re.IGNORECASE,
+        )
+    }
+    if not aliases:
+        return None
+
+    missing_alias_match = re.search(
+        r'column\s+"?([a-zA-Z_][a-zA-Z0-9_]*)"?\s+does not exist',
+        raw_message,
+        flags=re.IGNORECASE,
+    )
+    if not missing_alias_match:
+        return None
+
+    missing_alias = str(missing_alias_match.group(1) or "").strip().lower()
+    if missing_alias not in aliases:
+        return None
+    if not re.search(rf"\bwhere\b[\s\S]*\b{re.escape(missing_alias)}\b", sql, flags=re.IGNORECASE):
+        return None
+
+    return (
+        "SQL không tương thích cú pháp runtime: "
+        f"{raw_message}. Không dùng alias của window function trực tiếp trong WHERE; "
+        "hãy bọc bằng CTE/subquery rồi lọc ở SELECT ngoài."
+    )
+
+
 def validate_sql_or_raise(sql: str, strategy: str | None = None) -> str:
     cleaned = sql.strip()
     if not cleaned:
@@ -1000,10 +1041,15 @@ def validate_sql_or_raise(sql: str, strategy: str | None = None) -> str:
     used_tables = extract_tables(sql_no_trailing)
     # CTE names defined in WITH clauses are virtual and must be excluded from the
     # real-table allowlist check (they never map to a physical table).
-    cte_names = _extract_cte_names(sql_no_trailing)
+    raw_cte_names = _extract_cte_names(sql_no_trailing)
+    physical_tables = {t.lower() for t in ALLOWED_TABLES}
+    colliding_ctes = sorted(name for name in raw_cte_names if name in physical_tables)
+    if colliding_ctes:
+        raise ValueError(f"CTE alias collides with physical table name: {', '.join(colliding_ctes)}")
+    cte_names = set(raw_cte_names)
     # Subquery aliases (FROM (...) alias) are also virtual
     cte_names |= {a.lower() for a in _extract_subquery_aliases(sql_no_trailing)}
-    allowed = {t.lower() for t in ALLOWED_TABLES} | cte_names
+    allowed = physical_tables | cte_names
     disallowed_tables = [t for t in used_tables if t not in allowed]
     if disallowed_tables:
         raise ValueError(f"Disallowed table access: {', '.join(disallowed_tables)}")
@@ -1549,6 +1595,9 @@ async def _execute_sql_query(db_path: str, sql: str) -> tuple[list[dict], list[s
     except (sqlite3.OperationalError, RuntimeError) as exc:
         raw_message = str(exc).strip()
         lowered = raw_message.lower()
+        window_alias_error = _window_alias_filter_error(sql, raw_message)
+        if window_alias_error:
+            raise ValueError(window_alias_error) from exc
         if "interrupted" in lowered:
             raise TimeoutError(
                 f"SQL execution exceeded timeout ({timeout_seconds:.1f}s)"
@@ -1559,12 +1608,6 @@ async def _execute_sql_query(db_path: str, sql: str) -> tuple[list[dict], list[s
             raise ValueError(_relation_missing_message(raw_message)) from exc
         if "no such column" in lowered:
             raise ValueError(f"SQL không tương thích schema hiện tại: {raw_message}") from exc
-        if "misuse of aliased window function" in lowered:
-            raise ValueError(
-                "SQL không tương thích cú pháp SQLite runtime: "
-                f"{raw_message}. Không dùng alias của window function trực tiếp trong WHERE; "
-                "hãy bọc bằng CTE/subquery rồi lọc ở SELECT ngoài."
-            ) from exc
         # Any other OperationalError (ambiguous column, syntax errors, window function misuse variants, etc.)
         # must be wrapped as ValueError so the correction loop in run_pipeline can handle it.
         raise ValueError(f"SQL không hợp lệ hoặc lỗi SQLite runtime: {raw_message}") from exc
@@ -1930,7 +1973,6 @@ def _build_capability_gap_response(
         "capability_gap": {
             "kind": "capability_gap",
             "message_vi": f"Câu này cần {missing_str} — workspace chưa có dữ liệu đó.",
-            "missing_tables": missing_tables,
             "missing_labels": missing_labels,
             "unlock_hint": unlock_hint,
         },
@@ -2044,7 +2086,7 @@ def _check_coverage_gap(
         return None  # fail-open: coverage check error must never block the pipeline
 
 
-def _dataset_cache_meta(access_context: dict[str, Any] | None) -> dict[str, str]:
+def resolve_dataset_cache_state(access_context: dict[str, Any] | None) -> tuple[dict[str, str], bool]:
     org_id = str((access_context or {}).get("org_id") or "default").strip() or "default"
     try:
         from org_store import get_org
@@ -2059,9 +2101,15 @@ def _dataset_cache_meta(access_context: dict[str, Any] | None) -> dict[str, str]
             )
             if part
         )
+        cache_safe = True
     except Exception:
         dataset_version = ""
-    return {"org_id": org_id, "dataset_version": dataset_version}
+        cache_safe = False
+    return {"org_id": org_id, "dataset_version": dataset_version}, cache_safe
+
+
+def _dataset_cache_meta(access_context: dict[str, Any] | None) -> dict[str, str]:
+    return resolve_dataset_cache_state(access_context)[0]
 
 
 # ── #7: current-period empty → latest-period fallback ───────────────────────
@@ -2104,12 +2152,13 @@ async def run_pipeline(
     heuristic = heuristic_plan(question, primary_intent=primary_intent)
     heuristic_profile = _planner_profile_name(heuristic)
     uses_external_sql_generator = getattr(generate_sql, "__module__", "") != "llm"
+    dataset_cache_meta, dataset_cache_safe = resolve_dataset_cache_state(access_context)
     cache_meta = {
         "primary_intent": primary_intent or "",
         "heuristic_profile": heuristic_profile,
         "planner_rationale": heuristic.rationale or "",
         "followup": bool(conversation_context),
-        **_dataset_cache_meta(access_context),
+        **dataset_cache_meta,
     }
 
     # Step 1: Cache
@@ -2117,6 +2166,7 @@ async def run_pipeline(
         conversation_context is None
         and not bool((access_context or {}).get("rbac_enabled"))
         and not uses_external_sql_generator
+        and dataset_cache_safe
     )
     if use_cache:
         cached = get_query_cache(question, cache_meta=cache_meta)

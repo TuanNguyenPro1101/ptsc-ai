@@ -5,6 +5,7 @@ import {
   commitCurrentOrgImport,
   deleteOrgDocument,
   getCurrentOrgDataCoverage,
+  getCurrentOrg,
   getCurrentOrgSetupState,
   getOrgDocuments,
   listTemplates,
@@ -41,6 +42,7 @@ interface SetupWizardProps {
   usage?: OrgUsageResponse | null;
   aiExcelImportState?: OrgFeatureSettingState | null;
   onWorkspaceRefresh: () => Promise<void> | void;
+  onAskQuestion?: (question: string) => void;
   onExit: () => void;
   initialStep?: number;
   /** When true, ignore org.onboarding_completed_at and force starting at
@@ -151,6 +153,12 @@ function hasImportOptions(options: {
   );
 }
 
+function waitMs(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, ms);
+  });
+}
+
 function confidenceBadge(score: number): { label: string; className: string } {
   if (score >= 0.85) {
     return { label: 'Cao', className: 'bg-emerald-100 text-emerald-800' };
@@ -174,7 +182,7 @@ function columnDecisionLabel(status: DataImportMappingPlan['files'][number]['she
   return { label: 'Đề xuất', className: 'bg-slate-200 text-slate-700' };
 }
 
-export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWorkspaceRefresh, onExit, initialStep = 0, forceInitialStep = false, hideDocUpload = false }: SetupWizardProps) {
+export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWorkspaceRefresh, onAskQuestion, onExit, initialStep = 0, forceInitialStep = false, hideDocUpload = false }: SetupWizardProps) {
   const [currentStep, setCurrentStep] = useState(forceInitialStep ? initialStep : deriveInitialStep(org, initialStep));
   const [templates, setTemplates] = useState<TemplateCatalogEntry[]>([]);
   const [templatesLoading, setTemplatesLoading] = useState(false);
@@ -600,6 +608,7 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
     setStepLoading('commit');
     setActionError('');
     setActionMessage('');
+    const previousBatchId = String(org.active_import_batch_id || importCommitBatchId || '').trim();
     try {
       const commitArgs = files.length === 1 ? files[0] : files;
       const draftCommitOptions = {
@@ -633,6 +642,37 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
       }
       setCurrentStep(STEP_INDEX_BY_ID.done);
     } catch (error) {
+      let acceptedBatchId = '';
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        if (attempt > 0) {
+          await waitMs(1500);
+        }
+        try {
+          const currentOrg = await getCurrentOrg();
+          const nextBatchId = String(currentOrg.active_import_batch_id || '').trim();
+          if (nextBatchId && nextBatchId !== previousBatchId) {
+            acceptedBatchId = nextBatchId;
+            break;
+          }
+        } catch {
+          // best-effort status probe only
+        }
+      }
+
+      if (acceptedBatchId) {
+        setImportCommitBatchId(acceptedBatchId);
+        setImportPreview(null);
+        setEditedMappingPlan(null);
+        setImportFilesAndRef([]);
+        setReplaceConfirmed(false);
+        safeWritePreview(org.org_id, null);
+        await Promise.resolve(onWorkspaceRefresh());
+        await persistSetupStep('done', true);
+        setCurrentStep(STEP_INDEX_BY_ID.done);
+        setActionMessage('Commit vẫn đang xử lý ở máy chủ. ORCA đã nhận batch mới nên chưa cần retry; workspace sẽ tự cập nhật khi hoàn tất.');
+        return;
+      }
+
       setActionError(error instanceof Error ? error.message : 'Không thể commit import.');
     } finally {
       setStepLoading('');
@@ -1271,7 +1311,9 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
                       ? (importPreview.summary.skipped_tables_count ?? 0) > 0
                         ? `Import một phần: ${importPreview.summary.committable_tables_count ?? 0} bảng đủ điều kiện, ${importPreview.summary.skipped_tables_count ?? 0} bảng bị bỏ qua. ${warnCount > 0 ? `${warnCount} cảnh báo phụ.` : ''}`
                         : `Sẵn sàng commit. ${warnCount > 0 ? `${warnCount} cảnh báo không chặn.` : 'Không có lỗi.'}`
-                      : blockCount > 0
+                      : blockCount > 0 && committableCount > 0
+                        ? `Import một phần: ${committableCount} bảng đủ điều kiện, ${blockCount} lỗi chặn sẽ khiến các bảng còn lại bị bỏ qua.`
+                        : blockCount > 0
                         ? `Còn ${blockCount} lỗi chặn — chưa có bảng nào đủ điều kiện import.`
                         : 'Cần xác nhận lại mapping ở bước upload trước khi commit.'}
                   </p>
@@ -1428,7 +1470,10 @@ export function SetupWizard({ org, usage = null, aiExcelImportState = null, onWo
                         <li key={q.id}>
                           <button
                             type="button"
-                            onClick={onExit}
+                            onClick={() => {
+                              onAskQuestion?.(q.text);
+                              onExit();
+                            }}
                             title="Bấm để đóng wizard và hỏi trong chat"
                             className="w-full rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2 text-left text-xs font-medium text-emerald-800 transition hover:bg-emerald-100"
                           >

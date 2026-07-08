@@ -21,6 +21,7 @@ interface Props {
   onRenameSession: (id: string, title: string) => void;
   onDeleteSession: (id: string) => void;
   onNewChat: () => void;
+  sessionHistoryNotice?: string | null;
   lockedReason?: string;
   placeholder?: string;
   isOffline?: boolean;
@@ -44,6 +45,7 @@ export function ChatPanel({
   onRenameSession,
   onDeleteSession,
   onNewChat,
+  sessionHistoryNotice,
   lockedReason,
   placeholder,
   isOffline = false,
@@ -54,6 +56,7 @@ export function ChatPanel({
 }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [showHistory, setShowHistory] = useState(false);
+  const requestInFlight = Boolean(messages[messages.length - 1]?.isLoading);
   const historyEnabled =
     String(import.meta.env.VITE_PUBLIC_DEMO_MODE || '').trim().toLowerCase() !== 'true';
 
@@ -122,6 +125,11 @@ export function ChatPanel({
             onClose={() => setShowHistory(false)}
           />
         )}
+        {sessionHistoryNotice && (
+          <div className="border-t border-amber-100 bg-amber-50 px-4 py-2 text-xs text-amber-800">
+            {sessionHistoryNotice}
+          </div>
+        )}
       </div>
 
       {/* ── Messages ── */}
@@ -164,11 +172,11 @@ export function ChatPanel({
         ) : (
           <div className="px-3 pt-2.5 pb-3 space-y-2">
             {/* Suggestion chips */}
-            <SuggestionChips suggestions={suggestions} onSelect={onSendMessage} />
+            <SuggestionChips suggestions={suggestions} onSelect={onSendMessage} disabled={requestInFlight} />
             {/* Input box */}
             <InputBar
               onSend={onSendMessage}
-              disabled={messages[messages.length - 1]?.isLoading}
+              disabled={requestInFlight}
               placeholder={placeholder}
               webSearchState={webSearchState}
               webSearchMode={webSearchMode}

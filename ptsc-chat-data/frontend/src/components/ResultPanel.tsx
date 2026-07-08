@@ -89,6 +89,32 @@ function formatMetric(value: number): string {
   return value.toLocaleString('vi-VN', { maximumFractionDigits: 2 });
 }
 
+function deriveInvestigationPeriod(data: QueryResponse): string {
+  const explicit = String(data.investigation_period || '').trim();
+  if (explicit) return explicit;
+  const rows = Array.isArray(data.rows) ? data.rows : [];
+  if (!rows.length) return '';
+  const columns = Array.isArray(data.columns) ? data.columns : [];
+  const candidateColumn = columns.find((column) => {
+    const normalized = String(column || '').trim().toLowerCase();
+    return normalized === 'period'
+      || ['date', 'run_date', 'order_date', 'invoice_date', 'snapshot_date', 'incident_date'].includes(normalized);
+  });
+  if (!candidateColumn) return '';
+  const values = rows
+    .map((row) => String(row?.[candidateColumn] ?? '').trim())
+    .filter(Boolean)
+    .sort();
+  const latest = values[values.length - 1] || '';
+  const monthMatch = latest.match(/^(\d{4})-(\d{2})(?:-\d{2})?$/);
+  if (monthMatch) return `${monthMatch[2]}/${monthMatch[1]}`;
+  const quarterMatch = latest.match(/^(\d{4})-Q([1-4])$/i);
+  if (quarterMatch) return `Q${quarterMatch[2]} ${quarterMatch[1]}`;
+  const yearMatch = latest.match(/^(\d{4})$/);
+  if (yearMatch) return yearMatch[1];
+  return '';
+}
+
 function formatWithUnit(value: number, unit?: MetricUnit): string {
   if (unit?.family === 'currency_vnd') {
     const scale = unit.scale || 1;
@@ -127,6 +153,15 @@ function sanitizeDisplayText(text: string, columnLabels: Record<string, string>)
   }
 
   return output;
+}
+
+function isMissingWorkspaceDataSummary(summary: string): boolean {
+  const normalized = String(summary || '').toLowerCase();
+  return (
+    normalized.includes('import thêm dữ liệu')
+    || (normalized.includes('sheet') && normalized.includes('chưa có dữ liệu'))
+    || normalized.includes('chưa có giá trị hợp lệ')
+  );
 }
 
 function buildFallbackChartDescription(
@@ -211,6 +246,7 @@ function ReadonlyActionCard({ action }: { action: ActionItem }) {
 export function ResultPanel({ data, isAdmin = false, onDrillClick, onBrushDrill }: { data: QueryResponse; isAdmin?: boolean; onDrillClick?: (dimension: string, value: string, yKey?: string, yLabel?: string) => void; onBrushDrill?: (dimension: string, dateFrom: string, dateTo: string, yKey?: string, yLabel?: string) => void }) {
   const [activeTab, setActiveTab] = useState<'overview' | 'data'>('overview');
   const publicDemoMode = PUBLIC_DEMO_MODE;
+  const emptyStateNeedsImport = isMissingWorkspaceDataSummary(data.insight?.summary || '');
 
   // Task 4: Compute data freshness from result rows (max date column value)
   const dataFreshness = useMemo(() => {
@@ -232,6 +268,12 @@ export function ResultPanel({ data, isAdmin = false, onDrillClick, onBrushDrill 
     }
     return maxDate ? maxDate.slice(0, 10) : null;
   }, [data.rows, data.columns]);
+  const investigationMetric = String(data.planner?.kpis?.[0] || '').trim();
+  const investigationSupported = Boolean(data.investigation_supported && investigationMetric);
+  const investigationPeriod = deriveInvestigationPeriod(data);
+  const investigationBlockedMessage = investigationSupported && !investigationPeriod
+    ? 'Cần ít nhất một kỳ dữ liệu rõ ràng trong kết quả hiện tại để điều tra biến động.'
+    : null;
   const handleExportPdf = () => {
     document.body.style.overflow = '';
     window.dispatchEvent(new CustomEvent('orca:before-print'));
@@ -297,11 +339,14 @@ export function ResultPanel({ data, isAdmin = false, onDrillClick, onBrushDrill 
     const costCol = firstCurrencyMatch([/cost/i, /chi.?phi/i, /chi.?phí/i]);
     const profitCol = firstCurrencyMatch([/profit/i, /loi.?nhuan/i, /lợi.?nhuận/i]);
 
+    const scopedSumLabel = (base: string) =>
+      queryMode === 'ranking' ? `${base} của ${rows.length} dòng hiển thị` : base;
+
     if (FINANCIAL_MODES.has(queryMode)) {
       if (revenueCol)
-        items.push({ key: 'revenue', label: 'Tổng doanh thu', value: formatWithUnit(sumColumn(revenueCol), unitMeta[revenueCol]), tone: 'text-emerald-700 bg-emerald-50 border-emerald-100' });
+        items.push({ key: 'revenue', label: scopedSumLabel('Tổng doanh thu'), value: formatWithUnit(sumColumn(revenueCol), unitMeta[revenueCol]), tone: 'text-emerald-700 bg-emerald-50 border-emerald-100' });
       if (costCol)
-        items.push({ key: 'cost', label: 'Tổng chi phí', value: formatWithUnit(sumColumn(costCol), unitMeta[costCol]), tone: 'text-amber-700 bg-amber-50 border-amber-100' });
+        items.push({ key: 'cost', label: scopedSumLabel('Tổng chi phí'), value: formatWithUnit(sumColumn(costCol), unitMeta[costCol]), tone: 'text-amber-700 bg-amber-50 border-amber-100' });
       // Profit: a real profit column wins; otherwise derive from revenue − cost
       // (sound arithmetic on two additive currency columns, not a guess).
       if (profitCol)
@@ -327,13 +372,13 @@ export function ResultPanel({ data, isAdmin = false, onDrillClick, onBrushDrill 
     if (oeeCol)
       items.push({ key: 'oee', label: 'OEE bình quân', value: formatWithUnit(avgColumn(oeeCol), unitMeta[oeeCol] || { family: 'ratio', precision: 1 }), tone: 'text-cyan-700 bg-cyan-50 border-cyan-100' });
     if (actualQtyCol)
-      items.push({ key: 'volume', label: 'Tổng sản lượng', value: formatWithUnit(sumColumn(actualQtyCol), unitMeta[actualQtyCol]), tone: 'text-emerald-700 bg-emerald-50 border-emerald-100' });
+      items.push({ key: 'volume', label: scopedSumLabel('Tổng sản lượng'), value: formatWithUnit(sumColumn(actualQtyCol), unitMeta[actualQtyCol]), tone: 'text-emerald-700 bg-emerald-50 border-emerald-100' });
     if (inventoryCol)
-      items.push({ key: 'inventory', label: 'Tồn kho', value: formatWithUnit(sumColumn(inventoryCol), unitMeta[inventoryCol]), tone: 'text-blue-700 bg-blue-50 border-blue-100' });
+      items.push({ key: 'inventory', label: scopedSumLabel('Tồn kho'), value: formatWithUnit(sumColumn(inventoryCol), unitMeta[inventoryCol]), tone: 'text-blue-700 bg-blue-50 border-blue-100' });
     if (wipCol)
-      items.push({ key: 'wip', label: 'WIP', value: formatWithUnit(sumColumn(wipCol), unitMeta[wipCol]), tone: 'text-violet-700 bg-violet-50 border-violet-100' });
+      items.push({ key: 'wip', label: scopedSumLabel('WIP'), value: formatWithUnit(sumColumn(wipCol), unitMeta[wipCol]), tone: 'text-violet-700 bg-violet-50 border-violet-100' });
     if (downtimeCol)
-      items.push({ key: 'downtime', label: 'Dừng máy', value: formatWithUnit(sumColumn(downtimeCol), unitMeta[downtimeCol]), tone: 'text-amber-700 bg-amber-50 border-amber-100' });
+      items.push({ key: 'downtime', label: scopedSumLabel('Dừng máy'), value: formatWithUnit(sumColumn(downtimeCol), unitMeta[downtimeCol]), tone: 'text-amber-700 bg-amber-50 border-amber-100' });
 
     return items.length > 0 ? items : null;
   }, [data.columns, data.rows, data.query_mode, data.planner?.query_mode, data.unit_metadata]);
@@ -509,9 +554,19 @@ export function ResultPanel({ data, isAdmin = false, onDrillClick, onBrushDrill 
 
         {(!data.rows || data.rows.length === 0) && !data.rag_hits?.length && activeTab === 'overview' && data.latency_ms > 0 && (
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-center space-y-2">
-            <p className="text-sm font-semibold text-amber-800">Không tìm thấy dữ liệu cho truy vấn này</p>
+            <p className="text-sm font-semibold text-amber-800">
+              {emptyStateNeedsImport ? 'Workspace chưa có đủ dữ liệu cho truy vấn này' : 'Không có bản ghi nào khớp bộ lọc hiện tại'}
+            </p>
             <p className="text-xs text-amber-700 leading-relaxed">
-              Bạn có thể chưa tải lên dữ liệu cho chủ đề này. Hãy vào <strong>Quản lý workspace → Thiết lập</strong> để tải dữ liệu Excel hoặc kiểm tra template đã chọn.
+              {emptyStateNeedsImport ? (
+                <>
+                  Bạn có thể chưa tải lên dữ liệu cho chủ đề này. Hãy vào <strong>Quản lý workspace → Thiết lập</strong> để tải dữ liệu Excel hoặc kiểm tra template đã chọn.
+                </>
+              ) : (
+                <>
+                  Câu hỏi đã chạy hợp lệ nhưng không có dòng nào thỏa điều kiện hiện tại. Thử nới thời gian, bỏ bớt bộ lọc hoặc đổi chiều phân tích để xem thêm dữ liệu.
+                </>
+              )}
             </p>
           </div>
         )}
@@ -653,10 +708,11 @@ export function ResultPanel({ data, isAdmin = false, onDrillClick, onBrushDrill 
             )}
 
             {/* F3: Investigation trigger — shown on analytics results when fully loaded */}
-            {data.planner && (
+            {data.planner && investigationSupported && (
               <InvestigationTrigger
-                metric={data.planner.kpis?.[0] || ''}
-                period={data.planner.time_grain || ''}
+                metric={investigationMetric}
+                period={investigationPeriod}
+                autoRunBlockedMessage={investigationBlockedMessage}
                 ready={data.latency_ms > 0}
               />
             )}
