@@ -579,6 +579,7 @@ export interface BriefingListResponse {
   history: BriefingHistoryItem[];
   org_tier: string;
   flag_enabled: boolean;
+  actor_user_id?: string;
 }
 
 export interface OrgReadinessResponse {

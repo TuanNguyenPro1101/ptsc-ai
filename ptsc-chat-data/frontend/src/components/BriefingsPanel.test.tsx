@@ -28,7 +28,7 @@ vi.mock('../api', () => ({
 const SCHEDULE = {
   id: 7,
   org_id: 'org_alpha',
-  owner_user_id: 'member@example.com',
+  owner_user_id: 'user-member-1',
   name: 'ORCA Daily Brief',
   frequency: 'daily',
   send_time: '07:30',
@@ -43,8 +43,8 @@ const SCHEDULE = {
     evidence_link: true,
     cta: true,
   },
-  recipients: ['member@example.com'],
-  created_by: 'member@example.com',
+  recipients: ['user-member-1'],
+  created_by: 'user-member-1',
   created_at: '2026-05-21T00:00:00Z',
   updated_at: '2026-05-21T00:00:00Z',
 };
@@ -64,8 +64,8 @@ describe('BriefingsPanel', () => {
     mockCreateBriefing.mockResolvedValue(SCHEDULE);
     mockSendTestBriefing.mockResolvedValue({ ok: true, status: 'sent' });
     mockListCurrentOrgMembers.mockResolvedValue([
-      { org_id: 'org_alpha', user_id: 'admin@example.com', user_email: 'admin@example.com', role: 'admin', joined_at: '2026-05-21T00:00:00Z' },
-      { org_id: 'org_alpha', user_id: 'member@example.com', user_email: 'member@example.com', role: 'viewer', joined_at: '2026-05-21T00:00:00Z' },
+      { org_id: 'org_alpha', user_id: 'user-admin-1', user_email: 'admin@example.com', role: 'admin', joined_at: '2026-05-21T00:00:00Z' },
+      { org_id: 'org_alpha', user_id: 'user-member-1', user_email: 'member@example.com', role: 'viewer', joined_at: '2026-05-21T00:00:00Z' },
     ]);
   });
 
@@ -81,6 +81,7 @@ describe('BriefingsPanel', () => {
       history: [],
       org_tier: 'starter',
       flag_enabled: true,
+      actor_user_id: 'user-member-1',
     });
 
     render(<BriefingsPanel org={MEMBER_ORG} userEmail="member@example.com" />);
@@ -92,7 +93,7 @@ describe('BriefingsPanel', () => {
 
   it('shows internal recipient checklist for growth admins', async () => {
     mockListBriefings.mockResolvedValue({
-      items: [{ ...SCHEDULE, owner_user_id: 'admin@example.com', recipients: ['admin@example.com', 'member@example.com'] }],
+      items: [{ ...SCHEDULE, owner_user_id: 'user-admin-1', recipients: ['user-admin-1', 'user-member-1'] }],
       history: [
         {
           run_id: 88,
@@ -101,15 +102,16 @@ describe('BriefingsPanel', () => {
           generated_at: '2026-05-21T00:31:00Z',
           status: 'sent',
           delivery_count: 1,
-          owner_user_id: 'other-admin@example.com',
+          owner_user_id: 'user-other-admin',
           name: 'Finance Brief',
           recipient_email: 'member@example.com',
-          recipient_user_id: 'member@example.com',
+          recipient_user_id: 'user-member-1',
           delivery_status: 'sent',
         },
       ],
       org_tier: 'growth',
       flag_enabled: true,
+      actor_user_id: 'user-admin-1',
     });
 
     render(
@@ -137,15 +139,16 @@ describe('BriefingsPanel', () => {
           generated_at: '2026-05-21T00:30:10Z',
           status: 'sent',
           delivery_count: 1,
-          owner_user_id: 'member@example.com',
+          owner_user_id: 'user-member-1',
           name: 'ORCA Daily Brief',
           recipient_email: 'member@example.com',
-          recipient_user_id: 'member@example.com',
+          recipient_user_id: 'user-member-1',
           delivery_status: 'sent',
         },
       ],
       org_tier: 'starter',
       flag_enabled: true,
+      actor_user_id: 'user-member-1',
     };
     mockListBriefings
       .mockResolvedValueOnce({
@@ -153,6 +156,7 @@ describe('BriefingsPanel', () => {
         history: [],
         org_tier: 'starter',
         flag_enabled: true,
+        actor_user_id: 'user-member-1',
       })
       .mockResolvedValueOnce(refreshed);
 
@@ -175,6 +179,7 @@ describe('BriefingsPanel', () => {
       history: [],
       org_tier: 'starter',
       flag_enabled: true,
+      actor_user_id: 'user-member-1',
     });
 
     const user = userEvent.setup();
@@ -195,6 +200,7 @@ describe('BriefingsPanel', () => {
       history: [],
       org_tier: 'starter',
       flag_enabled: true,
+      actor_user_id: 'user-member-1',
     });
 
     const { container, rerender } = render(<BriefingsPanel org={MEMBER_ORG} userEmail="member@example.com" />);
@@ -206,5 +212,26 @@ describe('BriefingsPanel', () => {
     await waitFor(() => {
       expect(container).toBeEmptyDOMElement();
     });
+  });
+
+  it('renders non-owned schedules as read-only for admins', async () => {
+    mockListBriefings.mockResolvedValue({
+      items: [{ ...SCHEDULE, owner_user_id: 'user-member-1' }],
+      history: [],
+      org_tier: 'growth',
+      flag_enabled: true,
+      actor_user_id: 'user-admin-1',
+    });
+
+    render(
+      <BriefingsPanel
+        org={{ ...MEMBER_ORG, role: 'admin', tier: 'growth' }}
+        userEmail="admin@example.com"
+      />
+    );
+
+    expect(await screen.findByText(/chế độ chỉ đọc/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send test' })).toBeDisabled();
+    expect(screen.getByLabelText('Enabled')).toBeDisabled();
   });
 });

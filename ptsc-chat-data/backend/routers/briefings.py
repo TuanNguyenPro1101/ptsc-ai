@@ -70,6 +70,7 @@ async def list_briefings(request: Request):
         "history": history,
         "org_tier": str((org or {}).get("tier") or ""),
         "flag_enabled": True,
+        "actor_user_id": str(access_context.get("user_id") or ""),
     }
 
 

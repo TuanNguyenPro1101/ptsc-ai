@@ -145,28 +145,31 @@ export function BriefingsPanel({ org, userEmail }: BriefingsPanelProps) {
     refreshData().catch(() => undefined);
   }, [isPaid, isAdminRole, supportsRecipients, org.org_id]);
 
-  const ownSchedules = useMemo(() => {
+  const visibleSchedules = useMemo(() => {
     const items = payload?.items || [];
-    const currentUser = normalize(userEmail);
-    if (!currentUser) return items;
-    const mine = items.filter((item) => normalize(item.owner_user_id) === currentUser);
-    return mine.length > 0 ? mine : items;
-  }, [payload?.items, userEmail]);
+    return items;
+  }, [payload?.items]);
+  const actorUserId = normalize(payload?.actor_user_id || userEmail);
+  const ownedSchedules = useMemo(() => {
+    if (!actorUserId) return visibleSchedules;
+    const mine = visibleSchedules.filter((item) => normalize(item.owner_user_id) === actorUserId);
+    return mine.length > 0 ? mine : visibleSchedules;
+  }, [actorUserId, visibleSchedules]);
 
   useEffect(() => {
-    if (!ownSchedules.length) {
+    if (!visibleSchedules.length) {
       setSelectedScheduleId(null);
       return;
     }
     const requestedBriefingId = Number(searchParams.get('briefing_id') || '');
-    if (Number.isFinite(requestedBriefingId) && ownSchedules.some((item) => item.id === requestedBriefingId)) {
+    if (Number.isFinite(requestedBriefingId) && visibleSchedules.some((item) => item.id === requestedBriefingId)) {
       setSelectedScheduleId(requestedBriefingId);
       return;
     }
-    if (!ownSchedules.some((item) => item.id === selectedScheduleId)) {
-      setSelectedScheduleId(ownSchedules[0].id);
+    if (!visibleSchedules.some((item) => item.id === selectedScheduleId)) {
+      setSelectedScheduleId(ownedSchedules[0]?.id || visibleSchedules[0].id);
     }
-  }, [ownSchedules, selectedScheduleId, searchParams]);
+  }, [ownedSchedules, selectedScheduleId, searchParams, visibleSchedules]);
 
   useEffect(() => {
     if (requestedTab !== 'briefings') return;
@@ -177,9 +180,11 @@ export function BriefingsPanel({ org, userEmail }: BriefingsPanelProps) {
   }, [requestedTab, loading]);
 
   const selectedSchedule =
-    ownSchedules.find((item) => item.id === selectedScheduleId) ||
-    ownSchedules[0] ||
+    visibleSchedules.find((item) => item.id === selectedScheduleId) ||
+    ownedSchedules[0] ||
+    visibleSchedules[0] ||
     null;
+  const selectedScheduleOwned = selectedSchedule ? (!actorUserId || normalize(selectedSchedule.owner_user_id) === actorUserId) : true;
   const relevantHistory = isAdminRole
     ? payload?.history || []
     : (payload?.history || []).filter((item) => (selectedSchedule ? item.briefing_id === selectedSchedule.id : true));
@@ -192,7 +197,7 @@ export function BriefingsPanel({ org, userEmail }: BriefingsPanelProps) {
     setNotice('');
     try {
       const created = await createBriefing({
-        name: supportsMultiple ? `ORCA Daily Brief ${ownSchedules.length + 1}` : undefined,
+        name: supportsMultiple ? `ORCA Daily Brief ${ownedSchedules.length + 1}` : undefined,
       });
       setNotice('Đã tạo briefing mới.');
       await refreshData();
@@ -210,7 +215,7 @@ export function BriefingsPanel({ org, userEmail }: BriefingsPanelProps) {
     sections?: Record<string, boolean>;
     recipients?: string[];
   }) {
-    if (!selectedSchedule) return;
+    if (!selectedSchedule || !selectedScheduleOwned) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -226,7 +231,7 @@ export function BriefingsPanel({ org, userEmail }: BriefingsPanelProps) {
   }
 
   async function handleSendTest() {
-    if (!selectedSchedule) return;
+    if (!selectedSchedule || !selectedScheduleOwned) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -281,12 +286,12 @@ export function BriefingsPanel({ org, userEmail }: BriefingsPanelProps) {
   }
 
   const emptyState = !loading && !selectedSchedule;
-  const activeMineCount = ownSchedules.filter((item) => item.enabled).length;
+  const activeMineCount = ownedSchedules.filter((item) => item.enabled).length;
   const collapsedSummary = loading
     ? 'Đang tải…'
-    : ownSchedules.length === 0
+    : visibleSchedules.length === 0
     ? 'Chưa bật briefing nào'
-    : `${activeMineCount}/${ownSchedules.length} đang bật · 07:30 ICT`;
+    : `${activeMineCount}/${visibleSchedules.length} đang bật · 07:30 ICT`;
 
   return (
     <section
@@ -381,9 +386,9 @@ export function BriefingsPanel({ org, userEmail }: BriefingsPanelProps) {
 
       {selectedSchedule && (
         <div className="mt-4 space-y-4">
-          {ownSchedules.length > 1 && (
+          {visibleSchedules.length > 1 && (
             <div className="flex flex-wrap gap-2">
-              {ownSchedules.map((item) => (
+              {visibleSchedules.map((item) => (
                 <button
                   key={item.id}
                   type="button"
@@ -408,13 +413,18 @@ export function BriefingsPanel({ org, userEmail }: BriefingsPanelProps) {
                   <p className="mt-1 text-xs text-slate-500">
                     Daily only · {selectedSchedule.send_time} · {selectedSchedule.timezone}
                   </p>
+                  {!selectedScheduleOwned && (
+                    <p className="mt-2 text-xs font-medium text-amber-700">
+                      Đang xem briefing của user khác ở chế độ chỉ đọc.
+                    </p>
+                  )}
                 </div>
                 <label className="inline-flex items-center gap-2 rounded-full bg-white px-3 py-1.5 text-sm font-semibold text-slate-700">
                   <input
                     type="checkbox"
                     checked={selectedSchedule.enabled}
                     onChange={(event) => patchSchedule({ enabled: event.target.checked }).catch(() => undefined)}
-                    disabled={busy}
+                    disabled={busy || !selectedScheduleOwned}
                     className="h-4 w-4 rounded border-slate-300 text-cyan-600 focus:ring-cyan-500"
                   />
                   Enabled
@@ -430,7 +440,7 @@ export function BriefingsPanel({ org, userEmail }: BriefingsPanelProps) {
                         type="checkbox"
                         checked={selectedSchedule.kpi_set.includes(item.name)}
                         onChange={() => toggleKpi(item.name)}
-                        disabled={busy}
+                        disabled={busy || !selectedScheduleOwned}
                         className="mt-0.5 h-4 w-4 rounded border-slate-300 text-cyan-600 focus:ring-cyan-500"
                       />
                       <span>{item.label}</span>
@@ -448,7 +458,7 @@ export function BriefingsPanel({ org, userEmail }: BriefingsPanelProps) {
                         type="checkbox"
                         checked={Boolean(selectedSchedule.sections?.[item.key])}
                         onChange={() => toggleSection(item.key)}
-                        disabled={busy}
+                        disabled={busy || !selectedScheduleOwned}
                         className="mt-0.5 h-4 w-4 rounded border-slate-300 text-cyan-600 focus:ring-cyan-500"
                       />
                       <span>{item.label}</span>
@@ -472,7 +482,7 @@ export function BriefingsPanel({ org, userEmail }: BriefingsPanelProps) {
                   <button
                     type="button"
                     onClick={() => handleSendTest().catch(() => undefined)}
-                    disabled={busy}
+                    disabled={busy || !selectedScheduleOwned}
                     className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     Send test
@@ -490,7 +500,7 @@ export function BriefingsPanel({ org, userEmail }: BriefingsPanelProps) {
                             type="checkbox"
                             checked={selectedSchedule.recipients.includes(userId)}
                             onChange={() => toggleRecipient(userId)}
-                            disabled={busy}
+                            disabled={busy || !selectedScheduleOwned}
                             className="mt-0.5 h-4 w-4 rounded border-slate-300 text-cyan-600 focus:ring-cyan-500"
                           />
                           <span>

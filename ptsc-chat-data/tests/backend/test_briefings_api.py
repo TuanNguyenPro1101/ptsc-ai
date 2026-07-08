@@ -153,6 +153,21 @@ def test_trial_org_cannot_use_briefings(tmp_path: Path) -> None:
         _restore_settings(originals)
 
 
+def test_list_briefings_returns_actor_user_id(tmp_path: Path) -> None:
+    originals, db_path = _patch_settings(tmp_path)
+    try:
+        _seed_org(db_path, org_id="org-growth", tier="growth", admin_email="admin@example.com")
+        headers = _auth_headers(secret="super-secret", org_id="org-growth", email="admin@example.com", role="admin")
+        with TestClient(main.app) as client:
+            created = _create_briefing(client, headers)
+            assert created.status_code == 200, created.text
+            resp = client.get("/api/briefings", headers=headers)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["actor_user_id"] == "admin@example.com"
+    finally:
+        _restore_settings(originals)
+
+
 def test_member_can_only_create_self_briefing(tmp_path: Path) -> None:
     originals, db_path = _patch_settings(tmp_path)
     try:

@@ -568,7 +568,7 @@ def detect_anomalies(
                         "label": label,
                         "type": "below_target",
                         "severity": "warn",
-                        "message": f"Current value is below the default target ({target}).",
+                        "message": f"Giá trị hiện tại thấp hơn mục tiêu mặc định ({target}).",
                     }
                 )
             if target_mode == "max" and float(value) > float(target):
@@ -578,7 +578,7 @@ def detect_anomalies(
                         "label": label,
                         "type": "above_target",
                         "severity": "warn",
-                        "message": f"Current value is above the default threshold ({target}).",
+                        "message": f"Giá trị hiện tại vượt ngưỡng mặc định ({target}).",
                     }
                 )
 
@@ -592,7 +592,7 @@ def detect_anomalies(
                         "label": label,
                         "type": "data_stale",
                         "severity": "critical" if stale_days > stale_threshold_days * 2 else "warn",
-                        "message": f"Data is {stale_days} days old (threshold: {stale_threshold_days} days).",
+                        "message": f"Dữ liệu đã cũ {stale_days} ngày (ngưỡng: {stale_threshold_days} ngày).",
                     }
                 )
     return anomalies
@@ -600,7 +600,7 @@ def detect_anomalies(
 
 def _kpi_table_markdown(snapshots: list[dict[str, Any]]) -> str:
     lines = [
-        "| KPI | Current | Prior | Delta | As of |",
+        "| KPI | Hiện tại | Kỳ trước | Chênh lệch | Dữ liệu đến |",
         "| --- | ---: | ---: | ---: | --- |",
     ]
     for item in snapshots:
@@ -614,28 +614,55 @@ def _kpi_table_markdown(snapshots: list[dict[str, Any]]) -> str:
 
 def _anomaly_markdown(anomalies: list[dict[str, Any]], *, include_all: bool) -> str:
     if not anomalies:
-        return "- No material anomalies detected in this briefing window."
+        return "- Không có bất thường trọng yếu trong kỳ briefing này."
     lines: list[str] = []
     for item in anomalies:
         if not include_all and item.get("type") != "data_stale":
             continue
         lines.append(f"- [{str(item.get('severity') or '').upper()}] {item.get('label')}: {item.get('message')}")
-    return "\n".join(lines) if lines else "- No anomaly highlights enabled for this tier."
+    return "\n".join(lines) if lines else "- Tier hiện tại chưa bật phần nổi bật bất thường ngoài kiểm tra độ mới dữ liệu."
 
 
 def _data_quality_markdown(anomalies: list[dict[str, Any]]) -> str:
     stale = [item for item in anomalies if item.get("type") == "data_stale"]
     if not stale:
-        return "Data freshness checks passed for the metrics included in this email."
+        return "Kiểm tra độ mới dữ liệu đều đạt cho các KPI trong email này."
     return "\n".join(f"- {item.get('label')}: {item.get('message')}" for item in stale)
 
 
 def _headline_fallback(org_name: str, anomalies: list[dict[str, Any]]) -> str:
     if any(item.get("severity") == "critical" for item in anomalies):
-        return f"{org_name}: urgent exceptions need review this morning."
+        return f"{org_name}: có ngoại lệ khẩn cần rà soát ngay trong sáng nay."
     if anomalies:
-        return f"{org_name}: a few KPI shifts need attention today."
-    return f"{org_name}: KPI performance is stable in the latest briefing window."
+        return f"{org_name}: có vài dịch chuyển KPI cần theo dõi trong hôm nay."
+    return f"{org_name}: hiệu suất KPI đang ổn định trong kỳ briefing mới nhất."
+
+
+def _render_briefing_sections(*, schedule: dict[str, Any], body_context: dict[str, Any]) -> str:
+    section_flags = schedule.get("sections") if isinstance(schedule.get("sections"), dict) else {}
+
+    def enabled(key: str) -> bool:
+        if not isinstance(section_flags, dict) or key not in section_flags:
+            return True
+        return bool(section_flags.get(key))
+
+    section_blocks: list[tuple[str, str, str]] = [
+        ("headline", "## Tóm tắt điều hành", str(body_context.get("headline") or "").strip()),
+        ("kpi_table", "## Ảnh chụp KPI", str(body_context.get("kpi_table") or "").strip()),
+        ("anomalies", "## Điểm cần chú ý", str(body_context.get("anomaly_list") or "").strip()),
+        ("data_quality", "## Chất lượng dữ liệu", str(body_context.get("data_quality") or "").strip()),
+        ("evidence_link", "## Mở trong ORCA", f"[Mở trong ORCA]({body_context.get('open_url')})"),
+        ("cta", "## Quản lý briefing", f"[Cài đặt → Briefings]({body_context.get('settings_url')})"),
+    ]
+
+    rendered = [
+        f"{title}\n\n{content}"
+        for key, title, content in section_blocks
+        if enabled(key) and content
+    ]
+    if rendered:
+        return "\n\n".join(rendered)
+    return "_Briefing này hiện chưa bật mục nội dung nào._"
 
 
 def _contains_numeric_token(text: str) -> bool:
@@ -697,6 +724,7 @@ def render_briefing_email(
         "support_phone": str(settings.SUPPORT_PHONE or "+84 347 670 303"),  # type: ignore[name-defined]
         "sender_address": str(settings.SUPPORT_ADDRESS or "ORCA AI · Hồ Chí Minh, Việt Nam"),  # type: ignore[name-defined]
     }
+    body_context["sections_markdown"] = _render_briefing_sections(schedule=schedule, body_context=body_context)
     tmpl = _load_template("briefing_daily")
     subject = _render(tmpl.get("subject", "ORCA Daily Brief — {{date}}"), body_context)
     body_md = _render(tmpl.get("body", ""), body_context)
