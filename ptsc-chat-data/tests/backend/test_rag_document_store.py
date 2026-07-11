@@ -119,3 +119,40 @@ def test_delete_sample_corpus_targets_only_sample_docs(monkeypatch) -> None:
     deletes = [s for s in conn.executed if s.strip().upper().startswith("DELETE")]
     assert any("sample_corpus" in s for s in deletes), "must filter on bootstrap=sample_corpus"
     assert any("document_chunks" in s for s in deletes), "must also clear chunks"
+
+
+def test_ensure_document_tables_is_fail_open_when_hnsw_index_build_fails(monkeypatch) -> None:
+    """A pgvector HNSW build that exceeds maintenance_work_mem must NOT crash
+    app startup (2026-07-11 prod incident). The base tables still get created;
+    the vector index build is logged and skipped (RAG degrades to lexical
+    search) instead of taking down the whole application."""
+    from contextlib import contextmanager
+
+    import document_store
+
+    executed: list[str] = []
+
+    class _FakeResult:
+        def fetchone(self):
+            return None
+
+    class _FakeConn:
+        def execute(self, sql, *args, **kwargs):
+            text = str(sql)
+            executed.append(text)
+            if "hnsw" in text.lower():
+                raise RuntimeError("memory required is 60 MB, maintenance_work_mem is 32 MB")
+            return _FakeResult()
+
+    @contextmanager
+    def _fake_connect(*args, **kwargs):
+        yield _FakeConn()
+
+    monkeypatch.setattr(document_store, "_connect", _fake_connect)
+
+    # Must NOT raise even though the HNSW index build fails.
+    document_store.ensure_document_tables()
+
+    joined = " ".join(executed).lower()
+    assert "create table" in joined and "document_chunks" in joined  # base schema still ran
+    assert "hnsw" in joined  # the vector index build was attempted (then skipped)
