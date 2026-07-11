@@ -17,6 +17,9 @@ class ConversationStateStore(Protocol):
     ) -> dict[str, Any] | None:
         ...
 
+    def has_history(self, session_id: str) -> bool:
+        ...
+
     def resolve_clarification_context(
         self,
         session_id: str,
@@ -215,6 +218,14 @@ class RedisConversationStateStore:
         )
         self._save_session(session_id)
         return context
+
+    def has_history(self, session_id: str) -> bool:
+        if not session_id:
+            return False
+        self._load_session(session_id)
+        value = self._store.has_history(session_id)
+        self._save_session(session_id)
+        return value
 
     def resolve_clarification_context(
         self,

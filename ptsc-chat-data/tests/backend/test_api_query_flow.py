@@ -253,6 +253,272 @@ def test_api_query_returns_409_for_ambiguous_generic_followup() -> None:
         main.settings.OPENAI_API_KEY = original_api_key
 
 
+# ---------------------------------------------------------------------------
+# Chat-trust batch Fix 3 — a refinement-style question ("so với tháng 5 thì
+# sao?") in a brand-new session (no prior turns) has no metric to refine; the
+# pipeline used to answer it anyway with a generic, metric-less LLM narrative
+# that silently dropped the "so với" referent. Now it asks which metric
+# instead. Guarded tightly: must not affect a normal fresh question (no
+# refinement markers) or a real follow-up where history exists.
+# ---------------------------------------------------------------------------
+
+def test_api_query_refinement_phrasing_with_empty_session_returns_clarification() -> None:
+    """THE FIX: a refinement marker with zero prior turns -> 409, not a guess."""
+    original_store = main.session_context_store
+    original_run_pipeline = sql_engine.run_pipeline
+    original_api_key = main.settings.OPENAI_API_KEY
+
+    session_id = "session_refine_empty"
+    store = SessionContextStore()  # brand new: no record_turn calls at all
+
+    async def should_not_run_pipeline(_question: str, _db_path: str, conversation_context=None):
+        raise AssertionError("run_pipeline should not be called for an empty-session refinement question")
+
+    main.session_context_store = store
+    sql_engine.run_pipeline = should_not_run_pipeline
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+
+    try:
+        with TestClient(main.app) as client:
+            response = client.post(
+                "/api/query",
+                json={"question": "so với tháng 5 thì sao?", "session_id": session_id},
+            )
+            assert response.status_code == 409, response.text
+            payload = response.json()
+            assert "chỉ số" in payload.get("detail", "").lower()
+    finally:
+        main.session_context_store = original_store
+        sql_engine.run_pipeline = original_run_pipeline
+        main.settings.OPENAI_API_KEY = original_api_key
+
+
+def test_api_query_normal_fresh_question_is_unaffected_by_refinement_guard(tmp_path: Path) -> None:
+    """GUARD (a): a normal fresh question with no refinement markers must be
+    completely unaffected — it still reaches the SQL pipeline and returns 200."""
+    db_path = str(tmp_path / "ptsc_demo.db")
+    session_id = "session_refine_guard_normal_fresh"
+
+    async def fake_generate_sql(_system_prompt: str, _user_prompt: str) -> str:
+        return "SELECT project_id, revenue FROM fact_project_finance LIMIT 5"
+
+    async def fake_insight(_question: str, _sql: str, _rows: list[dict], tables: list[str]):
+        return {
+            "summary": "ok", "trends": [], "anomalies": [], "causes": [], "actions": [],
+            "confidence": 0.9, "data_sources": tables,
+        }
+
+    async def fake_charts(_question: str, _sql: str, _rows: list[dict], _columns: list[str], _tables: list[str]):
+        return []
+
+    monkeypatch_targets = [
+        (sql_engine, "generate_sql", fake_generate_sql),
+        (insight, "generate_insight_payload", fake_insight),
+        (insight, "generate_chart_configs", fake_charts),
+    ]
+    originals = [(obj, name, getattr(obj, name)) for obj, name, _ in monkeypatch_targets]
+    for obj, name, fn in monkeypatch_targets:
+        setattr(obj, name, fn)
+    original_db_path = main.DB_PATH
+    original_settings_db_path = main.settings.DB_PATH
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_auth_enabled = main.settings.AUTH_ENABLED
+    original_ops_store = main.settings.OPERATIONS_STORE
+    original_connector = main.settings.DATA_CONNECTOR
+    main.DB_PATH = db_path
+    main.settings.DB_PATH = db_path
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.AUTH_ENABLED = False
+    main.settings.OPERATIONS_STORE = "sqlite"
+    main.settings.DATA_CONNECTOR = "sqlite"
+    main.session_context_store.clear_session(session_id)
+
+    try:
+        with TestClient(main.app) as client:
+            response = client.post(
+                "/api/query",
+                json={"question": "Doanh thu theo tháng", "session_id": session_id},
+            )
+            assert response.status_code == 200, response.text
+            assert response.json()["insight"]["summary"] == "ok"
+    finally:
+        for obj, name, fn in originals:
+            setattr(obj, name, fn)
+        main.DB_PATH = original_db_path
+        main.settings.DB_PATH = original_settings_db_path
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.AUTH_ENABLED = original_auth_enabled
+        main.settings.OPERATIONS_STORE = original_ops_store
+        main.settings.DATA_CONNECTOR = original_connector
+        main.session_context_store.clear_session(session_id)
+
+
+def test_api_query_fresh_topN_question_naming_a_metric_is_not_clarified(tmp_path: Path) -> None:
+    """GUARD (c): a fresh first question that carries a REFINEMENT_MARKERS token
+    ("top 5") but ALSO names a metric ("doanh thu") is self-contained and must
+    be answered (200), not clarified (409). Locks the over-fire the detect_kpis
+    guard prevents — without it "Top 5 dự án theo doanh thu" wrongly 409s."""
+    db_path = str(tmp_path / "ptsc_demo.db")
+    session_id = "session_refine_guard_topn_metric"
+
+    async def fake_generate_sql(_system_prompt: str, _user_prompt: str) -> str:
+        return "SELECT project_id, revenue FROM fact_project_finance LIMIT 5"
+
+    async def fake_insight(_question: str, _sql: str, _rows: list[dict], tables: list[str]):
+        return {
+            "summary": "ok", "trends": [], "anomalies": [], "causes": [], "actions": [],
+            "confidence": 0.9, "data_sources": tables,
+        }
+
+    async def fake_charts(_question: str, _sql: str, _rows: list[dict], _columns: list[str], _tables: list[str]):
+        return []
+
+    monkeypatch_targets = [
+        (sql_engine, "generate_sql", fake_generate_sql),
+        (insight, "generate_insight_payload", fake_insight),
+        (insight, "generate_chart_configs", fake_charts),
+    ]
+    originals = [(obj, name, getattr(obj, name)) for obj, name, _ in monkeypatch_targets]
+    for obj, name, fn in monkeypatch_targets:
+        setattr(obj, name, fn)
+    original_db_path = main.DB_PATH
+    original_settings_db_path = main.settings.DB_PATH
+    original_api_key = main.settings.OPENAI_API_KEY
+    original_auth_enabled = main.settings.AUTH_ENABLED
+    original_ops_store = main.settings.OPERATIONS_STORE
+    original_connector = main.settings.DATA_CONNECTOR
+    main.DB_PATH = db_path
+    main.settings.DB_PATH = db_path
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+    main.settings.AUTH_ENABLED = False
+    main.settings.OPERATIONS_STORE = "sqlite"
+    main.settings.DATA_CONNECTOR = "sqlite"
+    main.session_context_store.clear_session(session_id)
+
+    try:
+        with TestClient(main.app) as client:
+            response = client.post(
+                "/api/query",
+                json={"question": "Top 5 dự án theo doanh thu", "session_id": session_id},
+            )
+            assert response.status_code == 200, response.text
+    finally:
+        for obj, name, fn in originals:
+            setattr(obj, name, fn)
+        main.DB_PATH = original_db_path
+        main.settings.DB_PATH = original_settings_db_path
+        main.settings.OPENAI_API_KEY = original_api_key
+        main.settings.AUTH_ENABLED = original_auth_enabled
+        main.settings.OPERATIONS_STORE = original_ops_store
+        main.settings.DATA_CONNECTOR = original_connector
+        main.session_context_store.clear_session(session_id)
+
+
+def test_api_query_real_followup_with_history_is_unaffected_by_refinement_guard() -> None:
+    """GUARD (b): a real follow-up where history exists and successfully
+    resolves a scope must be unaffected — followup_context is not None, so the
+    new guard never even evaluates has_history()."""
+    original_store = main.session_context_store
+    original_run_pipeline = sql_engine.run_pipeline
+    original_api_key = main.settings.OPENAI_API_KEY
+
+    session_id = "session_refine_guard_real_followup"
+    store = SessionContextStore()
+    store.record_turn(
+        session_id=session_id,
+        question="top 5 dự án theo doanh thu",
+        sql="SELECT project_name, revenue FROM dim_project LIMIT 5",
+        columns=["project_name", "revenue"],
+        rows=[{"project_name": "A", "revenue": 100}, {"project_name": "B", "revenue": 90}],
+    )
+
+    async def fake_pipeline(_question: str, _db_path: str, conversation_context=None):
+        return {
+            "question": "top 5 dự án theo doanh thu, chỉ lấy top 3 thôi",
+            "sql": "SELECT project_name, revenue FROM dim_project LIMIT 3",
+            "columns": ["project_name", "revenue"],
+            "rows": [{"project_name": "A", "revenue": 100}],
+            "entity_resolutions": [],
+            "cached": False,
+            "tables_used": ["dim_project"],
+            "query_mode": "ranking",
+            "planner": {"strategy": "deterministic", "complexity": "low"},
+        }
+
+    main.session_context_store = store
+    sql_engine.run_pipeline = fake_pipeline
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+
+    try:
+        with TestClient(main.app) as client:
+            response = client.post(
+                "/api/query",
+                json={"question": "chỉ lấy top 3 thôi", "session_id": session_id},
+            )
+            assert response.status_code == 200, response.text
+    finally:
+        main.session_context_store = original_store
+        sql_engine.run_pipeline = original_run_pipeline
+        main.settings.OPENAI_API_KEY = original_api_key
+
+
+def test_api_query_topic_switch_with_history_is_not_treated_as_empty_session() -> None:
+    """Regression guard beyond the brief's literal ask: a session that HAS
+    history, but where get_followup_context returns None for some other
+    reason (e.g. the KPI-topic-switch guard — "OEE theo ngày trong tháng gần
+    nhất" after a customer/revenue query, see test_followup_topic_switch.py),
+    must NOT be treated as an "empty session" — that would re-ask for a metric
+    the question already named. has_history() is what tells these apart from
+    a genuinely brand-new session."""
+    original_store = main.session_context_store
+    original_run_pipeline = sql_engine.run_pipeline
+    original_api_key = main.settings.OPENAI_API_KEY
+
+    session_id = "session_refine_guard_topic_switch"
+    store = SessionContextStore()
+    store.record_turn(
+        session_id=session_id,
+        question="Top 5 khách hàng theo doanh thu",
+        sql="SELECT customer_name, sales_revenue FROM x",
+        columns=["customer_name", "sales_revenue"],
+        rows=[{"customer_name": "Acme", "sales_revenue": 337}],
+        planner={"intent": "customer", "kpis": ["sales_revenue"]},
+    )
+    # Force get_followup_context to behave as it does for a real topic switch
+    # (returns None) without depending on the KPI-detection heuristic's own
+    # correctness here — that mechanism has its own dedicated regression tests.
+    store.get_followup_context = lambda *a, **k: None
+
+    async def fake_pipeline(_question: str, _db_path: str, conversation_context=None):
+        return {
+            "question": "OEE theo ngày trong tháng gần nhất",
+            "sql": "SELECT run_date, oee FROM fact_production_run LIMIT 5",
+            "columns": ["run_date", "oee"],
+            "rows": [{"run_date": "2026-06-01", "oee": 0.8}],
+            "entity_resolutions": [],
+            "cached": False,
+            "tables_used": ["fact_production_run"],
+            "query_mode": "trend",
+            "planner": {"strategy": "deterministic", "complexity": "low"},
+        }
+
+    main.session_context_store = store
+    sql_engine.run_pipeline = fake_pipeline
+    main.settings.OPENAI_API_KEY = "sk-test-key"
+
+    try:
+        with TestClient(main.app) as client:
+            response = client.post(
+                "/api/query",
+                json={"question": "OEE theo ngày trong tháng gần nhất", "session_id": session_id},
+            )
+            assert response.status_code == 200, response.text
+    finally:
+        main.session_context_store = original_store
+        sql_engine.run_pipeline = original_run_pipeline
+        main.settings.OPENAI_API_KEY = original_api_key
+
+
 def test_api_query_greeting_or_help_bypasses_pipeline_and_logs_request_intent(tmp_path: Path) -> None:
     original_run_pipeline = sql_engine.run_pipeline
     original_api_key = main.settings.OPENAI_API_KEY

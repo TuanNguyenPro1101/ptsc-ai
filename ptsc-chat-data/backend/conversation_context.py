@@ -547,6 +547,20 @@ class SessionContextStore:
 
         return top_candidate, ambiguity_info
 
+    def has_history(self, session_id: str) -> bool:
+        """True when this session has at least one recorded turn.
+
+        Used by routers/query.py to tell "brand new session" apart from the
+        several OTHER reasons get_followup_context can return None (topic
+        reset, dataset-version change, the KPI-topic-switch guard) — those all
+        require history to already exist, so they must not be treated as an
+        empty session (chat-trust Fix 3)."""
+        sid = str(session_id or "").strip()
+        if not sid:
+            return False
+        self._prepare_session_access(sid)
+        return bool(self._history.get(sid))
+
     def resolve_clarification_context(
         self,
         session_id: str,

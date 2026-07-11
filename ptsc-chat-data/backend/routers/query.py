@@ -19,6 +19,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 
 from config import settings
+from conversation_context import SessionContextStore
 from document_store import search_documents
 from feature_settings_store import resolve_sql_rag_fusion_feature_state, resolve_web_search_feature_state
 from mdm import mdm_resolver
@@ -104,6 +105,38 @@ _WEB_FUSION_SQL_SIGNAL = re.compile(
     r"khach\s*hang|customer|sku|san\s*pham|machine|may|kpi|so\s*lieu|du\s*lieu)\b",
     flags=re.IGNORECASE,
 )
+
+# Fix 3 (chat-trust batch): a refinement-style question ("so với tháng 5 thì
+# sao?") in a session with NO prior turns has no metric to refine — answering
+# it anyway silently drops the "so với" referent. Ask which metric instead of
+# guessing. Kept separate from the entity-ambiguity clarification prompt
+# above/below (different cause: no metric named vs. multiple matching entity
+# groups).
+_METRIC_REFINEMENT_CLARIFICATION_PROMPT = "Bạn muốn so sánh chỉ số nào? (ví dụ: doanh thu, OEE, tỷ lệ giao đúng hạn)"
+
+
+def _is_empty_session_refinement(question: str, followup_context: dict[str, Any] | None, session_store: Any, session_id: str) -> bool:
+    """True only for a refinement-marker question in a session with ZERO prior
+    turns. Deliberately narrower than "followup_context is None" — several
+    OTHER things also return None (topic reset, dataset-version change, the
+    KPI-topic-switch guard in conversation_context._is_kpi_topic_switch) and
+    all of those require history to already exist, so gating on has_history()
+    (not just followup_context) avoids re-asking for a metric the question
+    already named (e.g. "OEE theo ngày trong tháng gần nhất" after a customer
+    query — see test_followup_topic_switch.py)."""
+    if followup_context is not None:
+        return False
+    if not SessionContextStore._looks_like_refinement_followup(question):
+        return False
+    # A fresh question that already NAMES a metric is self-contained and must be
+    # answered, not clarified. REFINEMENT_MARKERS matches self-contained scoping
+    # phrases too ("top 5", "năm nay", "latest") — so "Top 5 dự án theo doanh
+    # thu" would wrongly clarify without this. Only a metric-LESS refinement
+    # ("so với tháng 5 thì sao?") actually dangles.
+    from planner_intent import detect_kpis
+    if detect_kpis(question):
+        return False
+    return not session_store.has_history(session_id)
 
 
 def _record_trial_query_success(access_context: dict[str, Any], snapshot: dict[str, Any]) -> int:
@@ -743,6 +776,9 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
         if isinstance(ambiguity, dict) and ambiguity.get("requires_clarification"):
             raise HTTPException(status_code=409, detail=_clarification_prompt_from_ambiguity(ambiguity))
 
+        if _is_empty_session_refinement(req.question, followup_context, _main.session_context_store, req.session_id):
+            raise HTTPException(status_code=409, detail=_METRIC_REFINEMENT_CLARIFICATION_PROMPT)
+
         sql_started = time.perf_counter()
         query_db_path = _resolve_query_db_path(access_context)
         await mdm_resolver.load_from_db(query_db_path)
@@ -1344,6 +1380,10 @@ async def query_stream(req: QueryRequest, request: Request):
                     "error",
                     _public_error_payload(409, _clarification_prompt_from_ambiguity(ambiguity), options=_clarification_detail_from_ambiguity(ambiguity).get("options")),
                 )
+                return
+
+            if _is_empty_session_refinement(req.question, followup_context, _main.session_context_store, req.session_id):
+                yield _sse_envelope("error", _public_error_payload(409, _METRIC_REFINEMENT_CLARIFICATION_PROMPT))
                 return
 
             sql_started = time.perf_counter()
