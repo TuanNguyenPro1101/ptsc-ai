@@ -234,6 +234,16 @@ _INTERNAL_PIPELINE_ERROR_MARKERS = (
     "model returned empty sql",
     "sql không tương thích schema hiện tại",
     "sql không hợp lệ hoặc lỗi sqlite runtime",
+    # F5 hardening (CTO nghiệm thu 2026-07-11): the D6-exact leak was the plan-profile
+    # WRAPPER message raised at sql_engine.py:2774 —
+    # "Planner profile '<name>' chưa đáp ứng: Thiếu bảng bắt buộc: dim_asset, ..." —
+    # which embeds raw table names via the joined residual_violations (e.g. :1553) but
+    # matched none of the lower-level markers above. Redact the wrapper + its
+    # table-name violation so this class can never reach chat via any path, not only
+    # the (now layer-1-closed) heavy-asset follow-up.
+    "planner profile",
+    "chưa đáp ứng",
+    "thiếu bảng bắt buộc",
 )
 
 _HONEST_ABSTAIN_MESSAGE = (

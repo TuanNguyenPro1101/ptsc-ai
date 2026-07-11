@@ -103,6 +103,22 @@ def test_sanitize_pipeline_error_detail_passes_through_honest_messages():
     assert _sanitize_pipeline_error_detail(honest) == honest
 
 
+def test_sanitize_pipeline_error_detail_redacts_d6_exact_plan_profile_message():
+    # CTO nghiệm thu 2026-07-11: the EXACT message QA saw leaked to chat is the
+    # plan-profile wrapper (sql_engine.py:2774) embedding the raw required-table
+    # violation (:1553) — it matched none of the lower-level markers, so it must be
+    # explicitly redacted or the defense-in-depth layer misses its own target class.
+    raw = (
+        "Planner profile 'generic:ranking:summary:asset_downtime_hours' chưa đáp ứng: "
+        "Thiếu bảng bắt buộc: dim_asset, fact_asset_utilization"
+    )
+    sanitized = _sanitize_pipeline_error_detail(raw)
+    assert "dim_asset" not in sanitized
+    assert "fact_asset_utilization" not in sanitized
+    assert "asset_downtime_hours" not in sanitized
+    assert sanitized != raw
+
+
 def test_warn_if_heavy_leak_at_plan_time_fires_for_nonheavy_leaked_table(caplog):
     with request_context_scope(RequestContext(org_id="mechanical_manufacturing")):
         with caplog.at_level(logging.WARNING):
