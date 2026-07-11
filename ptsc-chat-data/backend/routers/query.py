@@ -62,6 +62,7 @@ from routers._query_pipeline import (
     _build_rag_sources_payload,
     _build_missing_data_insight,
     _maybe_empty_table_insight,
+    _cache_key_version,
     _capture_user_memory_signal,
     _clarification_detail_from_ambiguity,
     _clarification_prompt_from_ambiguity,
@@ -77,6 +78,7 @@ from schemas import (
     ChartDrillLineage,
     ChartDrillRequest,
     ChartDrillResponse,
+    EvidencePackage,
     InsightResponse,
     ObservabilitySummary,
     PublicQueryResponse,
@@ -813,6 +815,17 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
             data_period_notice=_merge_user_notice(followup_notice, res.get("data_period_notice")),
             investigation_supported=investigation_ok,
             investigation_period=investigation_period,
+            evidence=EvidencePackage.build(
+                sql=res["sql"],
+                question=res["question"],
+                schema_version=str(settings.SCHEMA_VERSION) if hasattr(settings, "SCHEMA_VERSION") else "",
+                cache_key_version=_cache_key_version(),
+                persona_id=getattr(req, "persona_id", None),
+                source_tables=res.get("tables_used") or [],
+                pii_masked=bool(access_context.get("pii_masked")),
+                rbac_role=str(access_context.get("role") or ""),
+                cache_layer="hit" if res.get("cached") else "miss",
+            ),
         )
 
         # Fail-open user memory capture — must not affect response
@@ -857,6 +870,7 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
                     "fewshot" if res.get("few_shot_examples_used") else ""
                 )
             )),
+            evidence_token=response.evidence.reproducibility_token if response.evidence else "",
         )
         _emit_runtime_alerts(
             correction_attempts=int(res.get("correction_attempts", 0) or 0),
@@ -1434,6 +1448,17 @@ async def query_stream(req: QueryRequest, request: Request):
             latency = int((time.time() - start) * 1000)
             record_stage_latency("time_to_final_answer", latency)
             observability = finalize_trace(trace_id, total_latency_ms=latency)
+            evidence = EvidencePackage.build(
+                sql=res["sql"],
+                question=res["question"],
+                schema_version=str(settings.SCHEMA_VERSION) if hasattr(settings, "SCHEMA_VERSION") else "",
+                cache_key_version=_cache_key_version(),
+                persona_id=getattr(req, "persona_id", None),
+                source_tables=res.get("tables_used") or [],
+                pii_masked=bool(access_context.get("pii_masked")),
+                rbac_role=str(access_context.get("role") or ""),
+                cache_layer="hit" if res.get("cached") else "miss",
+            )
             _append_query_log(
                 req, res.get("tables_used", []), latency, res.get("cached", False),
                 query_id=query_id, sql=res.get("sql", ""), query_mode=res.get("query_mode"),
@@ -1459,6 +1484,7 @@ async def query_stream(req: QueryRequest, request: Request):
                         "fewshot" if res.get("few_shot_examples_used") else ""
                     )
                 )),
+                evidence_token=evidence.reproducibility_token,
             )
             _emit_runtime_alerts(
                 correction_attempts=int(res.get("correction_attempts", 0) or 0),
@@ -1495,6 +1521,7 @@ async def query_stream(req: QueryRequest, request: Request):
                 data_period_notice=_merge_user_notice(followup_notice, res.get("data_period_notice")),
                 investigation_supported=investigation_ok,
                 investigation_period=investigation_period,
+                evidence=evidence,
             )
             _main.session_context_store.record_turn(
                 session_id=req.session_id,
