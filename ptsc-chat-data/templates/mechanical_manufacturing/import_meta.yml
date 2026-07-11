@@ -52,6 +52,8 @@
     "fact_invoice.due_date": { "label_vi": "Ngày đến hạn", "format": "YYYY-MM-DD" },
     "fact_invoice.status": { "label_vi": "Trạng thái hóa đơn", "enum_values": ["open", "partial", "paid", "overdue", "cancelled"], "enum_strict": true },
     "fact_ar_aging.snapshot_date": { "label_vi": "Ngày chụp công nợ", "format": "YYYY-MM-DD" },
-    "fact_ar_aging.bucket": { "label_vi": "Nhóm tuổi nợ", "enum_values": ["current", "1-30", "31-60", "61-90", "90+"], "enum_strict": true }
+    "fact_ar_aging.bucket": { "label_vi": "Nhóm tuổi nợ", "enum_values": ["current", "1-30", "31-60", "61-90", "90+"], "enum_strict": true },
+    "fact_ar_aging.days_outstanding": { "label_vi": "Số ngày quá hạn", "required_override": true },
+    "fact_ar_aging.outstanding_amount": { "label_vi": "Số tiền còn nợ", "required_override": true }
   }
 }

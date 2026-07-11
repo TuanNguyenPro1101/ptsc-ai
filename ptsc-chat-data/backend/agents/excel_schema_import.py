@@ -207,6 +207,22 @@ def _is_numeric_string(text: str) -> bool:
         return False
 
 
+def _is_zero_or_blank(value: Any) -> bool:
+    """True for None/blank/0 — the value a required numeric column collapses to when its
+    mapped source column resolves to nothing (F6: silent zero-fill on a dropped mapping)."""
+    if value in {None, ""}:
+        return True
+    if isinstance(value, (int, float)):
+        return value == 0
+    cleaned = str(value).strip().replace(",", "")
+    if not cleaned:
+        return True
+    try:
+        return float(cleaned) == 0
+    except (ValueError, TypeError):
+        return False
+
+
 def _normalize(value: Any) -> str:
     text = str(value or "").strip().lower()
     if not text:
@@ -1551,6 +1567,40 @@ def _canonical_tables_from_plan(
                         f"({bad_cols_str}) — mapping nghi sai."
                     ),
                     fix=f"Kiểm tra lại cột nguồn được map sang '{bad_cols_str}'.",
+                ))
+                continue
+
+            # F6 (brief 2026-07-11): a REQUIRED numeric column that is mapped (so it passed
+            # the missing-required-columns gate above) but resolves to 0 on EVERY row is the
+            # silent-data-loss signature — a manual mapping that didn't actually apply, or a
+            # source column with no real values. Never report "Import thành công" on that;
+            # skip the table like the other fail-closed guards above. Needs >=3 rows so a
+            # tiny legitimate fixture (e.g. 1-2 genuinely-zero rows) doesn't false-positive.
+            required_numeric_cols = numeric_col_names & required_col_names
+            all_zero_required = sorted(
+                col for col in required_numeric_cols
+                if col not in bad_numeric
+                and len(valid_rows) >= 3
+                and all(_is_zero_or_blank(row.get(col)) for row in valid_rows)
+            )
+            if all_zero_required:
+                zero_cols_str = ", ".join(all_zero_required)
+                committable_tables.discard(target_table)
+                tables.pop(target_table, None)
+                skipped_tables.append({
+                    "table": target_table,
+                    "reason": "required_numeric_column_all_zero",
+                    "missing_columns": all_zero_required,
+                })
+                block_issues.append(_mapping_issue(
+                    sheet=target_table,
+                    code="required_numeric_column_all_zero",
+                    severity="block",
+                    message=(
+                        f"Bảng '{target_table}' có cột bắt buộc {zero_cols_str} bằng 0 ở toàn bộ "
+                        f"{len(valid_rows)} dòng — nghi ngờ mapping chưa được áp dụng hoặc dữ liệu nguồn trống."
+                    ),
+                    fix=f"Kiểm tra lại cột nguồn được map sang '{zero_cols_str}' trước khi import.",
                 ))
                 continue
 
