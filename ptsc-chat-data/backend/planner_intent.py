@@ -206,7 +206,11 @@ TEMPLATE_KPI_KEYWORDS = {
         # B2 — channel MoM (narrow: channel + comparison/growth signal)
         ("sales_by_channel", re.compile(r"(k[eê]nh.*(t[aă]ng\s*tr[uư][oở]ng|so\s*v[oớ]i|mom|t[aă]ng|gi[aả]m)|(t[aă]ng\s*tr[uư][oở]ng|so\s*s[aá]nh|mom).*k[eê]nh)", flags=re.IGNORECASE)),
         ("sales_revenue", re.compile(r"(doanh\s*thu|revenue|doanh\s*s[oố]|sales|b[aá]n\s*h[aà]ng|t[oổ]ng\s*gi[aá]\s*tr[iị]\s*[đd][oơ]n\s*h[aà]ng|order\s*value)", flags=re.IGNORECASE)),
-        ("ar_days_outstanding", re.compile(r"(c[oô]ng\s*n[oợ]|ph[aả]i\s*thu|\bar\b|\bdso\b|accounts\s*receivable|receivables|days\s*outstanding|thu\s*h[oồ]i\s*c[oô]ng\s*n[oợ])", flags=re.IGNORECASE)),
+        # F2 (dev brief 2026-07-11): broadened beyond "công nợ"/"phải thu" to catch
+        # bare "nợ" — covers "nợ nhiều nhất" (who owes most), "còn nợ", "dư nợ", all
+        # of which contain "nợ" as a standalone word. Previously these fell through
+        # to the default sales_revenue KPI (wrong metric entirely).
+        ("ar_days_outstanding", re.compile(r"(c[oô]ng\s*n[oợ]|ph[aả]i\s*thu|\bar\b|\bdso\b|accounts\s*receivable|receivables|days\s*outstanding|thu\s*h[oồ]i\s*c[oô]ng\s*n[oợ]|\bn[oợ]\b)", flags=re.IGNORECASE)),
         ("gross_margin_by_sku", re.compile(r"(gross\s*margin|bi[eê]n\s*l[oợ]i\s*nhu[aậ]n|margin|l[oợ]i\s*nhu[aậ]n|profit)", flags=re.IGNORECASE)),
         ("inventory_on_hand_days", re.compile(r"(t[oồ]n\s*kho|inventory\s*days|days\s*on\s*hand|\bdoh\b|stock\s*days)", flags=re.IGNORECASE)),
         ("wip_value", re.compile(r"(\bwip\b|h[aà]ng\s*d[oở]\s*dang|work\s*in\s*progress)", flags=re.IGNORECASE)),

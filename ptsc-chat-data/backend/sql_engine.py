@@ -1584,8 +1584,16 @@ def _validate_sql_result_against_plan(
     if plan.query_mode in {"ranking", "trend", "comparison", "risk"} and not order_clause:
         violations.append("Thiếu ORDER BY cho truy vấn xếp hạng/so sánh/xu hướng/rủi ro")
 
-    if plan.query_mode in {"ranking", "risk"} and metric and order_clause and metric not in order_clause and plan.intent != "generic":
-        violations.append(f"ORDER BY phải ưu tiên metric '{metric}'")
+    # F2 (dev brief 2026-07-11): a metric whose builder legitimately orders by an
+    # ALIAS column (e.g. ar_days_outstanding's "who owes most" framing orders by
+    # outstanding_amount, not the literal metric name) must not be flagged as a
+    # violation — that spurious violation was triggering an LLM "correction" that
+    # discarded the correct amount-ordered deterministic SQL and regenerated SQL
+    # ordered by days instead. Accept any of the metric's known alias columns.
+    if plan.query_mode in {"ranking", "risk"} and metric and order_clause and plan.intent != "generic":
+        metric_order_tokens = {metric} | _metric_alias_candidates(metric)
+        if not any(token in order_clause for token in metric_order_tokens):
+            violations.append(f"ORDER BY phải ưu tiên metric '{metric}'")
 
     if plan.time_grain != "none":
         has_time_bucket_column = bool(
