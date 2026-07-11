@@ -227,6 +227,30 @@ def test_mechanical_dimensionless_revenue_builds_total_and_runs_on_postgres(pg_m
     assert len(rows) == 1  # single aggregate row, never a per-product breakdown
 
 
+def test_mechanical_otd_explicit_month_filter_runs_on_postgres(pg_mode, tenants):
+    """F3 (dev brief 2026-07-11): _mechanical_otd previously applied no date
+    filter at all; it now filters on so.promised_date via _explicit_month_filter
+    for an explicit-month question. Must execute cleanly on Postgres — the new
+    filter casts a TEXT date column, the exact SQLite-valid/Postgres-invalid
+    class this lane exists to catch."""
+    from planner import heuristic_plan
+    from planner_sql import build_deterministic_sql
+    from request_context import RequestContext, request_context_scope
+
+    with request_context_scope(RequestContext(org_id="mechanical_manufacturing")):
+        plan = heuristic_plan("Tỷ lệ giao hàng đúng hạn tháng 5/2026")
+        sql = build_deterministic_sql(plan, None)
+
+    assert sql, "OTD builder must produce SQL for an explicit-month question"
+    assert "explicit_month=2026-05" in plan.rationale
+    assert "::date" in sql, "date columns must be date_cast for Postgres"
+
+    schema = f"org_{tenants['mechanical_manufacturing']}"
+    rows = _exec(pg_mode, schema, sql)  # must not raise UndefinedFunction / type-mismatch
+    assert isinstance(rows, list)
+    assert len(rows) == 1  # dimensionless OTD is a single aggregate row
+
+
 def test_heavy_duration_vs_plan_builder_runs_on_postgres(pg_mode, tenants):
     from planner_sql import build_deterministic_sql
     from request_context import RequestContext, request_context_scope
