@@ -796,6 +796,15 @@ FIELD_LABEL_OVERRIDES = {
   "inventory_days": "số ngày tồn kho",
   "actual_ship_date": "ngày giao thực tế",
   "shift": "ca làm việc",
+  # F7 (dev brief 2026-07-11, J1): "production yield" showed untranslated as a
+  # chat column header — these mechanical production-line/ranking columns had
+  # no Vietnamese override and fell through to a raw token-by-token humanize.
+  "production_yield": "sản lượng thực xuất",
+  "yield_pct": "tỷ lệ đạt (%)",
+  "output_actual": "sản lượng thực",
+  "output_planned": "sản lượng kế hoạch",
+  "attainment_pct": "tỷ lệ đạt kế hoạch (%)",
+  "variance_qty": "chênh lệch sản lượng",
 }
 
 FIELD_LABELS = {
