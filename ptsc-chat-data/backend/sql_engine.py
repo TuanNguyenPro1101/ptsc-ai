@@ -1581,6 +1581,15 @@ def _validate_sql_result_against_plan(
         if not _payload_has_metric(metric, normalized_columns):
             violations.append(f"Thiếu metric trong payload cho '{metric}'")
 
+    # F4 (dev brief 2026-07-11): "downtime_hours_by_reason" is, by name, a
+    # by-reason breakdown — a result missing the reason_code column is a single
+    # scalar total (QA saw one row "74,27" instead of a per-reason breakdown),
+    # never a valid answer for this metric. Excludes query_mode=="trend": the
+    # dashboard's own 6-month downtime trend card legitimately groups this same
+    # metric by month, not by reason (planner_sql_nonheavy._mechanical_trend_6m).
+    if metric == "downtime_hours_by_reason" and plan.query_mode != "trend" and "reason_code" not in normalized_columns:
+        violations.append("Thiếu cột reason_code cho chỉ số downtime_hours_by_reason (phải group theo nguyên nhân)")
+
     if plan.query_mode in {"ranking", "trend", "comparison", "risk"} and not order_clause:
         violations.append("Thiếu ORDER BY cho truy vấn xếp hạng/so sánh/xu hướng/rủi ro")
 
@@ -1605,6 +1614,42 @@ def _validate_sql_result_against_plan(
             violations.append("ORDER BY phải chứa period cho truy vấn trend/comparison")
 
     return violations
+
+
+# F3 (dev brief 2026-07-11): metrics that are ALWAYS expressed 0–100 points and
+# for which a realistic business value is essentially never under 1 point — a
+# sub-1 value is the signature of a stacked unit/computation bug (QA saw
+# otd_pct=0.50 when truth was 44.4), not a legitimate tiny percentage. Scoped
+# narrowly: unlike defect_rate_pct or similar, on-time-delivery is never
+# realistically <1% for any functioning business, so this heuristic has no
+# false-positive risk for that specific metric.
+_STRICT_0_100_PERCENTAGE_METRICS = {"otd_pct"}
+
+
+def _validate_percentage_metric_range(metric: str, rows: list[dict[str, Any]], columns: list[str]) -> None:
+    """Fail loud (raise) instead of rendering an implausible sub-1 percentage.
+
+    Raises ValueError with an honest, non-technical message — never renders the
+    wrong number. Never raises for metrics outside the strict set above.
+    """
+    if metric not in _STRICT_0_100_PERCENTAGE_METRICS or not rows:
+        return
+    value_column = next((col for col in columns if isinstance(col, str) and col.strip().lower() == metric), None)
+    if not value_column:
+        return
+    for row in rows:
+        value = row.get(value_column)
+        if value is None:
+            continue
+        try:
+            numeric = float(value)
+        except (TypeError, ValueError):
+            continue
+        if 0 < numeric < 1:
+            raise ValueError(
+                f"Giá trị '{metric}' tính được ({numeric}) bất thường thấp cho một chỉ số phần trăm — "
+                "nghi ngờ lỗi tính toán đơn vị. Vui lòng thử lại hoặc liên hệ hỗ trợ thay vì tin vào số này."
+            )
 
 
 async def _execute_sql_query(db_path: str, sql: str) -> tuple[list[dict], list[str]]:
@@ -2729,6 +2774,12 @@ async def run_pipeline(
                     f"Planner profile '{planner_profile}' chưa đáp ứng: {'; '.join(residual_violations)}"
                 )
             correction_reasons.append("missing_data_controlled_fallback")
+
+    _validate_percentage_metric_range(
+        (planner.ranking_metric or (planner.kpis[0] if planner.kpis else "")).strip().lower(),
+        rows,
+        columns,
+    )
 
     display_entities = _filter_entities_for_output(entities, question, sql, rows)
 

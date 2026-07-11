@@ -1080,7 +1080,10 @@ def _mechanical_otd(
         )
         sql = apply_where_clause(
             sql,
-            build_followup_where_clause(conversation_context, {"customer_name": "c.customer_name", "channel": "c.channel"}),
+            _combine_where(
+                _explicit_month_filter(plan, "so.promised_date"),
+                build_followup_where_clause(conversation_context, {"customer_name": "c.customer_name", "channel": "c.channel"}),
+            ),
         )
         return f"{sql} GROUP BY c.customer_name, c.channel ORDER BY {order_clause} LIMIT {limit}"
 
@@ -1100,7 +1103,10 @@ def _mechanical_otd(
         )
         sql = apply_where_clause(
             sql,
-            build_followup_where_clause(conversation_context, {"product_name": "p.product_name", "sku": "p.sku", "category": "p.category"}),
+            _combine_where(
+                _explicit_month_filter(plan, "so.promised_date"),
+                build_followup_where_clause(conversation_context, {"product_name": "p.product_name", "sku": "p.sku", "category": "p.category"}),
+            ),
         )
         return f"{sql} GROUP BY p.sku, p.product_name, p.category ORDER BY {order_clause} LIMIT {limit}"
 
@@ -1117,11 +1123,14 @@ def _mechanical_otd(
         )
         sql = apply_where_clause(
             sql,
-            build_followup_where_clause(conversation_context, {"channel": "so.channel"}),
+            _combine_where(
+                _explicit_month_filter(plan, "so.promised_date"),
+                build_followup_where_clause(conversation_context, {"channel": "so.channel"}),
+            ),
         )
         return f"{sql} GROUP BY so.channel ORDER BY {order_clause} LIMIT {limit}"
 
-    return (
+    sql = (
         "SELECT "
         "COUNT(DISTINCT so.order_id) AS shipped_order_count, "
         f"SUM({on_time_case}) AS on_time_order_count, "
@@ -1131,6 +1140,10 @@ def _mechanical_otd(
         "FROM fact_sales_order so "
         f"WHERE {shipped_where}"
     )
+    month_filter = _explicit_month_filter(plan, "so.promised_date")
+    if month_filter:
+        sql = apply_where_clause(sql, month_filter)
+    return sql
 
 
 # ---------------------------------------------------------------------------
