@@ -19,7 +19,6 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 
 from config import settings
-from conversation_context import SessionContextStore
 from document_store import search_documents
 from feature_settings_store import resolve_sql_rag_fusion_feature_state, resolve_web_search_feature_state
 from mdm import mdm_resolver
@@ -114,6 +113,16 @@ _WEB_FUSION_SQL_SIGNAL = re.compile(
 # groups).
 _METRIC_REFINEMENT_CLARIFICATION_PROMPT = "Bạn muốn so sánh chỉ số nào? (ví dụ: doanh thu, OEE, tỷ lệ giao đúng hạn)"
 
+# Only the genuinely DANGLING comparison phrases — ones that reference a prior
+# turn and have no standalone meaning ("so với X thì sao?"). Deliberately NOT
+# the full REFINEMENT_MARKERS set: those also match self-contained scoping
+# ("top 5", "năm nay", "latest") which are complete first questions the
+# pipeline answers with a sensible default — clarifying them would be wrong.
+_DANGLING_REFINEMENT_MARKERS = re.compile(
+    r"(so\s*với|so\s*voi|thì\s*sao|thi\s*sao|còn\s+(xét\s+)?theo|con\s+theo|còn\s+về|con\s+ve)",
+    flags=re.IGNORECASE,
+)
+
 
 def _is_empty_session_refinement(question: str, followup_context: dict[str, Any] | None, session_store: Any, session_id: str) -> bool:
     """True only for a refinement-marker question in a session with ZERO prior
@@ -126,13 +135,11 @@ def _is_empty_session_refinement(question: str, followup_context: dict[str, Any]
     query — see test_followup_topic_switch.py)."""
     if followup_context is not None:
         return False
-    if not SessionContextStore._looks_like_refinement_followup(question):
+    if not _DANGLING_REFINEMENT_MARKERS.search(str(question or "")):
         return False
-    # A fresh question that already NAMES a metric is self-contained and must be
-    # answered, not clarified. REFINEMENT_MARKERS matches self-contained scoping
-    # phrases too ("top 5", "năm nay", "latest") — so "Top 5 dự án theo doanh
-    # thu" would wrongly clarify without this. Only a metric-LESS refinement
-    # ("so với tháng 5 thì sao?") actually dangles.
+    # Even a dangling marker can appear in a COMPLETE comparison that names its
+    # own metric ("doanh thu Q2 so với Q1") — answer those. Only a metric-LESS
+    # dangling comparison ("so với tháng 5 thì sao?") actually needs clarifying.
     from planner_intent import detect_kpis
     if detect_kpis(question):
         return False

@@ -353,13 +353,13 @@ def test_api_query_normal_fresh_question_is_unaffected_by_refinement_guard(tmp_p
         main.session_context_store.clear_session(session_id)
 
 
-def test_api_query_fresh_topN_question_naming_a_metric_is_not_clarified(tmp_path: Path) -> None:
-    """GUARD (c): a fresh first question that carries a REFINEMENT_MARKERS token
-    ("top 5") but ALSO names a metric ("doanh thu") is self-contained and must
-    be answered (200), not clarified (409). Locks the over-fire the detect_kpis
-    guard prevents — without it "Top 5 dự án theo doanh thu" wrongly 409s."""
+def test_api_query_fresh_complete_comparison_naming_a_metric_is_not_clarified(tmp_path: Path) -> None:
+    """GUARD (c): a fresh first question that carries a dangling-comparison
+    marker ("so với") but is a COMPLETE comparison naming its own metric
+    ("doanh thu ... so với ...") must be answered (200), not clarified (409).
+    Locks the detect_kpis defense — the marker alone is not enough to clarify."""
     db_path = str(tmp_path / "ptsc_demo.db")
-    session_id = "session_refine_guard_topn_metric"
+    session_id = "session_refine_guard_complete_comparison"
 
     async def fake_generate_sql(_system_prompt: str, _user_prompt: str) -> str:
         return "SELECT project_id, revenue FROM fact_project_finance LIMIT 5"
@@ -399,7 +399,7 @@ def test_api_query_fresh_topN_question_naming_a_metric_is_not_clarified(tmp_path
         with TestClient(main.app) as client:
             response = client.post(
                 "/api/query",
-                json={"question": "Top 5 dự án theo doanh thu", "session_id": session_id},
+                json={"question": "Doanh thu tháng 6 so với tháng 5", "session_id": session_id},
             )
             assert response.status_code == 200, response.text
     finally:
