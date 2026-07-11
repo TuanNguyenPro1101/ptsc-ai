@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import sqlite3
 import sys
-import tempfile
 from pathlib import Path
 
 from openpyxl import Workbook
@@ -41,7 +40,7 @@ _AR_HEADERS = ["Ma khach hang", "So hoa don", "Ngay chot so", "days_past_due", "
 def _ar_rows(days_values: list[int]) -> list[list]:
     rows = [_AR_HEADERS]
     for i, days in enumerate(days_values, start=1):
-        rows.append([f"CUST-01", f"INV-{i:03d}", "2026-05-31", days, 27618000 + i, "31-60"])
+        rows.append(["CUST-01", f"INV-{i:03d}", "2026-05-31", days, 27618000 + i, "31-60"])
     return rows
 
 
