@@ -62,6 +62,7 @@ from routers._query_pipeline import (
     _build_rag_sources_payload,
     _build_missing_data_insight,
     _maybe_empty_table_insight,
+    _cache_key_version,
     _capture_user_memory_signal,
     _clarification_detail_from_ambiguity,
     _clarification_prompt_from_ambiguity,
@@ -77,6 +78,7 @@ from schemas import (
     ChartDrillLineage,
     ChartDrillRequest,
     ChartDrillResponse,
+    EvidencePackage,
     InsightResponse,
     ObservabilitySummary,
     PublicQueryResponse,
@@ -102,6 +104,46 @@ _WEB_FUSION_SQL_SIGNAL = re.compile(
     r"khach\s*hang|customer|sku|san\s*pham|machine|may|kpi|so\s*lieu|du\s*lieu)\b",
     flags=re.IGNORECASE,
 )
+
+# Fix 3 (chat-trust batch): a refinement-style question ("so với tháng 5 thì
+# sao?") in a session with NO prior turns has no metric to refine — answering
+# it anyway silently drops the "so với" referent. Ask which metric instead of
+# guessing. Kept separate from the entity-ambiguity clarification prompt
+# above/below (different cause: no metric named vs. multiple matching entity
+# groups).
+_METRIC_REFINEMENT_CLARIFICATION_PROMPT = "Bạn muốn so sánh chỉ số nào? (ví dụ: doanh thu, OEE, tỷ lệ giao đúng hạn)"
+
+# Only the genuinely DANGLING comparison phrases — ones that reference a prior
+# turn and have no standalone meaning ("so với X thì sao?"). Deliberately NOT
+# the full REFINEMENT_MARKERS set: those also match self-contained scoping
+# ("top 5", "năm nay", "latest") which are complete first questions the
+# pipeline answers with a sensible default — clarifying them would be wrong.
+_DANGLING_REFINEMENT_MARKERS = re.compile(
+    r"(so\s*với|so\s*voi|thì\s*sao|thi\s*sao|còn\s+(xét\s+)?theo|con\s+theo|còn\s+về|con\s+ve)",
+    flags=re.IGNORECASE,
+)
+
+
+def _is_empty_session_refinement(question: str, followup_context: dict[str, Any] | None, session_store: Any, session_id: str) -> bool:
+    """True only for a refinement-marker question in a session with ZERO prior
+    turns. Deliberately narrower than "followup_context is None" — several
+    OTHER things also return None (topic reset, dataset-version change, the
+    KPI-topic-switch guard in conversation_context._is_kpi_topic_switch) and
+    all of those require history to already exist, so gating on has_history()
+    (not just followup_context) avoids re-asking for a metric the question
+    already named (e.g. "OEE theo ngày trong tháng gần nhất" after a customer
+    query — see test_followup_topic_switch.py)."""
+    if followup_context is not None:
+        return False
+    if not _DANGLING_REFINEMENT_MARKERS.search(str(question or "")):
+        return False
+    # Even a dangling marker can appear in a COMPLETE comparison that names its
+    # own metric ("doanh thu Q2 so với Q1") — answer those. Only a metric-LESS
+    # dangling comparison ("so với tháng 5 thì sao?") actually needs clarifying.
+    from planner_intent import detect_kpis
+    if detect_kpis(question):
+        return False
+    return not session_store.has_history(session_id)
 
 
 def _record_trial_query_success(access_context: dict[str, Any], snapshot: dict[str, Any]) -> int:
@@ -741,6 +783,9 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
         if isinstance(ambiguity, dict) and ambiguity.get("requires_clarification"):
             raise HTTPException(status_code=409, detail=_clarification_prompt_from_ambiguity(ambiguity))
 
+        if _is_empty_session_refinement(req.question, followup_context, _main.session_context_store, req.session_id):
+            raise HTTPException(status_code=409, detail=_METRIC_REFINEMENT_CLARIFICATION_PROMPT)
+
         sql_started = time.perf_counter()
         query_db_path = _resolve_query_db_path(access_context)
         await mdm_resolver.load_from_db(query_db_path)
@@ -813,6 +858,17 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
             data_period_notice=_merge_user_notice(followup_notice, res.get("data_period_notice")),
             investigation_supported=investigation_ok,
             investigation_period=investigation_period,
+            evidence=EvidencePackage.build(
+                sql=res["sql"],
+                question=res["question"],
+                schema_version=str(settings.SCHEMA_VERSION) if hasattr(settings, "SCHEMA_VERSION") else "",
+                cache_key_version=_cache_key_version(),
+                persona_id=getattr(req, "persona_id", None),
+                source_tables=res.get("tables_used") or [],
+                pii_masked=bool(access_context.get("pii_masked")),
+                rbac_role=str(access_context.get("role") or ""),
+                cache_layer="hit" if res.get("cached") else "miss",
+            ),
         )
 
         # Fail-open user memory capture — must not affect response
@@ -857,6 +913,7 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
                     "fewshot" if res.get("few_shot_examples_used") else ""
                 )
             )),
+            evidence_token=response.evidence.reproducibility_token if response.evidence else "",
         )
         _emit_runtime_alerts(
             correction_attempts=int(res.get("correction_attempts", 0) or 0),
@@ -1332,6 +1389,10 @@ async def query_stream(req: QueryRequest, request: Request):
                 )
                 return
 
+            if _is_empty_session_refinement(req.question, followup_context, _main.session_context_store, req.session_id):
+                yield _sse_envelope("error", _public_error_payload(409, _METRIC_REFINEMENT_CLARIFICATION_PROMPT))
+                return
+
             sql_started = time.perf_counter()
             query_db_path = _resolve_query_db_path(access_context)
             await mdm_resolver.load_from_db(query_db_path)
@@ -1434,6 +1495,17 @@ async def query_stream(req: QueryRequest, request: Request):
             latency = int((time.time() - start) * 1000)
             record_stage_latency("time_to_final_answer", latency)
             observability = finalize_trace(trace_id, total_latency_ms=latency)
+            evidence = EvidencePackage.build(
+                sql=res["sql"],
+                question=res["question"],
+                schema_version=str(settings.SCHEMA_VERSION) if hasattr(settings, "SCHEMA_VERSION") else "",
+                cache_key_version=_cache_key_version(),
+                persona_id=getattr(req, "persona_id", None),
+                source_tables=res.get("tables_used") or [],
+                pii_masked=bool(access_context.get("pii_masked")),
+                rbac_role=str(access_context.get("role") or ""),
+                cache_layer="hit" if res.get("cached") else "miss",
+            )
             _append_query_log(
                 req, res.get("tables_used", []), latency, res.get("cached", False),
                 query_id=query_id, sql=res.get("sql", ""), query_mode=res.get("query_mode"),
@@ -1459,6 +1531,7 @@ async def query_stream(req: QueryRequest, request: Request):
                         "fewshot" if res.get("few_shot_examples_used") else ""
                     )
                 )),
+                evidence_token=evidence.reproducibility_token,
             )
             _emit_runtime_alerts(
                 correction_attempts=int(res.get("correction_attempts", 0) or 0),
@@ -1495,6 +1568,7 @@ async def query_stream(req: QueryRequest, request: Request):
                 data_period_notice=_merge_user_notice(followup_notice, res.get("data_period_notice")),
                 investigation_supported=investigation_ok,
                 investigation_period=investigation_period,
+                evidence=evidence,
             )
             _main.session_context_store.record_turn(
                 session_id=req.session_id,

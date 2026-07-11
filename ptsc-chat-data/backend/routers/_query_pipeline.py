@@ -28,6 +28,7 @@ from insight import (
     _fallback_chart_configs,
     build_deterministic_insight_payload,
 )
+from number_gate import find_fabricated_digit_run
 from observability import finalize_trace, record_stage_latency
 from rag_reranker import rerank as rag_rerank
 from rag_scope import resolve_rag_scope
@@ -430,6 +431,76 @@ def _has_renderable_insight(insight: InsightResponse | None) -> bool:
     }
 
 
+def _insight_narrative_texts(insight: InsightResponse) -> list[str]:
+    """Every human-facing text field an insight can carry a fabricated number
+    in — mirrors what _lint_insight_text_payload (insight.py) already lints."""
+    texts = [str(insight.summary or "")]
+    texts.extend(str(item) for item in (insight.trends or []))
+    texts.extend(str(item) for item in (insight.anomalies or []))
+    texts.extend(str(item) for item in (insight.causes or []))
+    texts.extend(str(action.title) for action in (insight.actions or []) if getattr(action, "title", None))
+    return texts
+
+
+def _insight_digit_gate_passes(
+    insight: InsightResponse,
+    *,
+    question: str,
+    rows: list[dict[str, Any]],
+    columns: list[str],
+) -> bool:
+    """Fix 1 (chat-trust batch, 2026-07): reject an LLM insight narrative that
+    states a >=5-digit number not traceable to the rows/question/computed facts
+    it was fed — the same fabrication guard dashboard_summary already has (see
+    number_gate.py), extended to the main chat insight. The allowed set is built
+    from typed/derived/computed facts (not just raw cells) via
+    insight.collect_insight_digit_allowlist, so a correct narrative that states a
+    SUM/delta/share computed FROM the rows is never mistaken for a fabrication.
+
+    Fail-open: any error in the gate itself must never block the pipeline (same
+    contract as sql_engine._warn_if_heavy_leak).
+    """
+    try:
+        allowed_parts = insight_module.collect_insight_digit_allowlist(question, rows, columns)
+        for text in _insight_narrative_texts(insight):
+            fabricated = find_fabricated_digit_run(text, allowed_parts)
+            if not fabricated:
+                continue
+            org_id = "?"
+            try:
+                from request_context import get_current_org_id
+                org_id = get_current_org_id() or "?"
+            except Exception:
+                pass
+            logger.warning(
+                "insight_digit_gate_rejected: org=%s fabricated_number=%s (not in rows/facts); using deterministic fallback",
+                org_id, fabricated,
+            )
+            try:
+                import sentry_sdk
+                # level="warning" (not "error"/page, unlike heavy_leak): the gate
+                # already self-healed — fallback_insight is served instead of the
+                # fabrication — so this is a trend signal to watch, not a
+                # should-never-happen leak. Constant message/no digits in tags so
+                # Sentry groups every occurrence into one issue (a counter), not
+                # one issue per distinct fabricated number. See
+                # docs/runbook/sentry-failloud-net.md.
+                sentry_sdk.capture_event(
+                    {
+                        "level": "warning",
+                        "message": "insight_digit_gate_rejected",
+                        "tags": {"alert_class": "insight_digit_gate_rejected", "org_id": org_id},
+                    }
+                )
+            except Exception:
+                pass
+            return False
+        return True
+    except Exception:
+        logger.exception("insight digit gate failed; fail-open (insight kept)")
+        return True
+
+
 async def _resolve_postprocess_results(
     *,
     question: str,
@@ -467,11 +538,16 @@ async def _resolve_postprocess_results(
                 timeout=timeout,
             )
             if isinstance(generated, InsightResponse):
-                return generated if _has_renderable_insight(generated) else fallback_insight
-            if isinstance(generated, dict):
+                candidate = generated
+            elif isinstance(generated, dict):
                 candidate = InsightResponse(**generated)
-                return candidate if _has_renderable_insight(candidate) else fallback_insight
-            return fallback_insight
+            else:
+                return fallback_insight
+            if not _has_renderable_insight(candidate):
+                return fallback_insight
+            if not _insight_digit_gate_passes(candidate, question=question, rows=rows, columns=columns):
+                return fallback_insight
+            return candidate
         except Exception:
             logger.exception("Insight postprocess failed; falling back to deterministic insight")
             return fallback_insight

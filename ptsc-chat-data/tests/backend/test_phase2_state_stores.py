@@ -144,6 +144,38 @@ def test_redis_conversation_state_store_persists_rag_turns() -> None:
     assert store_rehydrated.get_last_rag_chunk_ids(session_id) == ["chunk_1", "chunk_2"]
 
 
+def test_redis_conversation_state_store_has_history_roundtrip() -> None:
+    """Fix 3 (chat-trust batch): has_history must round-trip through Redis the
+    same way get_followup_context does — routers/query.py relies on it to tell
+    a brand-new session apart from one with real (possibly reset) history."""
+    fake = FakeRedisClient()
+    store = build_conversation_state_store(
+        store_type="redis",
+        redis_url="redis://unused-local",
+        session_ttl_seconds=3600,
+        redis_client=fake,
+    )
+
+    assert store.has_history("phase2_has_history") is False
+
+    store.record_turn(
+        session_id="phase2_has_history",
+        question="top 3 dự án theo lợi nhuận",
+        sql="SELECT project_id FROM dim_project LIMIT 3",
+        columns=["project_id"],
+        rows=[{"project_id": "P001"}],
+    )
+
+    store_rehydrated = build_conversation_state_store(
+        store_type="redis",
+        redis_url="redis://unused-local",
+        session_ttl_seconds=3600,
+        redis_client=fake,
+    )
+    assert store_rehydrated.has_history("phase2_has_history") is True
+    assert store_rehydrated.has_history("phase2_never_touched") is False
+
+
 def test_redis_conversation_state_store_exposes_all_session_public_methods() -> None:
     from conversation_context import SessionContextStore
     from conversation_store import RedisConversationStateStore

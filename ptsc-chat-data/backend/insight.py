@@ -14,6 +14,7 @@ from units import (
 )
 from metric_registry import allowed_metric_names, get_current_org_template
 from confidence import compute_confidence
+import number_gate
 from prompts.charts import CHART_PROMPT_VERSION, CHART_SYSTEM_PROMPT  # noqa: F401
 from prompts.insight import (  # noqa: F401
     INSIGHT_EVIDENCE_APPEND,
@@ -1888,6 +1889,115 @@ def _insight_system_prompt_for_request() -> tuple[str, str]:
   )
 
 
+def _compute_dimension_metrics(rows: list[dict[str, Any]], columns: list[str]) -> dict[str, Any]:
+  """Total/top-item/share across the first numeric column x the first string
+  dimension column. Extracted from generate_insight_payload (behavior-preserving)
+  so collect_insight_digit_allowlist can feed the same computed facts into the
+  digit-gate allowlist without duplicating this logic (Fix 1, chat-trust batch)."""
+  computed_metrics: dict[str, Any] = {}
+  if rows and columns:
+    numeric_cols = _numeric_columns(rows, columns)
+    first_numeric = numeric_cols[0] if numeric_cols else ""
+    candidate_dim = next(
+      (
+        col
+        for col in columns
+        if col != first_numeric and any(isinstance(row.get(col), str) for row in rows)
+      ),
+      "",
+    )
+
+    if first_numeric and candidate_dim:
+      value_points: list[tuple[str, float]] = []
+      for row in rows:
+        value = _coerce_number(row.get(first_numeric))
+        dim_value = row.get(candidate_dim)
+        if value is None or dim_value is None:
+          continue
+        value_points.append((str(dim_value), float(value)))
+
+      if value_points:
+        total_value = sum(item[1] for item in value_points)
+        top_item = max(value_points, key=lambda item: item[1])
+        share_percent = (top_item[1] / total_value * 100.0) if total_value else 0.0
+        computed_metrics = {
+          "primary_dimension": candidate_dim,
+          "primary_metric": first_numeric,
+          "total_metric_value": round(total_value, 2),
+          "top_item_name": top_item[0],
+          "top_item_value": round(top_item[1], 2),
+          "top_item_share_percent": round(share_percent, 2),
+        }
+  return computed_metrics
+
+
+def collect_insight_digit_allowlist(
+  question: str,
+  rows: list[dict[str, Any]],
+  columns: list[str],
+) -> list[str]:
+  """Digit-gate allowlist for the insight narrative (Fix 1, chat-trust batch).
+
+  Mirrors exactly what generate_insight_payload feeds the LLM — every raw row
+  cell, the question text, and the typed/derived/computed facts — so a legit
+  narrative that states a SUM/delta/share *computed from* the rows (not
+  literally present in any single cell) is never mistaken for a fabrication.
+  Pure / side-effect-free; safe for the pipeline gate to call unconditionally.
+  """
+  labels_map = field_labels(columns)
+  computed_metrics = _compute_dimension_metrics(rows, columns)
+  evidence_facts = _build_evidence_facts(question, rows, columns)
+  typed_facts = _build_typed_facts(rows, columns, labels_map)
+  derived_facts = _build_derived_facts(question, rows, columns, labels_map, computed_metrics)
+
+  parts: list[str] = []
+
+  def _add_number(value: Any) -> None:
+    part = number_gate.digits_from_number(value)
+    if part:
+      parts.append(part)
+
+  def _add_text(value: Any) -> None:
+    for match in number_gate.DIGIT_RUN.finditer(str(value or "")):
+      part = number_gate.digits(match.group())
+      if part:
+        parts.append(part)
+
+  _add_text(question)
+
+  for row in rows:
+    for value in row.values():
+      if isinstance(value, bool):
+        continue
+      if isinstance(value, (int, float)):
+        _add_number(value)
+      else:
+        _add_text(value)
+
+  for fact in typed_facts:
+    _add_number(fact.get("raw_value"))
+    _add_text(fact.get("display_value"))
+
+  for fact in derived_facts:
+    for key in ("delta_raw", "delta_pct_raw", "max_value_raw", "min_value_raw", "raw_value"):
+      if key in fact:
+        _add_number(fact.get(key))
+    for key in ("delta_display", "delta_pct_display", "max_value_display", "min_value_display", "display_value"):
+      if key in fact:
+        _add_text(fact.get(key))
+
+  for value in computed_metrics.values():
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+      _add_number(value)
+    else:
+      _add_text(value)
+
+  for text in evidence_facts:
+    _add_text(text)
+
+  return [p for p in parts if p]
+
+
 async def generate_insight_payload(question: str, sql: str, rows: list[dict], tables: list[str]) -> InsightResponse:
     columns = list(rows[0].keys()) if rows else []
     labels_map = field_labels(columns)
@@ -1906,40 +2016,7 @@ async def generate_insight_payload(question: str, sql: str, rows: list[dict], ta
       persona_id=str((persona_hint or {}).get("id") or ""),
       persona_version=str((persona_hint or {}).get("definition_version") or ""),
     )
-    computed_metrics: dict[str, Any] = {}
-    if rows and columns:
-      numeric_cols = _numeric_columns(rows, columns)
-      first_numeric = numeric_cols[0] if numeric_cols else ""
-      candidate_dim = next(
-        (
-          col
-          for col in columns
-          if col != first_numeric and any(isinstance(row.get(col), str) for row in rows)
-        ),
-        "",
-      )
-
-      if first_numeric and candidate_dim:
-        value_points: list[tuple[str, float]] = []
-        for row in rows:
-          value = _coerce_number(row.get(first_numeric))
-          dim_value = row.get(candidate_dim)
-          if value is None or dim_value is None:
-            continue
-          value_points.append((str(dim_value), float(value)))
-
-        if value_points:
-          total_value = sum(item[1] for item in value_points)
-          top_item = max(value_points, key=lambda item: item[1])
-          share_percent = (top_item[1] / total_value * 100.0) if total_value else 0.0
-          computed_metrics = {
-            "primary_dimension": candidate_dim,
-            "primary_metric": first_numeric,
-            "total_metric_value": round(total_value, 2),
-            "top_item_name": top_item[0],
-            "top_item_value": round(top_item[1], 2),
-            "top_item_share_percent": round(share_percent, 2),
-          }
+    computed_metrics = _compute_dimension_metrics(rows, columns)
     evidence_facts = _build_evidence_facts(question, rows, columns)
     typed_facts = _build_typed_facts(rows, columns, labels_map)
     derived_facts = _build_derived_facts(question, rows, columns, labels_map, computed_metrics)

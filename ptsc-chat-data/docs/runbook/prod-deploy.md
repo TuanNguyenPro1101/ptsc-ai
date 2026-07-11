@@ -104,6 +104,18 @@ required status check, and branch protection has `enforce_admins=false`. Until t
 closes those gaps, an admin can bypass the merge gate. Developers still never push
 directly to `v7-fast-track`.
 
+## Deploy cadence & CI-cost discipline
+
+GH Actions minutes are limited. **The cost driver is the NUMBER of PRs/merges to v7, not the size of the change** — because the `pull_request:` trigger in `ptsc-chat-data-ci.yml` runs the **full matrix on every PR to v7/main regardless of paths** (deliberate: path-filtered required checks would wedge a PR under branch protection). Every merge = one full CI run + one Railway/Vercel deploy, unavoidable. So minimize merges:
+
+1. **One shipment = one PR = one CI run = one deploy.** Never split a batch across PRs. Bundle code + ALL its docs (audit briefs, `CLAUDE.md` cache pointer, the `CHANGELOG-prod.md` entry, `AGENTS.md` changes) into the batch's single PR.
+2. **Never merge a docs-only change on its own.** A standalone docs PR still runs the full matrix + rebuilds Railway — a full deploy for zero product change.
+3. **The serving-id / "LIVE" finalize is FOLD-FORWARD, never its own deploy.** `PR#`, merge-SHA, and the Railway serving-id are all unknowable until *after* merge+deploy, so a batch's `CHANGELOG-prod.md` entry can't be fully final at commit time. Write it in the batch marked *deploy-pending*; add the serving-id + `LIVE` marker as the **first edit of the NEXT batch's docs commit** (it rides that batch's single CI/deploy). Real-time LIVE proof = the deploy-verify report + the memory note. **The CHANGELOG "LIVE + serving-id" line lagging one batch is by design — zero cost.**
+4. **Park interim docs on a holding branch, no PR.** A feature-branch push that touches `ptsc-chat-data/**` triggers the `push:` CI matrix; add `[skip ci]` to that commit to park it CI-free until it folds into the next batch's PR. (Root-only files — `CLAUDE.md`/`CHANGELOG-prod.md`/`AGENTS.md` — don't match the `push:` path filter, so a root-only branch push is already CI-free; but any *PR* to v7 runs the full matrix regardless.)
+5. **Railway rebuilds on every v7 push** (no path filter by default). Separate one-time optimization: set the Railway `orca-ai` service **Watch Paths = `ptsc-chat-data/**`** so a root-docs push to v7 doesn't rebuild the backend.
+
+> **Anti-pattern (2026-07-08, learned the hard way):** finalizing a batch's CHANGELOG `PENDING→LIVE` as a *separate step after* merge. It reverses the docs-first order, and under branch protection the finalize can't be pushed directly to v7 → prod docs stick at "PENDING". Fold it forward into the next batch instead. Also note: the direct-push in step 5 of "Merge → deploy procedure" above is now blocked by branch protection — merges go via a PR (`gh pr merge <n> --merge`) once required checks are green.
+
 ## Rollback
 
 ```bash

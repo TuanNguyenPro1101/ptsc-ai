@@ -27,9 +27,12 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import main  # noqa: E402
+import insight as insight_module  # noqa: E402
 from cache import cache  # noqa: E402
 from org_store import update_org_dataset_state  # noqa: E402
 from request_context import RequestContext, request_context_scope  # noqa: E402
+from routers._query_pipeline import _resolve_postprocess_results  # noqa: E402
+from schemas import InsightResponse  # noqa: E402
 
 
 def _run(coro):
@@ -584,3 +587,115 @@ def test_data_health_surface_contract_reports_insufficient_data_and_partial_cove
     _assert_data_health_insufficient(insufficient)
     _assert_data_health_partial(partial)
     _assert_data_health_valid(valid)
+
+
+# ---------------------------------------------------------------------------
+# Chat-trust batch Fix 1 — insight number-invariance (digit) gate.
+#
+# insight.py's LLM narrative had no digit gate (dashboard_summary.py's did),
+# so a successful-but-hallucinating LLM insight could print a fabricated
+# number. The gate lives in _query_pipeline._insight_digit_gate_passes and
+# runs on every InsightResponse text field AFTER _has_renderable_insight
+# passes; a rejection substitutes build_deterministic_insight_payload's output
+# (the same fallback_insight the pipeline already falls back to on error).
+# ---------------------------------------------------------------------------
+
+_DIGIT_GATE_ROWS = [
+    {"month": "2026-04", "revenue": 1200000},
+    {"month": "2026-05", "revenue": 1500000},
+]
+_DIGIT_GATE_COLUMNS = ["month", "revenue"]
+_DIGIT_GATE_QUESTION = "Doanh thu tháng 4 và tháng 5"
+_DIGIT_GATE_TABLES = ["fact_sales_order"]
+
+
+def _stub_insight(summary: str):
+    async def _generate(_question: str, _sql: str, _rows: list[dict], tables: list[str]) -> InsightResponse:
+        return InsightResponse(
+            summary=summary, trends=[], anomalies=[], causes=[], actions=[],
+            confidence=0.9, data_sources=tables,
+        )
+    return _generate
+
+
+def test_insight_digit_gate_rejects_fabricated_number_and_falls_back() -> None:
+    """A ≥5-digit number absent from rows/question/computed facts must be
+    rejected — the served insight equals the deterministic fallback, not the
+    hallucinating LLM text."""
+    fabricated_summary = "Doanh thu tháng 5 đạt 999888777 đồng, tăng mạnh so với tháng 4."
+    with patch.object(insight_module, "generate_insight_payload", _stub_insight(fabricated_summary)):
+        insight, _charts = _run(
+            _resolve_postprocess_results(
+                question=_DIGIT_GATE_QUESTION,
+                sql="SELECT month, revenue FROM fact_sales_order",
+                rows=_DIGIT_GATE_ROWS,
+                columns=_DIGIT_GATE_COLUMNS,
+                tables_used=_DIGIT_GATE_TABLES,
+                planner={"strategy": "llm"},
+            )
+        )
+
+    assert "999888777" not in insight.summary
+    fallback = insight_module.build_deterministic_insight_payload(
+        _DIGIT_GATE_QUESTION, _DIGIT_GATE_ROWS, _DIGIT_GATE_COLUMNS, _DIGIT_GATE_TABLES,
+    )
+    assert insight.summary == fallback.summary
+
+
+def test_insight_digit_gate_allows_number_present_in_rows() -> None:
+    """A number the LLM echoes verbatim from a row cell must pass unchanged."""
+    legit_summary = "Doanh thu tháng 5 đạt 1500000 đồng."
+    with patch.object(insight_module, "generate_insight_payload", _stub_insight(legit_summary)):
+        insight, _charts = _run(
+            _resolve_postprocess_results(
+                question=_DIGIT_GATE_QUESTION,
+                sql="SELECT month, revenue FROM fact_sales_order",
+                rows=_DIGIT_GATE_ROWS,
+                columns=_DIGIT_GATE_COLUMNS,
+                tables_used=_DIGIT_GATE_TABLES,
+                planner={"strategy": "llm"},
+            )
+        )
+
+    assert insight.summary == legit_summary
+
+
+def test_insight_digit_gate_allows_legit_computed_delta_not_over_gated() -> None:
+    """Guard against over-gating: 300000 (=1500000-1200000) is a delta
+    *computed from* the rows — never literally a single cell value — and must
+    still be allowed, because the gate's allowlist includes the same
+    typed/derived/computed facts insight.py itself feeds the LLM."""
+    legit_summary = "Doanh thu tháng 5 tăng 300000 đồng so với tháng 4."
+    with patch.object(insight_module, "generate_insight_payload", _stub_insight(legit_summary)):
+        insight, _charts = _run(
+            _resolve_postprocess_results(
+                question=_DIGIT_GATE_QUESTION,
+                sql="SELECT month, revenue FROM fact_sales_order",
+                rows=_DIGIT_GATE_ROWS,
+                columns=_DIGIT_GATE_COLUMNS,
+                tables_used=_DIGIT_GATE_TABLES,
+                planner={"strategy": "llm"},
+            )
+        )
+
+    assert insight.summary == legit_summary
+
+
+def test_insight_digit_gate_fails_open_on_internal_error() -> None:
+    """A bug inside the gate itself must never block the pipeline — the LLM
+    insight is kept (fail-open), mirroring _warn_if_heavy_leak's contract."""
+    summary_with_large_number = "Doanh thu tháng 5 đạt 1500000 đồng."
+    with patch.object(insight_module, "generate_insight_payload", _stub_insight(summary_with_large_number)), \
+         patch.object(insight_module, "collect_insight_digit_allowlist", side_effect=RuntimeError("boom")):
+        insight, _charts = _run(
+            _resolve_postprocess_results(
+                question=_DIGIT_GATE_QUESTION,
+                sql="SELECT month, revenue FROM fact_sales_order",
+                rows=_DIGIT_GATE_ROWS,
+                columns=_DIGIT_GATE_COLUMNS,
+                tables_used=_DIGIT_GATE_TABLES,
+                planner={"strategy": "llm"},
+            )
+        )
+
+    assert insight.summary == summary_with_large_number
