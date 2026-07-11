@@ -1,5 +1,6 @@
 import json
 import re
+from datetime import date
 from typing import Any
 
 from config import settings
@@ -584,7 +585,6 @@ def _detect_nonheavy_dimensions(question: str, template: str) -> list[str]:
 
 def _is_mechanical_total_revenue_question(question: str) -> bool:
     text = match_text(question)
-    has_total = re.search(r"(tong|tổng|tong\s*cong|tổng\s*cộng|total)", text, flags=re.IGNORECASE)
     has_revenue = re.search(
         r"(doanh\s*thu|revenue|sales|gia\s*tri\s*don\s*hang|giá\s*trị\s*đơn\s*hàng|order\s*value)",
         text,
@@ -595,7 +595,12 @@ def _is_mechanical_total_revenue_question(question: str) -> bool:
         text,
         flags=re.IGNORECASE,
     )
-    return bool(has_total and has_revenue and not has_entity)
+    # F1 (dev brief 2026-07-11): a dimensionless revenue question ("Doanh thu tháng
+    # này") is a total/by-channel ask even without the word "tổng" — requiring it
+    # made this fall through to the product-breakdown builder below (dims=[] and
+    # dims=["product_name"] produced byte-identical SQL, looking like a stale
+    # cache). No entity keyword mentioned + a revenue keyword IS the total signal.
+    return bool(has_revenue and not has_entity)
 
 
 def _extract_explicit_month(question: str) -> str | None:
@@ -605,12 +610,21 @@ def _extract_explicit_month(question: str) -> str | None:
         text,
         flags=re.IGNORECASE,
     )
-    if not match:
-        return None
-    month = int(match.group(1))
-    if month < 1 or month > 12:
-        return None
-    return f"{match.group(2)}-{month:02d}"
+    if match:
+        month = int(match.group(1))
+        if month < 1 or month > 12:
+            return None
+        return f"{match.group(2)}-{month:02d}"
+    # F1 (dev brief 2026-07-11): "tháng này"/"tháng nay" (this month) is an implicit
+    # reference to the current calendar month — resolve it to an explicit YYYY-MM the
+    # same way a stated "tháng 5/2026" would be, so the dimensionless-revenue builder
+    # actually filters by period instead of running over all-time data with no filter
+    # and no honesty notice. Downstream, run_pipeline's #7 current-period-empty→
+    # latest-period fallback (sql_engine._is_current_period_question) still applies
+    # when this bounded query returns 0 rows on freshly-imported historical data.
+    if re.search(r"\b(?:thang|tháng)\s+(?:nay|này)\b", text, flags=re.IGNORECASE):
+        return date.today().strftime("%Y-%m")
+    return None
 
 
 def _extract_relative_time_window(question: str) -> tuple[str, int] | None:

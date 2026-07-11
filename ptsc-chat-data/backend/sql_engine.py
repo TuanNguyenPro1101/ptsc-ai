@@ -2183,6 +2183,18 @@ def _strip_current_period_phrase(question: str) -> str:
     return re.sub(r"\s{2,}", " ", stripped).strip()
 
 
+def _is_empty_result(rows: list[dict[str, Any]]) -> bool:
+    """True for a genuinely empty result — no rows, OR the single no-GROUP-BY
+    aggregate row a dimensionless "SELECT SUM(...)" query always emits even when
+    zero source rows matched (SUM/ROUND → NULL, COUNT → 0). `not rows` alone
+    cannot see this (len == 1), which let a "tháng này" total silently run over
+    all-time data with no filter match instead of triggering the #7 fallback
+    below (F1, dev brief 2026-07-11)."""
+    if not rows:
+        return True
+    return len(rows) == 1 and all(v is None or v == 0 for v in rows[0].values())
+
+
 async def run_pipeline(
     question: str,
     db_path: str = "./ptsc_demo.db",
@@ -2758,7 +2770,7 @@ async def run_pipeline(
     # #7: a current-period question ("... tháng này") that returned nothing on
     # historical data → retry once with the period phrase stripped so the user
     # sees the latest available data instead of an empty panel, with a notice.
-    if not _period_fallback and not rows and _is_current_period_question(question):
+    if not _period_fallback and _is_empty_result(rows) and _is_current_period_question(question):
         stripped_q = _strip_current_period_phrase(question)
         if stripped_q and stripped_q != question.strip():
             try:
