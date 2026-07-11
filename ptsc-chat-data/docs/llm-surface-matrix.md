@@ -36,7 +36,7 @@ Models (config defaults): main `MODEL=gpt-5.4-mini`, `SAVING_MODEL`/most assist 
 |---|---|---|---|---|---|---|---|
 | **planner** | Hard question only (heuristic/deterministic plan tried first) | main · — | question + schema summary | deterministic/heuristic plan | No | stage stepper ("đang phân tích") | on |
 | **sql** | When deterministic builder doesn't cover the question | main · `SQL_TIMEOUT=30s` | question + schema DDL | abstain / "không đủ dữ liệu" | No | stepper | on |
-| **insight** | After rows computed | main · `STREAM_POSTPROCESS=30s` | computed rows + question | deterministic summary | No | "đang viết insight" | on |
+| **insight** | After rows computed | main · `STREAM_POSTPROCESS=30s` | computed rows + question | deterministic summary; **digit-gate** rejects a fabricated ≥5-digit number and substitutes the deterministic summary (v95, `_query_pipeline._insight_digit_gate_passes`) | No | "đang viết insight" | on |
 | **charts** | Chart-type selection | main · (with insight) | column shapes + units | safe fallback chart→table (v85 render-boundary) | No | chart renders | on |
 | **rag_synthesis** | RAG/doc question (`ENABLE_RAG`) | `RAG_SYNTHESIS_MODEL=nano` · `12s` | retrieved chunks + question | abstain w/ "không tìm thấy trong tài liệu" | No | "Tài liệu nội bộ liên quan" + ProvenanceBadge | **on** (prod `ENABLE_RAG=true`; default false) |
 | **fusion (SQL+RAG)** | `ENABLE_SQL_RAG_FUSION`, tier-gated | nano · — | sql_answer + chunks | single-modality (SQL-or-RAG) | No | source badge ("Kết hợp dữ liệu + tài liệu"); **numbers from SQL via `sql_authority`** | on |

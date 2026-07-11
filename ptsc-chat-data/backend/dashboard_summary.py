@@ -22,6 +22,7 @@ from typing import Any
 import dashboard_summary_store
 from config import settings
 from llm import generate_text_sync
+from number_gate import digits as _digits, find_fabricated_digit_run
 from prompts.dashboard_summary import (
     DASHBOARD_SUMMARY_PROMPT_VERSION,
     DASHBOARD_SUMMARY_SYSTEM_PROMPT,
@@ -29,18 +30,8 @@ from prompts.dashboard_summary import (
 
 logger = logging.getLogger(__name__)
 
-# A run of digits, allowing thousand/decimal separators between them.
-_DIGIT_RUN = re.compile(r"\d[\d.,\s ]*\d|\d")
-# Only gate "large" numbers (money / big counts). Years (2026) and percentages
-# (87, 21.5) stay under this threshold, so the gate never over-rejects a legit
-# reformat — it only catches fabricated figures like an invented revenue.
-_MIN_GATED_DIGITS = 5
 _MAX_SUMMARY_CHARS = 700
 _CAUSAL_CLAIM = re.compile(r"\b(do|bởi|nguyên nhân(?: là)?|vì)\b", re.IGNORECASE)
-
-
-def _digits(text: str) -> str:
-    return re.sub(r"\D", "", str(text or ""))
 
 
 def _um_display(card: dict[str, Any]) -> str:
@@ -67,14 +58,6 @@ def _allowed_digit_parts(cards: list[dict[str, Any]]) -> list[str]:
             if isinstance(value, (int, float)) and not isinstance(value, bool):
                 parts.append(str(int(abs(value))))
     return [p for p in parts if p]
-
-
-def _fabricated_number(summary: str, allowed_parts: list[str]) -> str | None:
-    for match in _DIGIT_RUN.finditer(summary):
-        digits = _digits(match.group())
-        if len(digits) >= _MIN_GATED_DIGITS and not any(digits in part for part in allowed_parts):
-            return digits
-    return None
 
 
 def _clean(text: str) -> str:
@@ -188,7 +171,7 @@ def generate_summary_payload(cards: list[dict[str, Any]], *, template: str) -> d
     cleaned = _clean(raw)
     if not cleaned:
         return {"summary": _fallback_summary(cards), "source": "deterministic"}
-    fabricated = _fabricated_number(cleaned, _allowed_digit_parts(cards))
+    fabricated = find_fabricated_digit_run(cleaned, _allowed_digit_parts(cards))
     if fabricated:
         logger.warning(
             "dashboard_summary rejected (fabricated number %s not in card values); using fallback",
