@@ -222,6 +222,41 @@ def _public_http_exception(exc: HTTPException) -> HTTPException:
     return HTTPException(status_code=exc.status_code, detail=payload)
 
 
+_INTERNAL_PIPELINE_ERROR_MARKERS = (
+    "disallowed table access",
+    "unknown column reference",
+    "unknown selected column",
+    "cte alias collides",
+    "forbidden sql operation",
+    "sql comments are not allowed",
+    "only one sql statement",
+    "only select queries",
+    "model returned empty sql",
+    "sql không tương thích schema hiện tại",
+    "sql không hợp lệ hoặc lỗi sqlite runtime",
+)
+
+_HONEST_ABSTAIN_MESSAGE = (
+    "Chưa đủ dữ liệu để trả lời câu hỏi này theo đúng ngữ cảnh hiện tại. "
+    "Vui lòng thử hỏi cụ thể hơn hoặc chọn một câu hỏi gợi ý khác."
+)
+
+
+def _sanitize_pipeline_error_detail(message: str) -> str:
+    """Never let a planner/SQL-validator internal message (table/column names, raw
+    DB driver text) reach chat, for ANY tenant — unlike `_public_error_payload`,
+    this is NOT gated on PUBLIC_DEMO_MODE. F5 (dev brief 2026-07-11): a
+    profile-resolution failure (e.g. a heavy-only metric/table resolving for a
+    non-heavy tenant) must degrade to an honest abstain, not a raw ValueError
+    with table/column names embedded — those names were shown to real users as
+    the chat error text (and, via it, any FE-derived follow-up chips).
+    """
+    lowered = str(message or "").strip().lower()
+    if any(marker in lowered for marker in _INTERNAL_PIPELINE_ERROR_MARKERS):
+        return _HONEST_ABSTAIN_MESSAGE
+    return str(message or "").strip() or _HONEST_ABSTAIN_MESSAGE
+
+
 def _map_runtime_error(detail: str) -> tuple[int, str]:
     lowered = detail.lower()
     if "timeout" in lowered or "timed out" in lowered:

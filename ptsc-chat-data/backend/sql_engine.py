@@ -453,6 +453,48 @@ def _warn_if_heavy_leak(sql: str) -> None:
         pass
 
 
+def _warn_if_heavy_leak_at_plan_time(required_tables: list[str]) -> None:
+    """Loud (log + Sentry) when a non-heavy tenant's PLAN resolves a heavy-only
+    table before any SQL is generated or executed.
+
+    F5 (dev brief 2026-07-11): `_warn_if_heavy_leak` only inspects *executed* SQL,
+    so a profile-resolution failure (e.g. a heavy-only metric like
+    asset_downtime_hours resolving `_required_tables_for_plan` to
+    fact_asset_utilization/dim_asset for a mechanical tenant) raised in
+    `validate_sql_or_raise` before this net's SQL-based check ever ran — the leak
+    was invisible to the existing fail-loud net. Same never-raise, log+Sentry
+    contract as `_warn_if_heavy_leak`; call this right after
+    `_required_tables_for_plan` resolves, before SQL generation.
+    """
+    try:
+        template = get_current_org_template()
+        if (template or "").strip().lower() == "heavy_industry":
+            return
+        leaked = sorted(set(required_tables) & _heavy_only_tables())
+        if not leaked:
+            return
+        from request_context import get_current_org_id
+        org_id = get_current_org_id() or "?"
+        logger.warning(
+            "heavy_leak_plan_time: org=%s template=%s tables=%s",
+            org_id, template, ",".join(leaked),
+        )
+        try:
+            import sentry_sdk
+            sentry_sdk.capture_event(
+                {
+                    "level": "error",
+                    "message": f"heavy_leak_plan_time template={template} tables={','.join(leaked)}",
+                    "tags": {"alert_class": "heavy_leak_plan_time", "template": template},
+                }
+            )
+        except Exception:
+            pass
+    except Exception:
+        # Detection must never break the query path.
+        pass
+
+
 def _warn_if_deterministic_builder_failed(sql: str, error: Exception) -> None:
     """Loud (log + Sentry) when a DETERMINISTIC builder's SQL raised a schema/dialect
     error at execution and the pipeline silently fell back to the LLM path.
@@ -2276,6 +2318,12 @@ async def run_pipeline(
     resolved_reference = (conversation_context or {}).get("resolved_reference") or {}
     if isinstance(resolved_reference, dict) and resolved_reference:
         planner.strategy = "deterministic"
+
+    # F5 (dev brief 2026-07-11): fire the plan-time heavy-leak signal BEFORE any SQL
+    # is generated — a profile-resolution failure (e.g. a heavy-only metric resolving
+    # for a non-heavy tenant) can raise out of validate_sql_or_raise below, so this
+    # must run first or the signal never fires.
+    _warn_if_heavy_leak_at_plan_time(_required_tables_for_plan(planner))
 
     planner_profile = _planner_profile_name(planner)
     plan_violation_history: list[str] = []

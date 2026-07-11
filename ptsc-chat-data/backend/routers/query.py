@@ -49,6 +49,7 @@ from routers._public import (
     _mask_public_identifier_text,
     _public_error_payload,
     _public_http_exception,
+    _sanitize_pipeline_error_detail,
     _sanitize_public_column_labels,
     _sanitize_public_columns,
     _sanitize_public_insight,
@@ -932,7 +933,7 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
             duration_ms=int((time.time() - start) * 1000),
             status="error", error=str(e),
         )
-        raise _public_http_exception(HTTPException(status_code=400, detail=str(e)))
+        raise _public_http_exception(HTTPException(status_code=400, detail=_sanitize_pipeline_error_detail(str(e))))
     except HTTPException as exc:
         abort_trace(trace_id)
         raise _public_http_exception(exc)
@@ -1594,7 +1595,7 @@ async def query_stream(req: QueryRequest, request: Request):
                 duration_ms=int((time.time() - start) * 1000),
                 status="error", error=str(e),
             )
-            yield _sse_envelope("error", _public_error_payload(400, str(e)))
+            yield _sse_envelope("error", _public_error_payload(400, _sanitize_pipeline_error_detail(str(e))))
         except RuntimeError as e:
             abort_trace(trace_id)
             status_code, detail = _map_runtime_error(str(e))

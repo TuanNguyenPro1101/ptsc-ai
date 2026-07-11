@@ -12,7 +12,9 @@ from planner_intent import (
     HARD_PATTERN,
     INTENT_PATTERN,
     KPI_KEYWORDS,
+    LEGACY_KPI_TEMPLATE_MAP,
     SUPPORTED_INTENTS,
+    _supported_intents_for_template,
     TEMPLATE_KPI_KEYWORDS,
     default_kpi_for_intent,
     detect_detail_level,
@@ -132,7 +134,18 @@ def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
     if get_current_org_template() != "heavy_industry" and not preserve_explicit_profile:
         kpis = [k for k in kpis if k not in _HEAVY_ONLY_HEURISTIC_KPIS]
 
-    intent = plan.intent if plan.intent in SUPPORTED_INTENTS else "generic"
+    # F5 (dev brief 2026-07-11, "heavy-first instance H"): SUPPORTED_INTENTS is the
+    # GLOBAL heavy-industry entity set — validating against it lets a heavy-only intent
+    # (e.g. "asset") survive _sanitize_plan for a non-heavy template if it ever entered
+    # plan.intent via conversation-context carry-forward (the follow-up inheritance
+    # helpers copy previous_plan.intent without re-validating it). Gate against the
+    # current template's actually-supported intents instead, matching detect_intent's
+    # own gate, so a stale/carried heavy intent resets to "generic" here too.
+    intent = (
+        plan.intent
+        if plan.intent in _supported_intents_for_template(get_current_org_template())
+        else "generic"
+    )
     query_mode = plan.query_mode if plan.query_mode in {"ranking", "comparison", "trend", "risk", "breakdown", "generic"} else "generic"
     strategy = plan.strategy if plan.strategy in {"deterministic", "llm"} else "llm"
     complexity = plan.complexity if plan.complexity in {"low", "medium", "hard"} else "medium"
@@ -884,8 +897,16 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
                 rationale="heuristic-planner|contract_type_count",
             )
         )
+    # F5 (dev brief 2026-07-11): RISK_METRIC_BY_ENTITY is a heavy-only mapping
+    # ("asset" -> "asset_downtime_hours") and bypasses detect_kpis's own
+    # LEGACY_KPI_TEMPLATE_MAP remap, so a non-heavy risk/ranking follow-up
+    # (e.g. "máy nào tệ nhất?") resolved a heavy-only metric/profile whose
+    # tables (fact_asset_utilization, dim_asset) don't exist for mechanical_manufacturing.
+    # Apply the same template remap here so the follow-up path stays in-template.
+    risk_metric = RISK_METRIC_BY_ENTITY.get(intent)
+    if risk_metric:
+        risk_metric = LEGACY_KPI_TEMPLATE_MAP.get(get_current_org_template(), {}).get(risk_metric, risk_metric)
     if query_mode == "risk":
-        risk_metric = RISK_METRIC_BY_ENTITY.get(intent)
         if risk_metric and not explicit_kpis:
             if risk_metric not in kpis:
                 kpis = [risk_metric, *kpis]
@@ -904,7 +925,7 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
     requested_fields = build_requested_fields(intent, detail_level, kpis)
     coverage_profile = build_coverage_profile(intent, detail_level, kpis)
     ranking_metric = (
-        (RISK_METRIC_BY_ENTITY.get(intent) if (query_mode == "risk" and not explicit_kpis) else None)
+        (risk_metric if (query_mode == "risk" and not explicit_kpis) else None)
         or (kpis[0] if kpis else "revenue")
     )
     if customer_billing_risk:
