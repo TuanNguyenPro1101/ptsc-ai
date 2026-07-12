@@ -363,3 +363,16 @@ def test_oee_chart_title_no_label_duplication() -> None:
     # And the raw field name should be gone
     assert "oee" not in title.lower().replace(oee_label.lower(), ""), \
         f"Raw 'oee' still present in title after label: {title!r}"
+
+
+def test_mechanical_production_line_columns_are_translated() -> None:
+    """F7 (dev brief 2026-07-11, J1): the mechanical production-line/ranking
+    builders' columns had no Vietnamese override and fell through to an
+    untranslated (or partially-translated) English/mixed label — QA saw a raw
+    "production yield" column header in chat (C6)."""
+    assert field_label("production_yield") == "sản lượng thực xuất"
+    assert "yield" not in field_label("yield_pct")
+    assert "output" not in field_label("output_actual")
+    assert "output" not in field_label("output_planned")
+    assert "attainment" not in field_label("attainment_pct")
+    assert "variance" not in field_label("variance_qty")

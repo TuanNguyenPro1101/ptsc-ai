@@ -453,6 +453,48 @@ def _warn_if_heavy_leak(sql: str) -> None:
         pass
 
 
+def _warn_if_heavy_leak_at_plan_time(required_tables: list[str]) -> None:
+    """Loud (log + Sentry) when a non-heavy tenant's PLAN resolves a heavy-only
+    table before any SQL is generated or executed.
+
+    F5 (dev brief 2026-07-11): `_warn_if_heavy_leak` only inspects *executed* SQL,
+    so a profile-resolution failure (e.g. a heavy-only metric like
+    asset_downtime_hours resolving `_required_tables_for_plan` to
+    fact_asset_utilization/dim_asset for a mechanical tenant) raised in
+    `validate_sql_or_raise` before this net's SQL-based check ever ran — the leak
+    was invisible to the existing fail-loud net. Same never-raise, log+Sentry
+    contract as `_warn_if_heavy_leak`; call this right after
+    `_required_tables_for_plan` resolves, before SQL generation.
+    """
+    try:
+        template = get_current_org_template()
+        if (template or "").strip().lower() == "heavy_industry":
+            return
+        leaked = sorted(set(required_tables) & _heavy_only_tables())
+        if not leaked:
+            return
+        from request_context import get_current_org_id
+        org_id = get_current_org_id() or "?"
+        logger.warning(
+            "heavy_leak_plan_time: org=%s template=%s tables=%s",
+            org_id, template, ",".join(leaked),
+        )
+        try:
+            import sentry_sdk
+            sentry_sdk.capture_event(
+                {
+                    "level": "error",
+                    "message": f"heavy_leak_plan_time template={template} tables={','.join(leaked)}",
+                    "tags": {"alert_class": "heavy_leak_plan_time", "template": template},
+                }
+            )
+        except Exception:
+            pass
+    except Exception:
+        # Detection must never break the query path.
+        pass
+
+
 def _warn_if_deterministic_builder_failed(sql: str, error: Exception) -> None:
     """Loud (log + Sentry) when a DETERMINISTIC builder's SQL raised a schema/dialect
     error at execution and the pipeline silently fell back to the LLM path.
@@ -1539,11 +1581,28 @@ def _validate_sql_result_against_plan(
         if not _payload_has_metric(metric, normalized_columns):
             violations.append(f"Thiếu metric trong payload cho '{metric}'")
 
+    # F4 (dev brief 2026-07-11): "downtime_hours_by_reason" is, by name, a
+    # by-reason breakdown — a result missing the reason_code column is a single
+    # scalar total (QA saw one row "74,27" instead of a per-reason breakdown),
+    # never a valid answer for this metric. Excludes query_mode=="trend": the
+    # dashboard's own 6-month downtime trend card legitimately groups this same
+    # metric by month, not by reason (planner_sql_nonheavy._mechanical_trend_6m).
+    if metric == "downtime_hours_by_reason" and plan.query_mode != "trend" and "reason_code" not in normalized_columns:
+        violations.append("Thiếu cột reason_code cho chỉ số downtime_hours_by_reason (phải group theo nguyên nhân)")
+
     if plan.query_mode in {"ranking", "trend", "comparison", "risk"} and not order_clause:
         violations.append("Thiếu ORDER BY cho truy vấn xếp hạng/so sánh/xu hướng/rủi ro")
 
-    if plan.query_mode in {"ranking", "risk"} and metric and order_clause and metric not in order_clause and plan.intent != "generic":
-        violations.append(f"ORDER BY phải ưu tiên metric '{metric}'")
+    # F2 (dev brief 2026-07-11): a metric whose builder legitimately orders by an
+    # ALIAS column (e.g. ar_days_outstanding's "who owes most" framing orders by
+    # outstanding_amount, not the literal metric name) must not be flagged as a
+    # violation — that spurious violation was triggering an LLM "correction" that
+    # discarded the correct amount-ordered deterministic SQL and regenerated SQL
+    # ordered by days instead. Accept any of the metric's known alias columns.
+    if plan.query_mode in {"ranking", "risk"} and metric and order_clause and plan.intent != "generic":
+        metric_order_tokens = {metric} | _metric_alias_candidates(metric)
+        if not any(token in order_clause for token in metric_order_tokens):
+            violations.append(f"ORDER BY phải ưu tiên metric '{metric}'")
 
     if plan.time_grain != "none":
         has_time_bucket_column = bool(
@@ -1555,6 +1614,42 @@ def _validate_sql_result_against_plan(
             violations.append("ORDER BY phải chứa period cho truy vấn trend/comparison")
 
     return violations
+
+
+# F3 (dev brief 2026-07-11): metrics that are ALWAYS expressed 0–100 points and
+# for which a realistic business value is essentially never under 1 point — a
+# sub-1 value is the signature of a stacked unit/computation bug (QA saw
+# otd_pct=0.50 when truth was 44.4), not a legitimate tiny percentage. Scoped
+# narrowly: unlike defect_rate_pct or similar, on-time-delivery is never
+# realistically <1% for any functioning business, so this heuristic has no
+# false-positive risk for that specific metric.
+_STRICT_0_100_PERCENTAGE_METRICS = {"otd_pct"}
+
+
+def _validate_percentage_metric_range(metric: str, rows: list[dict[str, Any]], columns: list[str]) -> None:
+    """Fail loud (raise) instead of rendering an implausible sub-1 percentage.
+
+    Raises ValueError with an honest, non-technical message — never renders the
+    wrong number. Never raises for metrics outside the strict set above.
+    """
+    if metric not in _STRICT_0_100_PERCENTAGE_METRICS or not rows:
+        return
+    value_column = next((col for col in columns if isinstance(col, str) and col.strip().lower() == metric), None)
+    if not value_column:
+        return
+    for row in rows:
+        value = row.get(value_column)
+        if value is None:
+            continue
+        try:
+            numeric = float(value)
+        except (TypeError, ValueError):
+            continue
+        if 0 < numeric < 1:
+            raise ValueError(
+                f"Giá trị '{metric}' tính được ({numeric}) bất thường thấp cho một chỉ số phần trăm — "
+                "nghi ngờ lỗi tính toán đơn vị. Vui lòng thử lại hoặc liên hệ hỗ trợ thay vì tin vào số này."
+            )
 
 
 async def _execute_sql_query(db_path: str, sql: str) -> tuple[list[dict], list[str]]:
@@ -2141,6 +2236,18 @@ def _strip_current_period_phrase(question: str) -> str:
     return re.sub(r"\s{2,}", " ", stripped).strip()
 
 
+def _is_empty_result(rows: list[dict[str, Any]]) -> bool:
+    """True for a genuinely empty result — no rows, OR the single no-GROUP-BY
+    aggregate row a dimensionless "SELECT SUM(...)" query always emits even when
+    zero source rows matched (SUM/ROUND → NULL, COUNT → 0). `not rows` alone
+    cannot see this (len == 1), which let a "tháng này" total silently run over
+    all-time data with no filter match instead of triggering the #7 fallback
+    below (F1, dev brief 2026-07-11)."""
+    if not rows:
+        return True
+    return len(rows) == 1 and all(v is None or v == 0 for v in rows[0].values())
+
+
 async def run_pipeline(
     question: str,
     db_path: str = "./ptsc_demo.db",
@@ -2276,6 +2383,12 @@ async def run_pipeline(
     resolved_reference = (conversation_context or {}).get("resolved_reference") or {}
     if isinstance(resolved_reference, dict) and resolved_reference:
         planner.strategy = "deterministic"
+
+    # F5 (dev brief 2026-07-11): fire the plan-time heavy-leak signal BEFORE any SQL
+    # is generated — a profile-resolution failure (e.g. a heavy-only metric resolving
+    # for a non-heavy tenant) can raise out of validate_sql_or_raise below, so this
+    # must run first or the signal never fires.
+    _warn_if_heavy_leak_at_plan_time(_required_tables_for_plan(planner))
 
     planner_profile = _planner_profile_name(planner)
     plan_violation_history: list[str] = []
@@ -2662,6 +2775,12 @@ async def run_pipeline(
                 )
             correction_reasons.append("missing_data_controlled_fallback")
 
+    _validate_percentage_metric_range(
+        (planner.ranking_metric or (planner.kpis[0] if planner.kpis else "")).strip().lower(),
+        rows,
+        columns,
+    )
+
     display_entities = _filter_entities_for_output(entities, question, sql, rows)
 
     # Determine if we should abstain (self-verify decided the answer is untrustworthy).
@@ -2710,7 +2829,7 @@ async def run_pipeline(
     # #7: a current-period question ("... tháng này") that returned nothing on
     # historical data → retry once with the period phrase stripped so the user
     # sees the latest available data instead of an empty panel, with a notice.
-    if not _period_fallback and not rows and _is_current_period_question(question):
+    if not _period_fallback and _is_empty_result(rows) and _is_current_period_question(question):
         stripped_q = _strip_current_period_phrase(question)
         if stripped_q and stripped_q != question.strip():
             try:

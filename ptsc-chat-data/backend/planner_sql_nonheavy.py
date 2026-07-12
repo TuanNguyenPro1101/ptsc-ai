@@ -285,13 +285,23 @@ def _mechanical_production_ranking(
     metric = plan.kpis[0] if plan.kpis else (plan.ranking_metric or "")
 
     if dimension == "" and metric in ("sales_revenue", "revenue") and "total_aggregate" in str(plan.rationale or ""):
-        return (
+        sql = (
             "SELECT ROUND(SUM(so.revenue), 0) AS sales_revenue, "
             "ROUND(SUM(so.revenue - so.cogs), 0) AS gross_profit, "
             "COUNT(DISTINCT so.order_id) AS order_count "
             "FROM fact_sales_order so "
             "WHERE so.status NOT IN ('cancelled', 'draft')"
         )
+        # F1 (dev brief 2026-07-11): apply an explicit-month filter ("tháng này"
+        # resolves to the current calendar month in planner._extract_explicit_month)
+        # so this query can actually return 0 rows on out-of-range data — that's what
+        # lets run_pipeline's #7 current-period-empty→latest-period fallback fire an
+        # honest notice instead of silently aggregating all-time data under a "this
+        # month" question.
+        month_filter = _explicit_month_filter(plan, "so.order_date")
+        if month_filter:
+            sql = apply_where_clause(sql, month_filter)
+        return sql
 
     if metric == "oee" and {"defect_rate", "downtime_hours_by_reason"}.issubset(set(plan.kpis)):
         start_prev_month = month_offset("CURRENT_DATE", 1)
@@ -1070,7 +1080,10 @@ def _mechanical_otd(
         )
         sql = apply_where_clause(
             sql,
-            build_followup_where_clause(conversation_context, {"customer_name": "c.customer_name", "channel": "c.channel"}),
+            _combine_where(
+                _explicit_month_filter(plan, "so.promised_date"),
+                build_followup_where_clause(conversation_context, {"customer_name": "c.customer_name", "channel": "c.channel"}),
+            ),
         )
         return f"{sql} GROUP BY c.customer_name, c.channel ORDER BY {order_clause} LIMIT {limit}"
 
@@ -1090,7 +1103,10 @@ def _mechanical_otd(
         )
         sql = apply_where_clause(
             sql,
-            build_followup_where_clause(conversation_context, {"product_name": "p.product_name", "sku": "p.sku", "category": "p.category"}),
+            _combine_where(
+                _explicit_month_filter(plan, "so.promised_date"),
+                build_followup_where_clause(conversation_context, {"product_name": "p.product_name", "sku": "p.sku", "category": "p.category"}),
+            ),
         )
         return f"{sql} GROUP BY p.sku, p.product_name, p.category ORDER BY {order_clause} LIMIT {limit}"
 
@@ -1107,11 +1123,14 @@ def _mechanical_otd(
         )
         sql = apply_where_clause(
             sql,
-            build_followup_where_clause(conversation_context, {"channel": "so.channel"}),
+            _combine_where(
+                _explicit_month_filter(plan, "so.promised_date"),
+                build_followup_where_clause(conversation_context, {"channel": "so.channel"}),
+            ),
         )
         return f"{sql} GROUP BY so.channel ORDER BY {order_clause} LIMIT {limit}"
 
-    return (
+    sql = (
         "SELECT "
         "COUNT(DISTINCT so.order_id) AS shipped_order_count, "
         f"SUM({on_time_case}) AS on_time_order_count, "
@@ -1121,6 +1140,10 @@ def _mechanical_otd(
         "FROM fact_sales_order so "
         f"WHERE {shipped_where}"
     )
+    month_filter = _explicit_month_filter(plan, "so.promised_date")
+    if month_filter:
+        sql = apply_where_clause(sql, month_filter)
+    return sql
 
 
 # ---------------------------------------------------------------------------
