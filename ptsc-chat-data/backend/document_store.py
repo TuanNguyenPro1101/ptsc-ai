@@ -102,6 +102,32 @@ def _current_tenant_id(tenant_id: str | None = None) -> str:
     return resolved or "default"
 
 
+logger = logging.getLogger(__name__)
+
+
+def _ensure_hnsw_index_fail_open(conn, hnsw_index_ddl: str) -> None:
+    """Build the pgvector HNSW index without ever crashing startup.
+
+    The build's memory scales with the number of chunks and can exceed the
+    server's maintenance_work_mem (Supabase default 32MB → ProgramLimitExceeded).
+    A RAG index must NEVER take down the app: on failure we log and continue —
+    RAG degrades to lexical/non-vector search until the index can be built.
+    (2026-07-11 incident: an unguarded build crash-looped prod for hours.)
+    """
+    try:
+        try:
+            conn.execute("SET maintenance_work_mem = '256MB'")
+        except Exception:
+            pass  # best-effort; a pooled/managed PG may reject or ignore session GUCs
+        conn.execute(hnsw_index_ddl)
+    except Exception as exc:
+        logger.warning(
+            "HNSW vector index build skipped (%s); RAG uses non-vector search "
+            "until the index can be built (raise Postgres maintenance_work_mem).",
+            exc,
+        )
+
+
 def ensure_document_tables() -> None:
     dim = embedding_dim()
     ddl = f"""
@@ -144,12 +170,20 @@ def ensure_document_tables() -> None:
     CREATE INDEX IF NOT EXISTS idx_document_chunks_doc_id ON document_chunks(doc_id);
     CREATE INDEX IF NOT EXISTS idx_document_chunks_tenant ON document_chunks(tenant_id);
     CREATE INDEX IF NOT EXISTS idx_document_chunks_tsv ON document_chunks USING gin (content_tsv);
-    CREATE INDEX IF NOT EXISTS idx_document_chunks_embedding_hnsw
-        ON document_chunks USING hnsw (embedding vector_cosine_ops)
-        WITH (m = 16, ef_construction = 64);
+    """
+    # The pgvector HNSW index is built SEPARATELY and FAIL-OPEN (below): its build
+    # memory scales with row count and can exceed the server's maintenance_work_mem
+    # (Supabase default 32MB). A RAG index must NEVER crash app startup — the app is
+    # fully functional without it (RAG falls back to lexical/non-vector search).
+    # 2026-07-11 incident: this exact build crash-looped prod (ProgramLimitExceeded).
+    hnsw_index_ddl = """
+        CREATE INDEX IF NOT EXISTS idx_document_chunks_embedding_hnsw
+            ON document_chunks USING hnsw (embedding vector_cosine_ops)
+            WITH (m = 16, ef_construction = 64);
     """
     with _connect() as conn:
         conn.execute(ddl)
+        _ensure_hnsw_index_fail_open(conn, hnsw_index_ddl)
         # R2 migration: add content_search column and migrate content_tsv generated expression
         # for existing tables that were created before this change.
         # content_tsv was previously: GENERATED ALWAYS AS (to_tsvector('simple', content))
