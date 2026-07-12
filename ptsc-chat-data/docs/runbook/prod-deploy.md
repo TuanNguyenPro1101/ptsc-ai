@@ -118,9 +118,16 @@ GH Actions minutes are limited. **The cost driver is the NUMBER of PRs/merges to
 
 ## Rollback
 
+> **⚠️ NEVER "Redeploy" an OLD deployment from the Railway dashboard/CLI to recover.**
+> Railway's redeploy re-runs *that deployment's exact commit* — an old row can be a
+> months-stale commit, and it silently rolls prod back to that code, bypassing v7/CI.
+> This turned a ~1h crash into a multi-hour outage on 2026-07-11 (redeployed a
+> 2026-05-16 commit; QA then tested stale code — see `docs/incidents/2026-07-11-rag-index-startup-crash.md`).
+> To restore, use one of the two below — both deploy the CURRENT v7 tree.
+
 ```bash
-# Backend: redeploy a previous successful deployment from the Railway dashboard,
-# or `railway down` removes the most recent (use with care — prod).
+# Restore / redeploy the CURRENT v7 HEAD (does NOT roll back to an old commit):
+railway redeploy --from-source --yes     # pulls the configured branch (v7) HEAD and builds it
 # Frontend:
 cd frontend && npx --yes vercel rollback
 ```
