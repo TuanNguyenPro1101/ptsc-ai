@@ -605,8 +605,12 @@ def _is_mechanical_total_revenue_question(question: str) -> bool:
 
 def _extract_explicit_month(question: str) -> str | None:
     text = match_text(question)
+    # month + 4-digit year. QA re-test 2026-07-12: accept a PLAIN SPACE between the
+    # month and year ("tháng 5 2026"), not only "/" or "năm"/"year" — plain space is
+    # the most common phrasing and previously fell through to a no-filter (or
+    # LLM-mis-parsed) query.
     match = re.search(
-        r"(?:thang|tháng|month)\s*(\d{1,2})\s*(?:/|\s+nam\s+|\s+năm\s+|\s+year\s+)\s*((?:19|20)\d{2})",
+        r"(?:thang|tháng|month)\s*(\d{1,2})\s*(?:/|-|nam|năm|year)?\s*((?:19|20)\d{2})",
         text,
         flags=re.IGNORECASE,
     )
@@ -624,6 +628,16 @@ def _extract_explicit_month(question: str) -> str | None:
     # when this bounded query returns 0 rows on freshly-imported historical data.
     if re.search(r"\b(?:thang|tháng)\s+(?:nay|này)\b", text, flags=re.IGNORECASE):
         return date.today().strftime("%Y-%m")
+    # QA re-test 2026-07-12: a bare "tháng N" with NO year ("OEE tháng 5") must still
+    # resolve to a concrete period (current year, month N), not fall through to an
+    # all-time query on the deterministic path or a wrong-year period on the LLM path
+    # ("OEE tháng 5" returned empty while "tháng 5 2026" worked). If the resolved
+    # month has no data, run_pipeline's #7 fallback surfaces the latest period.
+    bare = re.search(r"(?:thang|tháng)\s*(\d{1,2})\b", text, flags=re.IGNORECASE)
+    if bare:
+        month = int(bare.group(1))
+        if 1 <= month <= 12:
+            return f"{date.today().year}-{month:02d}"
     return None
 
 
@@ -1034,6 +1048,24 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
     )
 
 
+# Mechanical KPIs whose deterministic builders are audited to match the dashboard
+# exactly. These are the metrics where letting the LLM planner (or a refinement→llm
+# flip) re-plan produces a DIVERGENT number instead of the dashboard-equivalent one
+# (QA re-test 2026-07-12: OTD rendered 0.50 vs 44.4; "OEE tháng 5" empty). The runtime
+# forces the deterministic builder for these (sql_engine._should_force_audited_deterministic),
+# and _heuristic_confidence boosts them so build_query_plan short-circuits to the
+# heuristic plan before the LLM planner runs. Single source of truth for both.
+MECHANICAL_AUDITED_DETERMINISTIC_KPIS = frozenset({
+    "oee",
+    "defect_rate",
+    "downtime_hours_by_reason",
+    "otd_pct",
+    "late_order_rate",
+    "order_lead_time_days",
+    "ar_days_outstanding",
+})
+
+
 def _heuristic_confidence(plan: QueryPlan, question: str) -> float:
     if str(plan.rationale or "").strip().lower().startswith("heuristic-demo-"):
         return 0.99
@@ -1054,19 +1086,7 @@ def _heuristic_confidence(plan: QueryPlan, question: str) -> float:
     if (
         get_current_org_template() == "mechanical_manufacturing"
         and plan.strategy == "deterministic"
-        and any(
-            kpi
-            in {
-                "oee",
-                "defect_rate",
-                "downtime_hours_by_reason",
-                "otd_pct",
-                "late_order_rate",
-                "order_lead_time_days",
-                "ar_days_outstanding",
-            }
-            for kpi in plan.kpis
-        )
+        and any(kpi in MECHANICAL_AUDITED_DETERMINISTIC_KPIS for kpi in plan.kpis)
     ):
         # These KPIs have audited mechanical deterministic builders. Keep the
         # LLM planner from replacing their strategy with dialect-unsafe SQL.

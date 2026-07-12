@@ -356,11 +356,17 @@ def _mechanical_production_ranking(
                 sql = apply_where_clause(sql, f"{date_cast('pr.run_date')} >= {month_offset('CURRENT_DATE', window_count)}")
             elif window_unit == "day":
                 sql = apply_where_clause(sql, f"{date_cast('pr.run_date')} >= date('now', '-{window_count} days')")
+        # QA re-test 2026-07-12: honor an explicit month ("OEE tháng 5 2026") the same
+        # way the OTD/revenue builders do — previously the OEE builder ignored the
+        # period entirely, so a wrong-year period from the LLM path returned empty.
         sql = apply_where_clause(
             sql,
-            build_followup_where_clause(
-                conversation_context,
-                {"machine_name": "m.machine_name", "production_line": "m.production_line"},
+            _combine_where(
+                _explicit_month_filter(plan, "pr.run_date"),
+                build_followup_where_clause(
+                    conversation_context,
+                    {"machine_name": "m.machine_name", "production_line": "m.production_line"},
+                ),
             ),
         )
         return apply_rank_direction_to_order(

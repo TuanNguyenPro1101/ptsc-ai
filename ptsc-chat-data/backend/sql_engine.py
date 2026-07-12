@@ -15,7 +15,12 @@ from learning_store import (
 from llm import generate_sql
 from metric_registry import effective_metric_names, get_current_org_template, metric_prompt_catalog
 from semantic import SCHEMA_DDL, SCHEMA_COLUMNS, ALLOWED_TABLES, field_labels, load_current_schema_ddl, load_template_schema_ddl
-from planner import build_query_plan, build_deterministic_sql, heuristic_plan
+from planner import (
+    MECHANICAL_AUDITED_DETERMINISTIC_KPIS,
+    build_query_plan,
+    build_deterministic_sql,
+    heuristic_plan,
+)
 from config import settings
 import asyncio
 import aiosqlite
@@ -2236,6 +2241,21 @@ def _strip_current_period_phrase(question: str) -> str:
     return re.sub(r"\s{2,}", " ", stripped).strip()
 
 
+def _should_force_audited_deterministic(planner: Any) -> bool:
+    """True when the plan's primary KPI is a mechanical metric whose deterministic
+    builder is audited to match the dashboard. run_pipeline forces
+    strategy='deterministic' for these so the LLM planner (or a refinement→llm flip)
+    can't re-plan them into a divergent number (QA re-test 2026-07-12: OTD 0.50 vs
+    44.4; "OEE tháng 5" empty). build_deterministic_sql returns None → LLM fallback
+    for any plan it can't build, so forcing the strategy never yields an empty result.
+    Scoped to the audited KPI set + mechanical template (the current pilot)."""
+    if get_current_org_template() != "mechanical_manufacturing":
+        return False
+    kpis = list(getattr(planner, "kpis", None) or [])
+    primary = (kpis[0] if kpis else (getattr(planner, "ranking_metric", "") or "")).strip().lower()
+    return primary in MECHANICAL_AUDITED_DETERMINISTIC_KPIS
+
+
 def _is_empty_result(rows: list[dict[str, Any]]) -> bool:
     """True for a genuinely empty result — no rows, OR the single no-GROUP-BY
     aggregate row a dimensionless "SELECT SUM(...)" query always emits even when
@@ -2403,6 +2423,18 @@ async def run_pipeline(
     if uses_external_sql_generator:
         planner = planner.model_copy(deep=True)
         planner.strategy = "llm"
+        planner_profile = _planner_profile_name(planner)
+    # C5 (QA re-test 2026-07-12): the LAST decision point before SQL generation.
+    # OTD/OEE-class mechanical KPIs have audited deterministic builders that mirror
+    # the dashboard; the LLM planner (heuristic_confidence ≤ 0.9) and the
+    # temporal-refinement→llm flip above can otherwise re-plan them into a divergent
+    # answer (QA saw OTD rendered 0.50 vs 44.4; "OEE tháng 5" empty). Force the
+    # deterministic builder here so BOTH divergence paths are covered. Scoped to the
+    # audited KPI set + mechanical template; build_deterministic_sql returns None →
+    # LLM fallback for anything it can't build, so this never forces an empty result.
+    elif _should_force_audited_deterministic(planner):
+        planner = planner.model_copy(deep=True)
+        planner.strategy = "deterministic"
         planner_profile = _planner_profile_name(planner)
 
     sql: str | None = None
