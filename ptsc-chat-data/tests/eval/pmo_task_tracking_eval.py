@@ -17,6 +17,7 @@ Usage:
     python tests/eval/pmo_task_tracking_eval.py --priority P0   # demo gate
     python tests/eval/pmo_task_tracking_eval.py --only PMO-S1,PMO-F1 --verbose
     python tests/eval/pmo_task_tracking_eval.py --strict        # exit 1 on any P0 fail
+    python tests/eval/pmo_task_tracking_eval.py --strict-all    # exit 1 on any fail (P1 gate)
 """
 from __future__ import annotations
 
@@ -40,8 +41,9 @@ DEFAULT_DSN = "postgresql://ptsc:ptsc@localhost:5432/ptsc_ai"
 
 # Vocabulary from other templates (plus the "nhóm top N" ranking artefact) that must
 # never reach a PMO user. Kept narrow on purpose: "hợp đồng"/"lợi nhuận" legitimately
-# occur inside PTSC task text, which a content narrative may quote.
-HEAVY_VOCAB = ("doanh thu", "oee", "giao đúng hạn", "billing", "nhóm top")
+# occur inside PTSC task text, which a content narrative may quote. The last two are
+# generic trend filler with no basis in a single-snapshot task table (brief 16, T9).
+HEAVY_VOCAB = ("doanh thu", "oee", "giao đúng hạn", "billing", "nhóm top", "đảo chiều", "phản ứng sớm")
 
 
 def _resolve_dsn() -> str:
@@ -283,6 +285,7 @@ def main() -> int:
     parser.add_argument("--priority", choices=("P0", "P1"), default=None)
     parser.add_argument("--only", default="", help="comma-separated item ids")
     parser.add_argument("--strict", action="store_true", help="exit 1 if any P0 item fails")
+    parser.add_argument("--strict-all", action="store_true", help="exit 1 if any selected item fails")
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--json", default="", help="write per-item results to this path")
     args = parser.parse_args()
@@ -324,6 +327,8 @@ def main() -> int:
     if args.json:
         Path(args.json).write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
     p0_fail = [r for r in results if r["priority"] == "P0" and not r["ok"]]
+    if args.strict_all and any(not r["ok"] for r in results):
+        return 1
     return 1 if (args.strict and p0_fail) else 0
 
 
