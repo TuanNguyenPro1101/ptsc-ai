@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
 
 from pmo_normalize import deadline_parts, derive, origin, unit_type  # noqa: E402
+from request_context import RequestContext, request_context_scope  # noqa: E402
 
 SNAPSHOT = "2026-08-21"
 
@@ -93,3 +94,38 @@ def load_fixture(rows: list[dict[str, Any]]) -> sqlite3.Connection:
                 list(part.values()),
             )
     return db
+
+
+def test_pmo_llm_planner_catalog_is_pmo_only() -> None:
+    from planner import _pmo_llm_catalog
+
+    dims, kpis = _pmo_llm_catalog()
+    assert set(dims) == {"lead_department", "task_group_name", "task_type_name", "unit_type"}
+    assert "total_tasks" in kpis and "overdue_ratio" in kpis
+    assert not {"revenue", "contract_progress", "work_package_id", "project_risk_score"} & (set(dims) | set(kpis))
+
+
+def test_pmo_llm_plan_is_restricted_to_pmo_fields() -> None:
+    from planner import _pmo_restrict_plan
+    from schemas import QueryPlan
+
+    leaked = QueryPlan(
+        intent="project", query_mode="generic", strategy="llm", complexity="low",
+        detail_level="summary", dimensions=["work_package_id"], kpis=["contract_progress", "revenue"],
+        ranking_metric="contract_progress", requested_fields=["work_package_name", "task_status"],
+        coverage_profile=["contract_progress"], time_grain="none", limit=20, rationale="x",
+    )
+    with request_context_scope(RequestContext(org_id="pmo_task_tracking")):
+        clean = _pmo_restrict_plan(leaked)
+    assert clean.intent == "generic"
+    assert clean.dimensions == [] and clean.kpis == ["total_tasks"] and clean.ranking_metric == "total_tasks"
+    assert clean.requested_fields == ["task_status"] and clean.coverage_profile == []
+
+
+def test_pmo_sql_with_heavy_alias_is_rejected() -> None:
+    from sql_engine import validate_sql_or_raise
+
+    sql = "SELECT t.task_code AS work_package_name, t.task_force_status AS contract_progress FROM fact_dtl_obt_task t"
+    with request_context_scope(RequestContext(org_id="pmo_task_tracking")):
+        with pytest.raises(ValueError, match="pmo_heavy_alias"):
+            validate_sql_or_raise(sql, strategy="llm")

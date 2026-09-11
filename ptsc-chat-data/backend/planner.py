@@ -92,9 +92,45 @@ _NONHEAVY_DIMENSIONS = {
     # real_estate_services
     "property_name", "agent_name",
     # pmo_task_tracking
-    "lead_department", "task_group_name", "task_type_name",
+    "lead_department", "task_group_name", "task_type_name", "unit_type",
 }
 VALID_DIMENSIONS = VALID_DIMENSIONS | _NONHEAVY_DIMENSIONS
+
+
+_PMO_LLM_DIMENSIONS = ("lead_department", "task_group_name", "task_type_name", "unit_type")
+
+
+def _pmo_llm_catalog() -> tuple[list[str], list[str]]:
+    """Return only dimensions and KPIs that exist in the PMO template.
+
+    The shared planner catalog is a union across templates, including the
+    heavy-industry fields. A PMO question that reaches the LLM must not be
+    offered those names as valid choices (brief 16, N6/N8).
+    """
+    from metric_registry import load_template_metric_records
+
+    kpis = sorted({str(record.get("name")) for record in load_template_metric_records("pmo_task_tracking") if record.get("name")})
+    return list(_PMO_LLM_DIMENSIONS), kpis
+
+
+def _pmo_restrict_plan(plan: QueryPlan) -> QueryPlan:
+    """Remove any heavy-template fields from an LLM-produced PMO plan."""
+    from semantic import _parse_schema_columns, load_template_schema_ddl
+
+    dimensions, kpis = _pmo_llm_catalog()
+    columns = set().union(*_parse_schema_columns(load_template_schema_ddl("pmo_task_tracking")).values())
+    allowed_fields = columns | set(kpis)
+    keep_kpis = [kpi for kpi in plan.kpis if kpi in kpis] or ["total_tasks"]
+    return plan.model_copy(update={
+        "intent": "generic",
+        "dimensions": [dim for dim in plan.dimensions if dim in dimensions],
+        "kpis": keep_kpis,
+        "ranking_metric": plan.ranking_metric if plan.ranking_metric in kpis else keep_kpis[0],
+        "requested_fields": [field for field in plan.requested_fields if field in allowed_fields],
+        "coverage_profile": [field for field in plan.coverage_profile if field in allowed_fields],
+    })
+
+
 # Heuristic KPIs (`duration_vs_plan`, `project_value`) live outside the metric
 # registry — they are realized by special-case deterministic SQL builders
 # rather than the metric compiler. Union them in so `_sanitize_plan` does not
@@ -1727,13 +1763,17 @@ async def build_query_plan(
     if heuristic_confidence > 0.9:
         return fallback
 
+    is_pmo = get_current_org_template() == "pmo_task_tracking"
+    allowed_dimensions, allowed_kpis = (
+        _pmo_llm_catalog() if is_pmo else (sorted(VALID_DIMENSIONS), sorted(get_allowed_metrics()))
+    )
     payload = {
         "question": question,
         "primary_intent": primary_intent,
         "conversation_context": conversation_context,
         "fallback_plan": fallback.model_dump(),
-        "allowed_dimensions": sorted(VALID_DIMENSIONS),
-        "allowed_kpis": sorted(get_allowed_metrics()),
+        "allowed_dimensions": allowed_dimensions,
+        "allowed_kpis": allowed_kpis,
         "detail_levels": ["summary", "detail"],
     }
 
@@ -1750,6 +1790,8 @@ async def build_query_plan(
         )
         merged = _merge_kpis_with_fallback(planned, fallback)
         sanitized = _sanitize_plan(merged)
+        if is_pmo:
+            sanitized = _pmo_restrict_plan(sanitized)
         # If the LLM assigned a heavy_industry-only intent (asset/vendor/work_package/…)
         # to a non-heavy template, reset to "generic" — those intents have no corresponding
         # tables on commerce/real_estate/mechanical schemas.

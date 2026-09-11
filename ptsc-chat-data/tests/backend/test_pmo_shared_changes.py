@@ -89,3 +89,15 @@ def test_mechanical_starters_remain_mechanical_domain_questions() -> None:
     text = " ".join(starters).lower()
     assert "oee" in text or "sku" in text or "downtime" in text
     assert "nhiệm vụ" not in text
+
+
+def test_mechanical_heuristic_does_not_call_pmo_catalog(monkeypatch) -> None:
+    import planner
+
+    def fail_if_called():
+        raise AssertionError("PMO LLM catalog must not be used for mechanical planning")
+
+    monkeypatch.setattr(planner, "_pmo_llm_catalog", fail_if_called)
+    with request_context_scope(RequestContext(org_id="mechanical_manufacturing")):
+        plan = planner.heuristic_plan("Top máy theo OEE")
+    assert plan.strategy == "deterministic"

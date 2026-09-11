@@ -559,6 +559,24 @@ async def _resolve_postprocess_results(
 
             if get_current_org_template() != "pmo_task_tracking":
                 return candidate
+            # An LLM fallthrough must not reintroduce heavy-industry vocabulary
+            # into a PMO answer. Deterministic PMO plans carry pmo_shape= and are
+            # already grounded by the PMO narrative; only inspect the open LLM path.
+            if "pmo_shape=" not in str(planner_payload.get("rationale") or ""):
+                visible = " ".join([
+                    str(candidate.summary or ""),
+                    *(str(value) for value in candidate.trends or []),
+                    *(str(value) for value in candidate.causes or []),
+                ]).lower()
+                if any(term in visible for term in ("billing", "gói công việc", "doanh thu", "hợp đồng", "dự án", "oee")):
+                    from request_context import get_current_org_id
+
+                    logger.warning(
+                        "pmo_insight_vocab_rejected org_id=%s",
+                        get_current_org_id(),
+                    )
+                    grounded = build_deterministic_insight_payload(question, rows, columns, tables_used)
+                    return grounded.model_copy(update={"causes": [], "actions": []})
             from pmo_narrative import pmo_postprocess_insight
 
             return pmo_postprocess_insight(

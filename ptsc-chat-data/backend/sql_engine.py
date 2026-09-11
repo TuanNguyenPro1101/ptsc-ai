@@ -1117,6 +1117,13 @@ def validate_sql_or_raise(sql: str, strategy: str | None = None) -> str:
     except ValueError:
         raise  # re-raise validation errors from enforce mode
 
+    if get_current_org_template() == "pmo_task_tracking":
+        leaked = _pmo_heavy_aliases(sql_no_trailing)
+        if leaked:
+            raise ValueError(
+                f"pmo_heavy_alias: {', '.join(leaked)} — dùng tên cột của fact_dtl_obt_task"
+            )
+
     limit_match = re.search(r"\blimit\s+(\d+)\b", sql_no_trailing, flags=re.IGNORECASE)
     if limit_match:
         requested_limit = int(limit_match.group(1))
@@ -1134,6 +1141,26 @@ def validate_sql_or_raise(sql: str, strategy: str | None = None) -> str:
 
     final_sql = f"{sql_no_trailing} LIMIT {settings.MAX_RESULT_ROWS}"
     return final_sql
+
+
+@lru_cache(maxsize=1)
+def _pmo_heavy_alias_denylist() -> frozenset[str]:
+    from planner_intent import KPI_KEYWORDS
+    from semantic import _parse_schema_columns
+
+    pmo_columns = set().union(*_parse_schema_columns(load_template_schema_ddl("pmo_task_tracking")).values())
+    heavy_names = set(REGISTRY.dimension_to_entity_type) | set(KPI_KEYWORDS)
+    return frozenset(heavy_names - pmo_columns - {
+        "total_tasks", "overdue_ratio", "focus_task_ratio", "reported_task_ratio",
+    })
+
+
+def _pmo_heavy_aliases(sql: str) -> list[str]:
+    aliases = {
+        alias.lower()
+        for alias in re.findall(r"\bAS\s+([a-zA-Z_][a-zA-Z0-9_]*)", sql, flags=re.IGNORECASE)
+    }
+    return sorted(aliases & _pmo_heavy_alias_denylist())
 
 def normalize_text(value: str) -> str:
     cleaned = re.sub(r"[^\w\s]", " ", value.lower(), flags=re.UNICODE)
