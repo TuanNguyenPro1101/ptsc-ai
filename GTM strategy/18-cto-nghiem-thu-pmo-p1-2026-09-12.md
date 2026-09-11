@@ -3,9 +3,16 @@
 Ngày: 2026-09-12 · Nhánh: `feature/pmo-task-tracking` · Handback: `17-handback-pmo-p1-2026-09-12.md`
 Người nghiệm thu: CTO (chạy lại độc lập toàn bộ gate, không dùng lại kết quả của dev)
 
+> **Cập nhật cuối ngày 2026-09-12 — CTO đã sửa inline theo chỉ đạo của anh.**
+> Bốn lỗi L1–L4 dưới đây đã đóng ở commit `a846afd` (5 test hồi quy đi kèm).
+> Golden eval `--strict-all` từ **65/70 → 69/70**; câu còn lại là L5, chờ anh chốt D6.
+> Gate chạy lại sau khi sửa: backend `1999 passed` · Postgres `116` · FE `196` + build ·
+> demo `9/9` · mechanical `25/25` · ruff + schema sync sạch. Cache bump `sql-v110`.
+> Phần bên dưới giữ nguyên nội dung nghiệm thu gốc để lưu vết chẩn đoán.
+
 ## Kết luận
 
-**Chưa nghiệm thu.** Code sạch, kiến trúc đúng brief, mọi gate offline đều xanh và khớp con số dev
+**Chưa nghiệm thu** *(tại thời điểm nghiệm thu, trước khi CTO sửa inline)*. Code sạch, kiến trúc đúng brief, mọi gate offline đều xanh và khớp con số dev
 báo. Nhưng gate quyết định — bộ golden 70 câu chạy live qua HTTP — **65/70**, và 4 lỗi trong đó là
 lỗi thật, không phải nhiễu môi trường. Một lỗi đủ sức phá buổi demo: **98% nhiệm vụ khi được hỏi
 đích danh mã sẽ trả lời "không tìm thấy trong dữ liệu hiện có"**.
