@@ -189,6 +189,56 @@ def test_explanation_label_round_trips() -> None:
     assert label.lower() == "số nhiệm vụ quá hạn chưa giải trình lý do"
 
 
+@pytest.mark.parametrize(
+    ("question", "num", "pop"),
+    [
+        ("Tỷ lệ nhiệm vụ quá hạn đã có giải trình lý do là bao nhiêu?", "explained", ["overdue"]),
+        ("Tỷ lệ nhiệm vụ trọng tâm đang quá hạn là bao nhiêu?", "overdue", ["focus"]),
+        ("Trong các nhiệm vụ quá hạn, bao nhiêu phần trăm là nhiệm vụ trọng tâm?", "focus", ["overdue"]),
+        ("Tỷ lệ quá hạn của nhiệm vụ trọng tâm?", "overdue", ["focus"]),
+        ("Tỷ lệ hoàn thành nhiệm vụ trọng tâm là bao nhiêu?", "done", ["focus"]),
+        ("Tỷ lệ nhiệm vụ trọng tâm trên tổng số nhiệm vụ là bao nhiêu?", "focus", []),
+        ("Tỷ lệ nhiệm vụ đã cập nhật kết quả thực hiện trong kỳ là bao nhiêu?", "reported", []),
+        ("Ban nào có tỷ lệ nhiệm vụ quá hạn cao nhất?", "overdue", []),
+        ("Đơn vị nào có tỷ lệ quá hạn cao nhất?", "overdue", []),
+        ("Tỷ lệ nhiệm vụ quá hạn trên tổng số nhiệm vụ trọng tâm", "overdue", ["focus"]),
+        ("Tỷ lệ nhiệm vụ quá hạn chưa giải trình là bao nhiêu?", "no_reason", ["overdue"]),
+        ("Loại nhiệm vụ nào chiếm tỷ lệ cao nhất?", None, []),
+    ],
+)
+def test_ratio_roles(question: str, num: str | None, pop: list[str]) -> None:
+    from planner import pmo_ratio_roles
+
+    assert pmo_ratio_roles(_nt(question)) == (num, pop)
+
+
+def test_explained_ratio_sql_uses_overdue_population() -> None:
+    plan, sql = _plan_sql("Tỷ lệ nhiệm vụ quá hạn đã có giải trình lý do là bao nhiêu?")
+    assert "pmo_num=explained" in plan.rationale and "pmo_pop=overdue" in plan.rationale
+    assert "WHERE t.is_overdue = 1" in sql
+    assert "NULLIF(TRIM(t.overdue_reason), '') IS NOT NULL THEN t.task_code" in sql
+    assert "AS explained_ratio" in sql and "AS so_thoa_dieu_kien_count" in sql
+
+
+def test_ratio_fixture_values() -> None:
+    db = load_fixture([
+        {"subtask_code": "A-01", "task_code": "A", "task_type_code": "TT", "is_overdue": 1, "overdue_reason": "Chờ phê duyệt"},
+        {"subtask_code": "B-01", "task_code": "B", "task_type_code": "TT", "is_overdue": 1},
+        {"subtask_code": "C-01", "task_code": "C", "task_type_code": "TX", "is_overdue": 0},
+    ])
+    _, sql = _plan_sql("Tỷ lệ nhiệm vụ quá hạn đã có giải trình lý do là bao nhiêu?")
+    assert db.execute(sql).fetchone()[:3] == (0.5, 1, 2)
+    _, sql = _plan_sql("Tỷ lệ nhiệm vụ trọng tâm đang quá hạn là bao nhiêu?")
+    assert db.execute(sql).fetchone()[:3] == (1.0, 2, 2)
+
+
+def test_ratio_metric_aliases_are_ratio_units() -> None:
+    from planner_sql_nonheavy import _PMO_RATIO_METRIC
+    from units import metric_family_for_column
+
+    assert all(metric_family_for_column(alias) == "ratio" for alias in _PMO_RATIO_METRIC.values())
+
+
 def test_pmo_llm_planner_catalog_is_pmo_only() -> None:
     from planner import _pmo_llm_catalog
 

@@ -1810,6 +1810,22 @@ _PMO_RATIO_CONDITIONS: dict[str, str] = {
     "reported_task_ratio": "t.task_result IS NOT NULL AND TRIM(t.task_result) <> ''",
     "overdue_ratio": "t.is_overdue = 1",
 }
+_PMO_RATIO_METRIC = {
+    "focus": "focus_task_ratio", "routine": "routine_task_ratio", "overdue": "overdue_ratio",
+    "explained": "explained_ratio", "no_reason": "unexplained_ratio", "reported": "reported_task_ratio",
+    "no_status": "no_status_ratio", "done": "done_ratio", "stalled": "stalled_ratio",
+}
+_PMO_CONDITION_SQL = {
+    "focus": "t.task_type_code = 'TT'",
+    "routine": "t.task_type_code = 'TX'",
+    "overdue": "t.is_overdue = 1",
+    "explained": "NULLIF(TRIM(t.overdue_reason), '') IS NOT NULL",
+    "no_reason": "NULLIF(TRIM(t.overdue_reason), '') IS NULL",
+    "reported": "NULLIF(TRIM(t.task_result), '') IS NOT NULL",
+    "no_status": "t.task_status IS NULL",
+    "done": "t.task_status = 'Hoàn thành'",
+    "stalled": "t.progress_status LIKE 'Chưa có tiến triển%'",
+}
 
 
 def _pmo_tags(plan: QueryPlan) -> dict[str, str]:
@@ -1825,9 +1841,7 @@ def _pmo_content(tags: dict[str, str]) -> list[str]:
     return [c for c in tags.get("pmo_content", "").split("~") if c in _PMO_CONTENT_COLUMNS]
 
 
-def _pmo_where(
-    tags: dict[str, str], *, include_type_status: bool = True, include_overdue: bool = True
-) -> str | None:
+def _pmo_where(tags: dict[str, str], *, include_condition_tags: bool = True) -> str | None:
     clauses: list[str] = []
     if tags.get("pmo_depts"):
         names = [n for n in tags["pmo_depts"].split("~") if n.strip()]
@@ -1842,22 +1856,22 @@ def _pmo_where(
         clauses.append(f"t.task_code = '{sql_safe(tags['pmo_code'])}'")
     if tags.get("pmo_subcode"):
         clauses.append(f"t.subtask_code = '{sql_safe(tags['pmo_subcode'])}'")
-    if include_overdue and tags.get("pmo_overdue") == "1":
-        clauses.append("t.is_overdue = 1")
-    if tags.get("pmo_progress") == "stalled":
-        clauses.append(_PMO_PROGRESS_STALLED_SQL)
     if tags.get("pmo_mismatch") == "1":
         clauses.append(_PMO_MISMATCH_SQL)
-    if tags.get("pmo_reason") == "missing":
-        clauses.append("NULLIF(TRIM(t.overdue_reason), '') IS NULL")
-    elif tags.get("pmo_reason") == "present":
-        clauses.append("NULLIF(TRIM(t.overdue_reason), '') IS NOT NULL")
     for content in _pmo_content(tags):
         if content in _PMO_CONTENT_NONEMPTY_FILTER:
             clauses.append(_PMO_CONTENT_NONEMPTY_FILTER[content])
     # For a ratio the "trọng tâm" / "đúng tiến độ" wording picks the NUMERATOR
     # metric, not a row filter — applying it as a WHERE makes the ratio 100%.
-    if include_type_status:
+    if include_condition_tags:
+        if tags.get("pmo_overdue") == "1":
+            clauses.append("t.is_overdue = 1")
+        if tags.get("pmo_progress") == "stalled":
+            clauses.append(_PMO_PROGRESS_STALLED_SQL)
+        if tags.get("pmo_reason") == "missing":
+            clauses.append("NULLIF(TRIM(t.overdue_reason), '') IS NULL")
+        elif tags.get("pmo_reason") == "present":
+            clauses.append("NULLIF(TRIM(t.overdue_reason), '') IS NOT NULL")
         if tags.get("pmo_type") in ("TT", "TX"):
             clauses.append(f"t.task_type_code = '{tags['pmo_type']}'")
         if tags.get("pmo_status") in _PMO_STATUS_SQL:
@@ -1909,12 +1923,6 @@ def _pmo_task_tracking(
         return None
 
     is_ratio_shape = shape in ("ratio", "ratio_by_dim")
-    overdue_ratio = is_ratio_shape and tags.get("pmo_metric") == "overdue_ratio"
-    where = _pmo_where(
-        tags,
-        include_type_status=(not is_ratio_shape) or overdue_ratio,
-        include_overdue=not overdue_ratio,
-    )
     followup = build_followup_where_clause(
         conversation_context,
         {
@@ -1923,6 +1931,18 @@ def _pmo_task_tracking(
             "task_type_name": "t.task_type_name",
         },
     )
+    ratio_condition = _PMO_CONDITION_SQL.get(tags.get("pmo_num", "")) if is_ratio_shape else None
+    if ratio_condition:
+        where = _pmo_where(tags, include_condition_tags=False)
+        populations = [
+            _PMO_CONDITION_SQL[key]
+            for key in tags.get("pmo_pop", "").split("~")
+            if key in _PMO_CONDITION_SQL
+        ]
+        where = _combine_where(where, " AND ".join(populations) or None)
+    else:
+        overdue_ratio = is_ratio_shape and tags.get("pmo_metric") == "overdue_ratio"
+        where = _pmo_where(tags, include_condition_tags=(not is_ratio_shape) or overdue_ratio)
     where = _combine_where(where, followup)
     where_sql = f" WHERE {where}" if where else ""
 
@@ -1948,6 +1968,18 @@ def _pmo_task_tracking(
         dim = tags.get("pmo_dim", "lead_department")
         if dim not in _PMO_DIMS:
             dim = "lead_department"
+        if ratio_condition:
+            metric = _PMO_RATIO_METRIC[tags["pmo_num"]]
+            num = _pmo_count_if(ratio_condition, tags)
+            den = _pmo_count_expr(tags)
+            den_alias = "so_hang_muc_count" if _pmo_is_subtask_grain(tags) else "so_luong_count"
+            direction = "ASC" if tags.get("pmo_order") == "asc" else "DESC"
+            return (
+                f"SELECT t.{dim} AS {dim}, ROUND({num} * 1.0 / NULLIF({den}, 0), 4) AS {metric}, "
+                f"{num} AS so_thoa_dieu_kien_count, {den} AS {den_alias} "
+                f"FROM fact_dtl_obt_task t{where_sql} GROUP BY t.{dim} "
+                f"ORDER BY {metric} {direction}, t.{dim} ASC LIMIT {limit}"
+            )
         metric = tags.get("pmo_metric") if tags.get("pmo_metric") in _PMO_RATIO_CONDITIONS else "reported_task_ratio"
         num = _pmo_count_if(_PMO_RATIO_CONDITIONS[metric], tags)
         den = _pmo_count_expr(tags)
@@ -1963,6 +1995,16 @@ def _pmo_task_tracking(
         )
 
     if shape == "ratio":
+        if ratio_condition:
+            metric = _PMO_RATIO_METRIC[tags["pmo_num"]]
+            num = _pmo_count_if(ratio_condition, tags)
+            den = _pmo_count_expr(tags)
+            den_alias = "so_hang_muc_count" if _pmo_is_subtask_grain(tags) else "so_luong_count"
+            return (
+                f"SELECT ROUND({num} * 1.0 / NULLIF({den}, 0), 4) AS {metric}, "
+                f"{num} AS so_thoa_dieu_kien_count, {den} AS {den_alias} "
+                f"FROM fact_dtl_obt_task t{where_sql}"
+            )
         metric = tags.get("pmo_metric") if tags.get("pmo_metric") in _PMO_RATIO_CONDITIONS else "focus_task_ratio"
         num = _pmo_count_if(_PMO_RATIO_CONDITIONS[metric], tags)
         den = _pmo_count_expr(tags)

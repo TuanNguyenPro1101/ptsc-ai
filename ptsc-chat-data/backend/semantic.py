@@ -851,6 +851,16 @@ _TEMPLATE_FIELD_LABEL_OVERRIDES: dict[str, dict[str, str]] = {
     "execution_summary": "tóm lược thực hiện",
     "task_force_comments": "ý kiến Tổ công tác",
     "proposed_recommendation": "đề xuất, kiến nghị",
+    "so_thoa_dieu_kien_count": "số nhiệm vụ thỏa điều kiện",
+    "focus_task_ratio": "tỷ lệ nhiệm vụ trọng tâm",
+    "routine_task_ratio": "tỷ lệ nhiệm vụ thường xuyên",
+    "overdue_ratio": "tỷ lệ nhiệm vụ quá hạn",
+    "explained_ratio": "tỷ lệ đã giải trình lý do",
+    "unexplained_ratio": "tỷ lệ chưa giải trình lý do",
+    "reported_task_ratio": "tỷ lệ đã báo cáo kết quả",
+    "no_status_ratio": "tỷ lệ chưa cập nhật trạng thái",
+    "done_ratio": "tỷ lệ hoàn thành",
+    "stalled_ratio": "tỷ lệ chưa có tiến triển",
   },
 }
 

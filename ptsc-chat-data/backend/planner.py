@@ -757,6 +757,58 @@ _PMO_TREND_ASK = re.compile(
 _PMO_ROMAN = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "1": 1, "2": 2, "3": 3, "4": 4}
 _PMO_TASK_CODE = re.compile(r"(?<![\d-])(20\d{2}-\d{3})(-\d{2})?(?![\d-])")
 
+_PMO_RATIO_TERMS: tuple[tuple[str, str], ...] = (
+    ("no_reason", r"chua (?:co )?giai trinh(?: ly do)?|chua co ly do|khong (?:co )?(?:giai trinh|ly do)"),
+    ("explained", r"(?:da )?(?:co )?giai trinh(?: ly do)?|da co ly do"),
+    ("no_status", r"chua (?:duoc )?cap nhat trang thai|chua co trang thai"),
+    ("reported", r"(?:da )?(?:bao cao|cap nhat) ket qua|da co ket qua|da bao cao"),
+    ("overdue", r"qua han|tre han"),
+    ("focus", r"trong tam"),
+    ("routine", r"thuong xuyen"),
+    ("done", r"hoan thanh"),
+    ("stalled", r"chua (?:co )?tien trien|khong (?:co )?tien trien"),
+)
+_PMO_RATIO_POPULATION = re.compile(
+    r"(?:trong|tren tong so|tren) (?:so |tong so |cac |nhung )*(?:nhiem vu|hang muc)(?P<pop>[^,?.]*)"
+)
+_PMO_RATIO_NOUN = re.compile(r"nhiem vu|hang muc")
+
+
+def _pmo_ratio_terms(text: str, offset: int = 0) -> list[tuple[int, str]]:
+    found: list[tuple[int, int, str]] = []
+    for key, pattern in _PMO_RATIO_TERMS:
+        for match in re.finditer(pattern, text):
+            if not any(start <= match.start() < end for start, end, _ in found):
+                found.append((match.start(), match.end(), key))
+    return [(start + offset, key) for start, _, key in sorted(found)]
+
+
+def pmo_ratio_roles(ntext: str) -> tuple[str | None, list[str]]:
+    """Return the numerator condition and explicit population conditions."""
+    anchor = re.search(r"ty le|ty trong|phan tram|%", ntext)
+    if not anchor:
+        return None, []
+    population_match = _PMO_RATIO_POPULATION.search(ntext)
+    if population_match:
+        population = [key for _, key in _pmo_ratio_terms(population_match.group("pop"))]
+        rest = (
+            ntext[:population_match.start()]
+            + " " * (population_match.end() - population_match.start())
+            + ntext[population_match.end():]
+        )
+        others = [key for _, key in _pmo_ratio_terms(rest)]
+        return (others[-1] if others else None), population
+    noun = _PMO_RATIO_NOUN.search(ntext, anchor.end())
+    terms = _pmo_ratio_terms(ntext[anchor.end():], anchor.end())
+    if noun is None:
+        keys = [key for _, key in terms]
+        return (keys[0] if keys else None), keys[1:]
+    before = [key for position, key in terms if position < noun.start()]
+    after = [key for position, key in terms if position >= noun.start()]
+    if before:
+        return before[0], after
+    return (after[-1] if after else None), after[:-1]
+
 
 @dataclass
 class _PmoP1Parse:
@@ -1089,8 +1141,12 @@ def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
     # top result's % share). Without this gate, "Loại nhiệm vụ nào chiếm tỷ lệ
     # cao nhất?" defaulted to focus_task_ratio computed PER type-group, which is
     # tautologically 100% for the "Trọng tâm" group and 0% for the others.
-    _ratio_anchor = bool(re.search(r"trong tam|bao cao|cap nhat ket qua|da co ket qua|qua han|tre han", ratio_text))
-    is_ratio = bool(re.search(r"ty le|ty trong|phan tram|%", ratio_text)) and _ratio_anchor
+    ratio_num, ratio_pop = pmo_ratio_roles(ratio_text)
+    is_ratio = ratio_num is not None
+    if is_ratio:
+        tags.append(f"pmo_num={ratio_num}")
+        if ratio_pop:
+            tags.append("pmo_pop=" + "~".join(ratio_pop))
     is_count = bool(re.search(r"bao nhieu|so luong|tong so|co may|may nhiem vu", ntext))
     # "Có bao nhiêu BAN/NHÓM …" — the count target is a dimension → distinct count.
     distinct_dim = ""
@@ -1107,12 +1163,17 @@ def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
     wants_summary = bool(re.search(r"tom tat|tinh hinh|tong quan", ntext)) and bool(depts or groups)
 
     metric = "total_subtasks"
-    if re.search(r"qua han|tre han", ntext):
-        ratio_metric = "overdue_ratio"
-    elif re.search(r"bao cao|cap nhat ket qua|da co ket qua", ntext):
-        ratio_metric = "reported_task_ratio"
-    else:
-        ratio_metric = "focus_task_ratio"
+    ratio_metric = {
+        "focus": "focus_task_ratio",
+        "routine": "routine_task_ratio",
+        "overdue": "overdue_ratio",
+        "explained": "explained_ratio",
+        "no_reason": "unexplained_ratio",
+        "reported": "reported_task_ratio",
+        "no_status": "no_status_ratio",
+        "done": "done_ratio",
+        "stalled": "stalled_ratio",
+    }.get(ratio_num or "", "focus_task_ratio")
     bare_entity_default = False
     if p1.lookup and not (is_count or is_ratio):
         shape = "detail"

@@ -158,6 +158,120 @@ metrics:
     last_reviewed: "2026-09-10"
     approved_by: "brian.nguyen@thegeng.com"
 
+  - name: explained_ratio
+    label: Tỷ lệ quá hạn đã giải trình lý do
+    description: Tỷ lệ nhiệm vụ quá hạn có nội dung giải trình lý do trên tổng số nhiệm vụ quá hạn.
+    formula:
+      type: sql
+      expression: |
+        COUNT(DISTINCT CASE WHEN t.is_overdue = 1 AND NULLIF(TRIM(t.overdue_reason), '') IS NOT NULL THEN t.task_code END) * 1.0
+        / NULLIF(COUNT(DISTINCT CASE WHEN t.is_overdue = 1 THEN t.task_code END), 0)
+        FROM fact_dtl_obt_task t
+    grain: month
+    owner: "PMO"
+    tags: [pmo, task, overdue, explanation, ratio]
+    aliases: [tỷ lệ đã giải trình, tỷ lệ quá hạn đã giải trình]
+    source_tables: [fact_dtl_obt_task]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-09-12"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  - name: unexplained_ratio
+    label: Tỷ lệ quá hạn chưa giải trình lý do
+    description: Tỷ lệ nhiệm vụ quá hạn chưa có nội dung giải trình lý do trên tổng số nhiệm vụ quá hạn.
+    formula:
+      type: sql
+      expression: |
+        COUNT(DISTINCT CASE WHEN t.is_overdue = 1 AND NULLIF(TRIM(t.overdue_reason), '') IS NULL THEN t.task_code END) * 1.0
+        / NULLIF(COUNT(DISTINCT CASE WHEN t.is_overdue = 1 THEN t.task_code END), 0)
+        FROM fact_dtl_obt_task t
+    grain: month
+    owner: "PMO"
+    tags: [pmo, task, overdue, explanation, ratio]
+    aliases: [tỷ lệ chưa giải trình, tỷ lệ quá hạn chưa giải trình]
+    source_tables: [fact_dtl_obt_task]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-09-12"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  - name: routine_task_ratio
+    label: Tỷ lệ nhiệm vụ thường xuyên
+    description: Tỷ lệ nhiệm vụ có task_type_code = 'TX' trên tổng số nhiệm vụ.
+    formula:
+      type: sql
+      expression: |
+        COUNT(DISTINCT CASE WHEN t.task_type_code = 'TX' THEN t.task_code END) * 1.0
+        / NULLIF(COUNT(DISTINCT t.task_code), 0)
+        FROM fact_dtl_obt_task t
+    grain: month
+    owner: "PMO"
+    tags: [pmo, task, routine, ratio]
+    aliases: [tỷ lệ thường xuyên, tỷ lệ nhiệm vụ thường xuyên]
+    source_tables: [fact_dtl_obt_task]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-09-12"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  - name: no_status_ratio
+    label: Tỷ lệ chưa cập nhật trạng thái
+    description: Tỷ lệ nhiệm vụ chưa có task_status trên tổng số nhiệm vụ.
+    formula:
+      type: sql
+      expression: |
+        COUNT(DISTINCT CASE WHEN t.task_status IS NULL THEN t.task_code END) * 1.0
+        / NULLIF(COUNT(DISTINCT t.task_code), 0)
+        FROM fact_dtl_obt_task t
+    grain: month
+    owner: "PMO"
+    tags: [pmo, task, status, completeness, ratio]
+    aliases: [tỷ lệ chưa cập nhật trạng thái]
+    source_tables: [fact_dtl_obt_task]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-09-12"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  - name: done_ratio
+    label: Tỷ lệ hoàn thành
+    description: Tỷ lệ nhiệm vụ có task_status = 'Hoàn thành' trên tổng số nhiệm vụ.
+    formula:
+      type: sql
+      expression: |
+        COUNT(DISTINCT CASE WHEN t.task_status = 'Hoàn thành' THEN t.task_code END) * 1.0
+        / NULLIF(COUNT(DISTINCT t.task_code), 0)
+        FROM fact_dtl_obt_task t
+    grain: month
+    owner: "PMO"
+    tags: [pmo, task, status, completed, ratio]
+    aliases: [tỷ lệ hoàn thành, tỷ lệ nhiệm vụ hoàn thành]
+    source_tables: [fact_dtl_obt_task]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-09-12"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  - name: stalled_ratio
+    label: Tỷ lệ chưa có tiến triển
+    description: Tỷ lệ nhiệm vụ có progress_status bắt đầu bằng 'Chưa có tiến triển' trên tổng số nhiệm vụ.
+    formula:
+      type: sql
+      expression: |
+        COUNT(DISTINCT CASE WHEN t.progress_status LIKE 'Chưa có tiến triển%' THEN t.task_code END) * 1.0
+        / NULLIF(COUNT(DISTINCT t.task_code), 0)
+        FROM fact_dtl_obt_task t
+    grain: month
+    owner: "PMO"
+    tags: [pmo, task, progress, stalled, ratio]
+    aliases: [tỷ lệ chưa có tiến triển]
+    source_tables: [fact_dtl_obt_task]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-09-12"
+    approved_by: "brian.nguyen@thegeng.com"
+
   - name: tasks_by_department
     label: Số nhiệm vụ theo ban chủ trì
     description: |
