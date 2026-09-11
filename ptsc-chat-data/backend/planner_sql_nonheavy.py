@@ -1766,6 +1766,12 @@ _PMO_STATUS_SQL: dict[str, str] = {
 
 _PMO_DIMS = ("lead_department", "task_group_name", "task_type_name")
 
+_PMO_PROGRESS_STALLED_SQL = "t.progress_status LIKE 'Chưa có tiến triển%'"
+_PMO_MISMATCH_SQL = (
+    "t.task_status IS NOT NULL AND t.task_force_status IS NOT NULL "
+    "AND t.task_force_status <> t.task_status"
+)
+
 
 def _pmo_is_subtask_grain(tags: dict[str, str]) -> bool:
     return tags.get("pmo_unit") == "subtask"
@@ -1787,6 +1793,7 @@ def _pmo_count_if(condition: str, tags: dict[str, str]) -> str:
 _PMO_RATIO_CONDITIONS: dict[str, str] = {
     "focus_task_ratio": "t.task_type_code = 'TT'",
     "reported_task_ratio": "t.task_result IS NOT NULL AND TRIM(t.task_result) <> ''",
+    "overdue_ratio": "t.is_overdue = 1",
 }
 
 
@@ -1799,7 +1806,9 @@ def _pmo_tags(plan: QueryPlan) -> dict[str, str]:
     return out
 
 
-def _pmo_where(tags: dict[str, str], *, include_type_status: bool = True) -> str | None:
+def _pmo_where(
+    tags: dict[str, str], *, include_type_status: bool = True, include_overdue: bool = True
+) -> str | None:
     clauses: list[str] = []
     if tags.get("pmo_depts"):
         names = [n for n in tags["pmo_depts"].split("~") if n.strip()]
@@ -1810,8 +1819,12 @@ def _pmo_where(tags: dict[str, str], *, include_type_status: bool = True) -> str
         clauses.append(f"t.lead_department = '{sql_safe(tags['pmo_dept'])}'")
     if tags.get("pmo_group"):
         clauses.append(f"t.task_group_name = '{sql_safe(tags['pmo_group'])}'")
-    if tags.get("pmo_overdue") == "1":
+    if include_overdue and tags.get("pmo_overdue") == "1":
         clauses.append("t.is_overdue = 1")
+    if tags.get("pmo_progress") == "stalled":
+        clauses.append(_PMO_PROGRESS_STALLED_SQL)
+    if tags.get("pmo_mismatch") == "1":
+        clauses.append(_PMO_MISMATCH_SQL)
     # For a ratio the "trọng tâm" / "đúng tiến độ" wording picks the NUMERATOR
     # metric, not a row filter — applying it as a WHERE makes the ratio 100%.
     if include_type_status:
@@ -1863,7 +1876,13 @@ def _pmo_task_tracking(
     if not shape:
         return None
 
-    where = _pmo_where(tags, include_type_status=(shape not in ("ratio", "ratio_by_dim")))
+    is_ratio_shape = shape in ("ratio", "ratio_by_dim")
+    overdue_ratio = is_ratio_shape and tags.get("pmo_metric") == "overdue_ratio"
+    where = _pmo_where(
+        tags,
+        include_type_status=(not is_ratio_shape) or overdue_ratio,
+        include_overdue=not overdue_ratio,
+    )
     followup = build_followup_where_clause(
         conversation_context,
         {
@@ -1897,7 +1916,7 @@ def _pmo_task_tracking(
         dim = tags.get("pmo_dim", "lead_department")
         if dim not in _PMO_DIMS:
             dim = "lead_department"
-        metric = tags.get("pmo_metric") if tags.get("pmo_metric") in ("focus_task_ratio", "reported_task_ratio") else "reported_task_ratio"
+        metric = tags.get("pmo_metric") if tags.get("pmo_metric") in _PMO_RATIO_CONDITIONS else "reported_task_ratio"
         num = _pmo_count_if(_PMO_RATIO_CONDITIONS[metric], tags)
         den = _pmo_count_expr(tags)
         den_alias = "so_hang_muc_count" if _pmo_is_subtask_grain(tags) else "so_luong_count"
@@ -1912,7 +1931,7 @@ def _pmo_task_tracking(
         )
 
     if shape == "ratio":
-        metric = tags.get("pmo_metric") if tags.get("pmo_metric") in ("focus_task_ratio", "reported_task_ratio") else "focus_task_ratio"
+        metric = tags.get("pmo_metric") if tags.get("pmo_metric") in _PMO_RATIO_CONDITIONS else "focus_task_ratio"
         num = _pmo_count_if(_PMO_RATIO_CONDITIONS[metric], tags)
         den = _pmo_count_expr(tags)
         den_alias = "so_hang_muc_count" if _pmo_is_subtask_grain(tags) else "so_luong_count"
@@ -1921,6 +1940,20 @@ def _pmo_task_tracking(
         return (
             f"SELECT ROUND({num} * 1.0 / NULLIF({den}, 0), 4) AS {metric}, "
             f"{den} AS {den_alias} FROM fact_dtl_obt_task t{where_sql}"
+        )
+
+    if shape == "entity_summary":
+        dim = tags.get("pmo_dim", "lead_department")
+        if dim not in _PMO_DIMS:
+            dim = "lead_department"
+        return (
+            f"SELECT t.{dim} AS {dim}, "
+            "COUNT(DISTINCT t.task_code) AS so_luong_count, "
+            "COUNT(DISTINCT CASE WHEN t.is_overdue = 1 THEN t.task_code END) AS so_nhiem_vu_qua_han_count, "
+            f"COUNT(DISTINCT CASE WHEN {_PMO_STATUS_SQL['on_track']} THEN t.task_code END) AS so_nhiem_vu_dung_tien_do_count, "
+            f"COUNT(DISTINCT CASE WHEN {_PMO_PROGRESS_STALLED_SQL} THEN t.task_code END) AS so_nhiem_vu_chua_tien_trien_count, "
+            "COUNT(DISTINCT CASE WHEN t.task_status IS NULL THEN t.task_code END) AS so_nhiem_vu_chua_cap_nhat_count "
+            f"FROM fact_dtl_obt_task t{where_sql} GROUP BY t.{dim} ORDER BY t.{dim}"
         )
 
     if shape == "detail":

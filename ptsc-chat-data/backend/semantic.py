@@ -873,6 +873,8 @@ _PMO_COUNT_QUALIFIER_LABELS: dict[str, str] = {
   "hoan_thanh": "hoàn thành",
   "chua_thuc_hien": "chưa thực hiện",
   "vuong_mac": "vướng mắc",
+  "chua_cap_nhat": "chưa cập nhật trạng thái",
+  "chua_tien_trien": "chưa có tiến triển",
   "qua_han": "quá hạn",
 }
 # Must match the fixed order planner_sql_nonheavy._pmo_count_alias emits qualifiers

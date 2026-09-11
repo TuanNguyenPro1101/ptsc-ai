@@ -110,6 +110,27 @@ metrics:
     last_reviewed: "2026-09-10"
     approved_by: "brian.nguyen@thegeng.com"
 
+  - name: overdue_ratio
+    label: Tỷ lệ nhiệm vụ quá hạn
+    description: |
+      Tỷ lệ nhiệm vụ quá hạn = số mã nhiệm vụ có is_overdue = 1 / tổng số mã nhiệm vụ.
+      Có thể phân theo ban chủ trì hoặc nhóm công việc.
+    formula:
+      type: sql
+      expression: |
+        COUNT(DISTINCT CASE WHEN t.is_overdue = 1 THEN t.task_code END) * 1.0
+        / NULLIF(COUNT(DISTINCT t.task_code), 0)
+        FROM fact_dtl_obt_task t
+    grain: month
+    owner: "PMO"
+    tags: [pmo, task, overdue, ratio]
+    aliases: [tỷ lệ quá hạn, tỷ lệ nhiệm vụ quá hạn, phần trăm quá hạn, overdue ratio]
+    source_tables: [fact_dtl_obt_task]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-09-11"
+    approved_by: "brian.nguyen@thegeng.com"
+
   # NOTE: status-specific counts ('chậm tiến độ', 'Hoàn thành', 'Đóng', …) are
   # intentionally NOT registered as metrics — a broad alias set made the LLM
   # planner mis-pick them for plain "tổng số công việc" questions. The status

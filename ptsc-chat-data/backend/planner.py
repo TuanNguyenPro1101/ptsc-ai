@@ -699,6 +699,10 @@ _PMO_TASK_GROUPS: tuple[str, ...] = (
     "Quản trị rủi ro",
 )
 
+_PMO_PROGRESS_STALLED = re.compile(
+    r"chua co tien trien|khong co tien trien|chua tien trien|khong tien trien"
+)
+
 
 def _pmo_match_entity(ntext: str, candidates: tuple[str, ...]) -> str | None:
     """Exact display name whose accent-stripped form appears in ntext (longest
@@ -829,6 +833,18 @@ def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
     elif re.search(r"vuong mac|can ho tro", ntext):
         tags.append("pmo_status=blocked")
 
+    if _PMO_PROGRESS_STALLED.search(ntext):
+        tags.append("pmo_progress=stalled")
+    # Self-report (task_status) vs review board (task_force_status) — the comparison
+    # the schema comment calls out. Keeps any "đúng tiến độ" status tag: that is the
+    # self-report side of the comparison.
+    if re.search(
+        r"(to cong tac|\btct\b).{0,40}\b(khac|lech|khong khop|mau thuan)\b"
+        r"|tu (danh gia|bao cao)\b.{0,60}\b(khac|lech|khong khop)\b",
+        ntext,
+    ):
+        tags.append("pmo_mismatch=1")
+
     # "ít nhất" as adjacent words covers "ban nào ít nhất" but not the equally
     # natural "đơn vị nào có ÍT NHIỆM VỤ NHẤT" (fewest TASKS) — the measured noun
     # sits between "ít" and "nhất". Allow up to 3 words in between.
@@ -866,7 +882,7 @@ def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
     # top result's % share). Without this gate, "Loại nhiệm vụ nào chiếm tỷ lệ
     # cao nhất?" defaulted to focus_task_ratio computed PER type-group, which is
     # tautologically 100% for the "Trọng tâm" group and 0% for the others.
-    _ratio_anchor = bool(re.search(r"trong tam|bao cao|cap nhat ket qua|da co ket qua", ntext))
+    _ratio_anchor = bool(re.search(r"trong tam|bao cao|cap nhat ket qua|da co ket qua|qua han|tre han", ntext))
     is_ratio = bool(re.search(r"ty le|ty trong|phan tram|%", ntext)) and _ratio_anchor
     is_count = bool(re.search(r"bao nhieu|so luong|tong so|co may|may nhiem vu", ntext))
     # "Có bao nhiêu BAN/NHÓM …" — the count target is a dimension → distinct count.
@@ -881,12 +897,21 @@ def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
         )
     # "quá hạn nhiều nhất / ban nào / phân tích nguyên nhân" — a breakdown ask.
     wants_breakdown = bool(re.search(r"nhieu nhat|ban nao|don vi nao|nhom nao|o dau|tap trung|phan tich|nguyen nhan|xep hang", ntext))
+    wants_summary = bool(re.search(r"tom tat|tinh hinh|tong quan", ntext)) and bool(depts or groups)
 
     metric = "total_subtasks"
-    ratio_metric = "reported_task_ratio" if re.search(r"bao cao|cap nhat ket qua|da co ket qua", ntext) else "focus_task_ratio"
+    if re.search(r"qua han|tre han", ntext):
+        ratio_metric = "overdue_ratio"
+    elif re.search(r"bao cao|cap nhat ket qua|da co ket qua", ntext):
+        ratio_metric = "reported_task_ratio"
+    else:
+        ratio_metric = "focus_task_ratio"
     bare_entity_default = False
     if is_list:
         shape = "detail"
+    elif wants_summary and not (is_count or is_ratio or dim):
+        shape = "entity_summary"
+        dim = "lead_department" if depts else "task_group_name"
     elif distinct_dim and not dim:
         shape = "distinct_count"
         dim = distinct_dim
@@ -927,7 +952,7 @@ def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
 # swapping in a new entity while keeping everything else. count_by_dim /
 # ratio_by_dim / distinct_count are themselves breakdowns across entities, so
 # "what about X" doesn't apply to them the same way.
-_PMO_ENTITY_SWAPPABLE_SHAPES = frozenset({"scalar_count", "detail", "ratio"})
+_PMO_ENTITY_SWAPPABLE_SHAPES = frozenset({"scalar_count", "detail", "ratio", "entity_summary"})
 
 # detect_limit's hardcoded fallback (used by every template) is 20 — right for a
 # "top N customers" ranking over a large, open-ended entity set, wrong for "mỗi ban
@@ -983,6 +1008,18 @@ def _pmo_build_plan(
         dimensions = [dim]
         requested = [dim, metric, "so_luong_count"]
         kpis = [metric]
+    elif shape == "entity_summary":
+        query_mode, detail_level, complexity = "generic", "summary", "low"
+        dimensions = [dim]
+        requested = [
+            dim,
+            "so_luong_count",
+            "so_nhiem_vu_qua_han_count",
+            "so_nhiem_vu_dung_tien_do_count",
+            "so_nhiem_vu_chua_tien_trien_count",
+            "so_nhiem_vu_chua_cap_nhat_count",
+        ]
+        kpis = ["total_tasks"]
     elif shape == "detail":
         query_mode, detail_level, complexity = "generic", "detail", "low"
         dimensions = []

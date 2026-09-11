@@ -219,3 +219,45 @@ def test_dimension_noun_before_a_named_entity_is_a_filter(
 def test_plural_dimension_cue_still_breaks_down() -> None:
     assert "pmo_shape=count_by_dim" in _plan("Mỗi nhóm công việc có bao nhiêu nhiệm vụ?").rationale
     assert "pmo_shape=count_by_dim" in _plan("Ban nào có nhiều nhiệm vụ quá hạn nhất?").rationale
+
+
+# --- Task 3: new filters / shapes --------------------------------------------------
+
+
+def test_overdue_ratio_by_department_is_a_ratio(conn: sqlite3.Connection) -> None:
+    rows = _run(conn, "Ban nào có tỷ lệ nhiệm vụ quá hạn cao nhất?")
+    assert rows[0]["lead_department"] == "Ban Công nghiệp"
+    assert rows[0]["overdue_ratio"] == pytest.approx(0.5)
+    assert {r["lead_department"] for r in rows} == {"Ban Công nghiệp", "Ban Tài chính Kế toán"}
+
+
+def test_stalled_progress_filter(conn: sqlite3.Connection) -> None:
+    rows = _run(conn, "Nhiệm vụ nào chưa có tiến triển so với kỳ trước?")
+    assert {r["task_code"] for r in rows} == {"2026-001"}
+
+
+def test_self_report_vs_board_mismatch(conn: sqlite3.Connection) -> None:
+    rows = _run(conn, "Nhiệm vụ nào đơn vị tự đánh giá đúng tiến độ nhưng Tổ công tác đánh giá khác?")
+    assert {r["task_code"] for r in rows} == {"2026-003"}
+
+
+def test_entity_summary_for_one_department(conn: sqlite3.Connection) -> None:
+    rows = _run(conn, "Tóm tắt tình hình thực hiện nhiệm vụ của Ban Công nghiệp")
+    assert rows == [
+        {
+            "lead_department": "Ban Công nghiệp",
+            "so_luong_count": 2,
+            "so_nhiem_vu_qua_han_count": 1,
+            "so_nhiem_vu_dung_tien_do_count": 1,
+            "so_nhiem_vu_chua_tien_trien_count": 1,
+            "so_nhiem_vu_chua_cap_nhat_count": 2,
+        }
+    ]
+
+
+def test_new_qualifier_labels() -> None:
+    from semantic import field_label
+
+    with request_context_scope(RequestContext(org_id=TEMPLATE)):
+        assert field_label("so_nhiem_vu_chua_tien_trien_count") == "số nhiệm vụ chưa có tiến triển"
+        assert field_label("so_nhiem_vu_chua_cap_nhat_count") == "số nhiệm vụ chưa cập nhật trạng thái"
