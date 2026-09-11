@@ -589,10 +589,52 @@ async def _resolve_postprocess_results(
             logger.exception("pmo narrative failed; fail-open (generic insight kept)")
             return candidate
 
+    async def _maybe_pmo_content_summary(candidate: InsightResponse) -> InsightResponse:
+        """Run the optional, citation-guarded PMO text digest after narrative.
+
+        ``_pmo_finalize`` intentionally clears generic trends, so this hook must
+        run after it. The feature is off by default and never changes numbers.
+        """
+        try:
+            from metric_registry import get_current_org_template
+
+            if get_current_org_template() != "pmo_task_tracking":
+                return candidate
+            rationale = str(planner_payload.get("rationale") or "")
+            if "pmo_shape=detail" not in rationale or "pmo_content=" not in rationale:
+                return candidate
+            content = next(
+                (part.partition("=")[2] for part in rationale.split("|") if part.startswith("pmo_content=")),
+                "",
+            )
+            requested = [item for item in content.split("~") if item in {"reason", "comments", "recommendation", "result"}]
+            if not requested:
+                return candidate
+            column_map = {
+                "reason": ("overdue_reason", "execution_summary"),
+                "comments": ("task_force_comments",),
+                "recommendation": ("proposed_recommendation",),
+                "result": ("task_result", "next_plan"),
+            }
+            columns_for_summary = []
+            for item in requested:
+                columns_for_summary.extend(column for column in column_map[item] if column not in columns_for_summary)
+            from pmo_content_summary import summarize
+
+            points = await summarize(rows, columns_for_summary)
+            if points:
+                return candidate.model_copy(update={
+                    "trends": ["✨ Tóm tắt bởi AI (trích từ báo cáo):", *points],
+                })
+        except Exception:
+            logger.exception("pmo content summary hook failed; deterministic answer kept")
+        return candidate
+
     if fast_postprocess:
         record_stage_latency("insight", 0)
         record_stage_latency("charts", 0)
-        return _pmo_finalize(_patch_strategy_confidence(fallback_insight)), fallback_charts
+        finalized = _pmo_finalize(_patch_strategy_confidence(fallback_insight))
+        return await _maybe_pmo_content_summary(finalized), fallback_charts
 
     async def _resolve_insight() -> InsightResponse:
         started = time.perf_counter()
@@ -645,7 +687,8 @@ async def _resolve_postprocess_results(
     # Patch confidence with strategy/pipeline features (insight.py only had
     # data-shape features; the planner strategy is the highest signal).
     insight = _patch_strategy_confidence(insight)
-    return _pmo_finalize(insight), charts
+    finalized = _pmo_finalize(insight)
+    return await _maybe_pmo_content_summary(finalized), charts
 
 
 def _sse_envelope(event: str, data: dict) -> str:

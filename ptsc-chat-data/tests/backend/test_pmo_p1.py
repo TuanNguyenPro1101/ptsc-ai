@@ -3,6 +3,7 @@ Synthetic fixture only; the PTSC snapshot is customer data and is not committed.
 """
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 import sys
 from datetime import date
@@ -360,6 +361,43 @@ def test_followup_carries_p1_filters_through_entity_swap() -> None:
             {"previous_planner": first.model_dump()},
         )
     assert "pmo_reason=missing" in second.rationale
+
+
+ROWS = [
+    {"subtask_code": "2026-001-01", "lead_department": "Ban Công nghiệp", "overdue_reason": "Thiếu 3 ứng viên đạt yêu cầu"},
+    {"subtask_code": "2026-001-02", "lead_department": "Ban Công nghiệp", "overdue_reason": "Chờ TCT phê duyệt phương án"},
+]
+
+
+def test_summary_keeps_only_cited_grounded_points(monkeypatch) -> None:
+    import pmo_content_summary as pcs
+
+    async def fake_llm(**_):
+        return (
+            '{"points": ['
+            '{"text": "Thiếu nhân sự: thiếu 3 ứng viên đạt yêu cầu.", "codes": ["2026-001-01"]},'
+            '{"text": "Chờ phê duyệt từ TCT.", "codes": ["2026-001-02"]},'
+            '{"text": "Chậm 45 ngày do thời tiết.", "codes": ["2026-001-01"]},'
+            '{"text": "Không trích dẫn.", "codes": ["2026-999-01"]}]}'
+        )
+
+    monkeypatch.setattr(pcs, "_call_llm", fake_llm)
+    monkeypatch.setattr(pcs.settings, "PMO_CONTENT_SUMMARY_ENABLED", True)
+    points = asyncio.run(pcs.summarize(ROWS, ["overdue_reason"]))
+    assert points == [
+        "Thiếu nhân sự: thiếu 3 ứng viên đạt yêu cầu. (2026-001-01)",
+        "Chờ phê duyệt từ TCT. (2026-001-02)",
+    ]
+
+
+def test_summary_is_off_by_default(monkeypatch) -> None:
+    import pmo_content_summary as pcs
+
+    async def boom(**_):
+        raise AssertionError("LLM must not be called when the flag is off")
+
+    monkeypatch.setattr(pcs, "_call_llm", boom)
+    assert asyncio.run(pcs.summarize(ROWS, ["overdue_reason"])) is None
 
 
 def test_pmo_llm_planner_catalog_is_pmo_only() -> None:

@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     ENABLE_PRODUCTION_UPGRADES: bool = False
     ENABLE_INSIGHT_FALLBACK_FORCE_MODE: bool = False
     ENABLE_FAST_DETERMINISTIC_POSTPROCESS: bool = True
+    PMO_CONTENT_SUMMARY_ENABLED: bool = False
     FAST_POSTPROCESS_MAX_ROWS: int = 25
     # W3b: stream insight summary word-by-word via insight_summary_delta SSE events
     # while full LLM insight resolves in background. Safe to disable if FE has issues.
