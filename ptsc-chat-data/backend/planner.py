@@ -749,7 +749,7 @@ _PMO_TASK_NOUN = re.compile(r"nhiem vu|cong viec|\bviec\b|hang muc|\btask")
 _PMO_FOREIGN_MEASURE = re.compile(
     r"doanh thu|loi nhuan|chi phi|gia tri hop dong|ngan sach|dong tien|\boee\b|san luong|ton kho|cong no"
 )
-_PMO_DEADLINE_ASK = re.compile(r"den han|sap den han|han chot|truoc ngay|lau nhat|bao lau")
+_PMO_DEADLINE_ASK = re.compile(r"han chot|truoc ngay|bao lau")
 _PMO_TREND_ASK = re.compile(
     r"so voi (thang|ky|quy|nam|lan) (truoc|gan nhat)|xu huong|tang hay giam|tang giam|bien dong|qua cac (ky|thang|quy)"
 )

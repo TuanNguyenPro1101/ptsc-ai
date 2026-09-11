@@ -270,8 +270,8 @@ def test_new_qualifier_labels() -> None:
     ("question", "reason"),
     [
         ("Doanh thu của PTSC Marine năm 2026 là bao nhiêu?", "pmo_foreign_measure"),
-        ("Những nhiệm vụ nào đến hạn trong Quý III/2026?", "pmo_deadline"),
-        ("Nhiệm vụ nào quá hạn lâu nhất?", "pmo_deadline"),
+        ("Hạn chót của nhiệm vụ trọng tâm là khi nào?", "pmo_deadline"),
+        ("Nhiệm vụ nào phải xong trước ngày nào?", "pmo_deadline"),
         ("Số nhiệm vụ quá hạn tháng này so với tháng trước thay đổi thế nào?", "pmo_single_snapshot"),
     ],
 )

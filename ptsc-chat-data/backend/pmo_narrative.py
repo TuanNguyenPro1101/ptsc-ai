@@ -79,12 +79,36 @@ def scope_sentence(tags: dict[str, str]) -> str:
         parts.append(f"có từ các kỳ giao ban năm {tags['pmo_origin_to'][:4]} trở về trước")
     if re.fullmatch(r"\d{4}-\d{2}", tags.get("pmo_origin_at", "")):
         parts.append(f"có từ cuộc họp tháng {_period_label(tags['pmo_origin_at'])}")
+    deadline_scope = False
+    if tags.get("pmo_due_unmarked") == "1":
+        parts.append("đã qua mốc hạn nhưng báo cáo chưa ghi quá hạn (không tính hạng mục ghi 'Đóng')")
+        deadline_scope = True
+    elif tags.get("pmo_due_none") == "1":
+        parts.append("không có mốc hạn cụ thể")
+        deadline_scope = True
+    elif tags.get("pmo_due_within"):
+        parts.append(f"đến hạn trong {tags['pmo_due_within']} ngày tới")
+        deadline_scope = True
+    elif tags.get("pmo_due_q"):
+        parts.append(f"có hạn trong {tags['pmo_due_q']}")
+        deadline_scope = True
+    elif tags.get("pmo_due_m"):
+        parts.append(f"có hạn trong {tags['pmo_due_m']}")
+        deadline_scope = True
+    if tags.get("pmo_overdue_days") or tags.get("pmo_overdue_oldest") == "1":
+        deadline_scope = True
     for content in tags.get("pmo_content", "").split("~"):
         if content in _CONTENT_SCOPE:
             parts.append(_CONTENT_SCOPE[content])
     if not parts:
         return "Phạm vi: toàn bộ nhiệm vụ (chưa áp dụng điều kiện lọc nào)."
-    return "Phạm vi: " + " · ".join(parts) + "."
+    sentence = "Phạm vi: " + " · ".join(parts) + "."
+    if deadline_scope:
+        sentence += (
+            " Hạng mục nhiều mốc hạn được tính nếu bất kỳ mốc nào thỏa; hạng mục ghi "
+            "'Thường xuyên/Liên tục/Đóng/Theo tiến độ' không có mốc cụ thể nên không tính."
+        )
+    return sentence
 
 
 def _noun(label: str) -> str:
@@ -96,6 +120,13 @@ def _period_label(period: Any) -> str:
     if re.fullmatch(r"\d{4}-\d{2}", value):
         return f"{value[5:7]}/{value[:4]}"
     return value
+
+
+def _date_label(value: Any) -> str:
+    text = str(value or "")[:10]
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        return f"{text[8:10]}/{text[5:7]}/{text[:4]}"
+    return str(value or "")
 
 
 def _fmt(value: Any) -> str:
@@ -154,6 +185,12 @@ def pmo_postprocess_insight(
                 f"Tồn đọng lâu nhất: {n_tasks} nhiệm vụ có từ cuộc họp "
                 f"{_period_label(origin_period)} ({_fmt(age)} tháng tính đến kỳ báo cáo)."
             )
+        if not lookup_code and tags.get("pmo_overdue_oldest") == "1" and rows:
+            first = rows[0]
+            summary = (
+                f"Quá hạn lâu nhất: {n_tasks} nhiệm vụ, mốc hạn {_date_label(first.get('overdue_since'))} "
+                f"({_fmt(first.get('days_overdue'))} ngày tính đến {_date_label(first.get('updated_at'))})."
+            )
     elif shape == "entity_summary" and rows:
         # This is a one-entity PMO report, not a ranking. The generic insight
         # fallback calls every single row a "top" group and emits heavy-style
@@ -206,6 +243,14 @@ def pmo_postprocess_insight(
                 )
             sentences.append(f"{head} {'cùng ' if len(leaders) > 1 else ''}{rank} với {_fmt(best)}.")
             summary = " ".join(sentences)
+
+    relative_deadline = tags.get("pmo_due_within") or tags.get("pmo_overdue_days")
+    if relative_deadline:
+        anchor = None
+        if rows:
+            anchor = rows[0].get("ngay_cap_nhat") or rows[0].get("updated_at")
+        if anchor:
+            summary = f"{summary.rstrip('.')} Mốc thời gian tính đến ngày cập nhật {_date_label(anchor)}."
 
     return InsightResponse(
         **{

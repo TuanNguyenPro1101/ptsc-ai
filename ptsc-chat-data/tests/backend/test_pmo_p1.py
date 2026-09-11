@@ -262,6 +262,40 @@ def test_origin_filters() -> None:
     assert db.execute(sql).fetchone()[0] == 1
 
 
+DUE = [
+    {"subtask_code": "A-01", "task_code": "A", "lead_department": "Ban Công nghiệp", "due_date": "Quý III/2026"},
+    {"subtask_code": "B-01", "task_code": "B", "lead_department": "Ban Công nghiệp", "due_date": "i) 30/10/2026\nii) 15/9/2026"},
+    {"subtask_code": "C-01", "task_code": "C", "lead_department": "PTSC Marine", "due_date": "Quá hạn (30/6/2025)", "is_overdue": 1},
+    {"subtask_code": "D-01", "task_code": "D", "lead_department": "PTSC Marine", "due_date": "Quá hạn (31/5/2026)", "is_overdue": 1},
+    {"subtask_code": "E-01", "task_code": "E", "lead_department": "PTSC Marine", "due_date": "30/6/2026"},
+    {"subtask_code": "F-01", "task_code": "F", "lead_department": "PTSC Marine", "due_date": "Thường xuyên"},
+    {"subtask_code": "G-01", "task_code": "G", "lead_department": "PTSC Marine", "due_date": "i) 30/6/2026\nii) Đóng"},
+]
+
+
+@pytest.mark.parametrize(
+    ("question", "codes"),
+    [
+        ("Liệt kê các nhiệm vụ có hạn trong Quý III/2026", {"A", "B"}),
+        ("Những nhiệm vụ nào sắp đến hạn trong 30 ngày tới?", {"B"}),
+        ("Nhiệm vụ nào quá hạn lâu nhất?", {"C"}),
+        ("Nhiệm vụ nào đã qua mốc hạn nhưng báo cáo chưa ghi quá hạn?", {"E"}),
+    ],
+)
+def test_deadline_lists(question: str, codes: set[str]) -> None:
+    db = load_fixture(DUE)
+    _, sql = _plan_sql(question)
+    assert {r[1] for r in db.execute(sql).fetchall()} == codes
+
+
+def test_deadline_scalars() -> None:
+    db = load_fixture(DUE)
+    _, sql = _plan_sql("Có bao nhiêu nhiệm vụ đã quá hạn trên 6 tháng?")
+    assert db.execute(sql).fetchone()[0] == 1
+    _, sql = _plan_sql("Có bao nhiêu hạng mục không có mốc hạn cụ thể?")
+    assert db.execute(sql).fetchone()[0] == 1
+
+
 def test_pmo_llm_planner_catalog_is_pmo_only() -> None:
     from planner import _pmo_llm_catalog
 

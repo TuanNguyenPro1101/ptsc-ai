@@ -1826,6 +1826,10 @@ _PMO_CONDITION_SQL = {
     "done": "t.task_status = 'Hoàn thành'",
     "stalled": "t.progress_status LIKE 'Chưa có tiến triển%'",
 }
+_PMO_DEADLINE_EXISTS = (
+    "EXISTS (SELECT 1 FROM fact_dtl_obt_task_deadline d "
+    "WHERE d.subtask_code = t.subtask_code AND {cond})"
+)
 
 
 def _pmo_tags(plan: QueryPlan) -> dict[str, str]:
@@ -1865,6 +1869,25 @@ def _pmo_where(tags: dict[str, str], *, include_condition_tags: bool = True) -> 
         clauses.append(f"t.origin_period <= '{tags['pmo_origin_to']}'")
     if re.fullmatch(r"\d{4}-\d{2}", tags.get("pmo_origin_at", "")):
         clauses.append(f"t.origin_period = '{tags['pmo_origin_at']}'")
+    if re.fullmatch(r"\d{4}-Q[1-4]", tags.get("pmo_due_q", "")):
+        clauses.append(_PMO_DEADLINE_EXISTS.format(cond=f"d.due_quarter = '{tags['pmo_due_q']}'"))
+    if re.fullmatch(r"\d{4}-\d{2}", tags.get("pmo_due_m", "")):
+        clauses.append(_PMO_DEADLINE_EXISTS.format(
+            cond=f"d.due_kind IN ('date', 'month') AND d.due_date LIKE '{tags['pmo_due_m']}-%'"
+        ))
+    if tags.get("pmo_due_within", "").isdigit():
+        clauses.append(_PMO_DEADLINE_EXISTS.format(
+            cond=f"d.is_overdue_part = 0 AND d.days_to_due BETWEEN 0 AND {int(tags['pmo_due_within'])}"
+        ))
+    if tags.get("pmo_overdue_days", "").isdigit():
+        clauses.append(f"t.days_overdue >= {int(tags['pmo_overdue_days'])}")
+    if tags.get("pmo_overdue_oldest") == "1":
+        clauses.append("t.overdue_since = (SELECT MIN(t2.overdue_since) FROM fact_dtl_obt_task t2)")
+    if tags.get("pmo_due_unmarked") == "1":
+        clauses.append(_PMO_DEADLINE_EXISTS.format(cond="d.is_overdue_part = 0 AND d.days_to_due < 0"))
+        clauses.append("NOT " + _PMO_DEADLINE_EXISTS.format(cond="d.due_kind = 'closed'"))
+    if tags.get("pmo_due_none") == "1":
+        clauses.append("NOT " + _PMO_DEADLINE_EXISTS.format(cond="d.due_date IS NOT NULL"))
     if tags.get("pmo_mismatch") == "1":
         clauses.append(_PMO_MISMATCH_SQL)
     for content in _pmo_content(tags):
@@ -1968,7 +1991,12 @@ def _pmo_task_tracking(
                 "MAX(t.updated_at) AS ngay_cap_nhat "
                 f"FROM fact_dtl_obt_task t{where_sql}"
             )
-        return f"SELECT {_pmo_count_expr(tags)} AS {_pmo_count_alias(tags)} FROM fact_dtl_obt_task t{where_sql}"
+        deadline_anchor = tags.get("pmo_due_within") or tags.get("pmo_overdue_days")
+        suffix = ", MAX(t.updated_at) AS ngay_cap_nhat" if deadline_anchor else ""
+        return (
+            f"SELECT {_pmo_count_expr(tags)} AS {_pmo_count_alias(tags)}{suffix} "
+            f"FROM fact_dtl_obt_task t{where_sql}"
+        )
 
     if shape == "distinct_count":
         dim = tags.get("pmo_dim", "lead_department")
@@ -2065,14 +2093,22 @@ def _pmo_task_tracking(
             "t.due_date",
             "CASE WHEN t.is_overdue = 1 THEN 'Quá hạn' ELSE 'Chưa quá hạn' END AS tinh_trang_han",
         ]
-        if any(tags.get(key) for key in ("pmo_origin", "pmo_origin_to", "pmo_origin_at")):
-            select += ["t.incurred_period", "t.origin_period", "t.origin_age_months"]
-        select += [f"t.{col}" for col in content_cols]
-        order_by = (
-            "t.origin_period ASC, t.task_code, t.subtask_code"
-            if any(tags.get(key) for key in ("pmo_origin", "pmo_origin_to", "pmo_origin_at"))
-            else "t.is_overdue DESC, t.lead_department, t.task_code, t.subtask_code"
+        origin_detail = any(tags.get(key) for key in ("pmo_origin", "pmo_origin_to", "pmo_origin_at"))
+        deadline_detail = any(
+            tags.get(key)
+            for key in ("pmo_due_q", "pmo_due_m", "pmo_due_within", "pmo_overdue_days", "pmo_overdue_oldest", "pmo_due_unmarked", "pmo_due_none", "pmo_sort")
         )
+        if origin_detail:
+            select += ["t.incurred_period", "t.origin_period", "t.origin_age_months"]
+        if deadline_detail:
+            select += ["t.overdue_since", "t.days_overdue", "t.updated_at"]
+        select += [f"t.{col}" for col in content_cols]
+        if tags.get("pmo_overdue_oldest") == "1" or tags.get("pmo_sort") == "days_overdue":
+            order_by = "t.days_overdue DESC, t.task_code, t.subtask_code"
+        elif origin_detail:
+            order_by = "t.origin_period ASC, t.task_code, t.subtask_code"
+        else:
+            order_by = "t.is_overdue DESC, t.lead_department, t.task_code, t.subtask_code"
         return (
             f"SELECT {', '.join(select)} "
             f"FROM fact_dtl_obt_task t{where_sql} "
@@ -2085,8 +2121,11 @@ def _pmo_task_tracking(
             dim = "lead_department"
         direction = "ASC" if tags.get("pmo_order") == "asc" else "DESC"
         count_alias = _pmo_count_alias(tags)
+        deadline_anchor = tags.get("pmo_due_within") or tags.get("pmo_overdue_days")
+        extra = ", MAX(t.updated_at) AS ngay_cap_nhat" if deadline_anchor else ""
         return (
             f"SELECT t.{dim} AS {dim}, {_pmo_count_expr(tags)} AS {count_alias} "
+            f"{extra} "
             f"FROM fact_dtl_obt_task t{where_sql} "
             f"GROUP BY t.{dim} "
             f"ORDER BY {count_alias} {direction}, t.{dim} ASC LIMIT {limit}"
