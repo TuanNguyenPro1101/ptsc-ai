@@ -349,6 +349,19 @@ def test_ratio_by_dim_states_sample_size() -> None:
     assert "50,0% (7/14" in text
 
 
+def test_followup_carries_p1_filters_through_entity_swap() -> None:
+    from planner import _apply_pmo_context_followup_to_fallback
+
+    with request_context_scope(RequestContext(org_id=PMO)):
+        first = heuristic_plan("Ban Thương mại có bao nhiêu nhiệm vụ quá hạn chưa giải trình lý do?")
+        second = _apply_pmo_context_followup_to_fallback(
+            "Vậy còn Ban Pháp chế thì sao?",
+            heuristic_plan("Vậy còn Ban Pháp chế thì sao?"),
+            {"previous_planner": first.model_dump()},
+        )
+    assert "pmo_reason=missing" in second.rationale
+
+
 def test_pmo_llm_planner_catalog_is_pmo_only() -> None:
     from planner import _pmo_llm_catalog
 

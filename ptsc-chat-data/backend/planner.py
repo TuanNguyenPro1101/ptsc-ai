@@ -1408,7 +1408,11 @@ def _apply_pmo_context_followup_to_fallback(
 
     carried_tags = [
         f"{key}={value}" for key, value in previous_tags.items()
-        if key in ("pmo_type", "pmo_overdue", "pmo_status", "pmo_metric")
+        if key in (
+            "pmo_type", "pmo_overdue", "pmo_status", "pmo_metric", "pmo_num", "pmo_pop", "pmo_reason",
+            "pmo_origin", "pmo_origin_to", "pmo_origin_at", "pmo_due_q", "pmo_due_m", "pmo_due_within",
+            "pmo_overdue_days", "pmo_overdue_oldest", "pmo_due_unmarked", "pmo_due_none", "pmo_org", "pmo_unit",
+        )
     ]
     if len(new_depts) >= 2:
         carried_tags.append("pmo_depts=" + "~".join(new_depts))
