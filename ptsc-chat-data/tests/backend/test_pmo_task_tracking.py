@@ -359,3 +359,71 @@ def test_content_questions_show_their_text(
 def test_detail_shows_the_full_filtered_list_unless_a_number_is_asked() -> None:
     assert _plan("Liệt kê các nhiệm vụ thuộc nhóm Đầu tư").limit == 100
     assert _plan("Liệt kê top 5 nhiệm vụ quá hạn").limit == 5
+
+
+# --- Task 6: narrative ----------------------------------------------------------------
+
+
+def _generic_insight():
+    from schemas import InsightResponse
+
+    return InsightResponse(
+        summary="Kết quả hiện cho thấy Ban A đang dẫn đầu. Khoảng cách giữa vị trí đầu và cuối trong nhóm top 3 là 5.",
+        trends=["Ban A chiếm 43.8% tổng của nhóm top."],
+        anomalies=[],
+        causes=["Chênh lệch phản ánh phạm vi công việc được giao."],
+        actions=[],
+        confidence=0.8,
+        data_sources=["fact_dtl_obt_task"],
+    )
+
+
+def test_ranking_narrative_states_total_and_ties_without_filler() -> None:
+    from pmo_narrative import pmo_postprocess_insight
+
+    rows = [
+        {"lead_department": "Ban A", "so_nhiem_vu_qua_han_count": 7},
+        {"lead_department": "Ban B", "so_nhiem_vu_qua_han_count": 7},
+        {"lead_department": "Ban C", "so_nhiem_vu_qua_han_count": 2},
+    ]
+    planner = {
+        "limit": 50,
+        "rationale": "heuristic-planner|pmo_shape=count_by_dim|pmo_overdue=1|pmo_dim=lead_department|pmo_order=desc",
+    }
+    with request_context_scope(RequestContext(org_id=TEMPLATE)):
+        out = pmo_postprocess_insight(_generic_insight(), rows=rows, columns=list(rows[0]), planner=planner)
+    assert out.summary.startswith("Phạm vi: quá hạn.")
+    assert "Tổng cộng 16 nhiệm vụ quá hạn" in out.summary
+    assert "Ban A và Ban B cùng cao nhất với 7" in out.summary
+    assert "nhóm top" not in out.summary + " ".join(out.trends)
+    assert out.causes == [] and out.actions == []
+
+
+def test_detail_narrative_counts_tasks_and_discloses_truncation() -> None:
+    from pmo_narrative import pmo_postprocess_insight
+
+    rows = [{"task_code": "2026-001", "subtask_code": f"2026-001-0{i}"} for i in (1, 2)]
+    rows.append({"task_code": "2026-002", "subtask_code": "2026-002"})
+    rationale = "heuristic-planner|pmo_shape=detail|pmo_dept=Ban Công nghiệp|pmo_order=desc"
+    with request_context_scope(RequestContext(org_id=TEMPLATE)):
+        full = pmo_postprocess_insight(
+            _generic_insight(),
+            rows=rows,
+            columns=list(rows[0]),
+            planner={"limit": 100, "rationale": rationale},
+        )
+        cut = pmo_postprocess_insight(
+            _generic_insight(),
+            rows=rows,
+            columns=list(rows[0]),
+            planner={"limit": 3, "rationale": rationale},
+        )
+    assert full.summary.startswith("Phạm vi: Ban Công nghiệp.")
+    assert "3 nhiệm vụ thành phần thuộc 2 nhiệm vụ" in full.summary
+    assert "Đang hiển thị 3 dòng đầu tiên" in cut.summary
+
+
+def test_scope_sentence_flags_an_unfiltered_answer() -> None:
+    from pmo_narrative import scope_sentence
+
+    assert "chưa áp dụng điều kiện lọc" in scope_sentence({"pmo_shape": "detail"})

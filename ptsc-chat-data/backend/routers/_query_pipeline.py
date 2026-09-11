@@ -553,10 +553,28 @@ async def _resolve_postprocess_results(
         }).score
         return InsightResponse(**{**candidate.model_dump(), "confidence": patched})
 
+    def _pmo_finalize(candidate: InsightResponse) -> InsightResponse:
+        try:
+            from metric_registry import get_current_org_template
+
+            if get_current_org_template() != "pmo_task_tracking":
+                return candidate
+            from pmo_narrative import pmo_postprocess_insight
+
+            return pmo_postprocess_insight(
+                candidate,
+                rows=rows,
+                columns=columns,
+                planner=planner_payload,
+            )
+        except Exception:
+            logger.exception("pmo narrative failed; fail-open (generic insight kept)")
+            return candidate
+
     if fast_postprocess:
         record_stage_latency("insight", 0)
         record_stage_latency("charts", 0)
-        return _patch_strategy_confidence(fallback_insight), fallback_charts
+        return _pmo_finalize(_patch_strategy_confidence(fallback_insight)), fallback_charts
 
     async def _resolve_insight() -> InsightResponse:
         started = time.perf_counter()
@@ -609,7 +627,7 @@ async def _resolve_postprocess_results(
     # Patch confidence with strategy/pipeline features (insight.py only had
     # data-shape features; the planner strategy is the highest signal).
     insight = _patch_strategy_confidence(insight)
-    return insight, charts
+    return _pmo_finalize(insight), charts
 
 
 def _sse_envelope(event: str, data: dict) -> str:

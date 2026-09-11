@@ -1,0 +1,134 @@
+"""pmo_task_tracking answer narrative — deterministic, scope-first.
+
+Replaces the generic ranking/list narrative for PMO answers: states the applied
+scope ("Phạm vi: …") so a mis-parsed filter is visible instead of silent, states
+totals, handles ties, discloses truncation, and never adds template-generic
+causes/actions (PMO rows carry no evidence for a cause). Scalar/ratio/summary
+answers keep their existing sentence, prefixed with the scope.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from schemas import InsightResponse
+from semantic import field_labels
+
+_STATUS_LABELS = {
+    "on_track": "đúng tiến độ",
+    "behind": "chậm tiến độ",
+    "done": "hoàn thành",
+    "not_started": "chưa thực hiện",
+    "blocked": "vướng mắc/cần hỗ trợ",
+}
+_TYPE_LABELS = {"TT": "nhiệm vụ trọng tâm", "TX": "nhiệm vụ thường xuyên"}
+_CONTENT_SCOPE = {"comments": "có ý kiến Tổ công tác", "recommendation": "có đề xuất, kiến nghị"}
+
+
+def pmo_tags(rationale: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for part in str(rationale or "").split("|"):
+        if part.startswith("pmo_") and "=" in part:
+            key, _, value = part.partition("=")
+            out[key] = value
+    return out
+
+
+def scope_sentence(tags: dict[str, str]) -> str:
+    parts: list[str] = []
+    if tags.get("pmo_depts"):
+        parts.append(", ".join(tags["pmo_depts"].split("~")))
+    elif tags.get("pmo_dept"):
+        parts.append(tags["pmo_dept"])
+    if tags.get("pmo_group"):
+        parts.append(f"nhóm {tags['pmo_group']}")
+    if tags.get("pmo_type") in _TYPE_LABELS:
+        parts.append(_TYPE_LABELS[tags["pmo_type"]])
+    if tags.get("pmo_status") in _STATUS_LABELS:
+        parts.append(f"trạng thái {_STATUS_LABELS[tags['pmo_status']]}")
+    if tags.get("pmo_overdue") == "1" and tags.get("pmo_metric") != "overdue_ratio":
+        parts.append("quá hạn")
+    if tags.get("pmo_progress") == "stalled":
+        parts.append("chưa có tiến triển so với kỳ trước")
+    if tags.get("pmo_mismatch") == "1":
+        parts.append("đơn vị tự đánh giá khác Tổ công tác")
+    for content in tags.get("pmo_content", "").split("~"):
+        if content in _CONTENT_SCOPE:
+            parts.append(_CONTENT_SCOPE[content])
+    if not parts:
+        return "Phạm vi: toàn bộ nhiệm vụ (chưa áp dụng điều kiện lọc nào)."
+    return "Phạm vi: " + " · ".join(parts) + "."
+
+
+def _noun(label: str) -> str:
+    return re.sub(r"^số (lượng )?", "", label.strip().lower()) or label
+
+
+def _fmt(value: Any) -> str:
+    if isinstance(value, float) and value <= 1:
+        return f"{value * 100:.1f}%".replace(".", ",")
+    if isinstance(value, (int, float)):
+        return f"{int(value):,}".replace(",", ".")
+    return str(value)
+
+
+def pmo_postprocess_insight(
+    insight: InsightResponse,
+    *,
+    rows: list[dict[str, Any]],
+    columns: list[str],
+    planner: dict[str, Any],
+) -> InsightResponse:
+    tags = pmo_tags(str(planner.get("rationale") or ""))
+    shape = tags.get("pmo_shape")
+    if not shape:
+        return insight
+    limit = int(planner.get("limit") or 0)
+    truncated = bool(limit) and len(rows) >= limit
+    labels = field_labels(columns)
+    summary = insight.summary
+    trends = list(insight.trends or [])
+
+    if shape == "detail":
+        trends = []
+        n_tasks = len({r.get("task_code") for r in rows if r.get("task_code")})
+        if not rows:
+            summary = "Không có nhiệm vụ nào khớp điều kiện."
+        elif truncated:
+            summary = (
+                f"Đang hiển thị {len(rows)} dòng đầu tiên — kết quả thực tế nhiều hơn. "
+                "Hãy lọc thêm theo ban, nhóm công việc hoặc loại nhiệm vụ."
+            )
+        else:
+            summary = f"Có {len(rows)} nhiệm vụ thành phần thuộc {n_tasks} nhiệm vụ."
+    elif shape in ("count_by_dim", "ratio_by_dim") and rows:
+        dim_col = next((c for c in columns if isinstance(rows[0].get(c), str)), None)
+        val_col = next(
+            (c for c in columns if c != dim_col and isinstance(rows[0].get(c), (int, float))), None
+        )
+        if dim_col and val_col:
+            trends = []
+            values = [r[val_col] for r in rows if isinstance(r.get(val_col), (int, float))]
+            ascending = tags.get("pmo_order") == "asc"
+            best = min(values) if ascending else max(values)
+            leaders = [str(r.get(dim_col)) for r in rows if r.get(val_col) == best]
+            head = " và ".join(leaders[:3]) + (" (và các đơn vị khác)" if len(leaders) > 3 else "")
+            rank = "thấp nhất" if ascending else "cao nhất"
+            sentences: list[str] = []
+            if shape == "count_by_dim" and not truncated:
+                sentences.append(
+                    f"Tổng cộng {_fmt(sum(values))} {_noun(labels.get(val_col, val_col))} "
+                    f"trên {len(rows)} {labels.get(dim_col, dim_col).lower()}."
+                )
+            sentences.append(f"{head} {'cùng ' if len(leaders) > 1 else ''}{rank} với {_fmt(best)}.")
+            summary = " ".join(sentences)
+
+    return InsightResponse(
+        **{
+            **insight.model_dump(),
+            "summary": f"{scope_sentence(tags)} {summary}".strip(),
+            "trends": trends,
+            "causes": [],
+            "actions": [],
+        }
+    )
