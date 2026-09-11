@@ -6,10 +6,31 @@ description: "PMO Task Tracking — theo dõi nhiệm vụ trọng tâm (OBT) v�
 
 metrics:
 
-  - name: total_subtasks
+  - name: total_tasks
     label: Tổng số nhiệm vụ
     description: |
-      Tổng số dòng nhiệm vụ (subtask) trong kỳ báo cáo, tính trên fact_dtl_obt_task.
+      Tổng số mã nhiệm vụ (task_code) trong kỳ báo cáo, tính trên fact_dtl_obt_task.
+      Mỗi nhiệm vụ có thể gồm nhiều dòng nhiệm vụ thành phần.
+      Có thể lọc theo ban chủ trì, nhóm công việc, loại nhiệm vụ.
+    formula:
+      type: sql
+      expression: |
+        COUNT(DISTINCT t.task_code)
+        FROM fact_dtl_obt_task t
+    grain: month
+    owner: "PMO"
+    tags: [pmo, task, count, core, kpi]
+    aliases: [số nhiệm vụ, tổng nhiệm vụ, số công việc, task count]
+    source_tables: [fact_dtl_obt_task]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-09-11"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  - name: total_subtasks
+    label: Tổng số nhiệm vụ thành phần
+    description: |
+      Tổng số dòng nhiệm vụ thành phần (subtask) trong kỳ báo cáo, tính trên fact_dtl_obt_task.
       Có thể lọc theo ban chủ trì, nhóm công việc, loại nhiệm vụ.
     formula:
       type: sql
@@ -19,11 +40,11 @@ metrics:
     grain: month
     owner: "PMO"
     tags: [pmo, task, count, core, kpi]
-    aliases: [số nhiệm vụ, tổng nhiệm vụ, số subtask, số công việc, task count]
+    aliases: [số nhiệm vụ thành phần, số hạng mục, số subtask]
     source_tables: [fact_dtl_obt_task]
     approval_status: approved
     version: "1.0"
-    last_reviewed: "2026-09-10"
+    last_reviewed: "2026-09-11"
     approved_by: "brian.nguyen@thegeng.com"
 
   - name: focus_task_ratio
@@ -34,8 +55,8 @@ metrics:
     formula:
       type: sql
       expression: |
-        CAST(SUM(CASE WHEN t.task_type_code = 'TT' THEN 1 ELSE 0 END) AS REAL)
-        / NULLIF(COUNT(*), 0)
+        COUNT(DISTINCT CASE WHEN t.task_type_code = 'TT' THEN t.task_code END) * 1.0
+        / NULLIF(COUNT(DISTINCT t.task_code), 0)
         FROM fact_dtl_obt_task t
     grain: month
     owner: "PMO"
@@ -55,7 +76,7 @@ metrics:
     formula:
       type: sql
       expression: |
-        SUM(CASE WHEN t.task_force_status LIKE '%đúng tiến độ%' THEN 1 ELSE 0 END)
+        COUNT(DISTINCT CASE WHEN t.task_force_status LIKE '%đúng tiến độ%' THEN t.task_code END)
         FROM fact_dtl_obt_task t
     grain: month
     owner: "PMO"
@@ -71,13 +92,13 @@ metrics:
     label: Số nhiệm vụ quá hạn
     description: |
       Số nhiệm vụ bị đánh dấu QUÁ HẠN (is_overdue = 1, suy ra từ text "Quá hạn" trong
-      due_date / due_date_adjust). KHÁC với "chậm tiến độ" (xem metric delayed_count) —
+      due_date / due_date_adjust). KHÁC với "chậm tiến độ" —
       "chậm tiến độ" là một giá trị task_status, "quá hạn" là quá mốc thời hạn.
       Có thể phân theo ban chủ trì hoặc nhóm công việc để khoanh vùng chậm trễ.
     formula:
       type: sql
       expression: |
-        SUM(t.is_overdue)
+        COUNT(DISTINCT CASE WHEN t.is_overdue = 1 THEN t.task_code END)
         FROM fact_dtl_obt_task t
     grain: month
     owner: "PMO"
@@ -103,8 +124,8 @@ metrics:
     formula:
       type: sql
       expression: |
-        CAST(SUM(CASE WHEN t.task_result IS NOT NULL AND TRIM(t.task_result) <> '' THEN 1 ELSE 0 END) AS REAL)
-        / NULLIF(COUNT(*), 0)
+        COUNT(DISTINCT CASE WHEN t.task_result IS NOT NULL AND TRIM(t.task_result) <> '' THEN t.task_code END) * 1.0
+        / NULLIF(COUNT(DISTINCT t.task_code), 0)
         FROM fact_dtl_obt_task t
     grain: month
     owner: "PMO"
@@ -124,7 +145,7 @@ metrics:
     formula:
       type: sql
       expression: |
-        COUNT(*)
+        COUNT(DISTINCT t.task_code)
         FROM fact_dtl_obt_task t
         GROUP BY t.lead_department
     grain: month
@@ -145,7 +166,7 @@ metrics:
     formula:
       type: sql
       expression: |
-        COUNT(*)
+        COUNT(DISTINCT t.task_code)
         FROM fact_dtl_obt_task t
         GROUP BY t.task_group_name
     grain: month

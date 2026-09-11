@@ -1767,6 +1767,29 @@ _PMO_STATUS_SQL: dict[str, str] = {
 _PMO_DIMS = ("lead_department", "task_group_name", "task_type_name")
 
 
+def _pmo_is_subtask_grain(tags: dict[str, str]) -> bool:
+    return tags.get("pmo_unit") == "subtask"
+
+
+def _pmo_count_expr(tags: dict[str, str]) -> str:
+    """COUNT for the requested grain: a task_code ("nhiệm vụ") by default, a subtask
+    row ("nhiệm vụ thành phần") only when the question names it (decision D1)."""
+    return "COUNT(*)" if _pmo_is_subtask_grain(tags) else "COUNT(DISTINCT t.task_code)"
+
+
+def _pmo_count_if(condition: str, tags: dict[str, str]) -> str:
+    """Grain-aware conditional count — the numerator of a PMO ratio."""
+    if _pmo_is_subtask_grain(tags):
+        return f"SUM(CASE WHEN {condition} THEN 1 ELSE 0 END)"
+    return f"COUNT(DISTINCT CASE WHEN {condition} THEN t.task_code END)"
+
+
+_PMO_RATIO_CONDITIONS: dict[str, str] = {
+    "focus_task_ratio": "t.task_type_code = 'TT'",
+    "reported_task_ratio": "t.task_result IS NOT NULL AND TRIM(t.task_result) <> ''",
+}
+
+
 def _pmo_tags(plan: QueryPlan) -> dict[str, str]:
     out: dict[str, str] = {}
     for part in str(getattr(plan, "rationale", "") or "").split("|"):
@@ -1808,12 +1831,12 @@ _PMO_STATUS_ALIAS = {
 }
 
 
-def _pmo_count_alias(tags: dict[str, str], *, base: str = "so_nhiem_vu") -> str:
-    """A COUNT(*) alias that encodes the active type/status/overdue filters (e.g.
+def _pmo_count_alias(tags: dict[str, str]) -> str:
+    """A COUNT alias that encodes the grain and active type/status/overdue filters (e.g.
     `so_nhiem_vu_qua_han_count`) so the displayed label — via
     semantic._pmo_dynamic_count_label — says "số nhiệm vụ quá hạn" instead of the
-    generic "số lượng nhiệm vụ" regardless of which WHERE clause actually ran.
-    Falls back to the plain `so_luong_count` alias when no such filter is active."""
+    generic "số lượng nhiệm vụ" regardless of which WHERE clause actually ran."""
+    subtask = _pmo_is_subtask_grain(tags)
     parts = [
         _PMO_TYPE_ALIAS[tags["pmo_type"]] if tags.get("pmo_type") in _PMO_TYPE_ALIAS else None,
         _PMO_STATUS_ALIAS[tags["pmo_status"]] if tags.get("pmo_status") in _PMO_STATUS_ALIAS else None,
@@ -1821,7 +1844,8 @@ def _pmo_count_alias(tags: dict[str, str], *, base: str = "so_nhiem_vu") -> str:
     ]
     qualifiers = [p for p in parts if p]
     if not qualifiers:
-        return "so_luong_count"
+        return "so_hang_muc_count" if subtask else "so_luong_count"
+    base = "so_hang_muc" if subtask else "so_nhiem_vu"
     return f"{base}_" + "_".join(qualifiers) + "_count"
 
 
@@ -1856,7 +1880,7 @@ def _pmo_task_tracking(
         # (_has_declared_metric_unit) recognises it as a chartable measure; it also
         # encodes the active filter (quá hạn/trọng tâm/…) so the label doesn't read
         # as an unfiltered total — see _pmo_count_alias.
-        return f"SELECT COUNT(*) AS {_pmo_count_alias(tags)} FROM fact_dtl_obt_task t{where_sql}"
+        return f"SELECT {_pmo_count_expr(tags)} AS {_pmo_count_alias(tags)} FROM fact_dtl_obt_task t{where_sql}"
 
     if shape == "distinct_count":
         dim = tags.get("pmo_dim", "lead_department")
@@ -1874,15 +1898,14 @@ def _pmo_task_tracking(
         if dim not in _PMO_DIMS:
             dim = "lead_department"
         metric = tags.get("pmo_metric") if tags.get("pmo_metric") in ("focus_task_ratio", "reported_task_ratio") else "reported_task_ratio"
-        if metric == "reported_task_ratio":
-            num = "SUM(CASE WHEN t.task_result IS NOT NULL AND TRIM(t.task_result) <> '' THEN 1 ELSE 0 END)"
-        else:
-            num = "SUM(CASE WHEN t.task_type_code = 'TT' THEN 1 ELSE 0 END)"
+        num = _pmo_count_if(_PMO_RATIO_CONDITIONS[metric], tags)
+        den = _pmo_count_expr(tags)
+        den_alias = "so_hang_muc_count" if _pmo_is_subtask_grain(tags) else "so_luong_count"
         direction = "ASC" if tags.get("pmo_order") == "asc" else "DESC"
         return (
             f"SELECT t.{dim} AS {dim}, "
-            f"ROUND({num} * 1.0 / NULLIF(COUNT(*), 0), 4) AS {metric}, "
-            f"COUNT(*) AS so_luong_count "
+            f"ROUND({num} * 1.0 / NULLIF({den}, 0), 4) AS {metric}, "
+            f"{den} AS {den_alias} "
             f"FROM fact_dtl_obt_task t{where_sql} "
             f"GROUP BY t.{dim} "
             f"ORDER BY {metric} {direction}, t.{dim} ASC LIMIT {limit}"
@@ -1890,15 +1913,14 @@ def _pmo_task_tracking(
 
     if shape == "ratio":
         metric = tags.get("pmo_metric") if tags.get("pmo_metric") in ("focus_task_ratio", "reported_task_ratio") else "focus_task_ratio"
-        if metric == "reported_task_ratio":
-            num = "SUM(CASE WHEN t.task_result IS NOT NULL AND TRIM(t.task_result) <> '' THEN 1 ELSE 0 END)"
-        else:
-            num = "SUM(CASE WHEN t.task_type_code = 'TT' THEN 1 ELSE 0 END)"
+        num = _pmo_count_if(_PMO_RATIO_CONDITIONS[metric], tags)
+        den = _pmo_count_expr(tags)
+        den_alias = "so_hang_muc_count" if _pmo_is_subtask_grain(tags) else "so_luong_count"
         # Real metric name as the alias → ratio unit-family (renders as %); the
         # count alias carries the denominator for context.
         return (
-            f"SELECT ROUND({num} * 1.0 / NULLIF(COUNT(*), 0), 4) AS {metric}, "
-            f"COUNT(*) AS so_luong_count FROM fact_dtl_obt_task t{where_sql}"
+            f"SELECT ROUND({num} * 1.0 / NULLIF({den}, 0), 4) AS {metric}, "
+            f"{den} AS {den_alias} FROM fact_dtl_obt_task t{where_sql}"
         )
 
     if shape == "detail":
@@ -1920,7 +1942,7 @@ def _pmo_task_tracking(
         direction = "ASC" if tags.get("pmo_order") == "asc" else "DESC"
         count_alias = _pmo_count_alias(tags)
         return (
-            f"SELECT t.{dim} AS {dim}, COUNT(*) AS {count_alias} "
+            f"SELECT t.{dim} AS {dim}, {_pmo_count_expr(tags)} AS {count_alias} "
             f"FROM fact_dtl_obt_task t{where_sql} "
             f"GROUP BY t.{dim} "
             f"ORDER BY {count_alias} {direction}, t.{dim} ASC LIMIT {limit}"

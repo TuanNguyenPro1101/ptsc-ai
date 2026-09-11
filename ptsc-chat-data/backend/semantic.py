@@ -822,6 +822,7 @@ FIELD_LABEL_OVERRIDES = {
   "subtask_name_display": "tên nhiệm vụ",
   # deterministic pmo builder output aliases
   "so_luong_count": "số lượng nhiệm vụ",
+  "so_hang_muc_count": "số nhiệm vụ thành phần",
   "tong_so_nhiem_vu": "tổng số nhiệm vụ",
   "so_don_vi_count": "số ban chủ trì",
   "so_nhom_count": "số nhóm công việc",
@@ -856,7 +857,8 @@ def _template_field_label(key: str) -> str | None:
 
 
 # pmo_task_tracking deterministic-builder count columns are aliased
-# "so_nhiem_vu_<qualifier1>_..._count" (built by planner_sql_nonheavy._pmo_count_alias)
+# "so_nhiem_vu_<qualifier1>_..._count" / "so_hang_muc_<qualifier1>_..._count"
+# (built by planner_sql_nonheavy._pmo_count_alias)
 # so the active filter (quá hạn / trọng tâm / chậm tiến độ / …) survives into the
 # displayed label. Without this, every count_by_dim/scalar_count answer showed the
 # generic "số lượng nhiệm vụ" label regardless of WHERE clause — a "quá hạn theo ban"
@@ -877,14 +879,19 @@ _PMO_COUNT_QUALIFIER_LABELS: dict[str, str] = {
 # in — the parse below walks tokens in this same order so a disjoint qualifier set
 # (at most one type + one status + overdue) round-trips unambiguously.
 _PMO_COUNT_QUALIFIER_ORDER = list(_PMO_COUNT_QUALIFIER_LABELS.keys())
-_PMO_COUNT_ALIAS_PATTERN = re.compile(r"^so_nhiem_vu_(.+)_count$")
+_PMO_COUNT_ALIAS_PATTERN = re.compile(r"^(so_nhiem_vu|so_hang_muc)_(.+)_count$")
+_PMO_COUNT_BASE_LABELS = {
+  "so_nhiem_vu": "số nhiệm vụ",
+  "so_hang_muc": "số nhiệm vụ thành phần",
+}
 
 
 def _pmo_dynamic_count_label(key: str) -> str | None:
   match = _PMO_COUNT_ALIAS_PATTERN.match(key)
   if not match:
     return None
-  remaining = match.group(1)
+  base_label = _PMO_COUNT_BASE_LABELS[match.group(1)]
+  remaining = match.group(2)
   labels: list[str] = []
   for token in _PMO_COUNT_QUALIFIER_ORDER:
     if remaining == token:
@@ -897,7 +904,7 @@ def _pmo_dynamic_count_label(key: str) -> str | None:
       remaining = remaining[len(prefix):]
   if remaining or not labels:
     return None  # unrecognized qualifier — don't guess, fall through to humanize
-  return "số nhiệm vụ " + " ".join(labels)
+  return base_label + " " + " ".join(labels)
 
 
 def _humanize_field_name(field: str) -> str:

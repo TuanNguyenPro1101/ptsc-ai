@@ -1,0 +1,178 @@
+"""pmo_task_tracking — planner + deterministic builder behaviour (CI-safe).
+
+Synthetic fixture only: the real PTSC snapshot is customer data and is NOT
+committed. Answer-level grading on the real snapshot lives in
+tests/eval/pmo_task_tracking_eval.py (opt-in, needs a running backend).
+"""
+from __future__ import annotations
+
+import sqlite3
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "backend"))
+
+from planner import heuristic_plan  # noqa: E402
+from planner_sql_nonheavy import build_nonheavy_deterministic_sql  # noqa: E402
+from request_context import RequestContext, request_context_scope  # noqa: E402
+
+TEMPLATE = "pmo_task_tracking"
+ON_TRACK = "Đang triển khai (đúng tiến độ)"
+BEHIND = "Đang triển khai (chậm tiến độ)"
+STALLED = "Chưa có tiến triển so với kỳ trước"
+
+# 3 tasks / 6 subtask rows. Every "nhiệm vụ" count must see 3, every
+# "nhiệm vụ thành phần" count 6.
+#   2026-001  Ban Công nghiệp        Trọng tâm     Nhân sự    3 subtasks, overdue, -01 stalled, -03 no status
+#   2026-002  Ban Công nghiệp        Thường xuyên  Đầu tư     1 subtask, no status, no result
+#   2026-003  Ban Tài chính Kế toán  Trọng tâm     Tài chính  2 subtasks, on track; board says "chậm" on -02
+_T1 = {
+    "task_code": "2026-001",
+    "task_type_code": "TT",
+    "task_type_name": "Trọng tâm",
+    "task_group_name": "Nhân sự",
+    "lead_department": "Ban Công nghiệp",
+    "subtask_name": "Bổ sung nguồn lực",
+    "is_overdue": 1,
+    "due_date": "Quá hạn (30/6/2025)",
+}
+_T2 = {
+    "task_code": "2026-002",
+    "task_type_code": "TX",
+    "task_type_name": "Thường xuyên",
+    "task_group_name": "Đầu tư",
+    "lead_department": "Ban Công nghiệp",
+    "subtask_name": "Kế hoạch đầu tư bến",
+    "is_overdue": 0,
+    "due_date": "Thường xuyên",
+}
+_T3 = {
+    "task_code": "2026-003",
+    "task_type_code": "TT",
+    "task_type_name": "Trọng tâm",
+    "task_group_name": "Tài chính",
+    "lead_department": "Ban Tài chính Kế toán",
+    "subtask_name": "Tăng vốn điều lệ",
+    "is_overdue": 0,
+    "due_date": "Quý IV/2026",
+    "task_result": "Đã trình HĐQT",
+    "proposed_recommendation": "Đề nghị TCT phê duyệt phương án",
+}
+_FIXTURE: list[dict[str, Any]] = [
+    {
+        **_T1,
+        "subtask_code": "2026-001-01",
+        "task_status": ON_TRACK,
+        "task_force_status": ON_TRACK,
+        "progress_status": STALLED,
+        "task_result": "Đã tuyển 2/5 kỹ sư",
+        "overdue_reason": "Thiếu ứng viên đạt yêu cầu",
+        "execution_summary": "Đang phỏng vấn đợt 2",
+        "next_plan": "Ngày 30/9/2026: hoàn thành tuyển dụng",
+        "task_force_comments": "Đề nghị đẩy nhanh",
+    },
+    {
+        **_T1,
+        "subtask_code": "2026-001-02",
+        "task_status": ON_TRACK,
+        "task_force_status": ON_TRACK,
+        "task_result": "Đã tuyển 1 kỹ sư",
+    },
+    {**_T1, "subtask_code": "2026-001-03", "task_result": "Chưa có ứng viên"},
+    {**_T2, "subtask_code": "2026-002"},
+    {
+        **_T3,
+        "subtask_code": "2026-003-01",
+        "task_status": ON_TRACK,
+        "task_force_status": ON_TRACK,
+    },
+    {
+        **_T3,
+        "subtask_code": "2026-003-02",
+        "task_status": ON_TRACK,
+        "task_force_status": BEHIND,
+    },
+]
+
+
+@pytest.fixture()
+def conn() -> sqlite3.Connection:
+    db = sqlite3.connect(":memory:")
+    db.executescript((ROOT / "templates" / TEMPLATE / "schema.sql").read_text(encoding="utf-8"))
+    for row in _FIXTURE:
+        cols = ", ".join(row)
+        marks = ", ".join("?" for _ in row)
+        db.execute(f"INSERT INTO fact_dtl_obt_task ({cols}) VALUES ({marks})", list(row.values()))
+    return db
+
+
+def _plan(question: str):
+    with request_context_scope(RequestContext(org_id=TEMPLATE)):
+        return heuristic_plan(question)
+
+
+def _run(conn: sqlite3.Connection, question: str) -> list[dict[str, Any]]:
+    with request_context_scope(RequestContext(org_id=TEMPLATE)):
+        sql = build_nonheavy_deterministic_sql(heuristic_plan(question), None)
+    assert sql, f"no deterministic SQL for {question!r}"
+    cur = conn.execute(sql)
+    names = [d[0] for d in cur.description]
+    return [dict(zip(names, r)) for r in cur.fetchall()]
+
+
+def _first_value(rows: list[dict[str, Any]]) -> Any:
+    return next(iter(rows[0].values()))
+
+
+def test_fixture_loads(conn: sqlite3.Connection) -> None:
+    assert conn.execute("SELECT COUNT(*), COUNT(DISTINCT task_code) FROM fact_dtl_obt_task").fetchone() == (6, 3)
+
+
+# --- Task 1: task grain (D1) -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("Có tổng cộng bao nhiêu nhiệm vụ?", 3),
+        ("Có bao nhiêu nhiệm vụ thành phần?", 6),
+        ("Có bao nhiêu nhiệm vụ trọng tâm?", 2),
+        ("Có bao nhiêu nhiệm vụ đang quá hạn?", 1),
+        ("Ban Công nghiệp có bao nhiêu nhiệm vụ?", 2),
+        ("Ban Công nghiệp có bao nhiêu nhiệm vụ thành phần?", 4),
+    ],
+)
+def test_counts_default_to_task_grain(conn: sqlite3.Connection, question: str, expected: int) -> None:
+    assert _first_value(_run(conn, question)) == expected
+
+
+def test_department_breakdown_counts_tasks_not_subtasks(conn: sqlite3.Connection) -> None:
+    rows = _run(conn, "Mỗi ban chủ trì đang phụ trách bao nhiêu nhiệm vụ? Xếp từ nhiều đến ít.")
+    assert {r["lead_department"]: r["so_luong_count"] for r in rows} == {
+        "Ban Công nghiệp": 2,
+        "Ban Tài chính Kế toán": 1,
+    }
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Tỷ lệ nhiệm vụ trọng tâm trên tổng số nhiệm vụ là bao nhiêu?",
+        "Tỷ lệ nhiệm vụ đã cập nhật kết quả thực hiện trong kỳ là bao nhiêu?",
+    ],
+)
+def test_ratios_use_task_grain(conn: sqlite3.Connection, question: str) -> None:
+    assert _first_value(_run(conn, question)) == pytest.approx(2 / 3, abs=1e-4)
+
+
+def test_count_labels_name_the_grain() -> None:
+    from semantic import field_label
+
+    with request_context_scope(RequestContext(org_id=TEMPLATE)):
+        assert field_label("so_hang_muc_count") == "số nhiệm vụ thành phần"
+        assert field_label("so_hang_muc_qua_han_count") == "số nhiệm vụ thành phần quá hạn"
+        assert field_label("so_nhiem_vu_qua_han_count") == "số nhiệm vụ quá hạn"

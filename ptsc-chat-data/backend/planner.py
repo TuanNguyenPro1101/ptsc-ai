@@ -763,6 +763,11 @@ def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
         dim = "task_type_name"
 
     tags: list[str] = []
+    # Ban KHĐT counts two different things (sheet "Metrics list-NVTT"): "nhiệm vụ"
+    # = one task_code, "nhiệm vụ thành phần" = one subtask row. Default to the task;
+    # only an explicit component noun switches to the subtask grain.
+    if re.search(r"thanh phan|hang muc|nhiem vu con|subtask", ntext):
+        tags.append("pmo_unit=subtask")
     depts = _pmo_match_entities(ntext, _PMO_DEPARTMENTS)
     groups = _pmo_match_entities(ntext, _PMO_TASK_GROUPS)
     # A group name that only appears as a substring of an already-matched department
@@ -967,7 +972,7 @@ def _pmo_build_plan(
         dimensions = []
         requested = ["subtask_code", "task_code", "subtask_name", "lead_department", "task_group_name",
                      "task_type_name", "task_status", "tinh_trang_han"]
-        kpis = ["total_subtasks"]
+        kpis = ["total_subtasks" if "pmo_unit=subtask" in tags else "total_tasks"]
     elif shape == "ratio":
         query_mode, detail_level, complexity = "generic", "summary", "low"
         dimensions = []
@@ -979,12 +984,12 @@ def _pmo_build_plan(
         _alias = {"lead_department": "so_don_vi_count", "task_group_name": "so_nhom_count",
                   "task_type_name": "so_loai_count"}.get(dim, "so_don_vi_count")
         requested = [_alias]
-        kpis = ["total_subtasks"]
+        kpis = ["total_subtasks" if "pmo_unit=subtask" in tags else "total_tasks"]
     else:  # scalar_count
         query_mode, detail_level, complexity = "generic", "summary", "low"
         dimensions = []
         requested = ["so_luong_count"]
-        kpis = ["total_subtasks"]
+        kpis = ["total_subtasks" if "pmo_unit=subtask" in tags else "total_tasks"]
 
     effective_limit = (
         _pmo_breakdown_limit(question) if shape in ("count_by_dim", "ratio_by_dim")
