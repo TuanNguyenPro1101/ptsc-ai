@@ -126,16 +126,6 @@ function uniqueSuggestions(candidates: string[], fallback: string[]): string[] {
   return sanitizeSuggestionList(candidates, fallback);
 }
 
-// Vocabulary that marks a PMO task-tracking question. The heavy-industry
-// follow-up rewrites below (billing / hợp đồng / doanh thu / đơn vị kinh doanh)
-// are nonsense for a PMO workspace — route these to task-tracking follow-ups
-// that the deterministic PMO builders actually answer.
-// NOTE: "trễ" is deliberately excluded — it's genuinely ambiguous across
-// templates ("dự án nào trễ tiến độ" is a legitimate heavy_industry question),
-// so it can't be used as a PMO-only signal without a template flag at the call
-// site. "việc"/"phòng" are safe: no other template's vocabulary collides with them.
-const PMO_QUESTION_PATTERN = /(nhiệm\s*vụ|nhiem\s*vu|\bviệc\b|\bviec\b|ban\s*chủ\s*trì|ban\s*chu\s*tri|nhóm\s*công\s*việc|nhom\s*cong\s*viec|quá\s*hạn|qua\s*han|trọng\s*tâm|trong\s*tam|thường\s*xuyên|thuong\s*xuyen|giao\s*ban|\bobt\b|\bphòng\b|\bphong\b)/i;
-
 function pmoFollowUps(question: string, fallbackBase: string[]): string[] {
   const q = question.toLowerCase();
   if (/(quá\s*hạn|qua\s*han)/i.test(q)) {
@@ -166,7 +156,11 @@ function pmoFollowUps(question: string, fallbackBase: string[]): string[] {
   ], fallbackBase);
 }
 
-export function buildContextualSuggestions(question: string, baseSuggestions: string[]): string[] {
+export function buildContextualSuggestions(
+  question: string,
+  baseSuggestions: string[],
+  templateSlug?: string,
+): string[] {
   const normalizedBase = sanitizeSuggestionList(baseSuggestions, DEFAULT_SUGGESTIONS);
   const fallbackBase = normalizedBase.length === 3 ? normalizedBase : DEFAULT_SUGGESTIONS;
 
@@ -175,7 +169,7 @@ export function buildContextualSuggestions(question: string, baseSuggestions: st
     return sanitizeSuggestionList(fallbackBase, DEFAULT_SUGGESTIONS);
   }
 
-  if (PMO_QUESTION_PATTERN.test(trimmedQuestion)) {
+  if (templateSlug === 'pmo_task_tracking') {
     return pmoFollowUps(trimmedQuestion, fallbackBase);
   }
 
@@ -307,10 +301,14 @@ export function buildContextualSuggestions(question: string, baseSuggestions: st
     );
   }
 
-  // Pure-generic question with no detected domain vocabulary: the heavy-industry
-  // rewrites above (billing / hợp đồng / dự án …) don't fit non-heavy workspaces.
-  // Keep the workspace's own base suggestions instead of inventing off-domain ones.
-  return sanitizeSuggestionList(fallbackBase, DEFAULT_SUGGESTIONS);
+  return uniqueSuggestions(
+    [
+      'Phân rã theo tháng để đào sâu kết quả vừa phân tích',
+      'So sánh kết quả theo khách hàng, dự án và hợp đồng liên quan',
+      'Xác định nhóm đóng góp cao nhất và thấp nhất trong bối cảnh hiện tại',
+    ],
+    fallbackBase,
+  );
 }
 
 function buildEmptyInsight(): InsightResponse {
@@ -419,11 +417,13 @@ function streamEventToStage(event: QueryStreamEvent['event']): StreamStage {
 interface UseChatOptions {
   personaStorageKey?: string;
   seedSuggestions?: string[];
+  templateSlug?: string;
 }
 
 export function useChat(options: UseChatOptions = {}) {
   const personaStorageKey = options.personaStorageKey || DEFAULT_PERSONA_STORAGE_KEY;
   const seedSuggestions = options.seedSuggestions || [];
+  const templateSlug = options.templateSlug;
   const seedSuggestionsKey = seedSuggestions.join('\n');
   const [messages, setMessages] = useState<Message[]>([]);
   const [isAwaitingFirstResponse, setIsAwaitingFirstResponse] = useState(false);
@@ -511,8 +511,8 @@ export function useChat(options: UseChatOptions = {}) {
   }, [seedSuggestionsKey]);
 
   useEffect(() => {
-    setSuggestions(sanitizeSuggestionList(buildContextualSuggestions(lastUserQuestion, baseSuggestions), DEFAULT_SUGGESTIONS));
-  }, [lastUserQuestion, baseSuggestions]);
+    setSuggestions(sanitizeSuggestionList(buildContextualSuggestions(lastUserQuestion, baseSuggestions, templateSlug), DEFAULT_SUGGESTIONS));
+  }, [lastUserQuestion, baseSuggestions, templateSlug]);
 
   const getErrorMessage = (error: unknown): string => {
     if (error instanceof Error && error.message) {

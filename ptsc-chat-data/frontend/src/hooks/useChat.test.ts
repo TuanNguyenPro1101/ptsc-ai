@@ -54,6 +54,21 @@ describe('buildContextualSuggestions', () => {
     expect(result.some((item) => item.includes('...'))).toBe(false);
   });
 
+  it('uses PMO follow-ups only inside a PMO workspace', () => {
+    const pmo = buildContextualSuggestions(
+      'Ban nào đang trễ nhiều nhất?',
+      ['A', 'B', 'C'],
+      'pmo_task_tracking',
+    );
+    expect(pmo.join(' ')).toContain('nhiệm vụ');
+    const mech = buildContextualSuggestions(
+      'Khách hàng nào đang có công nợ quá hạn trên 60 ngày?',
+      ['A', 'B', 'C'],
+      'mechanical_manufacturing',
+    );
+    expect(mech.join(' ')).not.toContain('nhiệm vụ');
+  });
+
   it('filters out meaningless suggestion chips and backfills with defaults', () => {
     const result = sanitizeSuggestionList(['ok', '123', 'test', 'Khách hàng nào có doanh thu cao nhất?', 'Khách hàng nào có doanh thu cao nhất?']);
     expect(result).toHaveLength(3);

@@ -156,7 +156,11 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
     messages, suggestions, sendMessage, retryMessage, clarifyMessage,
     sessionTitle, sessions, currentSessionId, newChat, loadSession,
     renameCurrentSession, renameSession, deleteSession, isAwaitingFirstResponse, sessionHistoryNotice,
-  } = useChat({ personaStorageKey, seedSuggestions: starterCards.map((c) => c.text) });
+  } = useChat({
+    personaStorageKey,
+    seedSuggestions: starterCards.map((c) => c.text),
+    templateSlug: workspaceOrg?.industry,
+  });
 
   const latestData = [...messages].reverse().find((m) => m.role === 'assistant' && m.data)?.data;
   const workspaceRole = String(workspaceOrg?.role || '').trim().toLowerCase();
