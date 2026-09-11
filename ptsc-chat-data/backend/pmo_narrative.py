@@ -43,6 +43,10 @@ def pmo_tags(rationale: str) -> dict[str, str]:
 
 def scope_sentence(tags: dict[str, str]) -> str:
     parts: list[str] = []
+    if tags.get("pmo_subcode"):
+        parts.append(f"hạng mục {tags['pmo_subcode']}")
+    elif tags.get("pmo_code"):
+        parts.append(f"nhiệm vụ {tags['pmo_code']}")
     if tags.get("pmo_depts"):
         parts.append(", ".join(tags["pmo_depts"].split("~")))
     elif tags.get("pmo_dept"):
@@ -98,16 +102,27 @@ def pmo_postprocess_insight(
 
     if shape == "detail":
         trends = []
-        n_tasks = len({r.get("task_code") for r in rows if r.get("task_code")})
-        if not rows:
+        lookup_code = tags.get("pmo_subcode") or tags.get("pmo_code")
+        if lookup_code:
+            if not rows:
+                summary = f"Không tìm thấy nhiệm vụ mã {lookup_code} trong dữ liệu hiện có."
+            else:
+                first = rows[0]
+                department = str(first.get("lead_department") or "chưa xác định").strip()
+                result = str(first.get("task_result") or "").strip()[:200] or "chưa báo cáo kết quả"
+                noun = "Hạng mục" if tags.get("pmo_subcode") else "Nhiệm vụ"
+                summary = f"{noun} {lookup_code} ({department}) có {len(rows)} hạng mục. Kết quả mới nhất: “{result}”."
+        elif not rows:
             summary = "Không có nhiệm vụ nào khớp điều kiện."
-        elif truncated:
-            summary = (
-                f"Đang hiển thị {len(rows)} dòng đầu tiên — kết quả thực tế nhiều hơn. "
-                "Hãy lọc thêm theo ban, nhóm công việc hoặc loại nhiệm vụ."
-            )
-        else:
-            summary = f"Có {len(rows)} nhiệm vụ thành phần thuộc {n_tasks} nhiệm vụ."
+        n_tasks = len({r.get("task_code") for r in rows if r.get("task_code")})
+        if not lookup_code:
+            if truncated:
+                summary = (
+                    f"Đang hiển thị {len(rows)} dòng đầu tiên — kết quả thực tế nhiều hơn. "
+                    "Hãy lọc thêm theo ban, nhóm công việc hoặc loại nhiệm vụ."
+                )
+            elif rows:
+                summary = f"Có {len(rows)} nhiệm vụ thành phần thuộc {n_tasks} nhiệm vụ."
     elif shape == "entity_summary" and rows:
         # This is a one-entity PMO report, not a ranking. The generic insight
         # fallback calls every single row a "top" group and emits heavy-style

@@ -1,5 +1,6 @@
 import json
 import re
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
@@ -753,6 +754,116 @@ _PMO_TREND_ASK = re.compile(
     r"so voi (thang|ky|quy|nam|lan) (truoc|gan nhat)|xu huong|tang hay giam|tang giam|bien dong|qua cac (ky|thang|quy)"
 )
 
+_PMO_ROMAN = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "1": 1, "2": 2, "3": 3, "4": 4}
+_PMO_TASK_CODE = re.compile(r"(?<![\d-])(20\d{2}-\d{3})(-\d{2})?(?![\d-])")
+
+
+@dataclass
+class _PmoP1Parse:
+    ntext: str
+    tags: list[str] = field(default_factory=list)
+    dim: str = ""
+    lookup: bool = False
+
+
+def _pmo_consume(p: _PmoP1Parse, pattern: str) -> re.Match[str] | None:
+    match = re.search(pattern, p.ntext)
+    if match:
+        p.ntext = p.ntext[:match.start()] + " _ " + p.ntext[match.end():]
+    return match
+
+
+def _pmo_p1_parse(ntext: str) -> _PmoP1Parse:
+    """Parse P1 filters before P0 detectors and consume matched spans."""
+    p = _PmoP1Parse(ntext=ntext)
+
+    match = _PMO_TASK_CODE.search(p.ntext)
+    if match:
+        p.tags.append(
+            f"pmo_subcode={match.group(1)}{match.group(2)}"
+            if match.group(2) else f"pmo_code={match.group(1)}"
+        )
+        p.lookup = True
+        p.ntext = p.ntext[:match.start()] + " _ " + p.ntext[match.end():]
+
+    # Deadlines (D8/D9) are consumed before P0 overdue detectors.
+    if _pmo_consume(p, r"(?:da )?qua (?:moc )?han nhung (?:bao cao )?chua (?:ghi|danh dau|bao) (?:la )?qua han"):
+        p.tags.append("pmo_due_unmarked=1")
+    match = _pmo_consume(p, r"qua han (?:tren|hon|qua|tu|it nhat) (\d+) (thang|ngay)")
+    if match:
+        p.tags += ["pmo_overdue=1", f"pmo_overdue_days={int(match.group(1)) * (30 if match.group(2) == 'thang' else 1)}"]
+    if _pmo_consume(p, r"qua han lau nhat|qua han (?:cu|som) nhat|tre han lau nhat"):
+        p.tags += ["pmo_overdue=1", "pmo_overdue_oldest=1"]
+    if _pmo_consume(p, r"qua han bao lau"):
+        p.tags += ["pmo_overdue=1", "pmo_sort=days_overdue"]
+    match = _pmo_consume(
+        p,
+        r"sap (?:den|het) han(?: trong (\d+) ngay(?: toi|sap toi)?)?"
+        r"|(?:den|het) han trong (\d+) ngay (?:toi|sap toi)",
+    )
+    if match:
+        p.tags.append(f"pmo_due_within={int(match.group(1) or match.group(2) or 30)}")
+    match = _pmo_consume(
+        p,
+        r"(?:den han|het han|co han|han)(?: trong| vao)? (?:quy|q) ?(iv|iii|ii|i|[1-4]) ?/ ?(\d{4})",
+    )
+    if match:
+        p.tags.append(f"pmo_due_q={match.group(2)}-Q{_PMO_ROMAN[match.group(1)]}")
+    match = _pmo_consume(
+        p,
+        r"(?:den han|het han|co han|han)(?: trong| vao)? thang (\d{1,2}) ?/ ?(\d{4})",
+    )
+    if match:
+        p.tags.append(f"pmo_due_m={match.group(2)}-{int(match.group(1)):02d}")
+    if _pmo_consume(p, r"khong co (?:moc )?(?:thoi )?han(?: cu the)?|khong co deadline|chua co (?:moc )?han(?: cu the)?"):
+        p.tags.append("pmo_due_none=1")
+
+    # Carry-over — Khung báo cáo giao ban M / PS / C-mm/yyyy codes.
+    if _pmo_consume(
+        p,
+        r"moi (?:duoc )?(?:giao|neu|phat sinh)(?: ra)?(?: tai| trong)? (?:cuoc hop|ky hop|giaoban)"
+        r"(?: giaoban)?(?: ky nay| lan nay| nay)?",
+    ):
+        p.tags.append("pmo_origin=M")
+    if _pmo_consume(p, r"phat sinh (?:them )?tu (?:cuoc hop|ky hop|giaoban)(?: giaoban)? (?:lien )?truoc"):
+        p.tags.append("pmo_origin=PS")
+    if _pmo_consume(p, r"ton dong (?:qua nhieu ky(?: giaoban)?|lau) nhat|ton (?:lau|nhieu ky) nhat|treo lau nhat"):
+        p.tags.append("pmo_origin=oldest")
+    match = _pmo_consume(
+        p,
+        r"ton dong tu (?:cac )?(?:ky )?(?:giaoban )?(?:nam )?(\d{4}) (?:tro ve truoc|tro ve)"
+        r"|ton dong (?:tu )?truoc nam (\d{4})",
+    )
+    if match:
+        p.tags.append(f"pmo_origin_to={int(match.group(1)) if match.group(1) else int(match.group(2)) - 1}-12")
+    match = _pmo_consume(p, r"(?:tu|co tu) (?:ky |cuoc hop )?(?:giaoban )?thang (\d{1,2}) ?/ ?(\d{4})")
+    if match:
+        p.tags.append(f"pmo_origin_at={match.group(2)}-{int(match.group(1)):02d}")
+
+    # Explanation and missing-status filters.
+    if _pmo_consume(p, r"chua (?:co )?giai trinh(?: ly do)?|chua co ly do|khong (?:co )?(?:giai trinh|ly do)"):
+        p.tags += ["pmo_reason=missing", "pmo_overdue=1"]
+    elif _pmo_consume(p, r"(?:da )?(?:co )?giai trinh(?: ly do)?|da co ly do"):
+        p.tags.append("pmo_reason=present")
+    if _pmo_consume(p, r"chua (?:duoc )?cap nhat trang thai|chua co trang thai|khong co trang thai"):
+        p.tags.append("pmo_status=no_status")
+
+    # Cơ quan Tổng công ty vs đơn vị thành viên.
+    hq = _pmo_consume(p, r"(?:khoi )?co quan (?:tong cong ty|tct)|khoi co quan|cac ban (?:chuyen mon|tham muu|co quan)")
+    member = _pmo_consume(p, r"don vi thanh vien(\s+nao)?|khoi don vi")
+    if (hq and member) or _pmo_consume(p, r"theo khoi|tung khoi|moi khoi"):
+        p.dim = "unit_type"
+    elif hq:
+        p.tags.append("pmo_org=hq")
+    elif member:
+        p.tags.append("pmo_org=member")
+        if member.group(1):
+            p.dim = "lead_department"
+
+    seen: set[str] = set()
+    p.tags = [tag for tag in p.tags if not (tag in seen or seen.add(tag))]
+    return p
+
 
 def _pmo_abstain_reason(ntext: str) -> str | None:
     if _PMO_FOREIGN_MEASURE.search(ntext) and not _PMO_TASK_NOUN.search(ntext):
@@ -815,6 +926,9 @@ def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
     # set dim=lead_department and DROPPED the named department's filter (golden F1/F2).
     # Collapse the meeting noun to one token before any dimension/entity matching.
     ntext = re.sub(r"\bgiao ban\b", "giaoban", ntext)
+    ratio_text = ntext
+    p1 = _pmo_p1_parse(ntext)
+    ntext = p1.ntext
     abstain_reason = _pmo_abstain_reason(ntext)
     if abstain_reason:
         return QueryPlan(
@@ -843,8 +957,10 @@ def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
         re.search(r"trong tam", ntext) and re.search(r"thuong xuyen", ntext)
     ):
         dim = "task_type_name"
+    if p1.dim:
+        dim = p1.dim
 
-    tags: list[str] = []
+    tags: list[str] = list(p1.tags)
     # Ban KHĐT counts two different things (sheet "Metrics list-NVTT"): "nhiệm vụ"
     # = one task_code, "nhiệm vụ thành phần" = one subtask row. Default to the task;
     # only an explicit component noun switches to the subtask grain.
@@ -931,6 +1047,8 @@ def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
         content.append("recommendation")
     if re.search(r"ke hoach tiep theo|ke hoach tiep|buoc tiep theo", ntext):
         content.append("plan")
+    if p1.lookup and not content:
+        content = ["result", "plan", "reason", "comments", "recommendation"]
     if content:
         tags.append("pmo_content=" + "~".join(content))
 
@@ -971,8 +1089,8 @@ def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
     # top result's % share). Without this gate, "Loại nhiệm vụ nào chiếm tỷ lệ
     # cao nhất?" defaulted to focus_task_ratio computed PER type-group, which is
     # tautologically 100% for the "Trọng tâm" group and 0% for the others.
-    _ratio_anchor = bool(re.search(r"trong tam|bao cao|cap nhat ket qua|da co ket qua|qua han|tre han", ntext))
-    is_ratio = bool(re.search(r"ty le|ty trong|phan tram|%", ntext)) and _ratio_anchor
+    _ratio_anchor = bool(re.search(r"trong tam|bao cao|cap nhat ket qua|da co ket qua|qua han|tre han", ratio_text))
+    is_ratio = bool(re.search(r"ty le|ty trong|phan tram|%", ratio_text)) and _ratio_anchor
     is_count = bool(re.search(r"bao nhieu|so luong|tong so|co may|may nhiem vu", ntext))
     # "Có bao nhiêu BAN/NHÓM …" — the count target is a dimension → distinct count.
     distinct_dim = ""
@@ -996,7 +1114,9 @@ def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
     else:
         ratio_metric = "focus_task_ratio"
     bare_entity_default = False
-    if is_list or (content and not (is_count or is_ratio)):
+    if p1.lookup and not (is_count or is_ratio):
+        shape = "detail"
+    elif is_list or (content and not (is_count or is_ratio)):
         shape = "detail"
     elif wants_summary and not (is_count or is_ratio or dim):
         shape = "entity_summary"
@@ -1030,6 +1150,8 @@ def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
     else:
         return None
 
+    seen_tags: set[str] = set()
+    tags = [tag for tag in tags if not (tag in seen_tags or seen_tags.add(tag))]
     return _pmo_build_plan(
         tags, shape=shape, dim=dim, metric=metric, question=question, order=order,
         rationale_suffix="pmo-bare-entity" if bare_entity_default else "",

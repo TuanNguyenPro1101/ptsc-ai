@@ -1837,6 +1837,10 @@ def _pmo_where(
         clauses.append(f"t.lead_department = '{sql_safe(tags['pmo_dept'])}'")
     if tags.get("pmo_group"):
         clauses.append(f"t.task_group_name = '{sql_safe(tags['pmo_group'])}'")
+    if tags.get("pmo_code"):
+        clauses.append(f"t.task_code = '{sql_safe(tags['pmo_code'])}'")
+    if tags.get("pmo_subcode"):
+        clauses.append(f"t.subtask_code = '{sql_safe(tags['pmo_subcode'])}'")
     if include_overdue and tags.get("pmo_overdue") == "1":
         clauses.append("t.is_overdue = 1")
     if tags.get("pmo_progress") == "stalled":

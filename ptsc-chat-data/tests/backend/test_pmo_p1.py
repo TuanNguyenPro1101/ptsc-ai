@@ -15,9 +15,13 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
 
 from pmo_normalize import deadline_parts, derive, origin, unit_type  # noqa: E402
+from planner import _pmo_p1_parse, heuristic_plan  # noqa: E402
+from planner_sql_nonheavy import build_nonheavy_deterministic_sql  # noqa: E402
+from planner_text import normalize_text  # noqa: E402
 from request_context import RequestContext, request_context_scope  # noqa: E402
 
 SNAPSHOT = "2026-08-21"
+PMO = "pmo_task_tracking"
 
 
 @pytest.mark.parametrize(
@@ -94,6 +98,71 @@ def load_fixture(rows: list[dict[str, Any]]) -> sqlite3.Connection:
                 list(part.values()),
             )
     return db
+
+
+def _plan_sql(question: str) -> tuple[Any, str]:
+    with request_context_scope(RequestContext(org_id=PMO)):
+        plan = heuristic_plan(question)
+        return plan, build_nonheavy_deterministic_sql(plan, None) or ""
+
+
+def _nt(question: str) -> str:
+    import re
+
+    return re.sub(r"\bgiao ban\b", "giaoban", normalize_text(question))
+
+
+@pytest.mark.parametrize(
+    ("question", "tags"),
+    [
+        ("Kết quả thực hiện của nhiệm vụ 2026-065 đến nay thế nào?", ["pmo_code=2026-065"]),
+        ("Hạng mục 2026-010-01 đang ở trạng thái nào?", ["pmo_subcode=2026-010-01"]),
+        ("Nhiệm vụ nào đã qua mốc hạn nhưng báo cáo chưa ghi quá hạn?", ["pmo_due_unmarked=1"]),
+        ("Có bao nhiêu nhiệm vụ đã quá hạn trên 6 tháng?", ["pmo_overdue=1", "pmo_overdue_days=180"]),
+        ("Những nhiệm vụ nào sắp đến hạn trong 30 ngày tới?", ["pmo_due_within=30"]),
+        ("Mỗi ban có bao nhiêu nhiệm vụ đến hạn trong Quý IV/2026?", ["pmo_due_q=2026-Q4"]),
+        ("Có bao nhiêu hạng mục không có mốc hạn cụ thể?", ["pmo_due_none=1"]),
+        ("Có bao nhiêu nhiệm vụ mới được giao tại cuộc họp giao ban kỳ này?", ["pmo_origin=M"]),
+        ("Có bao nhiêu nhiệm vụ phát sinh từ cuộc họp giao ban liền trước?", ["pmo_origin=PS"]),
+        ("Nhiệm vụ nào tồn đọng qua nhiều kỳ giao ban nhất?", ["pmo_origin=oldest"]),
+        ("Những nhiệm vụ nào tồn đọng từ các kỳ giao ban năm 2025 trở về trước?", ["pmo_origin_to=2025-12"]),
+        ("Ban nào có nhiều nhiệm vụ quá hạn nhưng chưa giải trình lý do nhất?", ["pmo_reason=missing", "pmo_overdue=1"]),
+        ("Có bao nhiêu nhiệm vụ chưa được cập nhật trạng thái?", ["pmo_status=no_status"]),
+        ("Các đơn vị thành viên có bao nhiêu nhiệm vụ quá hạn?", ["pmo_org=member"]),
+    ],
+)
+def test_p1_parse_tags(question: str, tags: list[str]) -> None:
+    assert _pmo_p1_parse(_nt(question)).tags == tags
+
+
+def test_p1_parse_consumes_so_p0_detectors_do_not_cross_fire() -> None:
+    parsed = _pmo_p1_parse(_nt("Nhiệm vụ nào đã qua mốc hạn nhưng báo cáo chưa ghi quá hạn?"))
+    assert "qua han" not in parsed.ntext
+    parsed = _pmo_p1_parse(_nt("Ban nào có nhiều nhiệm vụ quá hạn nhưng chưa giải trình lý do nhất?"))
+    assert "ly do" not in parsed.ntext
+    assert "ban nao" in parsed.ntext
+
+
+def test_p1_parse_leaves_every_p0_golden_question_alone() -> None:
+    import json
+
+    golden = ROOT / "templates" / PMO / "eval_golden_set.jsonl"
+    for line in golden.read_text(encoding="utf-8").splitlines():
+        item = json.loads(line)
+        if item["priority"] == "P0" and item["id"] not in ("PMO-F3", "PMO-F5"):
+            parsed = _pmo_p1_parse(_nt(item["q"]))
+            assert not parsed.tags and not parsed.dim, item["id"]
+
+
+def test_task_code_lookup_filters_and_shows_all_content() -> None:
+    plan, sql = _plan_sql("Tình hình thực hiện nhiệm vụ 2026-245 hiện nay ra sao?")
+    assert "pmo_shape=detail" in plan.rationale
+    assert "t.task_code = '2026-245'" in sql
+    for column in ("t.task_result", "t.execution_summary", "t.next_plan", "t.overdue_reason",
+                   "t.task_force_comments", "t.proposed_recommendation"):
+        assert column in sql
+    _, sql = _plan_sql("Hạng mục 2026-010-01 đang ở trạng thái nào?")
+    assert "t.subtask_code = '2026-010-01'" in sql
 
 
 def test_pmo_llm_planner_catalog_is_pmo_only() -> None:
