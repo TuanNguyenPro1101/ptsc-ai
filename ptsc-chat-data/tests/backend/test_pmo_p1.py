@@ -400,6 +400,48 @@ def test_summary_is_off_by_default(monkeypatch) -> None:
     assert asyncio.run(pcs.summarize(ROWS, ["overdue_reason"])) is None
 
 
+def test_meeting_brief_sections_and_counts(monkeypatch) -> None:
+    import pmo_meeting_brief as pmb
+
+    db = load_fixture([
+        {"subtask_code": "A-01", "task_code": "A", "lead_department": "Ban Tài chính Kế toán", "task_type_code": "TT",
+         "is_overdue": 1, "due_date": "Quá hạn (30/6/2026)", "task_result": "Đã trình <b>HĐQT</b>",
+         "next_plan": "Ngày 30/9/2026: phê duyệt", "incurred_period": "GB-03/2025"},
+        {"subtask_code": "B-01", "task_code": "B", "lead_department": "Ban Tài chính Kế toán", "task_type_code": "TX",
+         "proposed_recommendation": "Đề nghị TCT cho ý kiến", "task_force_comments": "Đẩy nhanh"},
+        {"subtask_code": "C-01", "task_code": "C", "lead_department": "PTSC Marine"},
+    ])
+    monkeypatch.setattr(pmb, "_query", lambda sql: _sqlite_rows(db, sql))
+    brief = pmb.build("Ban Tài chính Kế toán")
+    assert brief["overview"] == {
+        "tasks": 2, "subtasks": 2, "focus": 1, "overdue": 1, "overdue_unexplained": 1,
+        "no_status": 2, "stalled": 0, "carried_over": 1,
+    }
+    titles = [section["title"] for section in brief["sections"]]
+    assert titles == [
+        "Việc thực hiện trong tháng", "Kế hoạch thực hiện tiếp theo", "Giải trình quá hạn và đề xuất",
+        "Ý kiến Tổ công tác", "Tồn đọng từ các kỳ trước", "Cần bổ sung trước giao ban",
+    ]
+    with pytest.raises(pmb.UnknownDepartment):
+        pmb.build("Ban Không Tồn Tại")
+
+
+def _sqlite_rows(db: sqlite3.Connection, sql: str) -> list[dict[str, Any]]:
+    cur = db.execute(sql)
+    columns = [column[0] for column in cur.description]
+    return [dict(zip(columns, row)) for row in cur.fetchall()]
+
+
+def test_meeting_brief_html_escapes_report_text() -> None:
+    import pmo_meeting_brief as pmb
+
+    html = pmb.render_html({
+        "department": "Ban <X>", "snapshot": "2026-08-21", "overview": {},
+        "sections": [{"title": "t", "items": [{"code": "A-01", "text": "<script>alert(1)</script>"}]}],
+    })
+    assert "<script>alert" not in html and "&lt;script&gt;" in html and "Ban &lt;X&gt;" in html
+
+
 def test_pmo_llm_planner_catalog_is_pmo_only() -> None:
     from planner import _pmo_llm_catalog
 

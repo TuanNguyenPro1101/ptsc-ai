@@ -883,7 +883,7 @@ export interface BillingPortalSessionResponse {
 
 export interface ArtifactSummary {
   id: string;
-  type: 'investigation' | 'data_health' | 'import_plan' | 'web_fusion';
+  type: 'investigation' | 'data_health' | 'import_plan' | 'web_fusion' | 'pmo_meeting_brief';
   title: string;
   status: 'pending' | 'saved' | 'failed' | 'archived';
   summary?: string | null;

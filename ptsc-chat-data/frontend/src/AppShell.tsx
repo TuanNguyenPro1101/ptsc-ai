@@ -11,6 +11,7 @@ import { InviteAcceptModal } from './components/InviteAcceptModal';
 import { DrillResultModal } from './components/DrillResultModal';
 import { DashboardView } from './components/DashboardView';
 import { InvestigationCard } from './components/InvestigationCard';
+import { PmoMeetingBriefButton } from './components/PmoMeetingBriefButton';
 import { Sheet, SheetContent } from './components/ui/sheet';
 import {
   getCurrentOrg, getCurrentOrgFeatures, getCurrentOrgReadiness, getCurrentOrgUsage,
@@ -635,6 +636,7 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
                   </button>
                 </div>
               )}
+              {workspaceOrg?.industry === 'pmo_task_tracking' && !isSetupRoute && <PmoMeetingBriefButton />}
             </div>
             <button
               type="button"

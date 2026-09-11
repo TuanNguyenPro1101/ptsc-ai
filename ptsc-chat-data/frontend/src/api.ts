@@ -1354,6 +1354,26 @@ export async function runInvestigationAgent(body: { metric: string; period: stri
   return normalizeApiPayload(await res.json());
 }
 
+export async function listPmoDepartments(): Promise<{ departments: string[] }> {
+  const res = await apiFetch('/agents/pmo-meeting-brief/departments', { headers: pilotHeaders() });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
+export async function runPmoMeetingBrief(department: string): Promise<{
+  artifact_id: string;
+  title: string;
+  overview: Record<string, number>;
+}> {
+  const res = await apiFetch('/agents/pmo-meeting-brief/run', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...pilotHeaders() },
+    body: JSON.stringify({ department }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return normalizeApiPayload(await res.json());
+}
+
 // ─── Superadmin ops ───────────────────────────────────────────────────────────
 
 export interface OrgCohortRow {

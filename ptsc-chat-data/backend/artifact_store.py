@@ -19,7 +19,7 @@ from typing import Any
 from config import settings
 from request_context import get_current_org_id, get_current_user_id
 
-ARTIFACT_TYPES = ("investigation", "data_health", "import_plan", "web_fusion")
+ARTIFACT_TYPES = ("investigation", "data_health", "import_plan", "web_fusion", "pmo_meeting_brief")
 ARTIFACT_STATUSES = ("pending", "saved", "failed", "archived")
 EVIDENCE_SOURCE_TYPES = ("sql", "rag", "metric", "web")
 
@@ -842,6 +842,10 @@ def export_artifact_html(artifact_id: str, *, tenant_id: str | None = None) -> s
     artifact = get_artifact(artifact_id, tenant_id=tenant_id)
     if not artifact:
         return None
+    if artifact.type == "pmo_meeting_brief":
+        from pmo_meeting_brief import render_html
+
+        return render_html(artifact.content or {})
 
     evidence_html = ""
     if artifact.evidence:

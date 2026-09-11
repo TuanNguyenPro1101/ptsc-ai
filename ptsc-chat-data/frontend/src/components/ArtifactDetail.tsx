@@ -29,8 +29,10 @@ export function ArtifactDetailView({ artifact, onBack, onExport, onArchive }: Pr
       ? 'Sức khỏe dữ liệu'
       : artifact.type === 'web_fusion'
         ? 'Nguồn web'
-        : artifact.type === 'import_plan'
-          ? 'Kế hoạch import'
+      : artifact.type === 'import_plan'
+        ? 'Kế hoạch import'
+        : artifact.type === 'pmo_meeting_brief'
+          ? 'Báo cáo giao ban'
           : 'Điều tra';
 
   const typeTone =
@@ -38,8 +40,10 @@ export function ArtifactDetailView({ artifact, onBack, onExport, onArchive }: Pr
       ? 'bg-emerald-100 text-emerald-800'
       : artifact.type === 'web_fusion'
         ? 'bg-violet-100 text-violet-800'
-        : artifact.type === 'import_plan'
-          ? 'bg-amber-100 text-amber-800'
+      : artifact.type === 'import_plan'
+        ? 'bg-amber-100 text-amber-800'
+        : artifact.type === 'pmo_meeting_brief'
+          ? 'bg-sky-100 text-sky-800'
           : 'bg-blue-100 text-blue-800';
 
   return (

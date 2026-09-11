@@ -68,6 +68,7 @@ export function ArtifactsPanel() {
     if (type === 'investigation') return 'Điều tra';
     if (type === 'import_plan') return 'Kế hoạch import';
     if (type === 'web_fusion') return 'Nguồn web';
+    if (type === 'pmo_meeting_brief') return 'Báo cáo giao ban';
     return type;
   };
 
@@ -85,7 +86,7 @@ export function ArtifactsPanel() {
       </div>
 
       <div className="flex gap-2">
-        {(['', 'investigation', 'data_health', 'web_fusion', 'import_plan'] as const).map((f) => (
+        {(['', 'investigation', 'data_health', 'web_fusion', 'import_plan', 'pmo_meeting_brief'] as const).map((f) => (
           <button
             key={f}
             onClick={() => setFilter(f)}
