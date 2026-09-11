@@ -23,6 +23,10 @@ _STATUS_LABELS = {
 }
 _TYPE_LABELS = {"TT": "nhiệm vụ trọng tâm", "TX": "nhiệm vụ thường xuyên"}
 _CONTENT_SCOPE = {"comments": "có ý kiến Tổ công tác", "recommendation": "có đề xuất, kiến nghị"}
+_REASON_SCOPE = {
+    "missing": "chưa giải trình lý do",
+    "present": "đã có giải trình lý do",
+}
 _ENTITY_SUMMARY_LABELS = {
     "so_luong_count": "nhiệm vụ",
     "so_nhiem_vu_qua_han_count": "nhiệm vụ quá hạn",
@@ -59,6 +63,8 @@ def scope_sentence(tags: dict[str, str]) -> str:
         parts.append(f"trạng thái {_STATUS_LABELS[tags['pmo_status']]}")
     if tags.get("pmo_overdue") == "1" and tags.get("pmo_metric") != "overdue_ratio":
         parts.append("quá hạn")
+    if tags.get("pmo_reason") in _REASON_SCOPE:
+        parts.append(_REASON_SCOPE[tags["pmo_reason"]])
     if tags.get("pmo_progress") == "stalled":
         parts.append("chưa có tiến triển so với kỳ trước")
     if tags.get("pmo_mismatch") == "1":

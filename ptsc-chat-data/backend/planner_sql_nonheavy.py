@@ -1762,6 +1762,7 @@ _PMO_STATUS_SQL: dict[str, str] = {
     "done": "t.task_status = 'Hoàn thành'",
     "not_started": "t.task_status = 'Chưa thực hiện'",
     "blocked": "t.task_status = 'Vướng mắc/ cần hỗ trợ'",
+    "no_status": "t.task_status IS NULL",
 }
 
 _PMO_DIMS = ("lead_department", "task_group_name", "task_type_name")
@@ -1847,6 +1848,10 @@ def _pmo_where(
         clauses.append(_PMO_PROGRESS_STALLED_SQL)
     if tags.get("pmo_mismatch") == "1":
         clauses.append(_PMO_MISMATCH_SQL)
+    if tags.get("pmo_reason") == "missing":
+        clauses.append("NULLIF(TRIM(t.overdue_reason), '') IS NULL")
+    elif tags.get("pmo_reason") == "present":
+        clauses.append("NULLIF(TRIM(t.overdue_reason), '') IS NOT NULL")
     for content in _pmo_content(tags):
         if content in _PMO_CONTENT_NONEMPTY_FILTER:
             clauses.append(_PMO_CONTENT_NONEMPTY_FILTER[content])
@@ -1865,7 +1870,7 @@ def _pmo_where(
 _PMO_TYPE_ALIAS = {"TT": "trong_tam", "TX": "thuong_xuyen"}
 _PMO_STATUS_ALIAS = {
     "on_track": "dung_tien_do", "behind": "cham_tien_do", "done": "hoan_thanh",
-    "not_started": "chua_thuc_hien", "blocked": "vuong_mac",
+    "not_started": "chua_thuc_hien", "blocked": "vuong_mac", "no_status": "chua_cap_nhat",
 }
 
 
@@ -1879,6 +1884,8 @@ def _pmo_count_alias(tags: dict[str, str]) -> str:
         _PMO_TYPE_ALIAS[tags["pmo_type"]] if tags.get("pmo_type") in _PMO_TYPE_ALIAS else None,
         _PMO_STATUS_ALIAS[tags["pmo_status"]] if tags.get("pmo_status") in _PMO_STATUS_ALIAS else None,
         "qua_han" if tags.get("pmo_overdue") == "1" else None,
+        "chua_giai_trinh" if tags.get("pmo_reason") == "missing" else None,
+        "da_giai_trinh" if tags.get("pmo_reason") == "present" else None,
     ]
     qualifiers = [p for p in parts if p]
     if not qualifiers:

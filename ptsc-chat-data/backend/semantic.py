@@ -883,6 +883,8 @@ _PMO_COUNT_QUALIFIER_LABELS: dict[str, str] = {
   "chua_cap_nhat": "chưa cập nhật trạng thái",
   "chua_tien_trien": "chưa có tiến triển",
   "qua_han": "quá hạn",
+  "chua_giai_trinh": "chưa giải trình lý do",
+  "da_giai_trinh": "đã giải trình lý do",
 }
 # Must match the fixed order planner_sql_nonheavy._pmo_count_alias emits qualifiers
 # in — the parse below walks tokens in this same order so a disjoint qualifier set

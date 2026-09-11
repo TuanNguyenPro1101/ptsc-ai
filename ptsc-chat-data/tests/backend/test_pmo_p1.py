@@ -165,6 +165,30 @@ def test_task_code_lookup_filters_and_shows_all_content() -> None:
     assert "t.subtask_code = '2026-010-01'" in sql
 
 
+def test_overdue_without_explanation_is_a_filter_not_a_content_ask() -> None:
+    plan, sql = _plan_sql("Ban nào có nhiều nhiệm vụ quá hạn nhưng chưa giải trình lý do nhất?")
+    assert "pmo_shape=count_by_dim" in plan.rationale
+    assert "t.is_overdue = 1" in sql
+    assert "NULLIF(TRIM(t.overdue_reason), '') IS NULL" in sql
+    assert "AS so_nhiem_vu_qua_han_chua_giai_trinh_count" in sql
+
+
+def test_no_status_filter() -> None:
+    _, sql = _plan_sql("Có bao nhiêu nhiệm vụ chưa được cập nhật trạng thái?")
+    assert "t.task_status IS NULL" in sql
+    assert "COUNT(DISTINCT t.task_code) AS so_nhiem_vu_chua_cap_nhat_count" in sql
+
+
+def test_explanation_label_round_trips() -> None:
+    from semantic import field_labels
+
+    with request_context_scope(RequestContext(org_id=PMO)):
+        label = field_labels(["so_nhiem_vu_qua_han_chua_giai_trinh_count"])[
+            "so_nhiem_vu_qua_han_chua_giai_trinh_count"
+        ]
+    assert label.lower() == "số nhiệm vụ quá hạn chưa giải trình lý do"
+
+
 def test_pmo_llm_planner_catalog_is_pmo_only() -> None:
     from planner import _pmo_llm_catalog
 
