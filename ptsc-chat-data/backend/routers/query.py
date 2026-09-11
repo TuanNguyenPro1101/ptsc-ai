@@ -96,6 +96,7 @@ from units import build_unit_metadata
 from org_store import get_org
 from fusion import FusionResult, fuse_responses
 from rag_scope import resolve_rag_scope
+from metric_registry import get_current_org_template
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -114,6 +115,27 @@ _WEB_FUSION_SQL_SIGNAL = re.compile(
 # above/below (different cause: no metric named vs. multiple matching entity
 # groups).
 _METRIC_REFINEMENT_CLARIFICATION_PROMPT = "Bạn muốn so sánh chỉ số nào? (ví dụ: doanh thu, OEE, tỷ lệ giao đúng hạn)"
+
+_METRIC_REFINEMENT_CLARIFICATION_PROMPTS: dict[str, str] = {
+    "pmo_task_tracking": "Bạn muốn so sánh chỉ số nào? (ví dụ: số nhiệm vụ quá hạn, tỷ lệ cập nhật kết quả)",
+}
+
+
+def _metric_refinement_prompt() -> str:
+    return _METRIC_REFINEMENT_CLARIFICATION_PROMPTS.get(
+        get_current_org_template(), _METRIC_REFINEMENT_CLARIFICATION_PROMPT
+    )
+
+
+def _pmo_plans_standalone(question: str) -> bool:
+    """A question the deterministic PMO planner fully resolves — including an honest
+    abstain — is a complete first question, not a dangling "so với …?" refinement
+    (e.g. "chưa có tiến triển so với kỳ trước" is a progress_status filter)."""
+    if get_current_org_template() != "pmo_task_tracking":
+        return False
+    from planner import _pmo_heuristic_plan
+
+    return _pmo_heuristic_plan(question) is not None
 
 # Only the genuinely DANGLING comparison phrases — ones that reference a prior
 # turn and have no standalone meaning ("so với X thì sao?"). Deliberately NOT
@@ -793,8 +815,10 @@ async def query(req: QueryRequest, request: Request, http_response: Response):
         if isinstance(ambiguity, dict) and ambiguity.get("requires_clarification"):
             raise HTTPException(status_code=409, detail=_clarification_prompt_from_ambiguity(ambiguity))
 
-        if _is_empty_session_refinement(req.question, followup_context, _main.session_context_store, req.session_id):
-            raise HTTPException(status_code=409, detail=_METRIC_REFINEMENT_CLARIFICATION_PROMPT)
+        if not _pmo_plans_standalone(req.question) and _is_empty_session_refinement(
+            req.question, followup_context, _main.session_context_store, req.session_id
+        ):
+            raise HTTPException(status_code=409, detail=_metric_refinement_prompt())
 
         sql_started = time.perf_counter()
         query_db_path = _resolve_query_db_path(access_context)
@@ -1399,8 +1423,10 @@ async def query_stream(req: QueryRequest, request: Request):
                 )
                 return
 
-            if _is_empty_session_refinement(req.question, followup_context, _main.session_context_store, req.session_id):
-                yield _sse_envelope("error", _public_error_payload(409, _METRIC_REFINEMENT_CLARIFICATION_PROMPT))
+            if not _pmo_plans_standalone(req.question) and _is_empty_session_refinement(
+                req.question, followup_context, _main.session_context_store, req.session_id
+            ):
+                yield _sse_envelope("error", _public_error_payload(409, _metric_refinement_prompt()))
                 return
 
             sql_started = time.perf_counter()

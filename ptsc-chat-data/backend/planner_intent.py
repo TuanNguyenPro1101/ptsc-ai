@@ -90,6 +90,9 @@ UNSUPPORTED_MEASURE_LABELS: dict[str, str] = {
     "safety": "dữ liệu an toàn lao động (LTIFR/HSE)",
     "marketing_spend": "dữ liệu chi phí marketing / quảng cáo",
     "financing_terms": "dữ liệu lãi suất vay vốn / chi phí vốn",
+    "pmo_foreign_measure": "dữ liệu tài chính/sản xuất (workspace này chỉ có dữ liệu theo dõi nhiệm vụ)",
+    "pmo_deadline": "mốc thời hạn đã chuẩn hóa (cột thời hạn hiện là văn bản tự do)",
+    "pmo_single_snapshot": "dữ liệu nhiều kỳ báo cáo (hiện mới có 1 kỳ)",
 }
 
 

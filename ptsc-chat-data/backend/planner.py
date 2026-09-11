@@ -703,6 +703,31 @@ _PMO_PROGRESS_STALLED = re.compile(
     r"chua co tien trien|khong co tien trien|chua tien trien|khong tien trien"
 )
 
+# PMO snapshot limits (decision D2). A question naming a measure the PMO table does
+# not have (and no task noun) is out of scope; deadline / duration questions need
+# normalized due dates (P1); cross-period questions need >1 reporting snapshot.
+# Answering any of these from the task table produced confident wrong answers
+# (golden F3/F5/F12/F13: "Doanh thu PTSC Marine" → "17 nhiệm vụ").
+_PMO_TASK_NOUN = re.compile(r"nhiem vu|cong viec|\bviec\b|hang muc|\btask")
+_PMO_FOREIGN_MEASURE = re.compile(
+    r"doanh thu|loi nhuan|chi phi|gia tri hop dong|ngan sach|dong tien|\boee\b|san luong|ton kho|cong no"
+)
+_PMO_DEADLINE_ASK = re.compile(r"den han|sap den han|han chot|truoc ngay|lau nhat|bao lau")
+_PMO_TREND_ASK = re.compile(
+    r"so voi (thang|ky|quy|nam|lan) (truoc|gan nhat)|xu huong|tang hay giam|tang giam|bien dong|qua cac (ky|thang|quy)"
+)
+
+
+def _pmo_abstain_reason(ntext: str) -> str | None:
+    if _PMO_FOREIGN_MEASURE.search(ntext) and not _PMO_TASK_NOUN.search(ntext):
+        return "pmo_foreign_measure"
+    # "chưa có tiến triển so với kỳ trước" is a progress_status VALUE, not a trend ask.
+    if _PMO_TREND_ASK.search(ntext) and not _PMO_PROGRESS_STALLED.search(ntext):
+        return "pmo_single_snapshot"
+    if _PMO_DEADLINE_ASK.search(ntext):
+        return "pmo_deadline"
+    return None
+
 
 def _pmo_match_entity(ntext: str, candidates: tuple[str, ...]) -> str | None:
     """Exact display name whose accent-stripped form appears in ntext (longest
@@ -754,6 +779,18 @@ def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
     # set dim=lead_department and DROPPED the named department's filter (golden F1/F2).
     # Collapse the meeting noun to one token before any dimension/entity matching.
     ntext = re.sub(r"\bgiao ban\b", "giaoban", ntext)
+    abstain_reason = _pmo_abstain_reason(ntext)
+    if abstain_reason:
+        return QueryPlan(
+            intent="generic",
+            query_mode="generic",
+            strategy="deterministic",
+            complexity="low",
+            detail_level="summary",
+            abstain=True,
+            abstain_reason=abstain_reason,
+            rationale=f"heuristic-planner|pmo-abstain:{abstain_reason}",
+        )
 
     dim = ""
     if re.search(

@@ -261,3 +261,54 @@ def test_new_qualifier_labels() -> None:
     with request_context_scope(RequestContext(org_id=TEMPLATE)):
         assert field_label("so_nhiem_vu_chua_tien_trien_count") == "số nhiệm vụ chưa có tiến triển"
         assert field_label("so_nhiem_vu_chua_cap_nhat_count") == "số nhiệm vụ chưa cập nhật trạng thái"
+
+
+# --- Task 4: honest capability gap ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("question", "reason"),
+    [
+        ("Doanh thu của PTSC Marine năm 2026 là bao nhiêu?", "pmo_foreign_measure"),
+        ("Những nhiệm vụ nào đến hạn trong Quý III/2026?", "pmo_deadline"),
+        ("Nhiệm vụ nào quá hạn lâu nhất?", "pmo_deadline"),
+        ("Số nhiệm vụ quá hạn tháng này so với tháng trước thay đổi thế nào?", "pmo_single_snapshot"),
+    ],
+)
+def test_unanswerable_constraints_abstain(question: str, reason: str) -> None:
+    plan = _plan(question)
+    assert plan.abstain is True
+    assert plan.abstain_reason == reason
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Nhiệm vụ nào chưa có tiến triển so với kỳ trước?",
+        "Những nhiệm vụ nào liên quan đến tiết kiệm chi phí?",
+        "Có bao nhiêu nhiệm vụ đang quá hạn?",
+    ],
+)
+def test_answerable_questions_do_not_abstain(question: str) -> None:
+    assert not _plan(question).abstain
+
+
+def test_abstain_labels_exist_and_stay_on_template() -> None:
+    from planner_intent import unsupported_measure_label
+
+    for reason in ("pmo_foreign_measure", "pmo_deadline", "pmo_single_snapshot"):
+        label = unsupported_measure_label(reason)
+        assert label != reason
+        assert "OEE" not in label
+
+
+def test_dangling_so_voi_gate_yields_to_pmo_planner() -> None:
+    from routers.query import _metric_refinement_prompt, _pmo_plans_standalone
+
+    with request_context_scope(RequestContext(org_id=TEMPLATE)):
+        assert _pmo_plans_standalone("Nhiệm vụ nào chưa có tiến triển so với kỳ trước?")
+        assert _pmo_plans_standalone("Số nhiệm vụ quá hạn tháng này so với tháng trước thay đổi thế nào?")
+        assert "OEE" not in _metric_refinement_prompt()
+    with request_context_scope(RequestContext(org_id="mechanical_manufacturing")):
+        assert not _pmo_plans_standalone("So với tháng trước thì sao?")
+        assert "OEE" in _metric_refinement_prompt()
