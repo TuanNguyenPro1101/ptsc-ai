@@ -36,6 +36,12 @@ OUT_OF_SCOPE_PATTERN = re.compile(
     flags=re.IGNORECASE,
 )
 
+# Per-template names for the tenant's own organisation. Stripped before the
+# web-company test so an internal question is never mistaken for a web lookup.
+SELF_ORG_PATTERNS: dict[str, re.Pattern[str]] = {
+    "pmo_task_tracking": re.compile(r"\b(tong cong ty|cong ty me|tct|ptsc)\b", flags=re.IGNORECASE),
+}
+
 WEB_COMPANY_PATTERN = re.compile(
     r"\b(cong ty|company|doanh nghiep|thuong hieu|brand|website|trang chu|homepage|about us|"
     r"gioi thieu|lien he|press release|thong cao|tin cong ty|company news|newsroom|"
@@ -277,7 +283,13 @@ def _should_use_llm_intent_classifier(normalized: str) -> bool:
     return not has_doc_signal and not has_strong_analytics_signal and not _is_low_signal_question(normalized)
 
 
-def _is_web_company_question(normalized: str) -> bool:
+def _is_web_company_question(normalized: str, template_slug: str | None = None) -> bool:
+    # The workspace's OWN organisation is not an external company to look up.
+    # "Cơ quan Tổng công ty" is a PMO dimension value, so without this the most
+    # natural PTSC phrasing never reaches the planner.
+    self_org = SELF_ORG_PATTERNS.get(str(template_slug or "").strip())
+    if self_org:
+        normalized = self_org.sub(" ", normalized)
     if FINANCIAL_ADVICE_PATTERN.search(normalized) or SENSITIVE_DATA_PATTERN.search(normalized):
         return False
     if (
@@ -355,7 +367,7 @@ def classify_request_intent(question: str, template_slug: str | None = None) -> 
     suggested = default_suggested_questions(template_slug)
 
     # Fast-path: obvious safety patterns (regex is authoritative for these)
-    if _is_web_company_question(normalized):
+    if _is_web_company_question(normalized, template_slug):
         return RequestIntentDecision(
             request_intent="web_company_fusion",
             confidence=0.84,

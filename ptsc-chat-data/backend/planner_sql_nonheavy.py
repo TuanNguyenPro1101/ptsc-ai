@@ -1894,9 +1894,12 @@ def _pmo_where(tags: dict[str, str], *, include_condition_tags: bool = True) -> 
         clauses.append("NOT " + _PMO_DEADLINE_EXISTS.format(cond="d.due_date IS NOT NULL"))
     if tags.get("pmo_mismatch") == "1":
         clauses.append(_PMO_MISMATCH_SQL)
-    for content in _pmo_content(tags):
-        if content in _PMO_CONTENT_NONEMPTY_FILTER:
-            clauses.append(_PMO_CONTENT_NONEMPTY_FILTER[content])
+    # Only content the question named narrows the rows; the code-lookup default
+    # (pmo_content without pmo_content_filter) picks columns to show, not a filter.
+    if tags.get("pmo_content_filter") == "1":
+        for content in _pmo_content(tags):
+            if content in _PMO_CONTENT_NONEMPTY_FILTER:
+                clauses.append(_PMO_CONTENT_NONEMPTY_FILTER[content])
     # For a ratio the "trọng tâm" / "đúng tiến độ" wording picks the NUMERATOR
     # metric, not a row filter — applying it as a WHERE makes the ratio 100%.
     if include_condition_tags:

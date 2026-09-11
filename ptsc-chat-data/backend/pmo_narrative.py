@@ -264,6 +264,16 @@ def pmo_postprocess_insight(
             f"ghi mốc giao ban {_period_label(updated)} (cùng tháng kỳ báo cáo)."
         )
         trends = []
+    elif shape == "scalar_count" and rows:
+        # Without this the generic insight ranks the lone row's date column as if
+        # it were a dimension ("2026-08-21 đang dẫn đầu…").
+        row = rows[0]
+        count_col = next((col for col in columns if col.endswith("_count") and _is_number(row.get(col))), None)
+        if count_col:
+            summary = f"{_fmt(row.get(count_col), count_col)} {_noun(labels.get(count_col, count_col))}."
+        else:
+            summary = "Không có số liệu tổng hợp hợp lệ trong kết quả."
+        trends = []
     elif shape in ("count_by_dim", "ratio_by_dim") and rows:
         dim_col = next((c for c in columns if isinstance(rows[0].get(c), str)), None)
         val_col = next(
@@ -285,12 +295,19 @@ def pmo_postprocess_insight(
                 sentences.append(f"{head} {rank} với {_fmt(best, val_col)} ({_fmt(num)}/{_fmt(den)} nhiệm vụ).")
                 if _is_number(den) and float(den) < 5:
                     sentences[-1] += " — mẫu nhỏ, cần thận trọng khi so sánh."
-            elif not truncated:
-                sentences.append(
-                    f"Tổng cộng {_fmt(sum(values), val_col)} {_noun(labels.get(val_col, val_col))} "
-                    f"trên {len(rows)} {labels.get(dim_col, dim_col).lower()}."
-                )
+            else:
+                # A truncated list has no trustworthy total, but the leader IS the
+                # answer to a "top N" question — never drop it (P0 behaviour).
+                if not truncated:
+                    sentences.append(
+                        f"Tổng cộng {_fmt(sum(values), val_col)} {_noun(labels.get(val_col, val_col))} "
+                        f"trên {len(rows)} {labels.get(dim_col, dim_col).lower()}."
+                    )
                 sentences.append(f"{head} {'cùng ' if len(leaders) > 1 else ''}{rank} với {_fmt(best, val_col)}.")
+                if truncated:
+                    sentences.append(
+                        f"Đang hiển thị {len(rows)} {labels.get(dim_col, dim_col).lower()} đầu tiên."
+                    )
             summary = " ".join(sentences)
 
     relative_deadline = tags.get("pmo_due_within") or tags.get("pmo_overdue_days")

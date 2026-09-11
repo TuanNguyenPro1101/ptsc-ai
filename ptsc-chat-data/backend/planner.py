@@ -1099,7 +1099,13 @@ def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
         content.append("recommendation")
     if re.search(r"ke hoach tiep theo|ke hoach tiep|buoc tiep theo", ntext):
         content.append("plan")
-    if p1.lookup and not content:
+    # Content asked for BY NAME also narrows the rows ("nhiệm vụ nào có kiến nghị").
+    # The lookup default below only picks COLUMNS TO SHOW for a code the user named;
+    # applying it as a row filter would answer "không tìm thấy" for the 98% of tasks
+    # that carry no Tổ công tác comment.
+    if content:
+        tags.append("pmo_content_filter=1")
+    elif p1.lookup:
         content = ["result", "plan", "reason", "comments", "recommendation"]
     if content:
         tags.append("pmo_content=" + "~".join(content))

@@ -512,3 +512,62 @@ def test_pmo_sql_with_heavy_alias_is_rejected() -> None:
     with request_context_scope(RequestContext(org_id="pmo_task_tracking")):
         with pytest.raises(ValueError, match="pmo_heavy_alias"):
             validate_sql_or_raise(sql, strategy="llm")
+
+
+# ─── CTO nghiệm thu P1 (doc 18) — 4 regressions found by the live golden eval ───
+
+
+def test_task_code_lookup_does_not_filter_on_optional_report_text() -> None:
+    """A named task code must be found even when it carries no Tổ công tác
+    comment or đề xuất — those are columns to SHOW, not row filters. Before the
+    fix 381/389 real tasks answered "không tìm thấy"."""
+    plan, sql = _plan_sql("Tình hình thực hiện nhiệm vụ 2026-245 hiện nay ra sao?")
+    assert "pmo_code=2026-245" in plan.rationale
+    assert "pmo_content_filter" not in plan.rationale
+    assert "task_force_comments IS NOT NULL" not in sql
+    assert "proposed_recommendation IS NOT NULL" not in sql
+    assert "t.task_code = '2026-245'" in sql
+
+
+def test_content_named_in_the_question_still_filters_rows() -> None:
+    plan, sql = _plan_sql("Nhiệm vụ nào có đề xuất, kiến nghị của đơn vị?")
+    assert "pmo_content_filter=1" in plan.rationale
+    assert "proposed_recommendation IS NOT NULL" in sql
+
+
+def test_own_organisation_name_is_not_a_web_company_lookup() -> None:
+    """'Tổng công ty' is the PMO tenant itself (and a unit_type value), not an
+    external company to look up on the web."""
+    from request_intent import classify_request_intent
+
+    for question in (
+        "So sánh số nhiệm vụ giữa khối cơ quan Tổng công ty và các đơn vị thành viên",
+        "Các ban của Tổng công ty đang làm gì?",
+    ):
+        assert classify_request_intent(question, template_slug=PMO).request_intent == "analytics_query"
+    # Other templates keep the web-company route untouched.
+    assert classify_request_intent(
+        "Tin tức về công ty Vietsovpetro", template_slug="heavy_industry"
+    ).request_intent == "web_company_fusion"
+
+
+def test_top_n_breakdown_keeps_its_leader_sentence() -> None:
+    """A truncated list has no trustworthy total, but the leader IS the answer."""
+    rows = [{"lead_department": f"Ban {i}", "so_nhiem_vu_qua_han_count": 10 - i} for i in range(5)]
+    text = _narrate(
+        "Top 5 ban có nhiều nhiệm vụ quá hạn nhất?", rows, ["lead_department", "so_nhiem_vu_qua_han_count"]
+    )
+    assert "Ban 0 cao nhất với 10" in text
+    assert "Tổng cộng" not in text
+    assert "đầu tiên" in text
+
+
+def test_scalar_count_answer_does_not_rank_the_snapshot_date() -> None:
+    """Before the fix the generic insight said '2026-08-21 đang dẫn đầu…'."""
+    text = _narrate(
+        "Có bao nhiêu nhiệm vụ đã quá hạn trên 6 tháng?",
+        [{"so_nhiem_vu_qua_han_count": 24, "ngay_cap_nhat": SNAPSHOT}],
+        ["so_nhiem_vu_qua_han_count", "ngay_cap_nhat"],
+    )
+    assert "24 nhiệm vụ quá hạn" in text
+    assert "dẫn đầu" not in text and SNAPSHOT not in text.split("tính đến")[0]
