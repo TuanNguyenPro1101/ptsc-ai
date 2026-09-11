@@ -1,0 +1,10 @@
+version: "1.0"
+template: pmo_task_tracking
+language: vi
+status: ready
+description: |
+  No domain personas for this template — narrative runs in neutral mode.
+  Persona selection is narrative-only; an empty list makes the persona dropdown
+  empty and the insight prompt uses the default neutral lens.
+
+personas: []

@@ -1,0 +1,159 @@
+version: "1.0"
+template: pmo_task_tracking
+industry: pmo_task_tracking
+language: vi
+description: "PMO Task Tracking — theo dõi nhiệm vụ trọng tâm (OBT) và công việc thường xuyên cấp tập đoàn theo kỳ giao ban"
+
+metrics:
+
+  - name: total_subtasks
+    label: Tổng số nhiệm vụ
+    description: |
+      Tổng số dòng nhiệm vụ (subtask) trong kỳ báo cáo, tính trên fact_dtl_obt_task.
+      Có thể lọc theo ban chủ trì, nhóm công việc, loại nhiệm vụ.
+    formula:
+      type: sql
+      expression: |
+        COUNT(*)
+        FROM fact_dtl_obt_task t
+    grain: month
+    owner: "PMO"
+    tags: [pmo, task, count, core, kpi]
+    aliases: [số nhiệm vụ, tổng nhiệm vụ, số subtask, số công việc, task count]
+    source_tables: [fact_dtl_obt_task]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-09-10"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  - name: focus_task_ratio
+    label: Tỷ lệ nhiệm vụ trọng tâm
+    description: |
+      Tỷ lệ nhiệm vụ trọng tâm = số nhiệm vụ có task_type_code = 'TT' / tổng số nhiệm vụ.
+      Phản ánh mức độ tập trung vào nhóm việc ưu tiên so với việc thường xuyên.
+    formula:
+      type: sql
+      expression: |
+        CAST(SUM(CASE WHEN t.task_type_code = 'TT' THEN 1 ELSE 0 END) AS REAL)
+        / NULLIF(COUNT(*), 0)
+        FROM fact_dtl_obt_task t
+    grain: month
+    owner: "PMO"
+    tags: [pmo, task, priority, ratio]
+    aliases: [tỷ lệ trọng tâm, nhiệm vụ trọng tâm, trọng tâm vs thường xuyên, focus ratio]
+    source_tables: [fact_dtl_obt_task]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-09-10"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  - name: on_track_count
+    label: Số nhiệm vụ đang đúng tiến độ
+    description: |
+      Số nhiệm vụ có task_force_status ghi nhận "đúng tiến độ" trên fact_dtl_obt_task.
+      Dùng để theo dõi mức độ bám tiến độ của danh mục nhiệm vụ trọng tâm.
+    formula:
+      type: sql
+      expression: |
+        SUM(CASE WHEN t.task_force_status LIKE '%đúng tiến độ%' THEN 1 ELSE 0 END)
+        FROM fact_dtl_obt_task t
+    grain: month
+    owner: "PMO"
+    tags: [pmo, task, status, progress]
+    aliases: [đúng tiến độ, bám tiến độ, số nhiệm vụ đúng hạn tiến độ, on track]
+    source_tables: [fact_dtl_obt_task]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-09-10"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  - name: overdue_count
+    label: Số nhiệm vụ quá hạn
+    description: |
+      Số nhiệm vụ bị đánh dấu QUÁ HẠN (is_overdue = 1, suy ra từ text "Quá hạn" trong
+      due_date / due_date_adjust). KHÁC với "chậm tiến độ" (xem metric delayed_count) —
+      "chậm tiến độ" là một giá trị task_status, "quá hạn" là quá mốc thời hạn.
+      Có thể phân theo ban chủ trì hoặc nhóm công việc để khoanh vùng chậm trễ.
+    formula:
+      type: sql
+      expression: |
+        SUM(t.is_overdue)
+        FROM fact_dtl_obt_task t
+    grain: month
+    owner: "PMO"
+    tags: [pmo, task, overdue, delay, core]
+    aliases: [quá hạn, nhiệm vụ quá hạn, số nhiệm vụ quá hạn, overdue tasks, trễ hạn, quá mốc thời hạn]
+    source_tables: [fact_dtl_obt_task]
+    approval_status: approved
+    version: "1.1"
+    last_reviewed: "2026-09-10"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  # NOTE: status-specific counts ('chậm tiến độ', 'Hoàn thành', 'Đóng', …) are
+  # intentionally NOT registered as metrics — a broad alias set made the LLM
+  # planner mis-pick them for plain "tổng số công việc" questions. The status
+  # DOMAIN is documented in schema.sql (the SQL prompt reads it) + few-shot
+  # examples pmo-007/008/009/010, which is enough to steer status filters.
+
+  - name: reported_task_ratio
+    label: Tỷ lệ nhiệm vụ đã có báo cáo kết quả
+    description: |
+      Tỷ lệ nhiệm vụ có nội dung task_result (đã cập nhật kết quả thực hiện) trên tổng số nhiệm vụ.
+      Đo mức độ đầy đủ của báo cáo trong kỳ.
+    formula:
+      type: sql
+      expression: |
+        CAST(SUM(CASE WHEN t.task_result IS NOT NULL AND TRIM(t.task_result) <> '' THEN 1 ELSE 0 END) AS REAL)
+        / NULLIF(COUNT(*), 0)
+        FROM fact_dtl_obt_task t
+    grain: month
+    owner: "PMO"
+    tags: [pmo, task, reporting, completeness, ratio]
+    aliases: [tỷ lệ báo cáo, đã cập nhật kết quả, nhiệm vụ có báo cáo, reporting completeness]
+    source_tables: [fact_dtl_obt_task]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-09-10"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  - name: tasks_by_department
+    label: Số nhiệm vụ theo ban chủ trì
+    description: |
+      Đếm số nhiệm vụ phân theo lead_department trên fact_dtl_obt_task.
+      Dùng để so sánh khối lượng nhiệm vụ giữa các ban/đơn vị.
+    formula:
+      type: sql
+      expression: |
+        COUNT(*)
+        FROM fact_dtl_obt_task t
+        GROUP BY t.lead_department
+    grain: month
+    owner: "PMO"
+    tags: [pmo, task, department, breakdown]
+    aliases: [nhiệm vụ theo ban, theo phòng ban, theo đơn vị, tasks by department, khối lượng theo ban]
+    source_tables: [fact_dtl_obt_task]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-09-10"
+    approved_by: "brian.nguyen@thegeng.com"
+
+  - name: tasks_by_group
+    label: Số nhiệm vụ theo nhóm công việc
+    description: |
+      Đếm số nhiệm vụ phân theo task_group_name (Sản xuất kinh doanh, Đầu tư, Tài chính, ...).
+      Dùng để xem cơ cấu danh mục nhiệm vụ theo lĩnh vực.
+    formula:
+      type: sql
+      expression: |
+        COUNT(*)
+        FROM fact_dtl_obt_task t
+        GROUP BY t.task_group_name
+    grain: month
+    owner: "PMO"
+    tags: [pmo, task, group, breakdown]
+    aliases: [nhiệm vụ theo nhóm, nhóm công việc, theo lĩnh vực, tasks by group, cơ cấu nhiệm vụ]
+    source_tables: [fact_dtl_obt_task]
+    approval_status: approved
+    version: "1.0"
+    last_reviewed: "2026-09-10"
+    approved_by: "brian.nguyen@thegeng.com"

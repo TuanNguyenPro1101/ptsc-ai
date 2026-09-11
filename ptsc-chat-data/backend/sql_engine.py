@@ -276,7 +276,7 @@ def _decision_metadata(plan: QueryPlan, question: str) -> dict[str, Any]:
         mode = "auto_with_explain"
         explanation = (
             "ORCA đã chọn cách phân tích phù hợp nhất với dữ liệu hiện có. "
-            "Bạn có thể hỏi nối tiếp để lọc theo máy, khách hàng, sản phẩm hoặc thời gian cụ thể."
+            "Bạn có thể hỏi nối tiếp để lọc theo tiêu chí cụ thể (thời gian, đơn vị, nhóm, trạng thái...)."
         )
     else:
         mode = "clarification"
@@ -1154,6 +1154,17 @@ def build_ngrams(tokens: list[str], max_n: int = 3) -> list[str]:
 
 
 def _detect_primary_dimension_intent(question: str) -> str | None:
+    # These intents map to heavy_industry dimension tables (dim_customer,
+    # dim_business_unit, …). For a non-heavy template the downstream
+    # `_sql_matches_intent` guardrail would demand those tables in the SQL and
+    # hard-fail a perfectly valid template query that merely names an entity
+    # (e.g. "… của PTSC Marine" → business_unit). Non-heavy templates route
+    # entity questions through the template-aware LLM path instead.
+    try:
+        if get_current_org_template() != "heavy_industry":
+            return None
+    except Exception:
+        pass
     for intent in (
         "customer",
         "business_unit",

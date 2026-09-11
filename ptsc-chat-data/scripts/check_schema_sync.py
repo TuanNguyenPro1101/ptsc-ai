@@ -36,7 +36,13 @@ _TABLE_RE = re.compile(
     flags=re.IGNORECASE | re.DOTALL,
 )
 
-ALL_TEMPLATES = ["heavy_industry", "commerce_logistics", "real_estate_services", "mechanical_manufacturing"]
+ALL_TEMPLATES = [
+    "heavy_industry",
+    "commerce_logistics",
+    "real_estate_services",
+    "mechanical_manufacturing",
+    "pmo_task_tracking",
+]
 
 
 def parse_schema(ddl: str) -> dict[str, set[str]]:

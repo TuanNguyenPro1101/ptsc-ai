@@ -1753,6 +1753,183 @@ def _real_estate_pipeline_asp_cogs(
 
 
 # ---------------------------------------------------------------------------
+# pmo_task_tracking builders (single flat fact table: fact_dtl_obt_task)
+# ---------------------------------------------------------------------------
+
+_PMO_STATUS_SQL: dict[str, str] = {
+    "on_track": "t.task_status = 'Đang triển khai (đúng tiến độ)'",
+    "behind": "t.task_status = 'Đang triển khai (chậm tiến độ)'",
+    "done": "t.task_status = 'Hoàn thành'",
+    "not_started": "t.task_status = 'Chưa thực hiện'",
+    "blocked": "t.task_status = 'Vướng mắc/ cần hỗ trợ'",
+}
+
+_PMO_DIMS = ("lead_department", "task_group_name", "task_type_name")
+
+
+def _pmo_tags(plan: QueryPlan) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for part in str(getattr(plan, "rationale", "") or "").split("|"):
+        if part.startswith("pmo_") and "=" in part:
+            key, _, value = part.partition("=")
+            out[key] = value
+    return out
+
+
+def _pmo_where(tags: dict[str, str], *, include_type_status: bool = True) -> str | None:
+    clauses: list[str] = []
+    if tags.get("pmo_depts"):
+        names = [n for n in tags["pmo_depts"].split("~") if n.strip()]
+        if names:
+            joined = ", ".join(f"'{sql_safe(n)}'" for n in names)
+            clauses.append(f"t.lead_department IN ({joined})")
+    elif tags.get("pmo_dept"):
+        clauses.append(f"t.lead_department = '{sql_safe(tags['pmo_dept'])}'")
+    if tags.get("pmo_group"):
+        clauses.append(f"t.task_group_name = '{sql_safe(tags['pmo_group'])}'")
+    if tags.get("pmo_overdue") == "1":
+        clauses.append("t.is_overdue = 1")
+    # For a ratio the "trọng tâm" / "đúng tiến độ" wording picks the NUMERATOR
+    # metric, not a row filter — applying it as a WHERE makes the ratio 100%.
+    if include_type_status:
+        if tags.get("pmo_type") in ("TT", "TX"):
+            clauses.append(f"t.task_type_code = '{tags['pmo_type']}'")
+        if tags.get("pmo_status") in _PMO_STATUS_SQL:
+            clauses.append(_PMO_STATUS_SQL[tags["pmo_status"]])
+    return " AND ".join(clauses) if clauses else None
+
+
+# Ordered (type, status, overdue) so the alias round-trips through
+# semantic._pmo_dynamic_count_label, which walks qualifiers in this same order.
+_PMO_TYPE_ALIAS = {"TT": "trong_tam", "TX": "thuong_xuyen"}
+_PMO_STATUS_ALIAS = {
+    "on_track": "dung_tien_do", "behind": "cham_tien_do", "done": "hoan_thanh",
+    "not_started": "chua_thuc_hien", "blocked": "vuong_mac",
+}
+
+
+def _pmo_count_alias(tags: dict[str, str], *, base: str = "so_nhiem_vu") -> str:
+    """A COUNT(*) alias that encodes the active type/status/overdue filters (e.g.
+    `so_nhiem_vu_qua_han_count`) so the displayed label — via
+    semantic._pmo_dynamic_count_label — says "số nhiệm vụ quá hạn" instead of the
+    generic "số lượng nhiệm vụ" regardless of which WHERE clause actually ran.
+    Falls back to the plain `so_luong_count` alias when no such filter is active."""
+    parts = [
+        _PMO_TYPE_ALIAS[tags["pmo_type"]] if tags.get("pmo_type") in _PMO_TYPE_ALIAS else None,
+        _PMO_STATUS_ALIAS[tags["pmo_status"]] if tags.get("pmo_status") in _PMO_STATUS_ALIAS else None,
+        "qua_han" if tags.get("pmo_overdue") == "1" else None,
+    ]
+    qualifiers = [p for p in parts if p]
+    if not qualifiers:
+        return "so_luong_count"
+    return f"{base}_" + "_".join(qualifiers) + "_count"
+
+
+def _pmo_task_tracking(
+    plan: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+    limit: int,
+) -> str | None:
+    """Deterministic SQL for the count / ranking / ratio / list PMO shapes that
+    _pmo_heuristic_plan tags onto plan.rationale (pmo_shape=...)."""
+    if get_current_org_template() != "pmo_task_tracking":
+        return None
+    tags = _pmo_tags(plan)
+    shape = tags.get("pmo_shape")
+    if not shape:
+        return None
+
+    where = _pmo_where(tags, include_type_status=(shape not in ("ratio", "ratio_by_dim")))
+    followup = build_followup_where_clause(
+        conversation_context,
+        {
+            "lead_department": "t.lead_department",
+            "task_group_name": "t.task_group_name",
+            "task_type_name": "t.task_type_name",
+        },
+    )
+    where = _combine_where(where, followup)
+    where_sql = f" WHERE {where}" if where else ""
+
+    if shape == "scalar_count":
+        # Alias ends in "_count" so the deterministic chart/insight fallback layer
+        # (_has_declared_metric_unit) recognises it as a chartable measure; it also
+        # encodes the active filter (quá hạn/trọng tâm/…) so the label doesn't read
+        # as an unfiltered total — see _pmo_count_alias.
+        return f"SELECT COUNT(*) AS {_pmo_count_alias(tags)} FROM fact_dtl_obt_task t{where_sql}"
+
+    if shape == "distinct_count":
+        dim = tags.get("pmo_dim", "lead_department")
+        if dim not in _PMO_DIMS:
+            dim = "lead_department"
+        alias = {
+            "lead_department": "so_don_vi_count",
+            "task_group_name": "so_nhom_count",
+            "task_type_name": "so_loai_count",
+        }[dim]
+        return f"SELECT COUNT(DISTINCT t.{dim}) AS {alias} FROM fact_dtl_obt_task t{where_sql}"
+
+    if shape == "ratio_by_dim":
+        dim = tags.get("pmo_dim", "lead_department")
+        if dim not in _PMO_DIMS:
+            dim = "lead_department"
+        metric = tags.get("pmo_metric") if tags.get("pmo_metric") in ("focus_task_ratio", "reported_task_ratio") else "reported_task_ratio"
+        if metric == "reported_task_ratio":
+            num = "SUM(CASE WHEN t.task_result IS NOT NULL AND TRIM(t.task_result) <> '' THEN 1 ELSE 0 END)"
+        else:
+            num = "SUM(CASE WHEN t.task_type_code = 'TT' THEN 1 ELSE 0 END)"
+        direction = "ASC" if tags.get("pmo_order") == "asc" else "DESC"
+        return (
+            f"SELECT t.{dim} AS {dim}, "
+            f"ROUND({num} * 1.0 / NULLIF(COUNT(*), 0), 4) AS {metric}, "
+            f"COUNT(*) AS so_luong_count "
+            f"FROM fact_dtl_obt_task t{where_sql} "
+            f"GROUP BY t.{dim} "
+            f"ORDER BY {metric} {direction}, t.{dim} ASC LIMIT {limit}"
+        )
+
+    if shape == "ratio":
+        metric = tags.get("pmo_metric") if tags.get("pmo_metric") in ("focus_task_ratio", "reported_task_ratio") else "focus_task_ratio"
+        if metric == "reported_task_ratio":
+            num = "SUM(CASE WHEN t.task_result IS NOT NULL AND TRIM(t.task_result) <> '' THEN 1 ELSE 0 END)"
+        else:
+            num = "SUM(CASE WHEN t.task_type_code = 'TT' THEN 1 ELSE 0 END)"
+        # Real metric name as the alias → ratio unit-family (renders as %); the
+        # count alias carries the denominator for context.
+        return (
+            f"SELECT ROUND({num} * 1.0 / NULLIF(COUNT(*), 0), 4) AS {metric}, "
+            f"COUNT(*) AS so_luong_count FROM fact_dtl_obt_task t{where_sql}"
+        )
+
+    if shape == "detail":
+        # subtask_code (the real PK) comes first — a task_code commonly fans out
+        # into several subtask rows that share the same name/status, which reads
+        # as a duplicate-row bug unless the row's own unique id is visible.
+        return (
+            "SELECT t.subtask_code, t.task_code, t.subtask_name, t.lead_department, "
+            "t.task_group_name, t.task_type_name, t.task_status, "
+            "CASE WHEN t.is_overdue = 1 THEN 'Quá hạn' ELSE 'Trong hạn' END AS tinh_trang_han "
+            f"FROM fact_dtl_obt_task t{where_sql} "
+            f"ORDER BY t.is_overdue DESC, t.lead_department, t.task_code, t.subtask_code LIMIT {limit}"
+        )
+
+    if shape == "count_by_dim":
+        dim = tags.get("pmo_dim", "lead_department")
+        if dim not in _PMO_DIMS:
+            dim = "lead_department"
+        direction = "ASC" if tags.get("pmo_order") == "asc" else "DESC"
+        count_alias = _pmo_count_alias(tags)
+        return (
+            f"SELECT t.{dim} AS {dim}, COUNT(*) AS {count_alias} "
+            f"FROM fact_dtl_obt_task t{where_sql} "
+            f"GROUP BY t.{dim} "
+            f"ORDER BY {count_alias} {direction}, t.{dim} ASC LIMIT {limit}"
+        )
+
+    return None
+
+
+# ---------------------------------------------------------------------------
 # Main dispatcher — called from build_deterministic_sql
 # ---------------------------------------------------------------------------
 
@@ -1844,6 +2021,11 @@ def build_nonheavy_deterministic_sql(
         if result:
             return result
         result = _mechanical_customer_ar_defect(plan, conversation_context, limit)
+        if result:
+            return result
+
+    elif template == "pmo_task_tracking":
+        result = _pmo_task_tracking(plan, conversation_context, limit)
         if result:
             return result
 

@@ -73,6 +73,7 @@ const TEMPLATE_INPUT_PLACEHOLDERS: Record<string, string> = {
   commerce_logistics: 'Hỏi về doanh thu, tồn kho, đơn hàng hoặc SKU...',
   real_estate_services: 'Hỏi về doanh thu, lấp đầy, dịch vụ hoặc dự án...',
   mechanical_manufacturing: 'Hỏi về sản lượng, OEE, đơn hàng hoặc tồn kho...',
+  pmo_task_tracking: 'Hỏi về nhiệm vụ, ban chủ trì, nhóm công việc hoặc tiến độ...',
 };
 
 const DEFAULT_STARTER_CARDS: StarterCard[] = [
@@ -89,6 +90,11 @@ function starterLabel(question: string, index: number): string {
   if (n.includes('rủi ro') || n.includes('chậm') || n.includes('công nợ')) return 'Rủi ro';
   if (n.includes('tồn kho') || n.includes('sku')) return 'Tồn kho';
   if (n.includes('khách hàng')) return 'Khách hàng';
+  if (n.includes('quá hạn') || n.includes('trễ hạn')) return 'Quá hạn';
+  if (n.includes('trọng tâm') || n.includes('thường xuyên') || n.includes('loại')) return 'Phân loại';
+  if (n.includes('nhóm')) return 'Nhóm việc';
+  if (n.includes('ban chủ trì') || n.includes('mỗi ban') || n.includes('đơn vị')) return 'Theo ban';
+  if (n.includes('nhiệm vụ') || n.includes('công việc')) return 'Nhiệm vụ';
   return `Câu hỏi ${index + 1}`;
 }
 

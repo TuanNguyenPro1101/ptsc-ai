@@ -91,6 +91,8 @@ _NONHEAVY_DIMENSIONS = {
     "machine_name", "production_line", "shift",
     # real_estate_services
     "property_name", "agent_name",
+    # pmo_task_tracking
+    "lead_department", "task_group_name", "task_type_name",
 }
 VALID_DIMENSIONS = VALID_DIMENSIONS | _NONHEAVY_DIMENSIONS
 # Heuristic KPIs (`duration_vs_plan`, `project_value`) live outside the metric
@@ -125,7 +127,16 @@ def _sanitize_plan(plan: QueryPlan) -> QueryPlan:
     dimensions = [d for d in plan.dimensions if d in VALID_DIMENSIONS]
     kpis = [k for k in plan.kpis if k in get_allowed_metrics()]
     rationale_text = str(plan.rationale or "").strip().lower()
-    preserve_explicit_profile = rationale_text.startswith("heuristic-demo-") or "contract_type_count" in rationale_text
+    preserve_explicit_profile = (
+        rationale_text.startswith("heuristic-demo-")
+        or "contract_type_count" in rationale_text
+        # pmo_task_tracking hand-built plans: dimensions/kpis/strategy are already
+        # resolved by _pmo_heuristic_plan from the question text and the SQL is
+        # emitted by a deterministic builder keyed on the pmo_shape= rationale
+        # tags. Keep them verbatim (no template KPI keywords registered → the
+        # non-heavy strategy gate below would otherwise flip strategy to "llm").
+        or "pmo_shape=" in rationale_text
+    )
 
     # Heavy-only heuristic KPIs: these are realized by deterministic builders
     # that depend on fact_project_finance / dim_project columns only present in
@@ -662,6 +673,414 @@ def _extract_relative_time_window(question: str) -> tuple[str, int] | None:
     return None
 
 
+# ---------------------------------------------------------------------------
+# pmo_task_tracking — deterministic heuristic plan
+# ---------------------------------------------------------------------------
+
+# Lead-department display names present in the OBT fact table. Turn a "... của
+# <ban>" mention into an exact lead_department filter. _pmo_match_entity picks the
+# longest accent-stripped match so "Công ty mẹ PTSC" beats a bare "PTSC".
+_PMO_DEPARTMENTS: tuple[str, ...] = (
+    "Ban Công nghiệp", "Ban Tài chính Kế toán", "Ban Quản trị Nguồn nhân lực",
+    "PTSC Quảng Ngãi", "Ban Thương mại", "Ban Kế hoạch Đầu tư", "PTSC Supply Base",
+    "Ban Nghiên cứu Phát triển và Chuyển đổi số", "PTSC Miền Trung", "Petro Hotel",
+    "PTSC Thanh Hóa", "PTSC Marine", "PTSC GS", "Ban Kỹ thuật Sản xuất", "PTSC MC",
+    "PTSC Đình Vũ", "Ban An Toàn Chất lượng", "PV Shipyard", "PTSC Sao Mai",
+    "Phòng Văn phòng", "PTSC Long Phú", "Ban Pháp chế", "Công ty mẹ PTSC",
+    "PTSC Phú Mỹ", "PV Security", "POS", "PPS",
+)
+
+_PMO_TASK_GROUPS: tuple[str, ...] = (
+    "Sản xuất kinh doanh", "Phát triển kinh doanh", "Đầu tư", "Tài chính",
+    "Tái cấu trúc", "Nhân sự", "Chuyển đổi số", "Pháp lý",
+    "Văn bản quy phạm nội bộ", "An toàn sức khỏe môi trường", "Chưa phân loại",
+    "Chiến lược", "Công nghệ thông tin", "Tăng vốn", "Thương hiệu", "Đào tạo",
+    "Sáng kiến cải tiến", "Khen thưởng phúc lợi", "Truyền thông", "Bảo hiểm",
+    "Quản trị rủi ro",
+)
+
+
+def _pmo_match_entity(ntext: str, candidates: tuple[str, ...]) -> str | None:
+    """Exact display name whose accent-stripped form appears in ntext (longest
+    wins). ntext must already be normalize_text()-ed."""
+    hits = _pmo_match_entities(ntext, candidates)
+    return hits[0] if hits else None
+
+
+def _pmo_entity_key_variants(name: str) -> list[str]:
+    """Normalized keys a mention of `name` might appear as. "Phòng" is the
+    everyday colloquial synonym for "Ban" in Vietnamese office structure
+    ("phòng kế hoạch đầu tư" for "Ban Kế hoạch Đầu tư") — without this alias the
+    department goes unmatched and a same-worded task GROUP (e.g. "Đầu tư") wins
+    as a false-positive substring instead."""
+    key = normalize_text(name)
+    variants = [key]
+    if key.startswith("ban "):
+        variants.append("phong " + key[len("ban "):])
+    return variants
+
+
+def _pmo_match_entities(ntext: str, candidates: tuple[str, ...]) -> list[str]:
+    """All display names whose accent-stripped form appears in ntext, longest
+    first, with a name that is merely a substring of a longer match dropped."""
+    hits = [
+        name for name in candidates
+        if len(normalize_text(name)) >= 3
+        and any(
+            re.search(rf"(?<![a-z0-9]){re.escape(key)}(?![a-z0-9])", ntext)
+            for key in _pmo_entity_key_variants(name)
+        )
+    ]
+    hits.sort(key=lambda n: len(normalize_text(n)), reverse=True)
+    kept: list[str] = []
+    for name in hits:
+        nk = normalize_text(name)
+        if not any(nk != normalize_text(k) and nk in normalize_text(k) for k in kept):
+            kept.append(name)
+    return kept
+
+
+def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
+    """Deterministic plan for common pmo_task_tracking questions. Returns None for
+    anything that isn't a recognisably simple count / ranking / ratio / list ask,
+    so open-ended questions still reach the template-aware LLM path."""
+    ntext = normalize_text(question)
+
+    dim = ""
+    if re.search(
+        r"theo ban|moi ban|tung ban|cac ban|ban chu tri|ban nao|nhung ban|thuoc ban|o ban|"
+        r"theo don vi|theo phong ban|moi don vi|tung don vi|don vi nao|"
+        r"moi phong|tung phong|phong nao|nhung phong|"
+        r"top\s*\d+\s*(ban|don vi|phong)|(ban|don vi|phong)\s+(nao\s+)?(co\s+)?(nhieu|it)\s*(nhiem vu\s*)?nhat", ntext):
+        dim = "lead_department"
+    elif re.search(
+        r"theo nhom|nhom cong viec|theo linh vuc|moi nhom|tung nhom|nhom nao|co cau danh muc|"
+        r"top\s*\d+\s*nhom|nhom\s+(cong viec\s+)?(nao\s+)?(co\s+)?(nhieu|it)\s*(nhiem vu\s*)?nhat", ntext):
+        dim = "task_group_name"
+    elif re.search(r"theo loai|loai nhiem vu|moi loai|tung loai|loai nao", ntext) or (
+        re.search(r"trong tam", ntext) and re.search(r"thuong xuyen", ntext)
+    ):
+        dim = "task_type_name"
+
+    tags: list[str] = []
+    depts = _pmo_match_entities(ntext, _PMO_DEPARTMENTS)
+    groups = _pmo_match_entities(ntext, _PMO_TASK_GROUPS)
+    # A group name that only appears as a substring of an already-matched department
+    # name (e.g. "Tài chính" inside "Ban Tài chính Kế toán", "Đầu tư" inside "Ban Kế
+    # hoạch Đầu tư") is not a separate mention — drop it, else a plain "của Ban Tài
+    # chính Kế toán" picks up a spurious task_group_name filter that silently narrows
+    # (or, on a department whose name shares no words with its own tasks' groups,
+    # zeroes out) the result without the customer ever seeing why.
+    if depts:
+        _dept_norms = [normalize_text(d) for d in depts]
+        groups = [g for g in groups if not any(normalize_text(g) in dn for dn in _dept_norms)]
+    # 2+ named departments → a comparison across exactly those departments.
+    if len(depts) >= 2:
+        # "~"-joined (rationale is "|"-delimited; names never contain "~").
+        tags.append("pmo_depts=" + "~".join(depts))
+        dim = "lead_department"
+    elif depts and dim != "lead_department":
+        tags.append(f"pmo_dept={depts[0]}")
+    if groups and dim != "task_group_name":
+        tags.append(f"pmo_group={groups[0]}")
+
+    if dim != "task_type_name":
+        if re.search(r"trong tam", ntext):
+            tags.append("pmo_type=TT")
+        elif re.search(r"thuong xuyen", ntext):
+            tags.append("pmo_type=TX")
+
+    # Bare "trễ" (no qualifier) is the everyday colloquial way to ask "which
+    # department is most behind" — map it to the data-rich is_overdue flag rather
+    # than task_status (whose 'chậm tiến độ' value has zero rows in this dataset,
+    # so treating bare "trễ" as a status filter would silently return nothing).
+    if re.search(r"qua han|tre han|qua moc|overdue|\btre\b", ntext):
+        tags.append("pmo_overdue=1")
+
+    if re.search(r"dung tien do|bam tien do|dung han tien do", ntext):
+        tags.append("pmo_status=on_track")
+    elif re.search(r"cham tien do|tre tien do", ntext):
+        tags.append("pmo_status=behind")
+    elif re.search(r"hoan thanh", ntext):
+        tags.append("pmo_status=done")
+    elif re.search(r"chua thuc hien|chua trien khai|chua lam|chua bat dau", ntext):
+        tags.append("pmo_status=not_started")
+    elif re.search(r"vuong mac|can ho tro", ntext):
+        tags.append("pmo_status=blocked")
+
+    # "ít nhất" as adjacent words covers "ban nào ít nhất" but not the equally
+    # natural "đơn vị nào có ÍT NHIỆM VỤ NHẤT" (fewest TASKS) — the measured noun
+    # sits between "ít" and "nhất". Allow up to 3 words in between.
+    order = "asc" if re.search(
+        r"it nhat|thap nhat|tu it den nhieu|thap den cao|\bit\b(?:\s+\S+){0,5}\s+nhat\b", ntext
+    ) else "desc"
+
+    # "chi tiết" is deliberately bare (not "chi tiết các") — "chi tiết từng nhiệm vụ
+    # của X" is the single most common daily drill-down follow-up after a ranking
+    # answer, and it must not fall to the LLM planner: the LLM SQL prompt regularly
+    # confuses a lead_department name for a task_group_name filter on this shape
+    # (WHERE task_group_name = '<a department name>' → always 0 rows).
+    #
+    # is_list_strong: unambiguous "give me a list" words — always win.
+    # is_list_weak: the "nhiệm vụ nào"/"việc nào" ("which tasks") interrogative —
+    # ambiguous, because Vietnamese naturally embeds "X nào" as a suffix on ANY
+    # dimension noun too ("loại nhiệm vụ NÀO", "nhóm công VIỆC NÀO", "ban NÀO chủ
+    # trì..."). Two starter-question regressions found in QA from this: "Nhóm
+    # công việc nào có nhiều nhiệm vụ nhất?" and "Loại nhiệm vụ nào chiếm tỷ lệ
+    # cao nhất?" both matched the weak pattern as a *list* request and lost their
+    # (correctly-detected) count_by_dim/ratio_by_dim breakdown. Fix: the weak
+    # pattern only wins when no dimension was independently detected — whichever
+    # a bare "$dim đã detect" question already resolved to a breakdown, that
+    # takes priority over the ambiguous "…nào" phrasing.
+    is_list_strong = bool(re.search(
+        r"liet ke|danh sach|chi tiet|cho toi xem|cho xem|xem cac nhiem vu|xem nhiem vu|"
+        r"gom nhung gi|gom gi|bao gom|gom co|cu the gom|"
+        r"gom cac|ke ten|neu ten|neu ro|cu the la gi|cu the nhu the nao", ntext))
+    is_list_weak = bool(re.search(r"nhung nhiem vu nao|nhiem vu nao|viec nao", ntext))
+    is_list = is_list_strong or (is_list_weak and not dim)
+    # A bare "tỷ lệ/chiếm tỷ lệ cao nhất" with NEITHER the "trọng tâm" NOR the
+    # "báo cáo/cập nhật kết quả" anchor isn't asking for either of the two named
+    # PMO ratio metrics — it's the generic "which has the biggest share" framing,
+    # which a count_by_dim breakdown already answers (its narrative reports the
+    # top result's % share). Without this gate, "Loại nhiệm vụ nào chiếm tỷ lệ
+    # cao nhất?" defaulted to focus_task_ratio computed PER type-group, which is
+    # tautologically 100% for the "Trọng tâm" group and 0% for the others.
+    _ratio_anchor = bool(re.search(r"trong tam|bao cao|cap nhat ket qua|da co ket qua", ntext))
+    is_ratio = bool(re.search(r"ty le|ty trong|phan tram|%", ntext)) and _ratio_anchor
+    is_count = bool(re.search(r"bao nhieu|so luong|tong so|co may|may nhiem vu", ntext))
+    # "Có bao nhiêu BAN/NHÓM …" — the count target is a dimension → distinct count.
+    distinct_dim = ""
+    _dm = re.search(r"bao nhieu\s+(ban|don vi|phong ban|nhom cong viec|nhom|linh vuc|loai nhiem vu|loai)", ntext)
+    if _dm:
+        _tok = _dm.group(1)
+        distinct_dim = (
+            "task_group_name" if "nhom" in _tok or "linh vuc" in _tok
+            else "task_type_name" if "loai" in _tok
+            else "lead_department"
+        )
+    # "quá hạn nhiều nhất / ban nào / phân tích nguyên nhân" — a breakdown ask.
+    wants_breakdown = bool(re.search(r"nhieu nhat|ban nao|don vi nao|nhom nao|o dau|tap trung|phan tich|nguyen nhan|xep hang", ntext))
+
+    metric = "total_subtasks"
+    ratio_metric = "reported_task_ratio" if re.search(r"bao cao|cap nhat ket qua|da co ket qua", ntext) else "focus_task_ratio"
+    bare_entity_default = False
+    if is_list:
+        shape = "detail"
+    elif distinct_dim and not dim:
+        shape = "distinct_count"
+        dim = distinct_dim
+    elif is_ratio and dim:
+        shape = "ratio_by_dim"
+        metric = ratio_metric
+    elif is_ratio:
+        shape = "ratio"
+        metric = ratio_metric
+    elif dim:
+        shape = "count_by_dim"
+    elif is_count:
+        shape = "scalar_count"
+    elif ("pmo_overdue=1" in tags or "pmo_status=behind" in tags) and wants_breakdown:
+        shape = "count_by_dim"
+        dim = "lead_department"
+    elif depts or groups:
+        # A bare "PTSC Quảng Ngãi?" / "vậy còn Ban X thì sao?" — no measure word of
+        # its own. Default to showing that entity's task list rather than falling
+        # through to the LLM planner, which (observed in QA) loses the topic
+        # entirely and invents a `revenue`/`doanh thu` metric for a plain
+        # department mention. Tagged so a richer conversation-context follow-up
+        # (which can recover e.g. the previous turn's "quá hạn" filter) still gets
+        # first refusal in _apply_pmo_context_followup_to_fallback.
+        shape = "detail"
+        bare_entity_default = True
+    else:
+        return None
+
+    return _pmo_build_plan(
+        tags, shape=shape, dim=dim, metric=metric, question=question, order=order,
+        rationale_suffix="pmo-bare-entity" if bare_entity_default else "",
+    )
+
+
+# pmo_task_tracking shapes that name exactly one entity (department/group) and
+# therefore support a bare-name follow-up ("vậy còn PTSC Quảng Ngãi thì sao?")
+# swapping in a new entity while keeping everything else. count_by_dim /
+# ratio_by_dim / distinct_count are themselves breakdowns across entities, so
+# "what about X" doesn't apply to them the same way.
+_PMO_ENTITY_SWAPPABLE_SHAPES = frozenset({"scalar_count", "detail", "ratio"})
+
+# detect_limit's hardcoded fallback (used by every template) is 20 — right for a
+# "top N customers" ranking over a large, open-ended entity set, wrong for "mỗi ban
+# chủ trì có bao nhiêu nhiệm vụ" over PMO's small, closed dimension set (≤27
+# departments / ≤25 groups / 3 types): silently truncating to 20 of 27 departments
+# reads as ORCA only reporting on 20 of them, not as a deliberate top-20 view (QA
+# feedback: "phải trả tất cả các ban/đơn vị chứ không giới hạn top 20").
+_PMO_EXPLICIT_LIMIT_PATTERN = re.compile(
+    r"top\s*\d+|\blay\s*\d+|\blimit\s*\d+|\d+\s*(ban|don vi|nhom|loai)\b", re.IGNORECASE)
+
+
+def _pmo_breakdown_limit(question: str) -> int:
+    """Limit for a count_by_dim/ratio_by_dim breakdown: the question's own explicit
+    number ("top 5 ban…") is always honored; otherwise show the full dimension
+    (dept/group/type cardinality is small and bounded) instead of an arbitrary
+    top-20 that hides real departments from a "mỗi ban…" full-breakdown ask."""
+    base = detect_limit(question)
+    if base != 20 or _PMO_EXPLICIT_LIMIT_PATTERN.search(normalize_text(question)):
+        return base
+    return 50
+
+
+def _pmo_build_plan(
+    tags: list[str],
+    *,
+    shape: str,
+    dim: str,
+    metric: str,
+    question: str,
+    order: str = "desc",
+    rationale_suffix: str = "",
+) -> QueryPlan:
+    """Turn a resolved pmo_task_tracking shape + filter tags into a QueryPlan.
+    Shared by _pmo_heuristic_plan (fresh questions) and
+    _apply_pmo_context_followup_to_fallback (bare-entity follow-ups)."""
+    full_tags = [f"pmo_shape={shape}", *tags]
+    if dim:
+        full_tags.append(f"pmo_dim={dim}")
+    full_tags.append(f"pmo_order={order}")
+    if shape in ("ratio", "ratio_by_dim"):
+        full_tags.append(f"pmo_metric={metric}")
+    rationale = "heuristic-planner|" + "|".join(full_tags)
+    if rationale_suffix:
+        rationale = f"{rationale}|{rationale_suffix}"
+
+    if shape == "count_by_dim":
+        query_mode, detail_level, complexity = "ranking", "summary", "medium"
+        dimensions = [dim]
+        requested = [dim, "so_luong_count"]
+        kpis = ["tasks_by_group" if dim == "task_group_name" else "tasks_by_department"]
+    elif shape == "ratio_by_dim":
+        query_mode, detail_level, complexity = "ranking", "summary", "medium"
+        dimensions = [dim]
+        requested = [dim, metric, "so_luong_count"]
+        kpis = [metric]
+    elif shape == "detail":
+        query_mode, detail_level, complexity = "generic", "detail", "low"
+        dimensions = []
+        requested = ["subtask_code", "task_code", "subtask_name", "lead_department", "task_group_name",
+                     "task_type_name", "task_status", "tinh_trang_han"]
+        kpis = ["total_subtasks"]
+    elif shape == "ratio":
+        query_mode, detail_level, complexity = "generic", "summary", "low"
+        dimensions = []
+        requested = [metric, "so_luong_count"]
+        kpis = [metric]
+    elif shape == "distinct_count":
+        query_mode, detail_level, complexity = "generic", "summary", "low"
+        dimensions = []
+        _alias = {"lead_department": "so_don_vi_count", "task_group_name": "so_nhom_count",
+                  "task_type_name": "so_loai_count"}.get(dim, "so_don_vi_count")
+        requested = [_alias]
+        kpis = ["total_subtasks"]
+    else:  # scalar_count
+        query_mode, detail_level, complexity = "generic", "summary", "low"
+        dimensions = []
+        requested = ["so_luong_count"]
+        kpis = ["total_subtasks"]
+
+    effective_limit = (
+        _pmo_breakdown_limit(question) if shape in ("count_by_dim", "ratio_by_dim")
+        else detect_limit(question)
+    )
+    return QueryPlan(
+        intent="generic",
+        query_mode=query_mode,
+        strategy="deterministic",
+        complexity=complexity,
+        detail_level=detail_level,
+        dimensions=dimensions,
+        kpis=kpis,
+        ranking_metric=kpis[0],
+        requested_fields=requested,
+        coverage_profile=list(requested),
+        time_grain="none",
+        limit=effective_limit,
+        hard_reasoning=False,
+        rationale=rationale,
+    )
+
+
+def _pmo_tags_from_rationale(rationale: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for part in str(rationale or "").split("|"):
+        if part.startswith("pmo_") and "=" in part:
+            key, _, value = part.partition("=")
+            out[key] = value
+    return out
+
+
+def _apply_pmo_context_followup_to_fallback(
+    question: str,
+    fallback: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+) -> QueryPlan:
+    """"Vậy còn PTSC Quảng Ngãi thì sao?" — a bare department/group name with no
+    measure word of its own. _pmo_heuristic_plan already ran and found nothing
+    (no count/ratio/list/dim keyword), which is exactly the signature of this
+    follow-up shape: reuse the previous turn's PMO shape and filters, swapping
+    in the newly-named entity. Without this, the question falls to the
+    template-aware LLM planner, which loses the "quá hạn"/"trọng tâm" context
+    entirely and (observed in QA) invents a `revenue`/`doanh thu` metric out of
+    thin air for a plain department-only mention."""
+    if get_current_org_template() != "pmo_task_tracking":
+        return fallback
+    _fallback_rationale = str(fallback.rationale or "")
+    if "pmo_shape=" in _fallback_rationale and "pmo-bare-entity" not in _fallback_rationale:
+        # Resolved via an explicit measure/list/ratio/dim keyword of its own —
+        # trust it over conversation history. "pmo-bare-entity" plans (a lone
+        # department/group name, no measure) still get first refusal here so a
+        # richer context match (e.g. inheriting the previous "quá hạn" filter)
+        # can improve on the generic default.
+        return fallback
+    if not isinstance(conversation_context, dict):
+        return fallback
+    previous_payload = conversation_context.get("previous_planner")
+    if not isinstance(previous_payload, dict):
+        return fallback
+    previous_tags = _pmo_tags_from_rationale(str(previous_payload.get("rationale", "")))
+    previous_shape = previous_tags.get("pmo_shape", "")
+    if previous_shape not in _PMO_ENTITY_SWAPPABLE_SHAPES:
+        return fallback
+
+    ntext = normalize_text(question)
+    new_depts = _pmo_match_entities(ntext, _PMO_DEPARTMENTS)
+    new_groups = _pmo_match_entities(ntext, _PMO_TASK_GROUPS)
+    if new_depts:
+        _dept_norms = [normalize_text(d) for d in new_depts]
+        new_groups = [g for g in new_groups if not any(normalize_text(g) in dn for dn in _dept_norms)]
+    if not new_depts and not new_groups:
+        return fallback  # no entity to swap in — leave the LLM path as-is
+
+    carried_tags = [
+        f"{key}={value}" for key, value in previous_tags.items()
+        if key in ("pmo_type", "pmo_overdue", "pmo_status", "pmo_metric")
+    ]
+    if len(new_depts) >= 2:
+        carried_tags.append("pmo_depts=" + "~".join(new_depts))
+    elif new_depts:
+        carried_tags.append(f"pmo_dept={new_depts[0]}")
+    if new_groups:
+        carried_tags.append(f"pmo_group={new_groups[0]}")
+
+    return _pmo_build_plan(
+        carried_tags,
+        shape=previous_shape,
+        dim="",
+        metric=previous_tags.get("pmo_metric", "focus_task_ratio"),
+        question=question,
+        order=previous_tags.get("pmo_order", "desc"),
+        rationale_suffix="pmo-context-followup",
+    )
+
+
 def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPlan:
     # T2 honest-abstain: out-of-schema measure (emissions/payroll/CSAT/safety) →
     # abstain instead of confidently answering an incidental dimension. Checked
@@ -681,6 +1100,11 @@ def heuristic_plan(question: str, primary_intent: str | None = None) -> QueryPla
                 rationale=f"heuristic-planner|abstain:{_unsupported}",
             )
         )
+
+    if get_current_org_template() == "pmo_task_tracking":
+        _pmo_plan = _pmo_heuristic_plan(question)
+        if _pmo_plan is not None:
+            return _sanitize_plan(_pmo_plan)
 
     if should_use_demo_script_plan(question):
         if is_demo_q1_top_profit(question):
@@ -1069,6 +1493,11 @@ MECHANICAL_AUDITED_DETERMINISTIC_KPIS = frozenset({
 def _heuristic_confidence(plan: QueryPlan, question: str) -> float:
     if str(plan.rationale or "").strip().lower().startswith("heuristic-demo-"):
         return 0.99
+    # pmo_task_tracking hand-built plans have a deterministic builder keyed on the
+    # pmo_shape= rationale tags — never let the LLM planner (which has no PMO
+    # vocabulary and hallucinates heavy fields like project_progress) replace them.
+    if "pmo_shape=" in str(plan.rationale or "").lower():
+        return 0.97
     if plan.hard_reasoning or plan.complexity == "hard":
         return 0.2
 
@@ -1165,6 +1594,7 @@ async def build_query_plan(
     fallback = _apply_metric_followup_to_fallback(question, fallback, conversation_context)
     fallback = _apply_context_metric_inheritance_to_fallback(question, fallback, conversation_context)
     fallback = _apply_resolved_reference_to_fallback(fallback, conversation_context)
+    fallback = _apply_pmo_context_followup_to_fallback(question, fallback, conversation_context)
     heuristic_confidence = _heuristic_confidence(fallback, question)
 
     if heuristic_confidence > 0.9:

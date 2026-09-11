@@ -519,16 +519,47 @@ async def _resolve_postprocess_results(
     fallback_insight = build_deterministic_insight_payload(question, rows, columns, tables_used)
     timeout = max(float(settings.STREAM_POSTPROCESS_TIMEOUT_SECONDS), 1.0)
     planner_payload = planner if isinstance(planner, dict) else {}
+    # pmo_task_tracking's "mỗi ban/nhóm…" full-dimension breakdowns intentionally
+    # return every department/group (≤27 rows — see planner._pmo_breakdown_limit),
+    # over the global FAST_POSTPROCESS_MAX_ROWS=25 tuned for other templates' larger
+    # top-N rankings. Without a template-scoped bump, a full 27-row breakdown would
+    # fall off the fast deterministic path onto the (still-correct, just slower and
+    # costs an LLM call) narrative path for no reason — the row count is normal,
+    # not "too much data".
+    fast_postprocess_max_rows = int(getattr(settings, "FAST_POSTPROCESS_MAX_ROWS", 25) or 25)
+    try:
+        from metric_registry import get_current_org_template
+        if get_current_org_template() == "pmo_task_tracking":
+            fast_postprocess_max_rows = max(fast_postprocess_max_rows, 50)
+    except Exception:
+        pass
     fast_postprocess = (
         bool(getattr(settings, "ENABLE_FAST_DETERMINISTIC_POSTPROCESS", True))
         and str(planner_payload.get("strategy") or "").strip().lower() == "deterministic"
         and str(planner_payload.get("complexity") or "").strip().lower() != "hard"
-        and len(rows or []) <= int(getattr(settings, "FAST_POSTPROCESS_MAX_ROWS", 25) or 25)
+        and len(rows or []) <= fast_postprocess_max_rows
     )
+    def _patch_strategy_confidence(candidate: InsightResponse) -> InsightResponse:
+        # Deterministic-builder answers carry the planner's own high-signal
+        # confidence — build_deterministic_insight_payload only sees data-shape
+        # features (→ ~0.63, which renders a "Cần kiểm tra" badge on every clean
+        # deterministic answer). Patch in the strategy feature the slow path also
+        # applies below.
+        strat = str(planner_payload.get("strategy") or "").strip().lower() or None
+        if not strat:
+            return candidate
+        patched = compute_confidence({
+            "strategy": strat,
+            "has_data": bool(rows),
+            "has_numeric_cols": bool(rows),
+            "row_count": len(rows),
+        }).score
+        return InsightResponse(**{**candidate.model_dump(), "confidence": patched})
+
     if fast_postprocess:
         record_stage_latency("insight", 0)
         record_stage_latency("charts", 0)
-        return fallback_insight, fallback_charts
+        return _patch_strategy_confidence(fallback_insight), fallback_charts
 
     async def _resolve_insight() -> InsightResponse:
         started = time.perf_counter()
@@ -580,17 +611,7 @@ async def _resolve_postprocess_results(
 
     # Patch confidence with strategy/pipeline features (insight.py only had
     # data-shape features; the planner strategy is the highest signal).
-    strategy = str(planner_payload.get("strategy") or "").strip().lower() or None
-    if strategy:
-        patched_score = compute_confidence({
-            "strategy": strategy,
-            "has_data": bool(rows),
-            "has_numeric_cols": bool(rows),
-            "row_count": len(rows),
-        }).score
-        insight = InsightResponse(
-            **{**insight.model_dump(), "confidence": patched_score}
-        )
+    insight = _patch_strategy_confidence(insight)
     return insight, charts
 
 

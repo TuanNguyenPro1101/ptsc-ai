@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 
 MEANINGFUL_SUGGESTION_PATTERN = re.compile(
-    r"\b(top|doanh\s*thu|lợi\s*nhuận|chi\s*phí|biên\s*lợi\s*nhuận|dự\s*án|hợp\s*đồng|khách\s*hàng|billing|tiến\s*độ|công\s*nợ|so\s*sánh|xu\s*hướng|rủi\s*ro|phân\s*rã|theo\s*tháng|theo\s*quý|theo\s*năm)\b",
+    r"\b(top|doanh\s*thu|lợi\s*nhuận|chi\s*phí|biên\s*lợi\s*nhuận|dự\s*án|hợp\s*đồng|khách\s*hàng|billing|tiến\s*độ|công\s*nợ|so\s*sánh|xu\s*hướng|rủi\s*ro|phân\s*rã|theo\s*tháng|theo\s*quý|theo\s*năm|nhiệm\s*vụ|công\s*việc|phòng\s*ban|đơn\s*vị|quá\s*hạn|trạng\s*thái|số\s*lượng|bao\s*nhiêu|tỷ\s*lệ)\b",
     flags=re.IGNORECASE,
 )
 NOISY_SUGGESTION_PATTERN = re.compile(
@@ -171,6 +171,17 @@ async def ops_summary(request: Request):
 
 @router.get("/api/suggestions")
 async def suggestions():
+    # Template-aware fallback so a workspace with no (or sparse) query history is
+    # offered its own template's starter questions instead of the heavy_industry
+    # defaults baked into default_suggested_questions().
+    try:
+        from metric_registry import get_current_org_template
+
+        tmpl_starters = default_suggested_questions(get_current_org_template()) or []
+    except Exception:
+        tmpl_starters = []
+    tmpl_fallback = tmpl_starters or None
+
     if os.path.exists(settings.LOG_FILE):
         try:
             with open(settings.LOG_FILE, "r", encoding="utf-8") as f:
@@ -186,11 +197,13 @@ async def suggestions():
                 sorted_qs = sorted(freq.items(), key=lambda x: x[1], reverse=True)
                 if sorted_qs:
                     learned = [k for k, v in sorted_qs]
-                    return {"suggestions": _sanitize_query_suggestions(learned)}
+                    # Template starters lead so a workspace's own domain always
+                    # shows first; frequent real queries fill the rest.
+                    return {"suggestions": _sanitize_query_suggestions(tmpl_starters + learned, fallback=tmpl_fallback)}
         except Exception:
             pass
 
-    return {"suggestions": _sanitize_query_suggestions([])}
+    return {"suggestions": _sanitize_query_suggestions(tmpl_starters, fallback=tmpl_fallback)}
 
 
 @router.get("/api/internal/logs", response_model=LogsResponse)

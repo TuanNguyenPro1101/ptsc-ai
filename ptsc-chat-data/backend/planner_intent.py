@@ -698,9 +698,13 @@ def detect_limit(question: str) -> int:
 
 
 def is_ascending_rank_question(question: str) -> bool:
+    # "ít nhất"/"thấp nhất" as strictly adjacent words misses the equally natural
+    # "X nào có ÍT <measured noun> NHẤT" ("… fewest TASKS", "… lowest ORDERS…") —
+    # the measured noun sits between "ít" and "nhất". Allow up to 3 words between.
     return bool(
         re.search(
-            r"(thap\s*nhat|thấp\s*nhất|it\s*nhat|ít\s*nhất|nho\s*nhat|nhỏ\s*nhất|lowest|min(?:imum)?)",
+            r"(thap\s*nhat|thấp\s*nhất|it\s*nhat|ít\s*nhất|nho\s*nhat|nhỏ\s*nhất|lowest|min(?:imum)?|"
+            r"\bit\b(?:\s+\S+){0,5}\s+nhat\b|\bít\b(?:\s+\S+){0,5}\s+nhất\b)",
             match_text(question),
             flags=re.IGNORECASE,
         )

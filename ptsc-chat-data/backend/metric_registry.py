@@ -378,6 +378,30 @@ def get_metric_spec(metric: str) -> MetricSpec | None:
     return REGISTRY.metric_by_name.get(str(metric or "").strip().lower())
 
 
+@functools.lru_cache(maxsize=16)
+def _template_metric_labels_cached(template_name: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for rec in load_template_metric_records(template_name):
+        name = str(rec.get("name") or "").strip()
+        label = str(rec.get("label") or "").strip()
+        if name and label and label != name:
+            out[name] = label
+    return out
+
+
+def template_metric_labels() -> dict[str, str]:
+    """{metric_name: human label} for the current request's template.
+
+    Used as a display-label fallback so a projected metric column (e.g.
+    ``tasks_by_department``) shows its metrics.yml label instead of a
+    mechanically humanized identifier. Empty on any failure.
+    """
+    try:
+        return _template_metric_labels_cached(get_current_org_template())
+    except Exception:
+        return {}
+
+
 def metric_catalog() -> dict[str, dict[str, Any]]:
     return {
         name: asdict(spec)

@@ -18,6 +18,11 @@ class InvestigationRequest(BaseModel):
     period: str
 
 
+class ReportReviewRequest(BaseModel):
+    mode: str
+    limit: int | None = None
+
+
 async def _require_member(request: Request) -> dict:
     """401 unless authenticated — same gate as /api/sessions."""
     return await _require_authenticated_access(request)
@@ -64,4 +69,30 @@ async def run_investigation(body: InvestigationRequest, request: Request):
     )
     if "error" in result:
         raise HTTPException(status_code=404, detail=result.get("message") or result["error"])
+    return result
+
+
+@router.get("/report-review/modes")
+async def report_review_modes(request: Request):
+    """List available Report Review POC modes."""
+    await _require_member(request)
+    from agents.report_review import available_modes
+
+    return {"modes": available_modes()}
+
+
+@router.post("/report-review/run")
+async def run_report_review(body: ReportReviewRequest, request: Request):
+    """Report Review POC — LLM semantic classification of PMO report text.
+
+    Body: { "mode": "overdue_reason_class", "limit": 25 }
+    Modes: overdue_reason_class | report_substance | status_vs_taskforce
+    """
+    access_context = await _require_admin_or_analyst_role(request)
+    from agents.report_review import run as run_report_review_agent
+
+    org_id = str(access_context.get("org_id") or "default")
+    result = await asyncio.to_thread(run_report_review_agent, body.mode, limit=body.limit)
+    if isinstance(result, dict) and result.get("error"):
+        raise HTTPException(status_code=400, detail=result.get("message") or result["error"])
     return result

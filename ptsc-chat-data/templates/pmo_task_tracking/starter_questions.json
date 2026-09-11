@@ -1,0 +1,50 @@
+{
+  "version": "1.0",
+  "template": "pmo_task_tracking",
+  "language": "vi",
+  "_comment": "UI showcase — onboarding starter questions for the PMO task-tracking dataset (single fact_dtl_obt_task table).",
+  "questions": [
+    {
+      "id": "Q1",
+      "text": "Mỗi ban chủ trì đang phụ trách bao nhiêu nhiệm vụ? Xếp từ nhiều đến ít.",
+      "expected_intent": "analytics_query",
+      "expected_metric": "tasks_by_department",
+      "expected_dim": "fact_dtl_obt_task"
+    },
+    {
+      "id": "Q2",
+      "text": "Nhiệm vụ trọng tâm và nhiệm vụ thường xuyên mỗi loại có bao nhiêu?",
+      "expected_intent": "analytics_query",
+      "expected_metric": "focus_task_ratio",
+      "expected_dim": "fact_dtl_obt_task"
+    },
+    {
+      "id": "Q3",
+      "text": "Có bao nhiêu nhiệm vụ đang quá hạn, thuộc những ban nào?",
+      "expected_intent": "analytics_query",
+      "expected_metric": "overdue_count",
+      "expected_dim": "fact_dtl_obt_task"
+    },
+    {
+      "id": "Q4",
+      "text": "Nhóm công việc nào có nhiều nhiệm vụ nhất trong kỳ này?",
+      "expected_intent": "analytics_query",
+      "expected_metric": "tasks_by_group",
+      "expected_dim": "fact_dtl_obt_task"
+    },
+    {
+      "id": "Q5",
+      "text": "Liệt kê các nhiệm vụ thuộc nhóm Đầu tư kèm trạng thái và kết quả mới nhất.",
+      "expected_intent": "analytics_query",
+      "expected_metric": "total_subtasks",
+      "expected_dim": "fact_dtl_obt_task"
+    },
+    {
+      "id": "Q6",
+      "text": "Tỷ lệ nhiệm vụ đã cập nhật kết quả thực hiện trong kỳ là bao nhiêu?",
+      "expected_intent": "analytics_query",
+      "expected_metric": "reported_task_ratio",
+      "expected_dim": "fact_dtl_obt_task"
+    }
+  ]
+}

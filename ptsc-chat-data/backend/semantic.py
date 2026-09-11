@@ -85,6 +85,8 @@ ALLOWED_TABLES = [
   "fact_inventory_on_hand",
   "fact_sales_order",
   "fact_invoice",
+  # pmo_task_tracking tables
+  "fact_dtl_obt_task",
   # VAS overlay (Phase 2) — shared across all templates when ENABLE_VAS_OVERLAY=True
   "dim_account",
   "dim_date",
@@ -805,12 +807,97 @@ FIELD_LABEL_OVERRIDES = {
   "output_planned": "sản lượng kế hoạch",
   "attainment_pct": "tỷ lệ đạt kế hoạch (%)",
   "variance_qty": "chênh lệch sản lượng",
+  # pmo_task_tracking — dimension columns projected by the LLM SQL path
+  "lead_department": "ban chủ trì",
+  "cooperating_department": "đơn vị phối hợp",
+  "task_group_name": "nhóm công việc",
+  "task_type_name": "loại nhiệm vụ",
+  "subtask_name": "tên nhiệm vụ",
+  "task_code": "mã nhiệm vụ",
+  "subtask_code": "mã hạng mục",
+  "is_overdue": "quá hạn",
+  "due_date": "hạn hoàn thành",
+  "task_force_status": "trạng thái (tổ công tác)",
+  "task_status": "trạng thái nhiệm vụ",
+  "subtask_name_display": "tên nhiệm vụ",
+  # deterministic pmo builder output aliases
+  "so_luong_count": "số lượng nhiệm vụ",
+  "tong_so_nhiem_vu": "tổng số nhiệm vụ",
+  "so_don_vi_count": "số ban chủ trì",
+  "so_nhom_count": "số nhóm công việc",
+  "so_loai_count": "số loại nhiệm vụ",
+  "tinh_trang_han": "tình trạng hạn",
 }
 
 FIELD_LABELS = {
   **{key: value["label"] for key, value in FIELD_METADATA.items()},
   **FIELD_LABEL_OVERRIDES,
 }
+
+# Per-template display-label overrides. Consulted BEFORE the global maps so a
+# heavy-industry alias the LLM SQL path sometimes reaches for (e.g. aliasing
+# lead_department AS unit_name) still renders in the template's own vocabulary.
+_TEMPLATE_FIELD_LABEL_OVERRIDES: dict[str, dict[str, str]] = {
+  "pmo_task_tracking": {
+    "unit_name": "ban chủ trì",
+    "business_unit": "ban chủ trì",
+    "business_unit_id": "ban chủ trì",
+    "project_progress": "tiến triển",
+  },
+}
+
+
+def _template_field_label(key: str) -> str | None:
+  try:
+    from metric_registry import get_current_org_template
+    return _TEMPLATE_FIELD_LABEL_OVERRIDES.get(get_current_org_template(), {}).get(key)
+  except Exception:
+    return None
+
+
+# pmo_task_tracking deterministic-builder count columns are aliased
+# "so_nhiem_vu_<qualifier1>_..._count" (built by planner_sql_nonheavy._pmo_count_alias)
+# so the active filter (quá hạn / trọng tâm / chậm tiến độ / …) survives into the
+# displayed label. Without this, every count_by_dim/scalar_count answer showed the
+# generic "số lượng nhiệm vụ" label regardless of WHERE clause — a "quá hạn theo ban"
+# breakdown read exactly like an unfiltered "tổng số nhiệm vụ theo ban" one (table
+# header, chart title/description and narrative all silent on the filter actually
+# applied), which a customer reasonably reads as the wrong number, not a mislabeled one.
+_PMO_COUNT_QUALIFIER_LABELS: dict[str, str] = {
+  "trong_tam": "trọng tâm",
+  "thuong_xuyen": "thường xuyên",
+  "dung_tien_do": "đúng tiến độ",
+  "cham_tien_do": "chậm tiến độ",
+  "hoan_thanh": "hoàn thành",
+  "chua_thuc_hien": "chưa thực hiện",
+  "vuong_mac": "vướng mắc",
+  "qua_han": "quá hạn",
+}
+# Must match the fixed order planner_sql_nonheavy._pmo_count_alias emits qualifiers
+# in — the parse below walks tokens in this same order so a disjoint qualifier set
+# (at most one type + one status + overdue) round-trips unambiguously.
+_PMO_COUNT_QUALIFIER_ORDER = list(_PMO_COUNT_QUALIFIER_LABELS.keys())
+_PMO_COUNT_ALIAS_PATTERN = re.compile(r"^so_nhiem_vu_(.+)_count$")
+
+
+def _pmo_dynamic_count_label(key: str) -> str | None:
+  match = _PMO_COUNT_ALIAS_PATTERN.match(key)
+  if not match:
+    return None
+  remaining = match.group(1)
+  labels: list[str] = []
+  for token in _PMO_COUNT_QUALIFIER_ORDER:
+    if remaining == token:
+      labels.append(_PMO_COUNT_QUALIFIER_LABELS[token])
+      remaining = ""
+      break
+    prefix = f"{token}_"
+    if remaining.startswith(prefix):
+      labels.append(_PMO_COUNT_QUALIFIER_LABELS[token])
+      remaining = remaining[len(prefix):]
+  if remaining or not labels:
+    return None  # unrecognized qualifier — don't guess, fall through to humanize
+  return "số nhiệm vụ " + " ".join(labels)
 
 
 def _humanize_field_name(field: str) -> str:
@@ -894,11 +981,24 @@ def field_label(field: str) -> str:
   key = str(field or "").strip()
   if not key:
     return ""
+  tmpl_override = _template_field_label(key)
+  if tmpl_override:
+    return tmpl_override
+  pmo_dynamic = _pmo_dynamic_count_label(key)
+  if pmo_dynamic:
+    return pmo_dynamic
   if key in FIELD_LABELS:
     return FIELD_LABELS[key]
   known = FIELD_METADATA.get(key, {}).get("label")
   if known:
     return known
+  try:
+    from metric_registry import template_metric_labels
+    tmpl_label = template_metric_labels().get(key)
+    if tmpl_label:
+      return tmpl_label
+  except Exception:
+    pass
   return _humanize_field_name(key)
 
 

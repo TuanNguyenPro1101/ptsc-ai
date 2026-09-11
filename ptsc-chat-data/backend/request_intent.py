@@ -160,6 +160,7 @@ _TEMPLATE_CAPABILITY_COPY = {
     "commerce_logistics": "SKU, tồn kho, đơn hàng, kênh bán, tuyến giao hàng, tài xế và biên lợi nhuận",
     "real_estate_services": "dự án, căn hộ/phòng, agent, doanh số bán, công suất phòng và RevPAR",
     "mechanical_manufacturing": "máy, SKU, sản lượng, downtime, chất lượng, doanh thu bán hàng và công nợ",
+    "pmo_task_tracking": "nhiệm vụ, ban chủ trì, nhóm công việc, loại nhiệm vụ, trạng thái quá hạn/tiến độ và tỷ lệ báo cáo kết quả",
 }
 
 

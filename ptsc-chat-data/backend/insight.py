@@ -1118,6 +1118,11 @@ def _build_chart_description(
   x_label = labels_map.get(x_key, field_label(x_key))
   y_labels = [labels_map.get(y_key, field_label(y_key)) for y_key in y_keys]
 
+  # A metric label may already read "… theo <dim>" (e.g. "Số nhiệm vụ theo ban
+  # chủ trì"); appending " theo <x_label>" then doubles it. Drop the suffix then.
+  def _by(joined_y: str) -> str:
+    return joined_y if f"theo {x_label}".lower() in joined_y.lower() else f"{joined_y} theo {x_label}"
+
   if not y_keys:
     return f"Biểu đồ thể hiện dữ liệu theo {x_label}."
 
@@ -1125,7 +1130,7 @@ def _build_chart_description(
   primary_label = y_labels[0] if y_labels else field_label(primary_key)
   primary_points = _series_points(rows, x_key, primary_key)
   if not primary_points:
-    return f"Biểu đồ thể hiện {', '.join(y_labels)} theo {x_label}."
+    return f"Biểu đồ thể hiện {_by(', '.join(y_labels))}."
 
   primary_values = [value for _, value in primary_points]
   min_index = min(range(len(primary_values)), key=lambda idx: primary_values[idx])
@@ -1141,24 +1146,46 @@ def _build_chart_description(
       f"nhóm cao nhất là {max_label} với {_format_value_for_column(primary_key, max_value)} ({top_share:.1f}%)."
     )
 
-  first_label, first_value = primary_points[0]
-  last_label, last_value = primary_points[-1]
-  if first_value == 0:
-    trend_phrase = "chưa đủ cơ sở tính % thay đổi"
-  else:
-    pct_change = ((last_value - first_value) / abs(first_value)) * 100
-    if pct_change > 1:
-      trend_phrase = f"tăng {pct_change:.1f}%"
-    elif pct_change < -1:
-      trend_phrase = f"giảm {abs(pct_change):.1f}%"
-    else:
-      trend_phrase = "gần như đi ngang"
+  headline = _by(", ".join(y_labels))
+  headline = headline[:1].upper() + headline[1:] if headline else headline
+  primary_label_cap = primary_label[:1].upper() + primary_label[1:] if primary_label else primary_label
 
-  description = (
-    f"Biểu đồ thể hiện {', '.join(y_labels)} theo {x_label}. "
-    f"{primary_label} dao động từ {_format_value_for_column(primary_key, min_value)} ({min_label}) đến {_format_value_for_column(primary_key, max_value)} ({max_label}); "
-    f"so với điểm đầu {first_label}, điểm cuối {last_label} {trend_phrase}."
-  )
+  # A categorical bar chart (x-axis is a category, not a date) is a RANKING, not
+  # a trend — "điểm đầu → điểm cuối tăng/giảm X%" reads as a time series and is
+  # meaningless for a sorted list. Describe the spread instead.
+  if chart_type in {"bar", "combo"} and not _x_is_time_axis(x_key, rows):
+    description = (
+      f"Biểu đồ thể hiện {headline}. "
+      f"{primary_label_cap} cao nhất ở {max_label} ({_format_value_for_column(primary_key, max_value)}) "
+      f"và thấp nhất ở {min_label} ({_format_value_for_column(primary_key, min_value)})"
+    )
+    total = sum(primary_values)
+    # Only quote a share-of-total when the result isn't a truncated top-N list —
+    # "chiếm X% trên tổng <partial sum>" is misleading when rows were LIMIT-capped.
+    if total and len(rows) <= 12:
+      top_share = (max_value / total * 100)
+      description += f"; {max_label} chiếm {top_share:.1f}% trên tổng {_format_value_for_column(primary_key, total)}."
+    else:
+      description += "."
+  else:
+    first_label, first_value = primary_points[0]
+    last_label, last_value = primary_points[-1]
+    if first_value == 0:
+      trend_phrase = "chưa đủ cơ sở tính % thay đổi"
+    else:
+      pct_change = ((last_value - first_value) / abs(first_value)) * 100
+      if pct_change > 1:
+        trend_phrase = f"tăng {pct_change:.1f}%"
+      elif pct_change < -1:
+        trend_phrase = f"giảm {abs(pct_change):.1f}%"
+      else:
+        trend_phrase = "gần như đi ngang"
+
+    description = (
+      f"Biểu đồ thể hiện {headline}. "
+      f"{primary_label_cap} dao động từ {_format_value_for_column(primary_key, min_value)} ({min_label}) đến {_format_value_for_column(primary_key, max_value)} ({max_label}); "
+      f"so với điểm đầu {first_label}, điểm cuối {last_label} {trend_phrase}."
+    )
 
   if len(y_keys) >= 2:
     secondary_key = y_keys[1]
@@ -1307,17 +1334,18 @@ def _fallback_chart_configs(
   if not rows or not columns:
     return []
 
+  # A single data row has no meaningful x-axis — a one-bar / "X to X" chart with
+  # an N/A axis just looks broken (scalars, "…nào nhiều nhất" LIMIT 1, filtered
+  # counts). Applies whatever columns[0] happens to be (incl. a NULL column).
+  if len(rows) <= 1:
+    return []
+
   numeric_cols = [
     col
     for col in _numeric_columns(rows, columns)
     if _has_declared_metric_unit(col)
   ]
   if not numeric_cols:
-    return []
-
-  # Single-row aggregate (no dimension) has no meaningful x-axis — charting one
-  # point as bar/pie ("x=sales_revenue y=sales_revenue") is nonsense; skip it.
-  if len(rows) == 1 and columns[0] in set(_numeric_columns(rows, columns)):
     return []
 
   primary_metric = _pick_primary_metric(numeric_cols, question=question)
@@ -1330,12 +1358,21 @@ def _fallback_chart_configs(
   charts: list[ChartConfig] = []
 
   primary_type = "line" if is_time_axis else "bar"
+  _metric_label = str(labels_map.get(numeric_cols[0]) or "").strip()
+  _dim_label = str(labels_map.get(x_key) or "").strip()
+  if _metric_label and _dim_label and _dim_label.lower() not in _metric_label.lower():
+    _primary_title = f"{_metric_label} theo {_dim_label}"
+  elif _metric_label:
+    _primary_title = _metric_label
+  else:
+    _primary_title = "Xu hướng chỉ số chính"
+  _primary_title = _primary_title[:1].upper() + _primary_title[1:] if _primary_title else _primary_title
   charts.append(
     ChartConfig(
       type=primary_type,
       x_key=x_key,
       y_keys=[numeric_cols[0]],
-      title="Xu hướng chỉ số chính",
+      title=_primary_title,
       description=_build_chart_description(primary_type, x_key, [numeric_cols[0]], rows, labels_map),
       colors=DEFAULT_CHART_COLORS,
     )
@@ -1422,6 +1459,11 @@ async def generate_chart_configs(
   tables: list[str],
 ) -> list[ChartConfig]:
   if not rows or not columns:
+    return []
+
+  # A single data row has no meaningful x-axis — a one-bar / "X to X" chart with
+  # an N/A axis just looks broken. Scalars and "…nào nhiều nhất" (LIMIT 1) land here.
+  if len(rows) <= 1:
     return []
 
   numeric_cols = _numeric_columns(rows, columns)
@@ -1557,17 +1599,11 @@ def build_deterministic_insight_payload(
   numeric_cols = _numeric_columns(rows, columns)
   if not numeric_cols:
     return InsightResponse(
-      summary=f"Đã trả về {len(rows)} dòng kết quả, nhưng chưa có chỉ số số để phân tích sâu.",
+      summary=f"Đã liệt kê {len(rows)} bản ghi khớp với yêu cầu. Xem bảng chi tiết bên dưới.",
       trends=[],
       anomalies=[],
-      causes=["Kết quả hiện tại nghiêng về danh sách thực thể hơn là chỉ số đo lường."],
-      actions=[
-        ActionItem(
-          title="Bổ sung KPI số liệu trong truy vấn nếu cần đánh giá hiệu quả hoặc rủi ro.",
-          type="report",
-          priority="low",
-        )
-      ],
+      causes=[],
+      actions=[],
       confidence=compute_confidence(
         {"has_data": True, "has_numeric_cols": False, "row_count": len(rows)}
       ).score,
@@ -1623,9 +1659,25 @@ def build_deterministic_insight_payload(
   top_name = str(top_row.get(dimension_column, "Nhóm dẫn đầu")).strip() or "Nhóm dẫn đầu"
   low_name = str(low_row.get(dimension_column, "Nhóm cuối")).strip() or "Nhóm cuối"
 
-  summary_parts = [
-    f"Kết quả hiện cho thấy {top_name} đang dẫn đầu về {metric_label.lower()} với {_format_value_for_column(metric_column, top_value)}."
-  ]
+  # "X nào ÍT nhất/thấp nhất" asks about the MINIMUM — the headline sentence must
+  # frame around the low value, not always the max ("đang dẫn đầu"). Without this,
+  # a SQL correctly sorted ASC still narrates "<the group with the MOST> đang dẫn
+  # đầu" (QA: "Đơn vị nào có ít nhiệm vụ nhất?" answered with the department that
+  # has the MOST tasks). Shared across templates — is_ascending_rank_question
+  # already exists for exactly this ("thấp nhất/ít nhất/nhỏ nhất/lowest/min").
+  try:
+    from planner_intent import is_ascending_rank_question
+    _ascending = is_ascending_rank_question(question)
+  except Exception:
+    _ascending = False
+  if _ascending:
+    summary_parts = [
+      f"Kết quả hiện cho thấy {low_name} có {metric_label.lower()} thấp nhất, ở mức {_format_value_for_column(metric_column, low_value)}."
+    ]
+  else:
+    summary_parts = [
+      f"Kết quả hiện cho thấy {top_name} đang dẫn đầu về {metric_label.lower()} với {_format_value_for_column(metric_column, top_value)}."
+    ]
   if len(metric_values) >= 2:
     summary_parts.append(
       f"Khoảng cách giữa vị trí đầu và cuối trong nhóm top {len(rows)} là {_format_value_for_column(metric_column, top_value - low_value)}."
@@ -1708,7 +1760,7 @@ def build_deterministic_insight_payload(
     concentration = (top_value / total_metric * 100.0) if total_metric else 0.0
     trends.append(f"{top_name} chiếm {concentration:.1f}% tổng {metric_label.lower()} của nhóm top.")
     if concentration >= 30:
-      causes.append(f"Kết quả đang tập trung nhiều vào {top_name}, cho thấy cơ cấu hiệu quả chưa phân tạn đều.")
+      causes.append(f"Kết quả đang tập trung nhiều vào {top_name}, cho thấy cơ cấu phân bổ chưa đồng đều.")
       actions.append(
         ActionItem(
           title=f"Lập báo cáo so sánh sâu giữa {top_name} và các {dimension_label.lower()} còn lại.",
@@ -1769,6 +1821,11 @@ def _default_deterministic_cause(
   dimension_label: str,
 ) -> str:
   if metric_family_for_column(metric_column) != "currency_vnd":
+    if template == "pmo_task_tracking":
+      return (
+        f"Chênh lệch {metric_label.lower()} giữa các {dimension_label.lower()} phản ánh "
+        "phạm vi công việc được giao và mức độ tham gia các đầu việc trọng tâm khác nhau."
+      )
     return (
       f"Chênh lệch {metric_label.lower()} giữa các {dimension_label.lower()} "
       "phản ánh mức độ hoạt động và hiệu suất vận hành khác nhau."
@@ -2000,6 +2057,25 @@ def collect_insight_digit_allowlist(
 
 async def generate_insight_payload(question: str, sql: str, rows: list[dict], tables: list[str]) -> InsightResponse:
     columns = list(rows[0].keys()) if rows else []
+    # Empty result set: skip the LLM entirely. Feeding it a payload of empty
+    # typed_facts/derived_facts/evidence_facts/result_sample makes the model
+    # parrot those internal key names back into the summary ("... typed_facts/
+    # derived_facts/evidence_facts/result_sample rỗng ..."). A 0-row answer only
+    # needs a plain "nothing matched" line. (Same class as the deterministic
+    # empty-row strings already used elsewhere in this module.)
+    if not rows or not columns:
+      return InsightResponse(
+        summary=(
+          "Truy vấn đã chạy thành công nhưng không có bản ghi nào khớp với tiêu chí trong câu hỏi. "
+          "Có thể kỳ báo cáo hiện tại chưa phát sinh dữ liệu cho điều kiện này, hoặc cần điều chỉnh lại bộ lọc."
+        ),
+        trends=[],
+        anomalies=[],
+        causes=[],
+        actions=[],
+        confidence=0.0,
+        data_sources=tables,
+      )
     labels_map = field_labels(columns)
     force_mode = _select_generation_mode(question, rows, columns, kind="insight")
     persona_hint = _resolve_persona_hint_for_request()

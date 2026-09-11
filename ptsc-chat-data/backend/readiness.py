@@ -17,6 +17,7 @@ _PRIMARY_FACT_TABLE_CANDIDATES: dict[str, tuple[str, ...]] = {
     "commerce_logistics": ("fact_sales_order", "fact_sales"),
     "real_estate_services": ("fact_revenue", "fact_sales"),
     "mechanical_manufacturing": ("fact_production_run", "fact_sales_order"),
+    "pmo_task_tracking": ("fact_dtl_obt_task",),
 }
 
 

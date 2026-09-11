@@ -27,8 +27,10 @@ def test_chart_description_uses_business_labels() -> None:
 
     assert "contract_name" not in description
     assert "billing_gap" not in description
-    assert "tên hợp đồng" in description
-    assert "giá trị chưa thanh toán" in description
+    # case-insensitive: a categorical bar description now sentence-cases the
+    # leading label ("Giá trị chưa thanh toán ...").
+    assert "tên hợp đồng" in description.lower()
+    assert "giá trị chưa thanh toán" in description.lower()
 
 
 def test_sanitize_chart_replaces_technical_names_in_title_and_description() -> None:
@@ -201,10 +203,11 @@ def test_chart_description_uses_generalized_labels_for_unknown_fields() -> None:
     assert "contract_count" not in description_1
     assert "actual_progress_avg" not in description_2
     assert "planned_progress" not in description_2
-    assert "giá trị dự án" in description_1
-    assert "số lượng hợp đồng" in description_1
-    assert "tiến độ thực tế trung bình" in description_2
-    assert "tiến độ kế hoạch" in description_2
+    # case-insensitive: the categorical bar branch sentence-cases the leading label.
+    assert "giá trị dự án" in description_1.lower()
+    assert "số lượng hợp đồng" in description_1.lower()
+    assert "tiến độ thực tế trung bình" in description_2.lower()
+    assert "tiến độ kế hoạch" in description_2.lower()
 
 
 def test_field_labels_stay_consistent_with_metadata_for_named_dimensions() -> None:

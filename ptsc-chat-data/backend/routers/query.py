@@ -91,6 +91,7 @@ from schemas import (
     TaskRequest,
 )
 from semantic import field_labels
+from template_catalog import template_exists
 from units import build_unit_metadata
 from org_store import get_org
 from fusion import FusionResult, fuse_responses
@@ -160,13 +161,21 @@ def _record_trial_query_success(access_context: dict[str, Any], snapshot: dict[s
 
 def _resolve_workspace_template_slug(access_context: dict[str, Any]) -> str | None:
     org_id = str(access_context.get("org_id") or "").strip()
-    if not org_id or org_id == "default":
+    if not org_id:
         return None
     try:
         org = get_org(org_id) or {}
     except Exception:
         return None
     slug = str(org.get("setup_template") or org.get("industry") or "").strip()
+    # The `default` pilot org historically implied the heavy_industry demo, so it
+    # returned None here (→ heavy fallbacks). When a `default` workspace is
+    # explicitly pointed at a non-heavy template on disk, honour it so the
+    # template-aware paths (suggestions, capability menu) stop leaking heavy copy.
+    if org_id == "default":
+        if slug and slug != "heavy_industry" and template_exists(slug):
+            return slug
+        return None
     return slug or None
 
 
