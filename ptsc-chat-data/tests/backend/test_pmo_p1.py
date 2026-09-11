@@ -6,6 +6,7 @@ from __future__ import annotations
 import sqlite3
 import sys
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -314,6 +315,38 @@ def test_unit_type_dimension_and_filter() -> None:
 def test_plain_ban_still_means_every_department() -> None:
     plan, sql = _plan_sql("Mỗi ban chủ trì đang phụ trách bao nhiêu nhiệm vụ?")
     assert "unit_type" not in sql
+
+
+def _narrate(question: str, rows: list[dict[str, Any]], columns: list[str]) -> str:
+    from pmo_narrative import pmo_postprocess_insight
+    from schemas import InsightResponse
+
+    plan, _ = _plan_sql(question)
+    stub = InsightResponse(summary="(generic)", trends=[], anomalies=[], causes=[], actions=[], confidence=0.9, data_sources=[])
+    with request_context_scope(RequestContext(org_id=PMO)):
+        return pmo_postprocess_insight(stub, rows=rows, columns=columns, planner=plan.model_dump()).summary
+
+
+def test_ratio_sentence_states_fraction_with_one_decimal() -> None:
+    text = _narrate(
+        "Tỷ lệ nhiệm vụ quá hạn đã có giải trình lý do là bao nhiêu?",
+        [{"explained_ratio": Decimal("0.0556"), "so_thoa_dieu_kien_count": 3, "so_luong_count": 54}],
+        ["explained_ratio", "so_thoa_dieu_kien_count", "so_luong_count"],
+    )
+    assert "5,6%" in text and "3/54" in text and "(generic)" not in text
+    assert text.startswith("Phạm vi: quá hạn.")
+
+
+def test_ratio_by_dim_states_sample_size() -> None:
+    text = _narrate(
+        "Đơn vị nào có tỷ lệ quá hạn cao nhất?",
+        [
+            {"lead_department": "Ban NCPT", "overdue_ratio": 0.5, "so_thoa_dieu_kien_count": 7, "so_luong_count": 14},
+            {"lead_department": "PV Security", "overdue_ratio": 0.3333, "so_thoa_dieu_kien_count": 1, "so_luong_count": 3},
+        ],
+        ["lead_department", "overdue_ratio", "so_thoa_dieu_kien_count", "so_luong_count"],
+    )
+    assert "50,0% (7/14" in text
 
 
 def test_pmo_llm_planner_catalog_is_pmo_only() -> None:

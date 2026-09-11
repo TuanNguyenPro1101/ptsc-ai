@@ -248,6 +248,7 @@ def test_entity_summary_for_one_department(conn: sqlite3.Connection) -> None:
             "lead_department": "Ban Công nghiệp",
             "so_luong_count": 2,
             "so_nhiem_vu_qua_han_count": 1,
+            "so_nhiem_vu_qua_han_da_giai_trinh_count": 1,
             "so_nhiem_vu_dung_tien_do_count": 1,
             "so_nhiem_vu_chua_tien_trien_count": 1,
             "so_nhiem_vu_chua_cap_nhat_count": 2,

@@ -1302,6 +1302,7 @@ def _pmo_build_plan(
             dim,
             "so_luong_count",
             "so_nhiem_vu_qua_han_count",
+            "so_nhiem_vu_qua_han_da_giai_trinh_count",
             "so_nhiem_vu_dung_tien_do_count",
             "so_nhiem_vu_chua_tien_trien_count",
             "so_nhiem_vu_chua_cap_nhat_count",

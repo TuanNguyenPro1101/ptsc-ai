@@ -9,6 +9,7 @@ answers keep their existing sentence, prefixed with the scope.
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 from typing import Any
 
 from schemas import InsightResponse
@@ -27,9 +28,21 @@ _REASON_SCOPE = {
     "missing": "chưa giải trình lý do",
     "present": "đã có giải trình lý do",
 }
+_RATIO_CONDITION_LABELS = {
+    "focus": "nhiệm vụ trọng tâm",
+    "routine": "nhiệm vụ thường xuyên",
+    "overdue": "quá hạn",
+    "explained": "đã có giải trình lý do",
+    "no_reason": "chưa giải trình lý do",
+    "reported": "đã báo cáo kết quả",
+    "no_status": "chưa cập nhật trạng thái",
+    "done": "hoàn thành",
+    "stalled": "chưa có tiến triển",
+}
 _ENTITY_SUMMARY_LABELS = {
     "so_luong_count": "nhiệm vụ",
     "so_nhiem_vu_qua_han_count": "nhiệm vụ quá hạn",
+    "so_nhiem_vu_qua_han_da_giai_trinh_count": "quá hạn đã giải trình",
     "so_nhiem_vu_dung_tien_do_count": "nhiệm vụ đúng tiến độ",
     "so_nhiem_vu_chua_tien_trien_count": "nhiệm vụ chưa có tiến triển",
     "so_nhiem_vu_chua_cap_nhat_count": "nhiệm vụ chưa cập nhật trạng thái",
@@ -47,6 +60,7 @@ def pmo_tags(rationale: str) -> dict[str, str]:
 
 def scope_sentence(tags: dict[str, str]) -> str:
     parts: list[str] = []
+    ratio_mode = bool(tags.get("pmo_num"))
     if tags.get("pmo_subcode"):
         parts.append(f"hạng mục {tags['pmo_subcode']}")
     elif tags.get("pmo_code"):
@@ -61,18 +75,24 @@ def scope_sentence(tags: dict[str, str]) -> str:
         parts.append("khối cơ quan Tổng công ty")
     elif tags.get("pmo_org") == "member":
         parts.append("đơn vị thành viên")
-    if tags.get("pmo_type") in _TYPE_LABELS:
+    if not ratio_mode and tags.get("pmo_type") in _TYPE_LABELS:
         parts.append(_TYPE_LABELS[tags["pmo_type"]])
-    if tags.get("pmo_status") in _STATUS_LABELS:
+    if not ratio_mode and tags.get("pmo_status") in _STATUS_LABELS:
         parts.append(f"trạng thái {_STATUS_LABELS[tags['pmo_status']]}")
-    if tags.get("pmo_overdue") == "1" and tags.get("pmo_metric") != "overdue_ratio":
+    if not ratio_mode and tags.get("pmo_overdue") == "1" and tags.get("pmo_metric") != "overdue_ratio":
         parts.append("quá hạn")
-    if tags.get("pmo_reason") in _REASON_SCOPE:
+    if not ratio_mode and tags.get("pmo_reason") in _REASON_SCOPE:
         parts.append(_REASON_SCOPE[tags["pmo_reason"]])
-    if tags.get("pmo_progress") == "stalled":
+    if not ratio_mode and tags.get("pmo_progress") == "stalled":
         parts.append("chưa có tiến triển so với kỳ trước")
     if tags.get("pmo_mismatch") == "1":
         parts.append("đơn vị tự đánh giá khác Tổ công tác")
+    if ratio_mode:
+        parts.extend(
+            _RATIO_CONDITION_LABELS[key]
+            for key in tags.get("pmo_pop", "").split("~")
+            if key in _RATIO_CONDITION_LABELS
+        )
     if tags.get("pmo_origin") == "M":
         parts.append("mới nêu tại cuộc họp lần này (M)")
     elif tags.get("pmo_origin") == "PS":
@@ -133,12 +153,18 @@ def _date_label(value: Any) -> str:
     return str(value or "")
 
 
-def _fmt(value: Any) -> str:
-    if isinstance(value, float) and value <= 1:
-        return f"{value * 100:.1f}%".replace(".", ",")
-    if isinstance(value, (int, float)):
+def _fmt(value: Any, column: str = "") -> str:
+    if isinstance(value, Decimal):
+        value = float(value)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if str(column).endswith("_ratio"):
+            return f"{float(value) * 100:.1f}%".replace(".", ",")
         return f"{int(value):,}".replace(",", ".")
     return str(value)
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float, Decimal)) and not isinstance(value, bool)
 
 
 def pmo_postprocess_insight(
@@ -203,15 +229,27 @@ def pmo_postprocess_insight(
         row = rows[0]
         dim_col = next((c for c in columns if isinstance(row.get(c), str)), None)
         facts = [
-            f"{_fmt(row[col])} {_ENTITY_SUMMARY_LABELS[col]}"
+            f"{_fmt(row[col], col)} {_ENTITY_SUMMARY_LABELS[col]}"
             for col in columns
-            if col in _ENTITY_SUMMARY_LABELS and isinstance(row.get(col), (int, float))
+            if col in _ENTITY_SUMMARY_LABELS and _is_number(row.get(col))
         ]
         if facts:
             entity = str(row.get(dim_col) or "phạm vi đã chọn") if dim_col else "Phạm vi đã chọn"
             summary = f"Tổng hợp {entity}: " + "; ".join(facts) + "."
         else:
             summary = "Không có chỉ số tổng hợp hợp lệ trong kết quả."
+        trends = []
+    elif shape == "ratio" and rows:
+        row = rows[0]
+        ratio_col = next((col for col in columns if col.endswith("_ratio")), "")
+        num = row.get("so_thoa_dieu_kien_count")
+        den = row.get("so_hang_muc_count") if "so_hang_muc_count" in row else row.get("so_luong_count")
+        value = row.get(ratio_col)
+        label = labels.get(ratio_col, ratio_col) if ratio_col else "Tỷ lệ"
+        noun = "hạng mục" if tags.get("pmo_unit") == "subtask" else "nhiệm vụ"
+        summary = f"{label}: {_fmt(value, ratio_col)} ({_fmt(num)}/{_fmt(den)} {noun})."
+        if _is_number(num) and float(num) == 0:
+            summary += " Chưa có nhiệm vụ nào thỏa điều kiện trong kỳ báo cáo này."
         trends = []
     elif shape == "scalar_count" and tags.get("pmo_origin") == "M" and rows:
         row = rows[0]
@@ -229,23 +267,30 @@ def pmo_postprocess_insight(
     elif shape in ("count_by_dim", "ratio_by_dim") and rows:
         dim_col = next((c for c in columns if isinstance(rows[0].get(c), str)), None)
         val_col = next(
-            (c for c in columns if c != dim_col and isinstance(rows[0].get(c), (int, float))), None
+            (c for c in columns if c != dim_col and _is_number(rows[0].get(c))), None
         )
         if dim_col and val_col:
             trends = []
-            values = [r[val_col] for r in rows if isinstance(r.get(val_col), (int, float))]
+            values = [r[val_col] for r in rows if _is_number(r.get(val_col))]
             ascending = tags.get("pmo_order") == "asc"
             best = min(values) if ascending else max(values)
             leaders = [str(r.get(dim_col)) for r in rows if r.get(val_col) == best]
             head = " và ".join(leaders[:3]) + (" (và các đơn vị khác)" if len(leaders) > 3 else "")
             rank = "thấp nhất" if ascending else "cao nhất"
             sentences: list[str] = []
-            if shape == "count_by_dim" and not truncated:
+            if shape == "ratio_by_dim":
+                leader_row = next((r for r in rows if r.get(val_col) == best), rows[0])
+                num = leader_row.get("so_thoa_dieu_kien_count")
+                den = leader_row.get("so_hang_muc_count") if "so_hang_muc_count" in leader_row else leader_row.get("so_luong_count")
+                sentences.append(f"{head} {rank} với {_fmt(best, val_col)} ({_fmt(num)}/{_fmt(den)} nhiệm vụ).")
+                if _is_number(den) and float(den) < 5:
+                    sentences[-1] += " — mẫu nhỏ, cần thận trọng khi so sánh."
+            elif not truncated:
                 sentences.append(
-                    f"Tổng cộng {_fmt(sum(values))} {_noun(labels.get(val_col, val_col))} "
+                    f"Tổng cộng {_fmt(sum(values), val_col)} {_noun(labels.get(val_col, val_col))} "
                     f"trên {len(rows)} {labels.get(dim_col, dim_col).lower()}."
                 )
-            sentences.append(f"{head} {'cùng ' if len(leaders) > 1 else ''}{rank} với {_fmt(best)}.")
+                sentences.append(f"{head} {'cùng ' if len(leaders) > 1 else ''}{rank} với {_fmt(best, val_col)}.")
             summary = " ".join(sentences)
 
     relative_deadline = tags.get("pmo_due_within") or tags.get("pmo_overdue_days")

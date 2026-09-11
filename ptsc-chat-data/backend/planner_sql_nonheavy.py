@@ -2076,6 +2076,8 @@ def _pmo_task_tracking(
             f"SELECT t.{dim} AS {dim}, "
             "COUNT(DISTINCT t.task_code) AS so_luong_count, "
             "COUNT(DISTINCT CASE WHEN t.is_overdue = 1 THEN t.task_code END) AS so_nhiem_vu_qua_han_count, "
+            "COUNT(DISTINCT CASE WHEN t.is_overdue = 1 AND NULLIF(TRIM(t.overdue_reason), '') IS NOT NULL "
+            "THEN t.task_code END) AS so_nhiem_vu_qua_han_da_giai_trinh_count, "
             f"COUNT(DISTINCT CASE WHEN {_PMO_STATUS_SQL['on_track']} THEN t.task_code END) AS so_nhiem_vu_dung_tien_do_count, "
             f"COUNT(DISTINCT CASE WHEN {_PMO_PROGRESS_STALLED_SQL} THEN t.task_code END) AS so_nhiem_vu_chua_tien_trien_count, "
             "COUNT(DISTINCT CASE WHEN t.task_status IS NULL THEN t.task_code END) AS so_nhiem_vu_chua_cap_nhat_count "
