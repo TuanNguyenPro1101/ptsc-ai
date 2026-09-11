@@ -862,6 +862,13 @@ _TEMPLATE_FIELD_LABEL_OVERRIDES: dict[str, dict[str, str]] = {
     "done_ratio": "tỷ lệ hoàn thành",
     "stalled_ratio": "tỷ lệ chưa có tiến triển",
     "unit_type": "khối",
+    "overdue_since": "quá hạn từ ngày",
+    "days_overdue": "số ngày quá hạn",
+    "origin_period": "có từ kỳ giao ban",
+    "origin_age_months": "số tháng tồn đọng",
+    "ngay_cap_nhat": "ngày cập nhật",
+    "updated_at": "ngày cập nhật",
+    "incurred_period": "phát sinh",
   },
 }
 
