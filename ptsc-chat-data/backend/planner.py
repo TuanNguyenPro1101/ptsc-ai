@@ -745,10 +745,15 @@ def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
     anything that isn't a recognisably simple count / ranking / ratio / list ask,
     so open-ended questions still reach the template-aware LLM path."""
     ntext = normalize_text(question)
+    # "giao ban" (the review meeting) is PMO's most common word and contains the token
+    # "ban" (department). The bare "o ban" dim alternative matched inside "gia-o ban",
+    # set dim=lead_department and DROPPED the named department's filter (golden F1/F2).
+    # Collapse the meeting noun to one token before any dimension/entity matching.
+    ntext = re.sub(r"\bgiao ban\b", "giaoban", ntext)
 
     dim = ""
     if re.search(
-        r"theo ban|moi ban|tung ban|cac ban|ban chu tri|ban nao|nhung ban|thuoc ban|o ban|"
+        r"theo ban|moi ban|tung ban|cac ban|ban chu tri|ban nao|nhung ban|thuoc ban|\bo ban\b|"
         r"theo don vi|theo phong ban|moi don vi|tung don vi|don vi nao|"
         r"moi phong|tung phong|phong nao|nhung phong|"
         r"top\s*\d+\s*(ban|don vi|phong)|(ban|don vi|phong)\s+(nao\s+)?(co\s+)?(nhieu|it)\s*(nhiem vu\s*)?nhat", ntext):
@@ -779,6 +784,17 @@ def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
     if depts:
         _dept_norms = [normalize_text(d) for d in depts]
         groups = [g for g in groups if not any(normalize_text(g) in dn for dn in _dept_norms)]
+    # "Nhóm công việc Đầu tư …" / "Ban chủ trì Ban Công nghiệp …" name ONE entity of
+    # that dimension — it's a filter, not a breakdown. Only a plural/interrogative cue
+    # ("mỗi/từng/các/những/theo … / … nào") keeps the breakdown (golden F9).
+    _PLURAL_CUE = (
+        r"\b(moi|tung|cac|nhung|theo)\s+(ban|don vi|phong|nhom)|"
+        r"\b(ban|don vi|phong|nhom)(\s+cong viec)?\s+nao\b|co cau|xep hang"
+    )
+    if dim == "task_group_name" and len(groups) == 1 and not re.search(_PLURAL_CUE, ntext):
+        dim = ""
+    if dim == "lead_department" and len(depts) == 1 and not re.search(_PLURAL_CUE, ntext):
+        dim = ""
     # 2+ named departments → a comparison across exactly those departments.
     if len(depts) >= 2:
         # "~"-joined (rationale is "|"-delimited; names never contain "~").

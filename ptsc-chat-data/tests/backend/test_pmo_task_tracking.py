@@ -176,3 +176,46 @@ def test_count_labels_name_the_grain() -> None:
         assert field_label("so_hang_muc_count") == "số nhiệm vụ thành phần"
         assert field_label("so_hang_muc_qua_han_count") == "số nhiệm vụ thành phần quá hạn"
         assert field_label("so_nhiem_vu_qua_han_count") == "số nhiệm vụ quá hạn"
+
+
+# --- Task 2: "giao ban" / "cho ban" --------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Tóm tắt tình hình thực hiện nhiệm vụ của Ban Tài chính Kế toán để báo cáo giao ban",
+        "Các nhiệm vụ quá hạn của Ban Tài chính Kế toán cần đưa vào báo cáo giao ban tháng này",
+        "Tóm tắt cho ban lãnh đạo các nhiệm vụ quá hạn của Ban Tài chính Kế toán",
+    ],
+)
+def test_meeting_words_never_drop_the_named_department(question: str) -> None:
+    rationale = _plan(question).rationale
+    assert "pmo_dept=Ban Tài chính Kế toán" in rationale
+    assert "pmo_shape=count_by_dim" not in rationale
+
+
+def test_giao_ban_overdue_list_is_filtered(conn: sqlite3.Connection) -> None:
+    rows = _run(conn, "Các nhiệm vụ quá hạn của Ban Công nghiệp cần đưa vào báo cáo giao ban tháng này")
+    assert {r["task_code"] for r in rows} == {"2026-001"}
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("Nhóm công việc Đầu tư có bao nhiêu nhiệm vụ quá hạn?", 0),
+        ("Nhóm công việc Nhân sự có bao nhiêu nhiệm vụ quá hạn?", 1),
+        ("Ban chủ trì Ban Công nghiệp có bao nhiêu nhiệm vụ?", 2),
+    ],
+)
+def test_dimension_noun_before_a_named_entity_is_a_filter(
+    conn: sqlite3.Connection, question: str, expected: int
+) -> None:
+    rows = _run(conn, question)
+    assert len(rows) == 1, f"expected one value, got a {len(rows)}-row breakdown"
+    assert _first_value(rows) == expected
+
+
+def test_plural_dimension_cue_still_breaks_down() -> None:
+    assert "pmo_shape=count_by_dim" in _plan("Mỗi nhóm công việc có bao nhiêu nhiệm vụ?").rationale
+    assert "pmo_shape=count_by_dim" in _plan("Ban nào có nhiều nhiệm vụ quá hạn nhất?").rationale
