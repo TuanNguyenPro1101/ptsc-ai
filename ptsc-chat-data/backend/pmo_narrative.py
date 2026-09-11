@@ -69,6 +69,16 @@ def scope_sentence(tags: dict[str, str]) -> str:
         parts.append("chưa có tiến triển so với kỳ trước")
     if tags.get("pmo_mismatch") == "1":
         parts.append("đơn vị tự đánh giá khác Tổ công tác")
+    if tags.get("pmo_origin") == "M":
+        parts.append("mới nêu tại cuộc họp lần này (M)")
+    elif tags.get("pmo_origin") == "PS":
+        parts.append("phát sinh từ cuộc họp liền trước (PS)")
+    elif tags.get("pmo_origin") == "oldest":
+        parts.append("tồn đọng lâu nhất")
+    if re.fullmatch(r"\d{4}-\d{2}", tags.get("pmo_origin_to", "")):
+        parts.append(f"có từ các kỳ giao ban năm {tags['pmo_origin_to'][:4]} trở về trước")
+    if re.fullmatch(r"\d{4}-\d{2}", tags.get("pmo_origin_at", "")):
+        parts.append(f"có từ cuộc họp tháng {_period_label(tags['pmo_origin_at'])}")
     for content in tags.get("pmo_content", "").split("~"):
         if content in _CONTENT_SCOPE:
             parts.append(_CONTENT_SCOPE[content])
@@ -79,6 +89,13 @@ def scope_sentence(tags: dict[str, str]) -> str:
 
 def _noun(label: str) -> str:
     return re.sub(r"^số (lượng )?", "", label.strip().lower()) or label
+
+
+def _period_label(period: Any) -> str:
+    value = str(period or "")
+    if re.fullmatch(r"\d{4}-\d{2}", value):
+        return f"{value[5:7]}/{value[:4]}"
+    return value
 
 
 def _fmt(value: Any) -> str:
@@ -129,6 +146,14 @@ def pmo_postprocess_insight(
                 )
             elif rows:
                 summary = f"Có {len(rows)} nhiệm vụ thành phần thuộc {n_tasks} nhiệm vụ."
+        if not lookup_code and tags.get("pmo_origin") == "oldest" and rows:
+            first = rows[0]
+            origin_period = first.get("origin_period")
+            age = first.get("origin_age_months")
+            summary = (
+                f"Tồn đọng lâu nhất: {n_tasks} nhiệm vụ có từ cuộc họp "
+                f"{_period_label(origin_period)} ({_fmt(age)} tháng tính đến kỳ báo cáo)."
+            )
     elif shape == "entity_summary" and rows:
         # This is a one-entity PMO report, not a ranking. The generic insight
         # fallback calls every single row a "top" group and emits heavy-style
@@ -146,6 +171,19 @@ def pmo_postprocess_insight(
             summary = f"Tổng hợp {entity}: " + "; ".join(facts) + "."
         else:
             summary = "Không có chỉ số tổng hợp hợp lệ trong kết quả."
+        trends = []
+    elif shape == "scalar_count" and tags.get("pmo_origin") == "M" and rows:
+        row = rows[0]
+        count = row.get("so_luong_count")
+        if count is None:
+            count = row.get("so_hang_muc_count")
+        same_month = row.get("so_nhiem_vu_moc_ky_nay_count")
+        updated = str(row.get("ngay_cap_nhat") or "")[:7]
+        summary = (
+            f"{_fmt(count)} nhiệm vụ ghi 'M' — mới nêu tại cuộc họp lần này "
+            f"(theo Khung báo cáo giao ban). Ngoài ra {_fmt(same_month)} nhiệm vụ "
+            f"ghi mốc giao ban {_period_label(updated)} (cùng tháng kỳ báo cáo)."
+        )
         trends = []
     elif shape in ("count_by_dim", "ratio_by_dim") and rows:
         dim_col = next((c for c in columns if isinstance(rows[0].get(c), str)), None)

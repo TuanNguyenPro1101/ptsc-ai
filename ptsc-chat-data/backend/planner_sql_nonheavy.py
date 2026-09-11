@@ -1856,6 +1856,15 @@ def _pmo_where(tags: dict[str, str], *, include_condition_tags: bool = True) -> 
         clauses.append(f"t.task_code = '{sql_safe(tags['pmo_code'])}'")
     if tags.get("pmo_subcode"):
         clauses.append(f"t.subtask_code = '{sql_safe(tags['pmo_subcode'])}'")
+    origin = tags.get("pmo_origin")
+    if origin in ("M", "PS"):
+        clauses.append(f"t.origin_kind = '{origin}'")
+    elif origin == "oldest":
+        clauses.append("t.origin_period = (SELECT MIN(t2.origin_period) FROM fact_dtl_obt_task t2)")
+    if re.fullmatch(r"\d{4}-\d{2}", tags.get("pmo_origin_to", "")):
+        clauses.append(f"t.origin_period <= '{tags['pmo_origin_to']}'")
+    if re.fullmatch(r"\d{4}-\d{2}", tags.get("pmo_origin_at", "")):
+        clauses.append(f"t.origin_period = '{tags['pmo_origin_at']}'")
     if tags.get("pmo_mismatch") == "1":
         clauses.append(_PMO_MISMATCH_SQL)
     for content in _pmo_content(tags):
@@ -1951,6 +1960,14 @@ def _pmo_task_tracking(
         # (_has_declared_metric_unit) recognises it as a chartable measure; it also
         # encodes the active filter (quá hạn/trọng tâm/…) so the label doesn't read
         # as an unfiltered total — see _pmo_count_alias.
+        if tags.get("pmo_origin") == "M":
+            return (
+                f"SELECT {_pmo_count_expr(tags)} AS {_pmo_count_alias(tags)}, "
+                "(SELECT COUNT(DISTINCT t3.task_code) FROM fact_dtl_obt_task t3 "
+                "WHERE t3.origin_period = SUBSTR(t3.updated_at, 1, 7)) AS so_nhiem_vu_moc_ky_nay_count, "
+                "MAX(t.updated_at) AS ngay_cap_nhat "
+                f"FROM fact_dtl_obt_task t{where_sql}"
+            )
         return f"SELECT {_pmo_count_expr(tags)} AS {_pmo_count_alias(tags)} FROM fact_dtl_obt_task t{where_sql}"
 
     if shape == "distinct_count":
@@ -2048,11 +2065,18 @@ def _pmo_task_tracking(
             "t.due_date",
             "CASE WHEN t.is_overdue = 1 THEN 'Quá hạn' ELSE 'Chưa quá hạn' END AS tinh_trang_han",
         ]
+        if any(tags.get(key) for key in ("pmo_origin", "pmo_origin_to", "pmo_origin_at")):
+            select += ["t.incurred_period", "t.origin_period", "t.origin_age_months"]
         select += [f"t.{col}" for col in content_cols]
+        order_by = (
+            "t.origin_period ASC, t.task_code, t.subtask_code"
+            if any(tags.get(key) for key in ("pmo_origin", "pmo_origin_to", "pmo_origin_at"))
+            else "t.is_overdue DESC, t.lead_department, t.task_code, t.subtask_code"
+        )
         return (
             f"SELECT {', '.join(select)} "
             f"FROM fact_dtl_obt_task t{where_sql} "
-            f"ORDER BY t.is_overdue DESC, t.lead_department, t.task_code, t.subtask_code LIMIT {limit}"
+            f"ORDER BY {order_by} LIMIT {limit}"
         )
 
     if shape == "count_by_dim":

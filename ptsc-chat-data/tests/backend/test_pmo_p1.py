@@ -239,6 +239,29 @@ def test_ratio_metric_aliases_are_ratio_units() -> None:
     assert all(metric_family_for_column(alias) == "ratio" for alias in _PMO_RATIO_METRIC.values())
 
 
+CARRY = [
+    {"subtask_code": "A-01", "task_code": "A", "lead_department": "PTSC Quảng Ngãi", "incurred_period": "GB-06/2018"},
+    {"subtask_code": "B-01", "task_code": "B", "lead_department": "PTSC Quảng Ngãi", "incurred_period": "GB-12/2025"},
+    {"subtask_code": "C-01", "task_code": "C", "lead_department": "Ban Công nghiệp", "incurred_period": "M"},
+    {"subtask_code": "D-01", "task_code": "D", "lead_department": "Ban Công nghiệp", "incurred_period": "GB-08/2026"},
+    {"subtask_code": "E-01", "task_code": "E", "lead_department": "Ban Công nghiệp", "incurred_period": "PS"},
+]
+
+
+def test_origin_filters() -> None:
+    db = load_fixture(CARRY)
+    _, sql = _plan_sql("Có bao nhiêu nhiệm vụ mới được giao tại cuộc họp giao ban kỳ này?")
+    row = db.execute(sql).fetchone()
+    assert row[0] == 1
+    assert 1 in row[1:]
+    _, sql = _plan_sql("Những nhiệm vụ nào tồn đọng từ các kỳ giao ban năm 2025 trở về trước?")
+    assert {r[1] for r in db.execute(sql).fetchall()} == {"A", "B"}
+    _, sql = _plan_sql("Nhiệm vụ nào tồn đọng qua nhiều kỳ giao ban nhất?")
+    assert {r[1] for r in db.execute(sql).fetchall()} == {"A"}
+    _, sql = _plan_sql("Có bao nhiêu nhiệm vụ phát sinh từ cuộc họp giao ban liền trước?")
+    assert db.execute(sql).fetchone()[0] == 1
+
+
 def test_pmo_llm_planner_catalog_is_pmo_only() -> None:
     from planner import _pmo_llm_catalog
 
