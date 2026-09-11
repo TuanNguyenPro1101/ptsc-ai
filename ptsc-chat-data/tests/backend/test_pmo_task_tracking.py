@@ -353,6 +353,7 @@ def test_content_questions_show_their_text(
 ) -> None:
     rows = _run(conn, question)
     assert columns <= set(rows[0])
+    assert {"task_group_name", "task_type_name"} <= set(rows[0])
     assert {r["task_code"] for r in rows} == codes
 
 

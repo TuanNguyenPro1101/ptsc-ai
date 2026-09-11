@@ -1985,8 +1985,11 @@ def _pmo_task_tracking(
                     content_cols.append(col)
         # subtask_code first: a task fans out into several same-named subtask rows.
         select = ["t.subtask_code", "t.task_code", "t.subtask_name", "t.lead_department"]
-        if not content_cols:
-            select += ["t.task_group_name", "t.task_type_name"]
+        # Keep the task's grouping context even when the question asks for a
+        # free-text field. The planner coverage profile requires these fields;
+        # omitting them triggers the generic correction loop, whose regenerated
+        # SQL drops the very content columns the user requested.
+        select += ["t.task_group_name", "t.task_type_name"]
         select += [
             "t.task_status",
             "t.due_date",
