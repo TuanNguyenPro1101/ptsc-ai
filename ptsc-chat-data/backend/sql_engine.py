@@ -1155,13 +1155,11 @@ def build_ngrams(tokens: list[str], max_n: int = 3) -> list[str]:
 
 def _detect_primary_dimension_intent(question: str) -> str | None:
     # These intents map to heavy_industry dimension tables (dim_customer,
-    # dim_business_unit, …). For a non-heavy template the downstream
-    # `_sql_matches_intent` guardrail would demand those tables in the SQL and
-    # hard-fail a perfectly valid template query that merely names an entity
-    # (e.g. "… của PTSC Marine" → business_unit). Non-heavy templates route
-    # entity questions through the template-aware LLM path instead.
+    # dim_business_unit, …). PMO's flat task table has no matching entity path,
+    # so only PMO bypasses this heavy intent detector. Other non-heavy templates
+    # (especially the live mechanical pilot) keep their existing behavior.
     try:
-        if get_current_org_template() != "heavy_industry":
+        if get_current_org_template() == "pmo_task_tracking":
             return None
     except Exception:
         pass
