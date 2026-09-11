@@ -861,6 +861,7 @@ _TEMPLATE_FIELD_LABEL_OVERRIDES: dict[str, dict[str, str]] = {
     "no_status_ratio": "tỷ lệ chưa cập nhật trạng thái",
     "done_ratio": "tỷ lệ hoàn thành",
     "stalled_ratio": "tỷ lệ chưa có tiến triển",
+    "unit_type": "khối",
   },
 }
 
@@ -895,6 +896,8 @@ _PMO_COUNT_QUALIFIER_LABELS: dict[str, str] = {
   "qua_han": "quá hạn",
   "chua_giai_trinh": "chưa giải trình lý do",
   "da_giai_trinh": "đã giải trình lý do",
+  "co_quan_tct": "của khối cơ quan TCT",
+  "don_vi_thanh_vien": "của đơn vị thành viên",
 }
 # Must match the fixed order planner_sql_nonheavy._pmo_count_alias emits qualifiers
 # in — the parse below walks tokens in this same order so a disjoint qualifier set

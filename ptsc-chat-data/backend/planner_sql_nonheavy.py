@@ -1765,7 +1765,7 @@ _PMO_STATUS_SQL: dict[str, str] = {
     "no_status": "t.task_status IS NULL",
 }
 
-_PMO_DIMS = ("lead_department", "task_group_name", "task_type_name")
+_PMO_DIMS = ("lead_department", "task_group_name", "task_type_name", "unit_type")
 
 _PMO_PROGRESS_STALLED_SQL = "t.progress_status LIKE 'Chưa có tiến triển%'"
 _PMO_MISMATCH_SQL = (
@@ -1860,6 +1860,10 @@ def _pmo_where(tags: dict[str, str], *, include_condition_tags: bool = True) -> 
         clauses.append(f"t.task_code = '{sql_safe(tags['pmo_code'])}'")
     if tags.get("pmo_subcode"):
         clauses.append(f"t.subtask_code = '{sql_safe(tags['pmo_subcode'])}'")
+    if tags.get("pmo_org") == "hq":
+        clauses.append("t.unit_type = 'Cơ quan Tổng công ty'")
+    elif tags.get("pmo_org") == "member":
+        clauses.append("t.unit_type = 'Đơn vị thành viên'")
     origin = tags.get("pmo_origin")
     if origin in ("M", "PS"):
         clauses.append(f"t.origin_kind = '{origin}'")
@@ -1932,6 +1936,8 @@ def _pmo_count_alias(tags: dict[str, str]) -> str:
         "qua_han" if tags.get("pmo_overdue") == "1" else None,
         "chua_giai_trinh" if tags.get("pmo_reason") == "missing" else None,
         "da_giai_trinh" if tags.get("pmo_reason") == "present" else None,
+        "co_quan_tct" if tags.get("pmo_org") == "hq" else None,
+        "don_vi_thanh_vien" if tags.get("pmo_org") == "member" else None,
     ]
     qualifiers = [p for p in parts if p]
     if not qualifiers:
@@ -2006,6 +2012,7 @@ def _pmo_task_tracking(
             "lead_department": "so_don_vi_count",
             "task_group_name": "so_nhom_count",
             "task_type_name": "so_loai_count",
+            "unit_type": "so_khoi_count",
         }[dim]
         return f"SELECT COUNT(DISTINCT t.{dim}) AS {alias} FROM fact_dtl_obt_task t{where_sql}"
 

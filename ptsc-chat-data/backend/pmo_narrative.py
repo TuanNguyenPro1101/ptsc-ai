@@ -57,6 +57,10 @@ def scope_sentence(tags: dict[str, str]) -> str:
         parts.append(tags["pmo_dept"])
     if tags.get("pmo_group"):
         parts.append(f"nhóm {tags['pmo_group']}")
+    if tags.get("pmo_org") == "hq":
+        parts.append("khối cơ quan Tổng công ty")
+    elif tags.get("pmo_org") == "member":
+        parts.append("đơn vị thành viên")
     if tags.get("pmo_type") in _TYPE_LABELS:
         parts.append(_TYPE_LABELS[tags["pmo_type"]])
     if tags.get("pmo_status") in _STATUS_LABELS:

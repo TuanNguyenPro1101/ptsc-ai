@@ -296,6 +296,26 @@ def test_deadline_scalars() -> None:
     assert db.execute(sql).fetchone()[0] == 1
 
 
+def test_unit_type_dimension_and_filter() -> None:
+    db = load_fixture([
+        {"subtask_code": "A-01", "task_code": "A", "lead_department": "Ban Công nghiệp", "is_overdue": 1},
+        {"subtask_code": "B-01", "task_code": "B", "lead_department": "PTSC Marine", "is_overdue": 1},
+        {"subtask_code": "C-01", "task_code": "C", "lead_department": "PTSC Marine", "is_overdue": 0},
+    ])
+    _, sql = _plan_sql("Các đơn vị thành viên có bao nhiêu nhiệm vụ quá hạn?")
+    assert db.execute(sql).fetchone()[0] == 1
+    plan, sql = _plan_sql("So sánh số nhiệm vụ giữa khối cơ quan Tổng công ty và các đơn vị thành viên")
+    assert "pmo_dim=unit_type" in plan.rationale
+    assert dict(db.execute(sql).fetchall()) == {"Đơn vị thành viên": 2, "Cơ quan Tổng công ty": 1}
+    plan, _ = _plan_sql("Đơn vị thành viên nào có nhiều nhiệm vụ nhất?")
+    assert "pmo_dim=lead_department" in plan.rationale and "pmo_org=member" in plan.rationale
+
+
+def test_plain_ban_still_means_every_department() -> None:
+    plan, sql = _plan_sql("Mỗi ban chủ trì đang phụ trách bao nhiêu nhiệm vụ?")
+    assert "unit_type" not in sql
+
+
 def test_pmo_llm_planner_catalog_is_pmo_only() -> None:
     from planner import _pmo_llm_catalog
 
