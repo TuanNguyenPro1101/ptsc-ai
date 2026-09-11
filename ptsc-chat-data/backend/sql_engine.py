@@ -2267,6 +2267,25 @@ def _should_force_audited_deterministic(planner: Any) -> bool:
     return primary in MECHANICAL_AUDITED_DETERMINISTIC_KPIS
 
 
+def _should_preserve_deterministic_followup(
+    planner: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+) -> bool:
+    """Keep a PMO entity-swap follow-up on its audited deterministic path.
+
+    PMO swaps carry ``enforce_scope=False`` because the new department replaces,
+    rather than ANDs with, the previous department. The generic follow-up guard
+    otherwise forces every such plan to the LLM path, which drops the carried
+    ``pmo_overdue``/status tags and can return a confident unfiltered count.
+    """
+    if not isinstance(conversation_context, dict) or conversation_context.get("enforce_scope") is not False:
+        return False
+    if str(getattr(planner, "strategy", "") or "").strip().lower() != "deterministic":
+        return False
+    rationale = str(getattr(planner, "rationale", "") or "").lower()
+    return "pmo_shape=" in rationale and "pmo-context-followup" in rationale
+
+
 def _is_empty_result(rows: list[dict[str, Any]]) -> bool:
     """True for a genuinely empty result — no rows, OR the single no-GROUP-BY
     aggregate row a dimensionless "SELECT SUM(...)" query always emits even when
@@ -2396,7 +2415,7 @@ async def run_pipeline(
     preserve_deterministic_refinement = (
         planner.strategy == "deterministic"
         and ("implicit-metric-followup" in planner_rationale or "refinement-followup" in planner_rationale)
-    )
+    ) or _should_preserve_deterministic_followup(planner, conversation_context)
 
     if (temporal_refinement_followup or (isinstance(conversation_context, dict) and conversation_context.get("enforce_scope") is False)) and not preserve_deterministic_refinement:
         planner = planner.model_copy(deep=True)

@@ -966,6 +966,32 @@ class SessionContextStore:
             rows = latest.get("rows", [])
             focus_dimension = self._select_focus_dimension(columns, rows)
             if not focus_dimension:
+                # pmo_task_tracking answers carry their filters in the planner
+                # rationale (pmo_*=… tags) and their dimension columns
+                # (lead_department / task_group_name) are not REGISTRY entities, so
+                # there is never a focus dimension here. Returning None made
+                # run_pipeline treat the follow-up as a fresh question and serve a
+                # context-free CACHED answer (golden M2b). Hand back the previous plan
+                # with an empty scope; _apply_pmo_context_followup_to_fallback swaps
+                # the entity. Only PMO plans carry "pmo_shape=", so no other template
+                # is affected.
+                previous_rationale = str((latest.get("planner") or {}).get("rationale") or "")
+                if "pmo_shape=" in previous_rationale:
+                    return {
+                        "previous_question": latest.get("question", ""),
+                        "previous_sql": latest.get("sql", ""),
+                        "previous_columns": list(latest.get("columns", []) or []),
+                        "previous_planner": latest.get("planner") or {},
+                        "dataset_version": latest.get("dataset_version", ""),
+                        "focus_dimension": "",
+                        "focus_values": [],
+                        "scope_size": 0,
+                        "enforce_scope": False,
+                        "ambiguity": ambiguity_info,
+                        "current_focus": current_focus,
+                        "root_anchor": root_anchor,
+                        "scope_stack": list(self._scope_stack.get(session_id, [])),
+                    }
                 return None
 
             focus_values = self._extract_focus_values(rows, focus_dimension)

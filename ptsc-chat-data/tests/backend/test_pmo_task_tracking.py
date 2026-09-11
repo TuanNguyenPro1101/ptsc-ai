@@ -427,3 +427,76 @@ def test_scope_sentence_flags_an_unfiltered_answer() -> None:
     from pmo_narrative import scope_sentence
 
     assert "chưa áp dụng điều kiện lọc" in scope_sentence({"pmo_shape": "detail"})
+
+
+# --- Task 7: follow-up context --------------------------------------------------------
+
+
+_PREV_OVERDUE_TM = "heuristic-planner|pmo_shape=scalar_count|pmo_dept=Ban Thương mại|pmo_overdue=1|pmo_order=desc"
+
+
+@pytest.mark.parametrize(
+    ("columns", "rows"),
+    [
+        (["so_nhiem_vu_qua_han_count"], [{"so_nhiem_vu_qua_han_count": 1}]),
+        (
+            ["lead_department", "so_nhiem_vu_qua_han_count"],
+            [{"lead_department": "Ban Thương mại", "so_nhiem_vu_qua_han_count": 1}],
+        ),
+    ],
+)
+def test_followup_context_survives_a_pmo_turn(
+    columns: list[str], rows: list[dict[str, Any]]
+) -> None:
+    from conversation_store import build_conversation_state_store
+    from planner_sql import build_followup_where_clause
+
+    store = build_conversation_state_store(store_type="in_memory", session_ttl_seconds=600)
+    planner = {"rationale": _PREV_OVERDUE_TM, "strategy": "deterministic", "detail_level": "summary"}
+    with request_context_scope(RequestContext(org_id=TEMPLATE)):
+        store.record_turn(
+            "s1",
+            "Ban Thương mại có bao nhiêu nhiệm vụ quá hạn?",
+            "SELECT 1",
+            columns,
+            rows,
+            planner=planner,
+        )
+        ctx = store.get_followup_context("s1", "Vậy còn Ban Pháp chế thì sao?")
+    assert ctx is not None, "PMO follow-up context dropped → run_pipeline serves a context-free cached answer"
+    assert ctx["previous_planner"]["rationale"] == _PREV_OVERDUE_TM
+    # No focus scope: the entity swap is done by the PMO planner, never by an IN-filter
+    # on the previous department (that would AND two departments → always 0 rows).
+    assert build_followup_where_clause(ctx, {"lead_department": "t.lead_department"}) is None
+
+
+def test_bare_entity_followup_keeps_previous_filters(conn: sqlite3.Connection) -> None:
+    from planner import _apply_pmo_context_followup_to_fallback
+
+    ctx = {
+        "previous_planner": {
+            "rationale": _PREV_OVERDUE_TM.replace("Ban Thương mại", "Ban Tài chính Kế toán")
+        }
+    }
+    question = "Vậy còn Ban Công nghiệp thì sao?"
+    with request_context_scope(RequestContext(org_id=TEMPLATE)):
+        plan = _apply_pmo_context_followup_to_fallback(question, heuristic_plan(question), ctx)
+        sql = build_nonheavy_deterministic_sql(plan, ctx)
+    assert "pmo_overdue=1" in plan.rationale
+    assert conn.execute(sql).fetchone()[0] == 1
+
+
+def test_pmo_context_followup_stays_deterministic_in_sql_engine() -> None:
+    from planner import _apply_pmo_context_followup_to_fallback
+    from sql_engine import _should_preserve_deterministic_followup
+
+    ctx = {
+        "previous_planner": {"rationale": _PREV_OVERDUE_TM},
+        "enforce_scope": False,
+    }
+    with request_context_scope(RequestContext(org_id=TEMPLATE)):
+        plan = _apply_pmo_context_followup_to_fallback(
+            "Vậy còn Ban Pháp chế thì sao?", heuristic_plan("Vậy còn Ban Pháp chế thì sao?"), ctx
+        )
+    assert plan.strategy == "deterministic"
+    assert _should_preserve_deterministic_followup(plan, ctx) is True
