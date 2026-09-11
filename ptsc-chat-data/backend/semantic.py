@@ -87,6 +87,7 @@ ALLOWED_TABLES = [
   "fact_invoice",
   # pmo_task_tracking tables
   "fact_dtl_obt_task",
+  "fact_dtl_obt_task_deadline",
   # VAS overlay (Phase 2) — shared across all templates when ENABLE_VAS_OVERLAY=True
   "dim_account",
   "dim_date",
