@@ -87,7 +87,11 @@ async def run_investigation(body: InvestigationRequest, request: Request):
 @router.get("/report-review/modes")
 async def report_review_modes(request: Request):
     """List available Report Review POC modes."""
-    await _require_member(request)
+    access_context = await _require_member(request)
+    from config import settings
+    if not getattr(settings, "REPORT_REVIEW_ENABLED", False):
+        raise HTTPException(status_code=404, detail="Report review đang tắt theo chính sách pilot")
+    await _require_pmo(access_context)
     from agents.report_review import available_modes
 
     return {"modes": available_modes()}
@@ -100,11 +104,17 @@ async def run_report_review(body: ReportReviewRequest, request: Request):
     Body: { "mode": "overdue_reason_class", "limit": 25 }
     Modes: overdue_reason_class | report_substance | status_vs_taskforce
     """
-    await _require_admin_or_analyst_role(request)
+    access_context = await _require_admin_or_analyst_role(request)
+    from config import settings
+    if not getattr(settings, "REPORT_REVIEW_ENABLED", False):
+        raise HTTPException(status_code=404, detail="Report review đang tắt theo chính sách pilot")
+    await _require_pmo(access_context)
     from agents.report_review import run as run_report_review_agent
 
     result = await asyncio.to_thread(run_report_review_agent, body.mode, limit=body.limit)
     if isinstance(result, dict) and result.get("error"):
+        if result.get("error") == "disabled":
+            raise HTTPException(status_code=404, detail=result.get("message"))
         raise HTTPException(status_code=400, detail=result.get("message") or result["error"])
     return result
 

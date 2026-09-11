@@ -28,6 +28,7 @@ from data_connector import build_data_connector
 from llm import generate_text_sync
 from observability import utcnow_iso
 from request_context import get_current_org_id
+from planner_text import normalize_text
 
 _MAX_ROWS = 25
 _MAX_TEXT_CHARS = 700  # per free-text field sent to the LLM (keeps the batch prompt bounded)
@@ -36,9 +37,15 @@ _MODES: dict[str, dict[str, str]] = {
     "overdue_reason_class": {
         "title": "Phân loại nguyên nhân chậm tiến độ / quá hạn",
         "sql": """
-            SELECT subtask_code, subtask_name, lead_department, overdue_reason
+            SELECT subtask_code, subtask_name, lead_department, overdue_reason,
+                   execution_summary, task_force_comments
             FROM fact_dtl_obt_task
-            WHERE overdue_reason IS NOT NULL AND TRIM(overdue_reason) <> ''
+            WHERE is_overdue = 1
+              AND (
+                NULLIF(TRIM(overdue_reason), '') IS NOT NULL
+                OR NULLIF(TRIM(execution_summary), '') IS NOT NULL
+                OR NULLIF(TRIM(task_force_comments), '') IS NOT NULL
+              )
             ORDER BY subtask_code
             LIMIT {limit}
         """,
@@ -101,6 +108,8 @@ _SYSTEM_PROMPT = (
 
 
 def available_modes() -> list[dict[str, str]]:
+    if not getattr(settings, "REPORT_REVIEW_ENABLED", False):
+        return []
     return [{"mode": k, "title": v["title"]} for k, v in _MODES.items()]
 
 
@@ -150,6 +159,8 @@ def _parse_json_array(text: str) -> list[dict[str, Any]]:
 
 
 def run(mode: str, *, limit: int | None = None) -> dict[str, Any]:
+    if not getattr(settings, "REPORT_REVIEW_ENABLED", False):
+        return {"error": "disabled", "message": "Report review đang tắt theo chính sách pilot."}
     spec = _MODES.get(mode)
     if not spec:
         return {"error": "unknown_mode", "message": f"mode phải thuộc {list(_MODES)}"}
@@ -193,9 +204,16 @@ def run(mode: str, *, limit: int | None = None) -> dict[str, Any]:
     verdicts = {v.get("subtask_code"): v for v in _parse_json_array(llm_text)}
 
     results: list[dict[str, Any]] = []
+    text_columns = {
+        "overdue_reason", "execution_summary", "task_force_comments",
+        "task_description", "task_result", "next_plan", "task_status", "task_force_status",
+    }
     for r in rows:
         code = r.get("subtask_code")
         v = verdicts.get(code) or {}
+        evidence = str(v.get("evidence") or "").strip()
+        row_text = " ".join(str(r.get(column) or "") for column in text_columns)
+        evidence_verified = bool(evidence) and normalize_text(evidence) in normalize_text(row_text)
         results.append(
             {
                 "subtask_code": code,
@@ -203,13 +221,16 @@ def run(mode: str, *, limit: int | None = None) -> dict[str, Any]:
                 "lead_department": r.get("lead_department"),
                 "category": str(v.get("category") or "").strip() or "(không phân loại được)",
                 "verdict": str(v.get("verdict") or "").strip(),
-                "evidence": str(v.get("evidence") or "").strip(),
+                "evidence": evidence,
+                "evidence_verified": evidence_verified,
                 "confidence": v.get("confidence"),
             }
         )
 
     cat_counts: dict[str, int] = {}
     for item in results:
+        if not item["evidence_verified"]:
+            continue
         cat_counts[item["category"]] = cat_counts.get(item["category"], 0) + 1
     breakdown = ", ".join(f"{k}: {v}" for k, v in sorted(cat_counts.items(), key=lambda kv: -kv[1]))
     summary = f"{spec['title']} — {len(results)} nhiệm vụ. Phân bố: {breakdown}."

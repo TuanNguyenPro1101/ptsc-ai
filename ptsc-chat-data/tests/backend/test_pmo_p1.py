@@ -442,6 +442,43 @@ def test_meeting_brief_html_escapes_report_text() -> None:
     assert "<script>alert" not in html and "&lt;script&gt;" in html and "Ban &lt;X&gt;" in html
 
 
+def test_report_review_is_off_by_default(monkeypatch) -> None:
+    import agents.report_review as review
+
+    monkeypatch.setattr(review.settings, "REPORT_REVIEW_ENABLED", False)
+    assert review.available_modes() == []
+    assert review.run("overdue_reason_class")["error"] == "disabled"
+
+
+def test_report_review_verifies_evidence_and_breakdown(monkeypatch) -> None:
+    import agents.report_review as review
+
+    monkeypatch.setattr(review.settings, "REPORT_REVIEW_ENABLED", True)
+    monkeypatch.setattr(review, "_run_sql", lambda _sql: ([
+        {
+            "subtask_code": "A-01", "subtask_name": "A", "lead_department": "Ban A",
+            "overdue_reason": "Thiếu 3 ứng viên", "execution_summary": "Đã phỏng vấn",
+            "task_force_comments": "Đẩy nhanh",
+        },
+        {
+            "subtask_code": "B-01", "subtask_name": "B", "lead_department": "Ban B",
+            "overdue_reason": "Chờ phê duyệt", "execution_summary": "Đang xử lý",
+            "task_force_comments": "Theo dõi",
+        },
+    ], ["subtask_code", "overdue_reason", "execution_summary", "task_force_comments"]))
+    monkeypatch.setattr(
+        review,
+        "generate_text_sync",
+        lambda **_: '[{"subtask_code":"A-01","category":"chủ quan","verdict":"x","evidence":"Thiếu 3 ứng viên","confidence":0.9},'
+                   '{"subtask_code":"B-01","category":"khách quan","verdict":"y","evidence":"Thời tiết 45 ngày","confidence":0.8}]',
+    )
+    with request_context_scope(RequestContext(org_id=PMO)):
+        result = review.run("overdue_reason_class")
+    assert result["results"][0]["evidence_verified"] is True
+    assert result["results"][1]["evidence_verified"] is False
+    assert result["category_breakdown"] == {"chủ quan": 1}
+
+
 def test_pmo_llm_planner_catalog_is_pmo_only() -> None:
     from planner import _pmo_llm_catalog
 
