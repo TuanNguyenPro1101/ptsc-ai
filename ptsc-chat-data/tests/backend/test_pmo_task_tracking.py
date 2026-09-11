@@ -312,3 +312,50 @@ def test_dangling_so_voi_gate_yields_to_pmo_planner() -> None:
     with request_context_scope(RequestContext(org_id="mechanical_manufacturing")):
         assert not _pmo_plans_standalone("So với tháng trước thì sao?")
         assert "OEE" in _metric_refinement_prompt()
+
+
+# --- Task 5: detail content + limit --------------------------------------------------
+
+
+def test_result_question_shows_result_columns(conn: sqlite3.Connection) -> None:
+    rows = _run(conn, "Liệt kê các nhiệm vụ thuộc nhóm Đầu tư kèm trạng thái và kết quả mới nhất.")
+    assert {"task_status", "task_result", "due_date"} <= set(rows[0])
+    assert {r["task_code"] for r in rows} == {"2026-002"}
+
+
+@pytest.mark.parametrize(
+    ("question", "columns", "codes"),
+    [
+        (
+            "Vì sao các nhiệm vụ của Ban Công nghiệp bị quá hạn?",
+            {"overdue_reason", "execution_summary"},
+            {"2026-001"},
+        ),
+        (
+            "Tổ công tác có ý kiến gì về nhiệm vụ của Ban Công nghiệp?",
+            {"task_force_comments"},
+            {"2026-001"},
+        ),
+        (
+            "Những nhiệm vụ nào đang có kiến nghị, đề xuất cần lãnh đạo cho ý kiến?",
+            {"proposed_recommendation"},
+            {"2026-003"},
+        ),
+        (
+            "Kế hoạch tiếp theo của các nhiệm vụ trọng tâm Ban Công nghiệp là gì?",
+            {"next_plan"},
+            {"2026-001"},
+        ),
+    ],
+)
+def test_content_questions_show_their_text(
+    conn: sqlite3.Connection, question: str, columns: set[str], codes: set[str]
+) -> None:
+    rows = _run(conn, question)
+    assert columns <= set(rows[0])
+    assert {r["task_code"] for r in rows} == codes
+
+
+def test_detail_shows_the_full_filtered_list_unless_a_number_is_asked() -> None:
+    assert _plan("Liệt kê các nhiệm vụ thuộc nhóm Đầu tư").limit == 100
+    assert _plan("Liệt kê top 5 nhiệm vụ quá hạn").limit == 5

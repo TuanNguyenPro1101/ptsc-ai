@@ -882,6 +882,22 @@ def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
     ):
         tags.append("pmo_mismatch=1")
 
+    # Which free-text columns the answer must show (Khung báo cáo giao ban fields).
+    # "cho ý kiến" alone ("… cần lãnh đạo cho ý kiến") is NOT a Tổ công tác comment ask.
+    content: list[str] = []
+    if re.search(r"ket qua", ntext):
+        content.append("result")
+    if re.search(r"vi sao|tai sao|nguyen nhan|ly do", ntext):
+        content.append("reason")
+    if re.search(r"y kien|nhan xet|gop y", ntext) and re.search(r"to cong tac|\btct\b", ntext):
+        content.append("comments")
+    if re.search(r"kien nghi|de xuat|de nghi", ntext):
+        content.append("recommendation")
+    if re.search(r"ke hoach tiep theo|ke hoach tiep|buoc tiep theo", ntext):
+        content.append("plan")
+    if content:
+        tags.append("pmo_content=" + "~".join(content))
+
     # "ít nhất" as adjacent words covers "ban nào ít nhất" but not the equally
     # natural "đơn vị nào có ÍT NHIỆM VỤ NHẤT" (fewest TASKS) — the measured noun
     # sits between "ít" and "nhất". Allow up to 3 words in between.
@@ -944,7 +960,7 @@ def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
     else:
         ratio_metric = "focus_task_ratio"
     bare_entity_default = False
-    if is_list:
+    if is_list or (content and not (is_count or is_ratio)):
         shape = "detail"
     elif wants_summary and not (is_count or is_ratio or dim):
         shape = "entity_summary"
@@ -1010,6 +1026,21 @@ def _pmo_breakdown_limit(question: str) -> int:
     if base != 20 or _PMO_EXPLICIT_LIMIT_PATTERN.search(normalize_text(question)):
         return base
     return 50
+
+
+# The dispatcher clamps every non-heavy LIMIT to 100 (build_nonheavy_deterministic_sql).
+_PMO_DETAIL_MAX_ROWS = 100
+_PMO_DETAIL_EXPLICIT_LIMIT = re.compile(
+    r"top\s*\d+|\blay\s*\d+|\d+\s*(nhiem vu|viec|hang muc)\b"
+)
+
+
+def _pmo_detail_limit(question: str) -> int:
+    """A filtered PMO list is small (one department ≤ 28 rows); show all of it unless
+    the question asks for N. Truncation beyond 100 is disclosed by pmo_narrative."""
+    if _PMO_DETAIL_EXPLICIT_LIMIT.search(normalize_text(question)):
+        return detect_limit(question)
+    return _PMO_DETAIL_MAX_ROWS
 
 
 def _pmo_build_plan(
@@ -1083,6 +1114,7 @@ def _pmo_build_plan(
 
     effective_limit = (
         _pmo_breakdown_limit(question) if shape in ("count_by_dim", "ratio_by_dim")
+        else _pmo_detail_limit(question) if shape == "detail"
         else detect_limit(question)
     )
     return QueryPlan(

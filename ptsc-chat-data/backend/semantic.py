@@ -844,6 +844,12 @@ _TEMPLATE_FIELD_LABEL_OVERRIDES: dict[str, dict[str, str]] = {
     "business_unit": "ban chủ trì",
     "business_unit_id": "ban chủ trì",
     "project_progress": "tiến triển",
+    "task_result": "kết quả thực hiện",
+    "next_plan": "kế hoạch tiếp theo",
+    "overdue_reason": "lý do quá hạn",
+    "execution_summary": "tóm lược thực hiện",
+    "task_force_comments": "ý kiến Tổ công tác",
+    "proposed_recommendation": "đề xuất, kiến nghị",
   },
 }
 

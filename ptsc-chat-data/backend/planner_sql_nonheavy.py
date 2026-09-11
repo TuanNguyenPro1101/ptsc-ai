@@ -1772,6 +1772,20 @@ _PMO_MISMATCH_SQL = (
     "AND t.task_force_status <> t.task_status"
 )
 
+_PMO_CONTENT_COLUMNS: dict[str, tuple[str, ...]] = {
+    "result": ("task_result", "next_plan"),
+    "reason": ("overdue_reason", "execution_summary"),
+    "comments": ("task_force_comments",),
+    "recommendation": ("proposed_recommendation",),
+    "plan": ("next_plan",),
+}
+# "Có ý kiến / có kiến nghị gì?" → only rows that have one. Result/reason/plan keep
+# every row: an empty cell there IS the answer ("chưa báo cáo").
+_PMO_CONTENT_NONEMPTY_FILTER: dict[str, str] = {
+    "comments": "t.task_force_comments IS NOT NULL AND TRIM(t.task_force_comments) <> ''",
+    "recommendation": "t.proposed_recommendation IS NOT NULL AND TRIM(t.proposed_recommendation) <> ''",
+}
+
 
 def _pmo_is_subtask_grain(tags: dict[str, str]) -> bool:
     return tags.get("pmo_unit") == "subtask"
@@ -1806,6 +1820,10 @@ def _pmo_tags(plan: QueryPlan) -> dict[str, str]:
     return out
 
 
+def _pmo_content(tags: dict[str, str]) -> list[str]:
+    return [c for c in tags.get("pmo_content", "").split("~") if c in _PMO_CONTENT_COLUMNS]
+
+
 def _pmo_where(
     tags: dict[str, str], *, include_type_status: bool = True, include_overdue: bool = True
 ) -> str | None:
@@ -1825,6 +1843,9 @@ def _pmo_where(
         clauses.append(_PMO_PROGRESS_STALLED_SQL)
     if tags.get("pmo_mismatch") == "1":
         clauses.append(_PMO_MISMATCH_SQL)
+    for content in _pmo_content(tags):
+        if content in _PMO_CONTENT_NONEMPTY_FILTER:
+            clauses.append(_PMO_CONTENT_NONEMPTY_FILTER[content])
     # For a ratio the "trọng tâm" / "đúng tiến độ" wording picks the NUMERATOR
     # metric, not a row filter — applying it as a WHERE makes the ratio 100%.
     if include_type_status:
@@ -1957,13 +1978,23 @@ def _pmo_task_tracking(
         )
 
     if shape == "detail":
-        # subtask_code (the real PK) comes first — a task_code commonly fans out
-        # into several subtask rows that share the same name/status, which reads
-        # as a duplicate-row bug unless the row's own unique id is visible.
+        content_cols: list[str] = []
+        for content in _pmo_content(tags):
+            for col in _PMO_CONTENT_COLUMNS[content]:
+                if col not in content_cols:
+                    content_cols.append(col)
+        # subtask_code first: a task fans out into several same-named subtask rows.
+        select = ["t.subtask_code", "t.task_code", "t.subtask_name", "t.lead_department"]
+        if not content_cols:
+            select += ["t.task_group_name", "t.task_type_name"]
+        select += [
+            "t.task_status",
+            "t.due_date",
+            "CASE WHEN t.is_overdue = 1 THEN 'Quá hạn' ELSE 'Chưa quá hạn' END AS tinh_trang_han",
+        ]
+        select += [f"t.{col}" for col in content_cols]
         return (
-            "SELECT t.subtask_code, t.task_code, t.subtask_name, t.lead_department, "
-            "t.task_group_name, t.task_type_name, t.task_status, "
-            "CASE WHEN t.is_overdue = 1 THEN 'Quá hạn' ELSE 'Trong hạn' END AS tinh_trang_han "
+            f"SELECT {', '.join(select)} "
             f"FROM fact_dtl_obt_task t{where_sql} "
             f"ORDER BY t.is_overdue DESC, t.lead_department, t.task_code, t.subtask_code LIMIT {limit}"
         )

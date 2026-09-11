@@ -519,18 +519,15 @@ async def _resolve_postprocess_results(
     fallback_insight = build_deterministic_insight_payload(question, rows, columns, tables_used)
     timeout = max(float(settings.STREAM_POSTPROCESS_TIMEOUT_SECONDS), 1.0)
     planner_payload = planner if isinstance(planner, dict) else {}
-    # pmo_task_tracking's "mỗi ban/nhóm…" full-dimension breakdowns intentionally
-    # return every department/group (≤27 rows — see planner._pmo_breakdown_limit),
-    # over the global FAST_POSTPROCESS_MAX_ROWS=25 tuned for other templates' larger
-    # top-N rankings. Without a template-scoped bump, a full 27-row breakdown would
-    # fall off the fast deterministic path onto the (still-correct, just slower and
-    # costs an LLM call) narrative path for no reason — the row count is normal,
-    # not "too much data".
+    # PMO's full-dimension breakdowns intentionally return every department/group
+    # (≤27 rows — see planner._pmo_breakdown_limit), and a filtered detail list may
+    # legitimately contain up to 100 rows. Keep both on the deterministic PMO
+    # narrative path rather than sending a normal PMO list to the LLM.
     fast_postprocess_max_rows = int(getattr(settings, "FAST_POSTPROCESS_MAX_ROWS", 25) or 25)
     try:
         from metric_registry import get_current_org_template
         if get_current_org_template() == "pmo_task_tracking":
-            fast_postprocess_max_rows = max(fast_postprocess_max_rows, 50)
+            fast_postprocess_max_rows = max(fast_postprocess_max_rows, 100)
     except Exception:
         pass
     fast_postprocess = (
