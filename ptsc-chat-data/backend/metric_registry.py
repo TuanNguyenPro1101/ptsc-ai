@@ -378,6 +378,25 @@ def get_metric_spec(metric: str) -> MetricSpec | None:
     return REGISTRY.metric_by_name.get(str(metric or "").strip().lower())
 
 
+@functools.lru_cache(maxsize=16)
+def _template_metric_labels_cached(template_name: str) -> dict[str, str]:
+    labels: dict[str, str] = {}
+    for record in load_template_metric_records(template_name):
+        name = str(record.get("name") or "").strip()
+        label = str(record.get("label") or "").strip()
+        if name and label and label != name:
+            labels[name] = label
+    return labels
+
+
+def template_metric_labels() -> dict[str, str]:
+    """Return metrics.yml display labels for the current request template."""
+    try:
+        return _template_metric_labels_cached(get_current_org_template())
+    except Exception:
+        return {}
+
+
 def metric_catalog() -> dict[str, dict[str, Any]]:
     return {
         name: asdict(spec)

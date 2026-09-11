@@ -276,7 +276,7 @@ def _decision_metadata(plan: QueryPlan, question: str) -> dict[str, Any]:
         mode = "auto_with_explain"
         explanation = (
             "ORCA đã chọn cách phân tích phù hợp nhất với dữ liệu hiện có. "
-            "Bạn có thể hỏi nối tiếp để lọc theo máy, khách hàng, sản phẩm hoặc thời gian cụ thể."
+            "Bạn có thể hỏi nối tiếp để lọc theo tiêu chí cụ thể (thời gian, đơn vị, nhóm, trạng thái...)."
         )
     else:
         mode = "clarification"
