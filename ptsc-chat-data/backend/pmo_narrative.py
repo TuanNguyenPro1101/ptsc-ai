@@ -23,6 +23,13 @@ _STATUS_LABELS = {
 }
 _TYPE_LABELS = {"TT": "nhiệm vụ trọng tâm", "TX": "nhiệm vụ thường xuyên"}
 _CONTENT_SCOPE = {"comments": "có ý kiến Tổ công tác", "recommendation": "có đề xuất, kiến nghị"}
+_ENTITY_SUMMARY_LABELS = {
+    "so_luong_count": "nhiệm vụ",
+    "so_nhiem_vu_qua_han_count": "nhiệm vụ quá hạn",
+    "so_nhiem_vu_dung_tien_do_count": "nhiệm vụ đúng tiến độ",
+    "so_nhiem_vu_chua_tien_trien_count": "nhiệm vụ chưa có tiến triển",
+    "so_nhiem_vu_chua_cap_nhat_count": "nhiệm vụ chưa cập nhật trạng thái",
+}
 
 
 def pmo_tags(rationale: str) -> dict[str, str]:
@@ -101,6 +108,24 @@ def pmo_postprocess_insight(
             )
         else:
             summary = f"Có {len(rows)} nhiệm vụ thành phần thuộc {n_tasks} nhiệm vụ."
+    elif shape == "entity_summary" and rows:
+        # This is a one-entity PMO report, not a ranking. The generic insight
+        # fallback calls every single row a "top" group and emits heavy-style
+        # concentration filler, which is both semantically wrong and outside
+        # the PMO vocabulary gate.
+        row = rows[0]
+        dim_col = next((c for c in columns if isinstance(row.get(c), str)), None)
+        facts = [
+            f"{_fmt(row[col])} {_ENTITY_SUMMARY_LABELS[col]}"
+            for col in columns
+            if col in _ENTITY_SUMMARY_LABELS and isinstance(row.get(col), (int, float))
+        ]
+        if facts:
+            entity = str(row.get(dim_col) or "phạm vi đã chọn") if dim_col else "Phạm vi đã chọn"
+            summary = f"Tổng hợp {entity}: " + "; ".join(facts) + "."
+        else:
+            summary = "Không có chỉ số tổng hợp hợp lệ trong kết quả."
+        trends = []
     elif shape in ("count_by_dim", "ratio_by_dim") and rows:
         dim_col = next((c for c in columns if isinstance(rows[0].get(c), str)), None)
         val_col = next(

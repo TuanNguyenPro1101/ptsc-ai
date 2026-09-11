@@ -424,6 +424,32 @@ def test_detail_narrative_counts_tasks_and_discloses_truncation() -> None:
     assert "Đang hiển thị 3 dòng đầu tiên" in cut.summary
 
 
+def test_entity_summary_narrative_is_not_a_ranking() -> None:
+    from pmo_narrative import pmo_postprocess_insight
+
+    rows = [
+        {
+            "lead_department": "Ban Tài chính Kế toán",
+            "so_luong_count": 22,
+            "so_nhiem_vu_qua_han_count": 5,
+            "so_nhiem_vu_dung_tien_do_count": 4,
+            "so_nhiem_vu_chua_tien_trien_count": 0,
+            "so_nhiem_vu_chua_cap_nhat_count": 19,
+        }
+    ]
+    planner = {
+        "rationale": "heuristic-planner|pmo_shape=entity_summary|pmo_dept=Ban Tài chính Kế toán|pmo_dim=lead_department",
+    }
+    with request_context_scope(RequestContext(org_id=TEMPLATE)):
+        out = pmo_postprocess_insight(
+            _generic_insight(), rows=rows, columns=list(rows[0]), planner=planner
+        )
+    assert "22 nhiệm vụ" in out.summary
+    assert "5 nhiệm vụ quá hạn" in out.summary
+    assert "nhóm top" not in out.summary + " ".join(out.trends)
+    assert out.causes == [] and out.actions == []
+
+
 def test_scope_sentence_flags_an_unfiltered_answer() -> None:
     from pmo_narrative import scope_sentence
 
