@@ -9,6 +9,7 @@ evidence chains and execution lineage for governance and auditability.
 
 from __future__ import annotations
 
+import html as html_lib
 import json
 import sqlite3
 import uuid
@@ -843,11 +844,18 @@ def export_artifact_html(artifact_id: str, *, tenant_id: str | None = None) -> s
     if not artifact:
         return None
 
+    # Everything below is tenant-authored: artifact titles, agent narratives,
+    # RAG citations and imported column names all reach this template. Escape at
+    # the boundary — the export is opened as a document in the user's browser,
+    # so an unescaped <script> in any of them executes.
+    def esc(value: Any) -> str:
+        return html_lib.escape(str(value if value is not None else ""), quote=True)
+
     evidence_html = ""
     if artifact.evidence:
         items = "".join(
-            f"<li><strong>[{e['source_type']}]</strong> {e.get('citation', '')} "
-            f"<em>(confidence: {e.get('confidence', 'N/A')})</em></li>"
+            f"<li><strong>[{esc(e.get('source_type'))}]</strong> {esc(e.get('citation', ''))} "
+            f"<em>(confidence: {esc(e.get('confidence', 'N/A'))})</em></li>"
             for e in artifact.evidence
         )
         evidence_html = f"<h2>Evidence</h2><ul>{items}</ul>"
@@ -855,7 +863,7 @@ def export_artifact_html(artifact_id: str, *, tenant_id: str | None = None) -> s
     lineage_html = ""
     if artifact.lineage:
         lineage_items = "".join(
-            f"<li><strong>{k}:</strong> {v}</li>"
+            f"<li><strong>{esc(k)}:</strong> {esc(v)}</li>"
             for k, v in artifact.lineage.items() if v
         )
         lineage_html = f"<h2>Lineage</h2><ul>{lineage_items}</ul>"
@@ -865,24 +873,24 @@ def export_artifact_html(artifact_id: str, *, tenant_id: str | None = None) -> s
         # Render content as structured sections
         findings = artifact.content.get("findings", [])
         if findings:
-            finding_items = "".join(f"<li>{f}</li>" for f in findings)
+            finding_items = "".join(f"<li>{esc(f)}</li>" for f in findings)
             content_html += f"<h2>Findings</h2><ul>{finding_items}</ul>"
         narrative = artifact.content.get("narrative", "")
         if narrative:
-            content_html += f"<h2>Analysis</h2><p>{narrative}</p>"
+            content_html += f"<h2>Analysis</h2><p>{esc(narrative)}</p>"
         recommendations = artifact.content.get("recommendations", [])
         if recommendations:
-            rec_items = "".join(f"<li>{r}</li>" for r in recommendations)
+            rec_items = "".join(f"<li>{esc(r)}</li>" for r in recommendations)
             content_html += f"<h2>Recommendations</h2><ul>{rec_items}</ul>"
         # Fallback: render raw JSON for unknown structures
         if not findings and not narrative and not recommendations:
-            content_html = f"<h2>Content</h2><pre>{json.dumps(artifact.content, indent=2, ensure_ascii=False)}</pre>"
+            content_html = f"<h2>Content</h2><pre>{esc(json.dumps(artifact.content, indent=2, ensure_ascii=False))}</pre>"
 
     html = f"""<!DOCTYPE html>
 <html lang="vi">
 <head>
     <meta charset="UTF-8">
-    <title>{artifact.title}</title>
+    <title>{esc(artifact.title)}</title>
     <style>
         body {{ font-family: 'Segoe UI', Tahoma, sans-serif; max-width: 800px; margin: 40px auto; padding: 20px; color: #333; }}
         h1 {{ color: #1a56db; border-bottom: 2px solid #1a56db; padding-bottom: 8px; }}
@@ -899,14 +907,14 @@ def export_artifact_html(artifact_id: str, *, tenant_id: str | None = None) -> s
     </style>
 </head>
 <body>
-    <h1>{artifact.title}</h1>
+    <h1>{esc(artifact.title)}</h1>
     <div class="meta">
-        <span class="badge badge-{artifact.type}">{artifact.type}</span>
-        <span>Created: {artifact.created_at}</span>
-        <span>By: {artifact.created_by}</span>
-        <span>Status: {artifact.status}</span>
+        <span class="badge badge-{esc(artifact.type)}">{esc(artifact.type)}</span>
+        <span>Created: {esc(artifact.created_at)}</span>
+        <span>By: {esc(artifact.created_by)}</span>
+        <span>Status: {esc(artifact.status)}</span>
     </div>
-    {f'<p><strong>Summary:</strong> {artifact.summary}</p>' if artifact.summary else ''}
+    {f'<p><strong>Summary:</strong> {esc(artifact.summary)}</p>' if artifact.summary else ''}
     {content_html}
     {evidence_html}
     {lineage_html}

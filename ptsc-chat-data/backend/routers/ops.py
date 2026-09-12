@@ -17,7 +17,12 @@ from data_connector import build_data_connector
 from operational_store import operations_store_type
 from request_intent import classify_request_intent, default_suggested_questions
 from routers._audit import _read_recent_logs
-from routers._deps import _ops_store, _require_superadmin, _verify_internal_secret
+from routers._deps import (
+    _ops_store,
+    _require_authenticated_access,
+    _require_superadmin,
+    _verify_internal_secret,
+)
 from routers._public import _map_runtime_error
 from schemas import LogsResponse, LogsSummary, QueryLogEntry
 
@@ -170,15 +175,30 @@ async def ops_summary(request: Request):
 
 
 @router.get("/api/suggestions")
-async def suggestions():
-    if os.path.exists(settings.LOG_FILE):
+async def suggestions(request: Request):
+    """Questions this workspace asks most, as chat suggestions.
+
+    Two things guard the answer. The endpoint is authenticated — it used to be
+    open, so anyone could read it. And the query log is filtered to the caller's
+    own org: the log is one shared file across tenants, so mining it without a
+    tenant filter handed one workspace's real questions to another. Lines
+    written before org_id was stamped carry no tenant and are never served.
+    """
+    await _require_authenticated_access(request)
+    from request_context import get_current_org_id
+
+    current_org = str(get_current_org_id() or "").strip()
+    if current_org and os.path.exists(settings.LOG_FILE):
         try:
             with open(settings.LOG_FILE, "r", encoding="utf-8") as f:
                 lines = f.readlines()
                 freq: dict[str, int] = {}
                 for line in lines:
                     try:
-                        q = json.loads(line).get("question", "")
+                        entry = json.loads(line)
+                        if str(entry.get("org_id") or "").strip() != current_org:
+                            continue
+                        q = entry.get("question", "")
                         if q:
                             freq[q] = freq.get(q, 0) + 1
                     except Exception:
