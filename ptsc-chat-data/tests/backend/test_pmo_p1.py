@@ -725,3 +725,34 @@ def test_a_bare_condition_followup_still_keeps_the_previous_shape() -> None:
         )
     assert "pmo_shape=entity_summary" in plan.rationale
     assert "pmo_type=TT" in plan.rationale
+
+
+def test_meeting_brief_html_is_a_self_contained_report() -> None:
+    """The export is the document PTSC sees — it must carry its own styling, its
+    own summary of the numbers, and the escaping the security fix added."""
+    import pmo_meeting_brief as pmb
+
+    rendered = pmb.render_html({
+        "department": "Ban Thương mại",
+        "snapshot": "2026-08-21",
+        "overview": {
+            "tasks": 23, "subtasks": 24, "focus": 5, "overdue": 1,
+            "overdue_unexplained": 1, "no_status": 19, "stalled": 0, "carried_over": 6,
+        },
+        "sections": [
+            {"title": "Việc thực hiện trong tháng", "items": [
+                {"code": "2026-020-01", "name": "Dự án <A>", "text": "(chưa báo cáo kết quả)"},
+            ]},
+            {"title": "Ý kiến Tổ công tác", "items": []},
+        ],
+    })
+    assert "<!doctype html>" in rendered and "<style>" in rendered
+    assert "21/08/2026" in rendered  # snapshot shown the Vietnamese way
+    # The lede states the exceptions, and only from the overview numbers.
+    assert "23 nhiệm vụ" in rendered and "1 nhiệm vụ quá hạn" in rendered
+    assert "19 nhiệm vụ chưa cập nhật trạng thái" in rendered
+    # An exception at zero must not be dressed up as a problem.
+    assert "chưa có tiến triển" in rendered and "kpi zero" in rendered
+    assert "01" in rendered and "Không có mục nào trong kỳ này." in rendered
+    assert "class='na'" in rendered  # the absence is muted, not shouted
+    assert "Dự án &lt;A&gt;" in rendered and "<A>" not in rendered
