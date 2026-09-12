@@ -9,6 +9,20 @@ Người nghiệm thu: CTO (chạy lại độc lập toàn bộ gate, không d�
 > Gate chạy lại sau khi sửa: backend `1999 passed` · Postgres `116` · FE `196` + build ·
 > demo `9/9` · mechanical `25/25` · ruff + schema sync sạch. Cache bump `sql-v110`.
 > Phần bên dưới giữ nguyên nội dung nghiệm thu gốc để lưu vết chẩn đoán.
+>
+> **Ba quyết định đã chốt (2026-09-12):** **D1 = 389** (đếm `DISTINCT task_code`) ·
+> **D5 = Cơ quan TCT** cho "Phòng Văn phòng" và "Công ty mẹ PTSC" — cả hai đúng như code đang
+> chạy, nay khóa lại · **D6 = cho phép** văn bản báo cáo PTSC đi qua LLM ngoài → bật
+> `PMO_CONTENT_SUMMARY_ENABLED`, ghi vào sổ LLM surface.
+>
+> **Chạy bộ golden qua LLM thật (đúng lần chạy mà D6 đang chặn) làm lộ L5 là ba lỗi chứ
+> không phải một**, đã đóng ở commit `8529ba1`: (a) câu tinh chỉnh kiểu PMO không khớp
+> marker nào nên tới nơi **không còn ngữ cảnh hội thoại**; (b) rơi sang planner LLM, nó trả
+> tỷ lệ + 2 cột KPI tự bịa; (c) mục `anomalies` do LLM viết lọt qua narrative PMO, mang
+> theo từ vựng template khác ("bất thường về doanh thu/billing").
+>
+> **Golden `--strict-all`: 70/70** (P0 37/37 · P1 33/33) trên LLM thật. Gate: backend
+> `2002 passed` · Postgres `116` · FE `196` · demo `9/9` · mechanical `25/25`. Cache `sql-v111`.
 
 ## Kết luận
 
