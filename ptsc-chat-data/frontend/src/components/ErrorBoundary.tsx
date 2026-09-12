@@ -2,12 +2,13 @@ import React, { ReactNode } from 'react';
 
 const IS_DEV_OR_TEST = Boolean(import.meta.env.DEV || import.meta.env.MODE === 'test');
 
-type BoundaryArea = 'chart' | 'table' | 'insight';
+type BoundaryArea = 'chart' | 'table' | 'insight' | 'pipeline';
 
 const FALLBACK_TEXT: Record<BoundaryArea, string> = {
   chart: 'Không thể hiển thị biểu đồ.',
   table: 'Không thể hiển thị bảng dữ liệu.',
   insight: 'Không thể hiển thị insight.',
+  pipeline: 'Không thể hiển thị chi tiết pipeline.',
 };
 
 export class ErrorBoundary extends React.Component<

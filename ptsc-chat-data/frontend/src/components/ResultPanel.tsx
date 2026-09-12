@@ -1,6 +1,6 @@
 import { lazy, Suspense, useMemo, useState } from 'react';
 import { ActionItem, ChartConfig, MetricUnit, QueryResponse } from '../types';
-import { LayoutDashboard, Table as TableIcon } from 'lucide-react';
+import { LayoutDashboard, ScanSearch, Table as TableIcon } from 'lucide-react';
 import { ErrorBoundary } from './ErrorBoundary';
 import { Skeleton } from './ui/skeleton';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
@@ -33,6 +33,7 @@ import { RagAnswerCard } from './RagAnswerCard';
 import { MarkdownLite } from './MarkdownLite';
 import { EvidenceCard } from './EvidenceCard';
 import { ExplainPanel } from './ExplainPanel';
+import { PipelinePanel } from './PipelinePanel';
 import { InvestigationTrigger } from './InvestigationTrigger';
 import { PUBLIC_DEMO_MODE } from '../publicDemo';
 
@@ -71,7 +72,7 @@ const InteractiveTaskCard = PUBLIC_DEMO_MODE
     });
 
 type ResultTab = {
-  id: 'overview' | 'data';
+  id: 'overview' | 'data' | 'pipeline';
   label: string;
   icon: JSX.Element;
 };
@@ -250,8 +251,13 @@ function ReadonlyActionCard({ action }: { action: ActionItem }) {
 }
 
 export function ResultPanel({ data, isAdmin = false, onDrillClick, onBrushDrill }: { data: QueryResponse; isAdmin?: boolean; onDrillClick?: (dimension: string, value: string, yKey?: string, yLabel?: string) => void; onBrushDrill?: (dimension: string, dateFrom: string, dateTo: string, yKey?: string, yLabel?: string) => void }) {
-  const [activeTab, setActiveTab] = useState<'overview' | 'data'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'data' | 'pipeline'>('overview');
   const publicDemoMode = PUBLIC_DEMO_MODE;
+  // Operator view of the pipeline. Opt-in per environment and never in the
+  // public demo — it shows the SQL, the plan and per-stage cost.
+  const showPipelineTab =
+    !publicDemoMode &&
+    String(import.meta.env.VITE_SHOW_PIPELINE_TAB || '').trim() === '1';
   const emptyStateNeedsImport = isMissingWorkspaceDataSummary(data.insight?.summary || '');
 
   // Task 4: Compute data freshness from result rows (max date column value)
@@ -392,6 +398,9 @@ export function ResultPanel({ data, isAdmin = false, onDrillClick, onBrushDrill 
   const tabs: ResultTab[] = [
     { id: 'overview', label: 'Tổng quan', icon: <LayoutDashboard className="w-4 h-4" /> },
     { id: 'data', label: 'Dữ liệu', icon: <TableIcon className="w-4 h-4" /> },
+    ...(showPipelineTab
+      ? [{ id: 'pipeline' as const, label: 'Pipeline', icon: <ScanSearch className="w-4 h-4" /> }]
+      : []),
   ];
 
   // C5.4: Hybrid mode — show analytics layout + RAG citation card below charts.
@@ -537,7 +546,7 @@ export function ResultPanel({ data, isAdmin = false, onDrillClick, onBrushDrill 
     <div className="result-panel flex flex-col bg-canvas w-full relative min-w-0 lg:h-full print:h-auto print:bg-white print:overflow-visible">
       {/* shadcn Tabs Navigation */}
       <div className="bg-paper border-b border-line-soft px-4 sm:px-6 py-2.5 flex-none print:hidden">
-        <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as 'overview' | 'data')}>
+        <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as 'overview' | 'data' | 'pipeline')}>
           <TabsList>
             {tabs.map((tab) => (
               <TabsTrigger key={tab.id} value={tab.id}>
@@ -733,6 +742,12 @@ export function ResultPanel({ data, isAdmin = false, onDrillClick, onBrushDrill 
                </Suspense>
              </ErrorBoundary>
           </div>
+        )}
+
+        {activeTab === 'pipeline' && showPipelineTab && (
+          <ErrorBoundary area="pipeline">
+            <PipelinePanel data={data} />
+          </ErrorBoundary>
         )}
 
       </div>

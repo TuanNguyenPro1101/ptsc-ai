@@ -54,7 +54,11 @@ nhân** (do AI viết trên số đã tính), **Hành động đề xuất**, v�
 Mọi con số đều do SQL chạy trên chính file báo cáo giao ban; AI chỉ viết lời
 diễn giải, và mọi con số trong lời diễn giải bị đối chiếu ngược lại với số đã
 tính — sai một chữ số là cả câu bị bỏ. Bấm "Cách tôi tìm ra kết quả" để xem
-đúng câu SQL đã chạy.
+đúng câu SQL đã chạy, hoặc mở tab **Pipeline** (bật bằng `VITE_SHOW_PIPELINE_TAB=1`
+trong `frontend/.env`) để đi hết 6 bước: hiểu câu hỏi → bộ lọc đã áp dụng →
+SQL → dữ liệu trả về → ai viết phần diễn giải → biểu đồ lấy số từ đâu, kèm
+thời gian và chi phí từng chặng. Tab này chỉ dành cho bản local/pilot, tự tắt
+khi chạy ở chế độ demo công khai.
 
 **"389 hay bao nhiêu mới là đúng?"**
 389 = số **mã nhiệm vụ** (đã gộp các hạng mục con của cùng một nhiệm vụ).
