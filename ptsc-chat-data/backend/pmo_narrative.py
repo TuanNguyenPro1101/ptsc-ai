@@ -121,9 +121,13 @@ def scope_sentence(tags: dict[str, str]) -> str:
         deadline_scope = True
     if tags.get("pmo_overdue_days") or tags.get("pmo_overdue_oldest") == "1":
         deadline_scope = True
-    for content in tags.get("pmo_content", "").split("~"):
-        if content in _CONTENT_SCOPE:
-            parts.append(_CONTENT_SCOPE[content])
+    # Only a content term the question NAMED narrows the rows. A code lookup
+    # selects the same columns without filtering, so claiming "có ý kiến Tổ công
+    # tác" there would describe a filter that was never applied.
+    if tags.get("pmo_content_filter") == "1":
+        for content in tags.get("pmo_content", "").split("~"):
+            if content in _CONTENT_SCOPE:
+                parts.append(_CONTENT_SCOPE[content])
     if not parts:
         return "Phạm vi: toàn bộ nhiệm vụ (chưa áp dụng điều kiện lọc nào)."
     sentence = "Phạm vi: " + " · ".join(parts) + "."

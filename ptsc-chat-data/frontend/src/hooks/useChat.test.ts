@@ -208,3 +208,17 @@ describe('buildContextualSuggestions', () => {
     );
   });
 });
+
+describe('no cross-template vocabulary before the workspace resolves', () => {
+  it('keeps heavy_industry follow-ups off a PMO turn', () => {
+    const result = buildContextualSuggestions(
+      'Top 5 ban có nhiều nhiệm vụ quá hạn nhất?',
+      ['A', 'B', 'C'],
+      'pmo_task_tracking',
+    );
+    const joined = result.join(' ').toLowerCase();
+    for (const word of ['doanh thu', 'billing', 'hợp đồng', 'khách hàng']) {
+      expect(joined).not.toContain(word);
+    }
+  });
+});

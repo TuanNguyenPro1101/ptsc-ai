@@ -511,6 +511,11 @@ export function useChat(options: UseChatOptions = {}) {
   }, [seedSuggestionsKey]);
 
   useEffect(() => {
+    // DEFAULT_SUGGESTIONS is heavy_industry. Until the workspace template
+    // resolves, show no chips rather than another industry's questions — a PMO
+    // user would otherwise read "Hợp đồng nào có tiến độ billing chậm?" for the
+    // first second of every page load.
+    if (!templateSlug) { setSuggestions([]); return; }
     setSuggestions(sanitizeSuggestionList(buildContextualSuggestions(lastUserQuestion, baseSuggestions, templateSlug), DEFAULT_SUGGESTIONS));
   }, [lastUserQuestion, baseSuggestions, templateSlug]);
 

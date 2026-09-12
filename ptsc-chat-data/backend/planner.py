@@ -362,11 +362,30 @@ def _apply_resolved_reference_to_fallback(
     return _sanitize_plan(updated)
 
 
+def _pmo_self_resolved(plan: QueryPlan) -> bool:
+    """True when the PMO question resolved its own shape, dimension and filters.
+
+    The generic refinement / metric-inheritance follow-ups carry no PMO
+    vocabulary: they graft the previous turn's dimension over the one this
+    question named and drop its filters with it. Observed in a live session —
+    "Top 5 ban có nhiều nhiệm vụ quá hạn nhất?" asked right after a khối
+    comparison came back as a khối breakdown with no overdue filter at all,
+    because "top 5" matches the shared refinement marker. Bare-entity plans are
+    excluded on purpose: those defer to _apply_pmo_context_followup_to_fallback.
+    """
+    if get_current_org_template() != "pmo_task_tracking":
+        return False
+    rationale = str(plan.rationale or "")
+    return "pmo_shape=" in rationale and "pmo-bare-entity" not in rationale
+
+
 def _apply_refinement_followup_to_fallback(
     question: str,
     fallback: QueryPlan,
     conversation_context: dict[str, Any] | None,
 ) -> QueryPlan:
+    if _pmo_self_resolved(fallback):
+        return fallback
     if not conversation_context or not is_refinement_candidate(question):
         return fallback
 
@@ -428,6 +447,8 @@ def _apply_metric_followup_to_fallback(
     fallback: QueryPlan,
     conversation_context: dict[str, Any] | None,
 ) -> QueryPlan:
+    if _pmo_self_resolved(fallback):
+        return fallback
     if not conversation_context:
         return fallback
 
@@ -494,6 +515,8 @@ def _apply_context_metric_inheritance_to_fallback(
     fallback: QueryPlan,
     conversation_context: dict[str, Any] | None,
 ) -> QueryPlan:
+    if _pmo_self_resolved(fallback):
+        return fallback
     if not isinstance(conversation_context, dict):
         return fallback
 

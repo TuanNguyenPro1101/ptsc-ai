@@ -623,3 +623,53 @@ def test_pmo_answer_drops_llm_anomalies() -> None:
             planner=plan.model_dump(),
         )
     assert out.anomalies == []
+
+
+def test_self_resolved_pmo_plan_survives_the_generic_followups() -> None:
+    """Found by driving the UI: asking "Top 5 ban có nhiều nhiệm vụ quá hạn nhất?"
+    right after a khối breakdown answered with the khối breakdown again and no
+    overdue filter — "top 5" matches the shared refinement marker, so the generic
+    follow-up hooks grafted the previous dimension over the one this question
+    named. Every golden item runs in a fresh session, so the eval could not see it."""
+    import planner as planner_module
+
+    question = "Top 5 ban có nhiều nhiệm vụ quá hạn nhất?"
+    with request_context_scope(RequestContext(org_id=PMO)):
+        fresh = heuristic_plan(question)
+        previous = heuristic_plan("So sánh số nhiệm vụ giữa khối cơ quan Tổng công ty và các đơn vị thành viên")
+        context = {
+            "previous_planner": previous.model_dump(),
+            "previous_question": "so sánh khối",
+            "previous_columns": ["unit_type", "so_luong_count"],
+            "focus_dimension": "",
+            "focus_values": [],
+        }
+        plan = fresh
+        for hook in (
+            planner_module._apply_refinement_followup_to_fallback,
+            planner_module._apply_metric_followup_to_fallback,
+            planner_module._apply_context_metric_inheritance_to_fallback,
+        ):
+            plan = hook(question, plan, context)
+
+    assert "pmo_dim=lead_department" in plan.rationale
+    assert "pmo_overdue=1" in plan.rationale
+    assert "unit_type" not in plan.rationale
+
+
+def test_code_lookup_scope_does_not_claim_an_unapplied_filter() -> None:
+    """The scope line is the honesty contract: it must describe the filters that
+    actually ran. A code lookup selects the comment/recommendation columns without
+    filtering on them, so it must not say "có ý kiến Tổ công tác"."""
+    from pmo_narrative import scope_sentence
+    from planner import _pmo_tags_from_rationale
+
+    with request_context_scope(RequestContext(org_id=PMO)):
+        lookup, _ = _plan_sql("Tình hình thực hiện nhiệm vụ 2026-245 hiện nay ra sao?")
+        asked, _ = _plan_sql("Nhiệm vụ nào có đề xuất, kiến nghị của đơn vị?")
+
+    lookup_scope = scope_sentence(_pmo_tags_from_rationale(lookup.rationale))
+    assert "có ý kiến Tổ công tác" not in lookup_scope
+    assert "có đề xuất" not in lookup_scope
+    assert "2026-245" in lookup_scope
+    assert "có đề xuất, kiến nghị" in scope_sentence(_pmo_tags_from_rationale(asked.rationale))

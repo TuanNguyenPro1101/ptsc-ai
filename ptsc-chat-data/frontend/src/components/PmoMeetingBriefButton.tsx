@@ -9,9 +9,11 @@ export function PmoMeetingBriefButton() {
   const [loadingDepartments, setLoadingDepartments] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
+  const [created, setCreated] = useState<{ id: string; title: string } | null>(null);
 
   useEffect(() => {
-    if (!open || departments.length > 0) return;
+    if (!open) { setCreated(null); return; }
+    if (departments.length > 0) return;
     setLoadingDepartments(true);
     setError('');
     listPmoDepartments()
@@ -29,8 +31,11 @@ export function PmoMeetingBriefButton() {
     setError('');
     try {
       const result = await runPmoMeetingBrief(department);
-      await exportArtifactAsHtml(result.artifact_id);
-      setOpen(false);
+      setCreated({ id: result.artifact_id, title: result.title });
+      // The export opens a blob in a new tab, which a pop-up blocker can swallow
+      // without a trace. Keep the panel open with a confirmation and a retry link
+      // so the report is never silently "nothing happened".
+      await exportArtifactAsHtml(result.artifact_id).catch(() => undefined);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Không tạo được báo cáo giao ban.');
     } finally {
@@ -74,6 +79,23 @@ export function PmoMeetingBriefButton() {
                 {running ? 'Đang tạo báo cáo...' : 'Tạo báo cáo'}
               </button>
             </>
+          )}
+          {created && !error && (
+            <div className="mt-3 rounded-lg bg-emerald-50 px-2.5 py-2 text-xs text-emerald-900">
+              <p className="font-semibold">Đã tạo báo cáo</p>
+              <p className="mt-0.5 leading-relaxed">{created.title}</p>
+              <p className="mt-1 leading-relaxed text-emerald-800">
+                Báo cáo đã lưu trong Workspace → Báo cáo.{' '}
+                <button
+                  type="button"
+                  onClick={() => exportArtifactAsHtml(created.id).catch(() => undefined)}
+                  className="font-semibold underline underline-offset-2"
+                >
+                  Mở lại bản in
+                </button>
+                {' '}nếu trình duyệt đã chặn tab mới.
+              </p>
+            </div>
           )}
           {error && <p className="mt-2 text-xs leading-relaxed text-red-600">{error}</p>}
         </div>

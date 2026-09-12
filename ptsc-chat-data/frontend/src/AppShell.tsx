@@ -149,7 +149,10 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   const [activatedTier, setActivatedTier] = useState<string | null>(null);
   const [pendingInvite, setPendingInvite] = useState<PendingInviteDetail | null>(null);
   const [selectedSampleIdx, setSelectedSampleIdx] = useState<number | null>(null);
-  const [starterCards, setStarterCards] = useState<StarterCard[]>(DEFAULT_STARTER_CARDS);
+  // Start empty, not with the heavy_industry defaults: the workspace template
+  // resolves a beat later, and a PMO user would otherwise see "Top 5 dự án có
+  // lợi nhuận cao nhất" flash on the first screen of a demo.
+  const [starterCards, setStarterCards] = useState<StarterCard[]>([]);
   const [chatWebSearchMode, setChatWebSearchMode] = useState<WebSearchMode>('off');
 
   const personaStorageKey = buildPersonaStorageKey(workspaceOrg?.org_id, workspaceOrg?.industry);
@@ -439,16 +442,21 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
   }, [hasWorkspaceContext, latestData?.query_id]);
 
   useEffect(() => {
-    if (!workspaceOrg?.industry) { setStarterCards(DEFAULT_STARTER_CARDS); return; }
+    // Fall back to the heavy_industry samples only for a heavy workspace — showing
+    // them to any other tenant puts another industry's vocabulary on screen one.
+    const fallback = () => setStarterCards(
+      workspaceOrg?.industry === 'heavy_industry' ? DEFAULT_STARTER_CARDS : [],
+    );
+    if (!workspaceOrg?.industry) { setStarterCards([]); return; }
     let active = true;
     listTemplates().then((templates) => {
       if (!active) return;
       const matched = templates.find((t) => t.slug === workspaceOrg.industry);
       const qs = (matched?.starter_questions || []).slice(0, 3);
-      if (qs.length !== 3) { setStarterCards(DEFAULT_STARTER_CARDS); return; }
+      if (qs.length !== 3) { fallback(); return; }
       const icons = [<Database className="h-4 w-4" />, <Activity className="h-4 w-4" />, <Sparkles className="h-4 w-4" />];
       setStarterCards(qs.map((q, i) => ({ icon: icons[i] || icons[0], label: starterLabel(q, i), text: q })));
-    }).catch(() => { if (active) setStarterCards(DEFAULT_STARTER_CARDS); });
+    }).catch(() => { if (active) fallback(); });
     return () => { active = false; };
   }, [workspaceOrg?.industry]);
 
