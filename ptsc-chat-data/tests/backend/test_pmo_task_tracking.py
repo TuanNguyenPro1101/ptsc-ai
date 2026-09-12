@@ -528,3 +528,62 @@ def test_pmo_context_followup_stays_deterministic_in_sql_engine() -> None:
         )
     assert plan.strategy == "deterministic"
     assert _should_preserve_deterministic_followup(plan, ctx) is True
+
+
+# --- Mã ban chức năng (PTSC abbreviations) -------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("Ban KTSX có bao nhiêu nhiệm vụ?", "Ban Kỹ thuật Sản xuất"),
+        ("Nhiệm vụ của VP có bao nhiêu cái quá hạn?", "Phòng Văn phòng"),
+        # The unit is called Văn phòng; the fact table spells it "Phòng Văn phòng".
+        ("Văn phòng có bao nhiêu nhiệm vụ quá hạn?", "Phòng Văn phòng"),
+        ("NCPT có bao nhiêu nhiệm vụ trọng tâm?", "Ban Nghiên cứu Phát triển và Chuyển đổi số"),
+        # Written "Ban AT Chất lượng" on the org chart, stored in full in the table.
+        ("Ban AT Chất lượng có bao nhiêu nhiệm vụ?", "Ban An Toàn Chất lượng"),
+        ("Liệt kê nhiệm vụ quá hạn của PSB", "PTSC Supply Base"),
+        ("Sao Mai có bao nhiêu nhiệm vụ quá hạn?", "PTSC Sao Mai"),
+    ],
+)
+def test_department_code_resolves_to_the_exact_lead_department(question: str, expected: str) -> None:
+    assert f"pmo_dept={expected}" in _plan(question).rationale
+
+
+def test_two_department_codes_compare_those_two_departments() -> None:
+    rationale = _plan("TCKT và KTSX ban nào nhiều nhiệm vụ hơn?").rationale
+    assert "pmo_depts=Ban Tài chính Kế toán~Ban Kỹ thuật Sản xuất" in rationale
+
+
+def test_hq_wording_is_not_read_as_the_parent_company_department() -> None:
+    # "khối cơ quan TCT" is the HQ block, not the "Công ty mẹ PTSC" lead department.
+    rationale = _plan("Nhiệm vụ của khối cơ quan TCT là bao nhiêu?").rationale
+    assert "pmo_org=hq" in rationale
+    assert "pmo_dept=" not in rationale
+
+
+def test_department_code_works_in_a_bare_followup(conn: sqlite3.Connection) -> None:
+    from planner import _apply_pmo_context_followup_to_fallback
+
+    ctx = {"previous_planner": {"rationale": _PREV_OVERDUE_TM}}
+    question = "Vậy còn CN thì sao?"
+    with request_context_scope(RequestContext(org_id=TEMPLATE)):
+        plan = _apply_pmo_context_followup_to_fallback(question, heuristic_plan(question), ctx)
+        sql = build_nonheavy_deterministic_sql(plan, ctx)
+    assert "pmo_dept=Ban Công nghiệp" in plan.rationale
+    assert "pmo_overdue=1" in plan.rationale
+    assert conn.execute(sql).fetchone()[0] == 1
+
+
+def test_template_schema_body_is_read_to_the_last_column() -> None:
+    """The schema parser reads a CREATE TABLE body up to the first `);` — so a
+    `);` anywhere inside it, a comment included, silently truncates the column
+    list. Every PMO answer then references an "unknown column" and the router
+    sanitizes that into a bare "chưa đủ dữ liệu" for EVERY question at once.
+    Guard the tail of the table, not just the columns the builders name."""
+    from semantic import _parse_schema_columns, load_template_schema_ddl
+
+    columns = _parse_schema_columns(load_template_schema_ddl(TEMPLATE))["fact_dtl_obt_task"]
+    for column in ("task_code", "lead_department", "is_overdue", "reporting_year"):
+        assert column in columns, f"schema body truncated before {column}"

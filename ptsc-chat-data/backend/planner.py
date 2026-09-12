@@ -750,6 +750,42 @@ _PMO_DEPARTMENTS: tuple[str, ...] = (
     "PTSC Phú Mỹ", "PV Security", "POS", "PPS",
 )
 
+# PTSC's own mã ban chức năng, as the Ban write them in a giao-ban question
+# ("Ban KTSX có bao nhiêu nhiệm vụ", "nhiệm vụ của VP"). Keyed by the display name
+# in the fact table, so a code, a spoken short name and the full name all resolve
+# to the SAME filter. Two entries reconcile a spelling the table and the org chart
+# disagree on: the table stores "Phòng Văn phòng" (the unit is called Văn phòng)
+# and "Ban An Toàn Chất lượng" (written "Ban AT Chất lượng"). Codes whose unit
+# never leads a task (BTGĐ / HĐQT / TK) are deliberately absent — an alias that
+# resolves to nothing would filter an answer down to zero without saying why.
+_PMO_DEPARTMENT_ALIASES: dict[str, tuple[str, ...]] = {
+    "Ban An Toàn Chất lượng": ("atcl", "ban at chat luong", "at chat luong"),
+    "Ban Công nghiệp": ("cn",),
+    "Ban Kế hoạch Đầu tư": ("khdt",),
+    "Ban Kỹ thuật Sản xuất": ("ktsx",),
+    "Ban Nghiên cứu Phát triển và Chuyển đổi số": ("ncpt",),
+    "Ban Pháp chế": ("pc",),
+    "Ban Quản trị Nguồn nhân lực": ("qtnl",),
+    "Ban Thương mại": ("tm",),
+    "Ban Tài chính Kế toán": ("tckt",),
+    "Phòng Văn phòng": ("vp", "van phong"),
+    "PTSC Long Phú": ("longphu", "long phu"),
+    "PTSC Supply Base": ("psb", "supply base"),
+    "PTSC GS": ("gs",),
+    "PTSC Miền Trung": ("mientrung", "mien trung"),
+    "PV Shipyard": ("shipyard",),
+    "PTSC Phú Mỹ": ("phumy", "phu my"),
+    "PTSC Đình Vũ": ("dinhvu", "dinh vu"),
+    "PTSC Quảng Ngãi": ("quangngai", "quang ngai"),
+    "PTSC Thanh Hóa": ("thanhhoa", "thanh hoa"),
+    "PTSC Sao Mai": ("pvsb", "sao mai"),
+    "PV Security": ("security",),
+    "Petro Hotel": ("petrohotel",),
+    "PTSC MC": ("mc",),
+    "PTSC Marine": ("marine",),
+    "Công ty mẹ PTSC": ("tct",),
+}
+
 _PMO_TASK_GROUPS: tuple[str, ...] = (
     "Sản xuất kinh doanh", "Phát triển kinh doanh", "Đầu tư", "Tài chính",
     "Tái cấu trúc", "Nhân sự", "Chuyển đổi số", "Pháp lý",
@@ -959,7 +995,8 @@ def _pmo_match_entity(ntext: str, candidates: tuple[str, ...]) -> str | None:
 
 
 def _pmo_entity_key_variants(name: str) -> list[str]:
-    """Normalized keys a mention of `name` might appear as. "Phòng" is the
+    """Normalized keys a mention of `name` might appear as — the name itself, the
+    "Phòng"/"Ban" colloquial swap, and the unit's mã ban chức năng. "Phòng" is the
     everyday colloquial synonym for "Ban" in Vietnamese office structure
     ("phòng kế hoạch đầu tư" for "Ban Kế hoạch Đầu tư") — without this alias the
     department goes unmatched and a same-worded task GROUP (e.g. "Đầu tư") wins
@@ -968,6 +1005,7 @@ def _pmo_entity_key_variants(name: str) -> list[str]:
     variants = [key]
     if key.startswith("ban "):
         variants.append("phong " + key[len("ban "):])
+    variants.extend(_PMO_DEPARTMENT_ALIASES.get(name, ()))
     return variants
 
 

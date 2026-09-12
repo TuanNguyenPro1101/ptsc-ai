@@ -32,6 +32,9 @@ CREATE TABLE IF NOT EXISTS fact_dtl_obt_task (
 
     -- Ownership. "của <đơn vị/ban>" in a question filters lead_department, e.g.
     -- PTSC Marine, PTSC Quang Ngai, Ban Ke hoach Dau tu, POS, PPS, PV Shipyard.
+    -- A question may name the unit by its ma ban chuc nang instead — KTSX is
+    -- Ban Ky thuat San xuat, TCKT is Ban Tai chinh Ke toan, VP is Phong Van phong.
+    -- Always compare against the full name stored here, never the code.
     lead_department         TEXT,                      -- owning department / unit
     cooperating_department  TEXT,                      -- supporting departments, free text, NOT the owner
     leader_name             TEXT,                      -- review-board leader who commented, usually empty
