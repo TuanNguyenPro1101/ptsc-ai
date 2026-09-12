@@ -41,6 +41,8 @@ export interface ChartConfig {
   /** Rows to plot when they are not the answer's own table (e.g. a breakdown
    *  derived behind a scalar answer). Falls back to the response rows. */
   data?: Record<string, unknown>[] | null;
+  /** Display names for this chart's own keys (merged over column_labels). */
+  labels?: Record<string, string> | null;
 }
 
 /** C2 (Phase 2): drill request payload */

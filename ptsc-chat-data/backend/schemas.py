@@ -117,6 +117,9 @@ class ChartConfig(BaseModel):
     # breakdown derived behind a scalar answer. None (the default) keeps the
     # existing contract: the chart is drawn from the response rows.
     data: Optional[list[dict[str, Any]]] = None
+    # Display names for this chart's own keys, merged over the response's
+    # column_labels — those only cover the answer's table columns.
+    labels: Optional[dict[str, str]] = None
 
 
 class ChartSelection(BaseModel):

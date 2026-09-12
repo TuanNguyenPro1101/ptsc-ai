@@ -659,7 +659,7 @@ export function ResultPanel({ data, isAdmin = false, onDrillClick, onBrushDrill 
                         <h3 className="text-sm font-semibold text-ink">{sanitizeDisplayText(chart.title || '', data.column_labels || {})}</h3>
                         <p className="mt-0.5 text-xs text-ink-soft leading-relaxed">
                           {sanitizeDisplayText(
-                            (chart.description || '').trim() || buildFallbackChartDescription(chart, (chart.data?.length ? chart.data : data.rows) as Record<string, unknown>[], data.column_labels || {}),
+                            (chart.description || '').trim() || buildFallbackChartDescription(chart, (chart.data?.length ? chart.data : data.rows) as Record<string, unknown>[], { ...(data.column_labels || {}), ...(chart.labels || {}) }),
                             data.column_labels || {},
                           )}
                         </p>

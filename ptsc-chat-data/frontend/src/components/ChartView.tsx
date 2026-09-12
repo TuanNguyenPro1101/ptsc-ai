@@ -234,7 +234,7 @@ export function ChartView({
     return formatYAxisByField(field, value);
   };
 
-  const labelForField = (field: string) => columnLabels?.[field] || field;
+  const labelForField = (field: string) => config.labels?.[field] || columnLabels?.[field] || field;
 
   const formatMetricValue = (name: string, value: unknown): string => {
     if (typeof value !== 'number') return String(value ?? '-');
@@ -304,7 +304,7 @@ export function ChartView({
 
   // C2: drill-down helper — only fires when config.drillable + onDrillClick provided
   const primaryYKey = config.y_keys?.[0];
-  const primaryYLabel = primaryYKey ? (columnLabels?.[primaryYKey] || primaryYKey) : undefined;
+  const primaryYLabel = primaryYKey ? (config.labels?.[primaryYKey] || columnLabels?.[primaryYKey] || primaryYKey) : undefined;
 
   const handleBarClick = (barData: any) => {
     if (!config.drillable || !onDrillClick) return;

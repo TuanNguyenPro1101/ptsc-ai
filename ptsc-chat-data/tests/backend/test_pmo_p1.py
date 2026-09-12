@@ -688,3 +688,40 @@ def test_leading_count_with_a_superlative_sets_the_row_limit() -> None:
     assert detect_limit("Có bao nhiêu nhiệm vụ đã quá hạn trên 6 tháng?") == 20
     assert detect_limit("Mỗi ban có bao nhiêu nhiệm vụ?") == 20
     assert detect_limit("Nhiệm vụ nào quá hạn lâu nhất?") == 20
+
+
+def test_a_followup_asking_for_rows_switches_to_the_detail_shape() -> None:
+    """After "Tổng hợp tình hình Ban Thương mại", "những nhiệm vụ quá hạn của ban
+    này là gì?" asks for the rows — inheriting entity_summary made the narrative
+    answer "Không có chỉ số tổng hợp hợp lệ" over a list of real tasks."""
+    import planner
+
+    previous = {
+        "rationale": "heuristic-planner|pmo_shape=entity_summary|pmo_dept=Ban Thương mại"
+        "|pmo_dim=lead_department|pmo_order=desc"
+    }
+    question = "Những nhiệm vụ quá hạn của ban này là gì?"
+    with request_context_scope(RequestContext(org_id=PMO)):
+        plan = planner._apply_pmo_filter_followup_to_fallback(
+            question, planner.heuristic_plan(question), {"previous_planner": previous}
+        )
+    assert "pmo_shape=detail" in plan.rationale
+    assert "pmo_dept=Ban Thương mại" in plan.rationale  # the filter is still inherited
+    assert "pmo_overdue=1" in plan.rationale
+    assert "pmo_dim=" not in plan.rationale
+
+
+def test_a_bare_condition_followup_still_keeps_the_previous_shape() -> None:
+    import planner
+
+    previous = {
+        "rationale": "heuristic-planner|pmo_shape=entity_summary|pmo_dept=Ban Thương mại"
+        "|pmo_dim=lead_department|pmo_order=desc"
+    }
+    question = "Chỉ tính nhiệm vụ trọng tâm thôi"
+    with request_context_scope(RequestContext(org_id=PMO)):
+        plan = planner._apply_pmo_filter_followup_to_fallback(
+            question, planner.heuristic_plan(question), {"previous_planner": previous}
+        )
+    assert "pmo_shape=entity_summary" in plan.rationale
+    assert "pmo_type=TT" in plan.rationale

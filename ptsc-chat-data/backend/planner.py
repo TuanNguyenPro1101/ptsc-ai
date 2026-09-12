@@ -1265,6 +1265,15 @@ _PMO_CARRIED_FILTER_KEYS = (
 _PMO_FILTER_FOLLOWUP_SHAPES = frozenset(
     {"scalar_count", "count_by_dim", "ratio", "ratio_by_dim", "detail", "entity_summary"}
 )
+# A follow-up that asks for the ROWS ("những nhiệm vụ quá hạn của ban này là
+# gì?") must not inherit the previous turn's shape. Observed: after "Tổng hợp
+# tình hình Ban Thương mại" (entity_summary) the follow-up kept entity_summary
+# while the executed SQL was a detail SELECT, and the narrative answered "Không
+# có chỉ số tổng hợp hợp lệ trong kết quả" over a perfectly good list of tasks.
+_PMO_FOLLOWUP_LIST_PATTERN = re.compile(
+    r"liet ke|danh sach|chi tiet|cho toi xem|cho xem|ke ten|neu ten|"
+    r"nhung nhiem vu nao|nhiem vu nao|viec nao|gom nhung gi|gom gi|la gi"
+)
 # A bare condition named in a follow-up ("chỉ tính nhiệm vụ trọng tâm thôi").
 _PMO_FOLLOWUP_CONDITIONS: tuple[tuple[str, str], ...] = (
     (r"trong tam", "pmo_type=TT"),
@@ -1516,10 +1525,12 @@ def _apply_pmo_filter_followup_to_fallback(
         if key in (*_PMO_CARRIED_FILTER_KEYS, "pmo_dept", "pmo_depts", "pmo_group", "pmo_progress")
         and key not in replaced
     ]
+    asks_for_rows = bool(_PMO_FOLLOWUP_LIST_PATTERN.search(ntext))
+    shape = "detail" if asks_for_rows else previous_shape
     return _pmo_build_plan(
         [*carried, *new_tags],
-        shape=previous_shape,
-        dim=previous_tags.get("pmo_dim", ""),
+        shape=shape,
+        dim="" if asks_for_rows else previous_tags.get("pmo_dim", ""),
         metric=previous_tags.get("pmo_metric", "focus_task_ratio"),
         question=question,
         order=previous_tags.get("pmo_order", "desc"),

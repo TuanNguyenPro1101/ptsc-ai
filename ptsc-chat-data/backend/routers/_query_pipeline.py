@@ -681,6 +681,15 @@ async def _resolve_postprocess_results(
                     derived = chart_from_pack(pack)
                 if derived:
                     chart_rows, dim_label, total_groups = derived
+                    if ratio_breakdown:
+                        value_label = field_labels([value_key]).get(value_key) or "Tỷ lệ"
+                    elif breakdown:
+                        source_col = breakdown[2]
+                        value_label = field_labels([source_col]).get(source_col) or "Số lượng"
+                    elif dim_label == "chỉ số":
+                        value_label = "Giá trị"
+                    else:
+                        value_label = "Số hạng mục"
                     ranked = "tỷ lệ cao nhất" if ratio_breakdown else "nhiều nhất"
                     shown = (
                         f"{len(chart_rows)} nhóm {ranked} trong {total_groups}"
@@ -704,6 +713,10 @@ async def _resolve_postprocess_results(
                             ),
                             colors=DEFAULT_CHART_COLORS,
                             data=chart_rows,
+                            labels={
+                                CHART_DIM_KEY: dim_label[:1].upper() + dim_label[1:],
+                                value_key: value_label[:1].upper() + value_label[1:],
+                            },
                         )
                     ]
         except Exception:
