@@ -29,6 +29,8 @@ interface Props {
   webSearchState?: OrgFeatureSettingState | null;
   webSearchMode?: WebSearchMode;
   onWebSearchModeChange?: (mode: WebSearchMode) => void;
+  selectedQueryId?: string | null;
+  onSelectMessage?: (queryId: string | null) => void;
 }
 
 export function ChatPanel({
@@ -53,6 +55,8 @@ export function ChatPanel({
   webSearchState,
   webSearchMode = 'off',
   onWebSearchModeChange,
+  selectedQueryId = null,
+  onSelectMessage,
 }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [showHistory, setShowHistory] = useState(false);
@@ -143,6 +147,8 @@ export function ChatPanel({
             message={msg}
             onRetry={onRetryMessage}
             onClarify={onClarifyMessage}
+            isSelected={Boolean(msg.data?.query_id) && msg.data?.query_id === selectedQueryId}
+            onSelect={onSelectMessage}
           />
         ))}
       </div>

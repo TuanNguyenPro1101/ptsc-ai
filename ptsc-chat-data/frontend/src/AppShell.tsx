@@ -187,7 +187,18 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
     if (!isOffline) saveSnapshot(latestData ?? null, sessions);
   }, [latestData, sessions, isOffline, saveSnapshot]);
 
-  const effectiveLatestData = latestData ?? (isOffline ? snapshot.result : null);
+  // Every assistant turn already carries its own full result (and it is persisted
+  // with the session), but the panel only ever rendered the newest one, so
+  // scrolling back showed nothing. Selecting a turn re-renders it here.
+  const [selectedQueryId, setSelectedQueryId] = useState<string | null>(null);
+  const selectedData = selectedQueryId
+    ? messages.find((m) => m.role === 'assistant' && m.data?.query_id === selectedQueryId)?.data
+    : undefined;
+  const effectiveLatestData = selectedData ?? latestData ?? (isOffline ? snapshot.result : null);
+
+  // A new answer always takes the panel back; otherwise the reply to the question
+  // just asked would land behind a turn the user had pinned earlier.
+  useEffect(() => { setSelectedQueryId(null); }, [latestData?.query_id]);
 
   // C2 (Phase 2): a chart click runs a guarded finer-grain query via the pipeline.
   const handleDrill = async (dimension: string, value: string, yKey?: string, yLabel?: string) => {
@@ -477,6 +488,8 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
           <SheetContent side="left" className="p-0 w-full max-w-[420px] print:hidden">
             <ChatPanel
               messages={messages}
+              selectedQueryId={selectedQueryId ?? latestData?.query_id ?? null}
+              onSelectMessage={setSelectedQueryId}
               suggestions={suggestions}
               onSendMessage={handleSendMessage}
               onRetryMessage={retryMessage}
@@ -514,6 +527,8 @@ export default function AppShell({ showSignOut = false, userEmail }: AppShellPro
           {sidebarOpen && (
             <ChatPanel
               messages={messages}
+              selectedQueryId={selectedQueryId ?? latestData?.query_id ?? null}
+              onSelectMessage={setSelectedQueryId}
               suggestions={suggestions}
               onSendMessage={handleSendMessage}
               onRetryMessage={retryMessage}
