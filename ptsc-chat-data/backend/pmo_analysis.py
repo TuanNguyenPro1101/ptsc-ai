@@ -1,0 +1,320 @@
+"""PMO answer analysis — the LLM narrates, the pipeline owns the numbers.
+
+``pmo_narrative`` writes the grounded conclusion sentence and deliberately clears
+the generic trends/causes/actions (they carried other templates' vocabulary onto
+a task table). This module puts that section back for PMO, without handing the
+model the raw rows:
+
+    rows → deterministic fact pack → LLM (gpt-5.4-mini) → three gates → trends /
+    causes / actions, else the deterministic answer is kept unchanged.
+
+Gates, all applied to every generated line:
+  * digit gate — every number must already occur in the fact pack,
+  * vocabulary gate — no other template's nouns,
+  * shape gate — item counts, length, and the ActionItem contract.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+from decimal import Decimal
+from typing import Any
+
+from config import settings
+from prompts.pmo_analysis import (
+    PMO_ANALYSIS_PROMPT_VERSION,
+    PMO_ANALYSIS_SYSTEM_PROMPT,
+)
+
+logger = logging.getLogger(__name__)
+
+__all__ = ["PMO_ANALYSIS_PROMPT_VERSION", "analyze", "build_fact_pack", "chart_from_pack"]
+
+_MAX_TRENDS = 3
+_MAX_CAUSES = 2
+_MAX_ACTIONS = 3
+_MAX_WORDS = 30
+_TIMEOUT_SECONDS = 9.0
+# "dự án" is absent on purpose: PMO task names legitimately contain it
+# ("Dự án Nhà máy sản xuất cáp ngầm"). The rest belong to the other templates.
+_FOREIGN_TERMS = (
+    "doanh thu",
+    "lợi nhuận",
+    "chi phí",
+    "billing",
+    "hợp đồng",
+    "khách hàng",
+    "đơn hàng",
+    "tồn kho",
+    "sku",
+    "oee",
+    "biên lợi",
+    "dòng tiền",
+    "công nợ",
+)
+_ACTION_TYPES = {"task", "alert", "report"}
+_ACTION_PRIORITIES = {"high", "medium", "low"}
+# Keys the few-shot examples use, so a derived breakdown reads to the model the
+# same way an in-row distribution does.
+_PACK_KEYS = {
+    "lead_department": "theo_ban",
+    "task_group_name": "theo_nhom_cong_viec",
+    "task_type_name": "theo_loai",
+}
+
+
+def _num(value: Any) -> float | None:
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    return None
+
+
+def _pct(part: float, whole: float) -> str:
+    return f"{part * 100 / whole:.1f}".replace(".", ",")
+
+
+def _group_counts(rows: list[dict[str, Any]], column: str) -> tuple[list[dict[str, Any]], int]:
+    counts: dict[str, int] = {}
+    for row in rows:
+        label = str(row.get(column) or "").strip()
+        if label:
+            counts[label] = counts.get(label, 0) + 1
+    ordered = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    return [{"ten": name, "gia_tri": value} for name, value in ordered[:5]], len(ordered)
+
+
+def build_fact_pack(
+    *,
+    question: str,
+    summary: str,
+    scope: str,
+    tags: dict[str, str],
+    rows: list[dict[str, Any]],
+    columns: list[str],
+    breakdown: tuple[list[dict[str, Any]], str, str, str] | None = None,
+) -> dict[str, Any] | None:
+    """Compute every number the model is allowed to say. Returns None when the
+    answer is too thin to analyse."""
+    shape = tags.get("pmo_shape") or ""
+    if not rows:
+        return None
+
+    pack: dict[str, Any] = {
+        "cau_hoi": question,
+        "dang_ket_qua": shape,
+        "pham_vi": scope,
+        "ket_luan": summary,
+    }
+
+    if shape in ("count_by_dim", "ratio_by_dim"):
+        dim_col = next((col for col in columns if isinstance(rows[0].get(col), str)), None)
+        val_col = next(
+            (col for col in columns if col != dim_col and _num(rows[0].get(col)) is not None), None
+        )
+        if not dim_col or not val_col:
+            return None
+        values = [(str(row.get(dim_col) or ""), _num(row.get(val_col))) for row in rows]
+        values = [(name, value) for name, value in values if name and value is not None]
+        if len(values) < 2:
+            return None
+        is_ratio = val_col.endswith("_ratio")
+        total = sum(value for _name, value in values)
+        ranked = sorted(values, key=lambda item: -item[1])
+        pack["so_nhom"] = len(values)
+        if not is_ratio:
+            pack["tong_gia_tri"] = int(total) if float(total).is_integer() else total
+            pack["tong_top3"] = int(sum(value for _n, value in ranked[:3]))
+        pack["xep_hang_cao"] = [
+            {
+                "ten": name,
+                "gia_tri": f"{value * 100:.1f}".replace(".", ",") + "%" if is_ratio else int(value),
+                **({} if is_ratio or not total else {"ty_trong_pct": _pct(value, total)}),
+            }
+            for name, value in ranked[:3]
+        ]
+        pack["xep_hang_thap"] = [
+            {"ten": name, "gia_tri": f"{value * 100:.1f}".replace(".", ",") + "%" if is_ratio else int(value)}
+            for name, value in ranked[-1:]
+        ]
+    elif shape == "detail":
+        pack["tong_hang_muc"] = len(rows)
+        task_codes = {row.get("task_code") for row in rows if row.get("task_code")}
+        if task_codes:
+            pack["tong_nhiem_vu"] = len(task_codes)
+        distribution: dict[str, list[dict[str, Any]]] = {}
+        group_totals: dict[str, int] = {}
+        for key, column in (
+            ("theo_ban", "lead_department"),
+            ("theo_nhom_cong_viec", "task_group_name"),
+            ("theo_loai", "task_type_name"),
+            ("theo_trang_thai", "task_status"),
+            ("theo_tinh_trang_han", "tinh_trang_han"),
+        ):
+            if column not in columns:
+                continue
+            entries, total_groups = _group_counts(rows, column)
+            if len(entries) > 1:
+                distribution[key] = entries
+                group_totals[key] = total_groups
+        if not distribution:
+            return None
+        pack["phan_bo"] = distribution
+        pack["so_nhom_moi_cach_chia"] = group_totals
+    else:
+        # scalar_count / ratio / distinct_count / entity_summary — one row of
+        # aggregates, so the only material for analysis is the derived breakdown.
+        numbers = {
+            col: (int(value) if float(value).is_integer() else round(value, 4))
+            for col in columns
+            if (value := _num(rows[0].get(col))) is not None
+        }
+        if not numbers:
+            return None
+        pack["chi_so"] = numbers
+        if not breakdown:
+            return None
+
+    if breakdown:
+        break_rows, dim_col, value_col, dim_label = breakdown
+        entries = [
+            {"ten": str(row.get(dim_col) or ""), "gia_tri": int(_num(row.get(value_col)) or 0)}
+            for row in break_rows
+        ]
+        entries = [item for item in entries if item["ten"]]
+        if len(entries) > 1:
+            key = _PACK_KEYS.get(dim_col, "theo_ban")
+            pack.setdefault("phan_bo", {})[key] = entries[:5]
+            pack.setdefault("so_nhom_moi_cach_chia", {})[key] = len(entries)
+
+    return pack
+
+
+def allowed_numbers(pack: dict[str, Any]) -> set[str]:
+    """Every numeric token the model may reuse — both as written in the pack and
+    without Vietnamese thousand separators."""
+    raw = json.dumps(pack, ensure_ascii=False)
+    tokens = set(re.findall(r"\d+(?:[.,]\d+)?", raw))
+    for token in list(tokens):
+        tokens.add(token.replace(".", "").replace(",", "."))
+        tokens.add(token.replace(".", ""))
+    return tokens
+
+
+def _digits(text: str) -> set[str]:
+    return set(re.findall(r"\d+(?:[.,]\d+)?", text))
+
+
+def _line_ok(text: str, allowed: set[str]) -> bool:
+    if not text or len(text.split()) > _MAX_WORDS:
+        return False
+    lowered = text.lower()
+    if any(term in lowered for term in _FOREIGN_TERMS):
+        logger.warning("pmo_analysis_vocab_rejected")
+        return False
+    unknown = {
+        token
+        for token in _digits(text)
+        if token not in allowed and token.replace(".", "").replace(",", ".") not in allowed
+    }
+    if unknown:
+        logger.warning("pmo_analysis_digit_rejected tokens=%s", sorted(unknown))
+        return False
+    return True
+
+
+async def _call_llm(payload: str) -> str:
+    from llm import generate_text_sync
+
+    return await asyncio.to_thread(
+        generate_text_sync,
+        kind="insight",
+        system_prompt=PMO_ANALYSIS_SYSTEM_PROMPT,
+        user_prompt=payload,
+        temperature=0.2,
+        max_output_tokens=900,
+    )
+
+
+async def analyze(pack: dict[str, Any]) -> dict[str, Any] | None:
+    """Return {"trends", "causes", "actions"} or None (keep the deterministic answer)."""
+    if not getattr(settings, "PMO_ANALYSIS_ENABLED", False) or not pack:
+        return None
+    try:
+        raw = await asyncio.wait_for(
+            _call_llm(json.dumps(pack, ensure_ascii=False)), timeout=_TIMEOUT_SECONDS
+        )
+        start, end = raw.find("{"), raw.rfind("}")
+        parsed = json.loads(raw[start : end + 1])
+    except Exception:
+        logger.warning("pmo_analysis_failed; deterministic answer kept")
+        return None
+
+    allowed = allowed_numbers(pack)
+    trends = [
+        text
+        for item in (parsed.get("trends") or [])[:_MAX_TRENDS]
+        if _line_ok(text := str(item or "").strip(), allowed)
+    ]
+    causes = [
+        text
+        for item in (parsed.get("causes") or [])[:_MAX_CAUSES]
+        if _line_ok(text := str(item or "").strip(), allowed)
+    ]
+    actions: list[dict[str, Any]] = []
+    for item in (parsed.get("actions") or [])[:_MAX_ACTIONS]:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title") or "").strip()
+        kind = str(item.get("type") or "").strip().lower()
+        priority = str(item.get("priority") or "").strip().lower()
+        if kind not in _ACTION_TYPES or priority not in _ACTION_PRIORITIES:
+            continue
+        if not _line_ok(title, allowed):
+            continue
+        target = item.get("target_id")
+        target = str(target).strip() if target not in (None, "") else None
+        actions.append({"title": title, "type": kind, "priority": priority, "target_id": target})
+
+    if not trends and not actions:
+        return None
+    return {"trends": trends, "causes": causes, "actions": actions}
+
+
+_DIST_LABELS = {
+    "theo_ban": "ban chủ trì",
+    "theo_nhom_cong_viec": "nhóm công việc",
+    "theo_loai": "loại nhiệm vụ",
+    "theo_trang_thai": "trạng thái",
+    "theo_tinh_trang_han": "tình trạng hạn",
+}
+CHART_DIM_KEY = "nhom"
+CHART_VALUE_KEY = "so_hang_muc_count"
+
+
+def chart_from_pack(pack: dict[str, Any]) -> tuple[list[dict[str, Any]], str, int] | None:
+    """Rows for a chart on an answer that has none — (rows, dimension label, total
+    groups). Uses the same distribution the analysis was written from, so the
+    chart cannot disagree with the text."""
+    distribution = pack.get("phan_bo") or {}
+    totals = pack.get("so_nhom_moi_cach_chia") or {}
+    best = max(
+        (key for key in distribution if key in _DIST_LABELS),
+        key=lambda key: (len(distribution[key]), -list(_DIST_LABELS).index(key)),
+        default=None,
+    )
+    if not best:
+        return None
+    rows = [
+        {CHART_DIM_KEY: item["ten"], CHART_VALUE_KEY: item["gia_tri"]}
+        for item in distribution[best]
+        if isinstance(item.get("gia_tri"), (int, float))
+    ]
+    if len(rows) < 2:
+        return None
+    return rows, _DIST_LABELS[best], int(totals.get(best) or len(rows))

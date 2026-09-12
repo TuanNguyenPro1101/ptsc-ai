@@ -113,6 +113,10 @@ class ChartConfig(BaseModel):
     # brushable=True (time-series line/area) means selecting a range re-queries
     # that window through the pipeline. Additive / default-off → backward-compat.
     brushable: bool = False
+    # Rows to plot when they are NOT the answer's own table — e.g. the PMO
+    # breakdown derived behind a scalar answer. None (the default) keeps the
+    # existing contract: the chart is drawn from the response rows.
+    data: Optional[list[dict[str, Any]]] = None
 
 
 class ChartSelection(BaseModel):

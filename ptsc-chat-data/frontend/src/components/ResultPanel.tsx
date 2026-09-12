@@ -78,7 +78,13 @@ type ResultTab = {
 
 function canRenderChart(config: ChartConfig | undefined, unitMetadata?: Record<string, MetricUnit>): boolean {
   const yKeys = config?.y_keys || [];
-  return yKeys.length > 0 && yKeys.every((key) => !!unitMetadata?.[key]);
+  if (yKeys.length === 0) return false;
+  // A chart carrying its own rows describes itself — unit_metadata covers the
+  // answer's table, which those rows are not part of.
+  if (config?.data?.length) {
+    return yKeys.every((key) => config.data!.some((row) => typeof row[key] === 'number'));
+  }
+  return yKeys.every((key) => !!unitMetadata?.[key]);
 }
 
 function formatMetric(value: number): string {
@@ -653,7 +659,7 @@ export function ResultPanel({ data, isAdmin = false, onDrillClick, onBrushDrill 
                         <h3 className="text-sm font-semibold text-ink">{sanitizeDisplayText(chart.title || '', data.column_labels || {})}</h3>
                         <p className="mt-0.5 text-xs text-ink-soft leading-relaxed">
                           {sanitizeDisplayText(
-                            (chart.description || '').trim() || buildFallbackChartDescription(chart, data.rows as Record<string, unknown>[], data.column_labels || {}),
+                            (chart.description || '').trim() || buildFallbackChartDescription(chart, (chart.data?.length ? chart.data : data.rows) as Record<string, unknown>[], data.column_labels || {}),
                             data.column_labels || {},
                           )}
                         </p>
@@ -663,7 +669,7 @@ export function ResultPanel({ data, isAdmin = false, onDrillClick, onBrushDrill 
                         {canRenderChart(chart, data.unit_metadata) ? (
                           <ErrorBoundary area="chart">
                             <Suspense fallback={<ChartSkeleton />}>
-                              <ChartView config={chart} data={data.rows} columnLabels={data.column_labels} unitMetadata={data.unit_metadata} onDrillClick={onDrillClick} onBrushDrill={onBrushDrill} />
+                              <ChartView config={chart} data={chart.data?.length ? chart.data : data.rows} columnLabels={data.column_labels} unitMetadata={data.unit_metadata} onDrillClick={onDrillClick} onBrushDrill={onBrushDrill} />
                             </Suspense>
                           </ErrorBoundary>
                         ) : (

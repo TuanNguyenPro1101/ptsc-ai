@@ -1,0 +1,184 @@
+"""PMO analysis layer — deterministic fact pack, and the gates around the LLM.
+
+The model narrates; it must never be able to put a number on screen that the
+pipeline did not compute, nor another template's vocabulary.
+"""
+from __future__ import annotations
+
+import asyncio
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "backend"))
+
+import pmo_analysis as pa  # noqa: E402
+
+RANK_ROWS = [
+    {"lead_department": "Ban Quản trị Nguồn nhân lực", "so_luong_count": 27},
+    {"lead_department": "Ban Thương mại", "so_luong_count": 24},
+    {"lead_department": "Ban Kỹ thuật Công nghệ", "so_luong_count": 22},
+    {"lead_department": "Ban Pháp chế", "so_luong_count": 4},
+]
+RANK_COLUMNS = ["lead_department", "so_luong_count"]
+
+
+def _rank_pack() -> dict:
+    return pa.build_fact_pack(
+        question="Mỗi ban chủ trì có bao nhiêu nhiệm vụ?",
+        summary="Tổng cộng 77 nhiệm vụ trên 4 ban chủ trì.",
+        scope="Phạm vi: toàn bộ nhiệm vụ (chưa áp dụng điều kiện lọc nào).",
+        tags={"pmo_shape": "count_by_dim"},
+        rows=RANK_ROWS,
+        columns=RANK_COLUMNS,
+    )
+
+
+def _analyze(monkeypatch, payload: str, pack: dict | None = None):
+    async def fake_llm(_payload):
+        return payload
+
+    monkeypatch.setattr(pa, "_call_llm", fake_llm)
+    monkeypatch.setattr(pa.settings, "PMO_ANALYSIS_ENABLED", True)
+    return asyncio.run(pa.analyze(pack if pack is not None else _rank_pack()))
+
+
+def test_fact_pack_computes_the_numbers_the_model_may_use() -> None:
+    pack = _rank_pack()
+    assert pack["so_nhom"] == 4
+    assert pack["tong_gia_tri"] == 77
+    assert pack["tong_top3"] == 73
+    assert pack["xep_hang_cao"][0]["ten"] == "Ban Quản trị Nguồn nhân lực"
+    assert pack["xep_hang_thap"][0]["gia_tri"] == 4
+
+
+def test_fact_pack_is_none_when_a_detail_list_has_nothing_to_group() -> None:
+    assert (
+        pa.build_fact_pack(
+            question="Chi tiết nhiệm vụ 2026-021",
+            summary="Nhiệm vụ 2026-021 có 1 hạng mục.",
+            scope="Phạm vi: nhiệm vụ 2026-021.",
+            tags={"pmo_shape": "detail"},
+            rows=[{"task_code": "2026-021", "lead_department": "Ban Thương mại"}],
+            columns=["task_code", "lead_department"],
+        )
+        is None
+    )
+
+
+def test_a_scalar_answer_without_a_breakdown_has_nothing_to_analyse() -> None:
+    assert (
+        pa.build_fact_pack(
+            question="Bao nhiêu nhiệm vụ quá hạn?",
+            summary="56 nhiệm vụ quá hạn.",
+            scope="Phạm vi: quá hạn.",
+            tags={"pmo_shape": "scalar_count"},
+            rows=[{"so_luong_qua_han_count": 56}],
+            columns=["so_luong_qua_han_count"],
+        )
+        is None
+    )
+
+
+def test_a_derived_breakdown_makes_a_scalar_answer_analysable() -> None:
+    pack = pa.build_fact_pack(
+        question="Bao nhiêu nhiệm vụ quá hạn?",
+        summary="56 nhiệm vụ quá hạn.",
+        scope="Phạm vi: quá hạn.",
+        tags={"pmo_shape": "scalar_count"},
+        rows=[{"so_luong_qua_han_count": 56}],
+        columns=["so_luong_qua_han_count"],
+        breakdown=(
+            [
+                {"lead_department": "Ban Điện", "so_luong_qua_han_count": 9},
+                {"lead_department": "Ban Thương mại", "so_luong_qua_han_count": 7},
+            ],
+            "lead_department",
+            "so_luong_qua_han_count",
+            "ban chủ trì",
+        ),
+    )
+    assert pack is not None
+    assert pack["chi_so"]["so_luong_qua_han_count"] == 56
+    assert pack["phan_bo"]["theo_ban"][0] == {"ten": "Ban Điện", "gia_tri": 9}
+
+
+def test_a_breakdown_that_does_not_reconcile_is_discarded(monkeypatch) -> None:
+    import pmo_breakdown
+
+    async def fake_execute(_db_path, _sql):
+        return (
+            [
+                {"lead_department": "Ban Điện", "so_luong_qua_han_count": 9},
+                {"lead_department": "Ban Thương mại", "so_luong_qua_han_count": 7},
+            ],
+            ["lead_department", "so_luong_qua_han_count"],
+        )
+
+    monkeypatch.setattr("sql_engine._execute_sql_query", fake_execute)
+    monkeypatch.setattr("planner_sql_nonheavy._pmo_task_tracking", lambda *_a, **_k: "SELECT 1")
+    monkeypatch.setattr("workspace_dataset.resolve_workspace_db_path", lambda *_a, **_k: ":memory:")
+    rationale = "pmo_shape=scalar_count|pmo_overdue=1"
+    # 9 + 7 = 16 — the answer said 56, so the chart would contradict the sentence.
+    assert asyncio.run(pmo_breakdown.fetch(rationale=rationale, total=56)) is None
+    matched = asyncio.run(pmo_breakdown.fetch(rationale=rationale, total=16))
+    assert matched is not None
+    assert matched[1:] == ("lead_department", "so_luong_qua_han_count", "ban chủ trì")
+
+
+def test_a_fabricated_number_is_dropped(monkeypatch) -> None:
+    result = _analyze(
+        monkeypatch,
+        '{"trends": ["Ban Thương mại giữ 24 nhiệm vụ.", "Tăng 12% so với kỳ trước."],'
+        ' "causes": [], "actions": []}',
+    )
+    assert result == {
+        "trends": ["Ban Thương mại giữ 24 nhiệm vụ."],
+        "causes": [],
+        "actions": [],
+    }
+
+
+def test_another_templates_vocabulary_is_dropped(monkeypatch) -> None:
+    result = _analyze(
+        monkeypatch,
+        '{"trends": ["Ban Pháp chế thấp nhất với 4 nhiệm vụ.", "Doanh thu của Ban Thương mại dẫn đầu."],'
+        ' "causes": ["Chi phí tăng làm chậm tiến độ."], "actions": []}',
+    )
+    assert result["trends"] == ["Ban Pháp chế thấp nhất với 4 nhiệm vụ."]
+    assert result["causes"] == []
+
+
+def test_actions_must_satisfy_the_action_contract(monkeypatch) -> None:
+    result = _analyze(
+        monkeypatch,
+        '{"trends": ["Ban Thương mại giữ 24 nhiệm vụ."], "causes": [], "actions": ['
+        '{"title": "Đốc thúc Ban Pháp chế cập nhật 4 nhiệm vụ", "type": "task", "priority": "high", "target_id": "Ban Pháp chế"},'
+        '{"title": "Việc không hợp lệ", "type": "email", "priority": "high"},'
+        '{"title": "Rà soát 99 nhiệm vụ tồn", "type": "task", "priority": "low"}]}',
+    )
+    assert result["actions"] == [
+        {
+            "title": "Đốc thúc Ban Pháp chế cập nhật 4 nhiệm vụ",
+            "type": "task",
+            "priority": "high",
+            "target_id": "Ban Pháp chế",
+        }
+    ]
+
+
+def test_unparseable_output_keeps_the_deterministic_answer(monkeypatch) -> None:
+    assert _analyze(monkeypatch, "xin lỗi, tôi không chắc") is None
+
+
+def test_nothing_usable_survives_the_gates_means_no_analysis(monkeypatch) -> None:
+    assert _analyze(monkeypatch, '{"trends": ["Doanh thu tăng 5%."], "causes": [], "actions": []}') is None
+
+
+def test_the_llm_is_not_called_when_the_flag_is_off(monkeypatch) -> None:
+    async def boom(_payload):
+        raise AssertionError("LLM must not be called when PMO_ANALYSIS_ENABLED is off")
+
+    monkeypatch.setattr(pa, "_call_llm", boom)
+    monkeypatch.setattr(pa.settings, "PMO_ANALYSIS_ENABLED", False)
+    assert asyncio.run(pa.analyze(_rank_pack())) is None

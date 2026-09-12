@@ -38,6 +38,9 @@ export interface ChartConfig {
   /** C2 (Phase 2): time-series brush. brushable=true → selecting a range on a
    *  line/area chart re-queries that window through the pipeline. */
   brushable?: boolean;
+  /** Rows to plot when they are not the answer's own table (e.g. a breakdown
+   *  derived behind a scalar answer). Falls back to the response rows. */
+  data?: Record<string, unknown>[] | null;
 }
 
 /** C2 (Phase 2): drill request payload */

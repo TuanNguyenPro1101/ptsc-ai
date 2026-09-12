@@ -60,6 +60,9 @@ class Settings(BaseSettings):
     ENABLE_INSIGHT_FALLBACK_FORCE_MODE: bool = False
     ENABLE_FAST_DETERMINISTIC_POSTPROCESS: bool = True
     PMO_CONTENT_SUMMARY_ENABLED: bool = True
+    # LLM-written trends/causes/actions over a deterministic PMO fact pack
+    # (numbers stay the pipeline's; see pmo_analysis for the gates).
+    PMO_ANALYSIS_ENABLED: bool = True
     REPORT_REVIEW_ENABLED: bool = False
     FAST_POSTPROCESS_MAX_ROWS: int = 25
     # W3b: stream insight summary word-by-word via insight_summary_delta SSE events

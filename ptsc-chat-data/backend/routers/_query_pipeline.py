@@ -24,6 +24,7 @@ from fusion import fuse_responses, run_hybrid_pipelines
 import insight as insight_module
 import sql_engine
 from insight import (
+    DEFAULT_CHART_COLORS,
     _apply_drillable,
     _fallback_chart_configs,
     build_deterministic_insight_payload,
@@ -589,6 +590,92 @@ async def _resolve_postprocess_results(
             logger.exception("pmo narrative failed; fail-open (generic insight kept)")
             return candidate
 
+    async def _maybe_pmo_analysis(
+        candidate: InsightResponse, charts: list[ChartConfig]
+    ) -> tuple[InsightResponse, list[ChartConfig]]:
+        """Put trends/causes/actions back on a PMO answer — LLM-written, over a
+        fact pack this pipeline computed. Numbers, scope and the conclusion
+        sentence stay deterministic; any generated line that invents a number or
+        borrows another template's vocabulary is dropped (see pmo_analysis).
+        """
+        try:
+            from metric_registry import get_current_org_template
+
+            if get_current_org_template() != "pmo_task_tracking":
+                return candidate, charts
+            rationale = str(planner_payload.get("rationale") or "")
+            from pmo_narrative import pmo_tags, scope_sentence
+
+            tags = pmo_tags(rationale)
+            if not tags.get("pmo_shape") or not rows:
+                return candidate, charts
+
+            breakdown = None
+            if not charts and tags.get("pmo_shape") == "scalar_count":
+                # A scalar answer has one row: nothing to chart, and nothing for
+                # the analysis to work with. Derive the SAME count grouped by
+                # department — kept only if it reconciles with the answer's total.
+                # Ratio shapes are excluded: their WHERE differs from a plain
+                # count, so a derived breakdown could never reconcile anyway.
+                import pmo_breakdown
+
+                total = next(
+                    (
+                        value
+                        for col in columns
+                        if col.endswith("_count")
+                        and isinstance(value := rows[0].get(col), (int, float))
+                        and not isinstance(value, bool)
+                    ),
+                    None,
+                )
+                breakdown = await pmo_breakdown.fetch(rationale=rationale, total=total)
+
+            from pmo_analysis import analyze, build_fact_pack
+
+            pack = build_fact_pack(
+                question=question,
+                summary=str(candidate.summary or ""),
+                scope=scope_sentence(tags),
+                tags=tags,
+                rows=rows,
+                columns=columns,
+                breakdown=breakdown,
+            )
+            if pack:
+                analysis = await analyze(pack)
+                if analysis:
+                    candidate = candidate.model_copy(update={
+                        "trends": [*candidate.trends, *analysis["trends"]],
+                        "causes": analysis["causes"],
+                        "actions": [ActionItem(**item) for item in analysis["actions"]],
+                    })
+            if not charts and pack:
+                from pmo_analysis import CHART_DIM_KEY, CHART_VALUE_KEY, chart_from_pack
+
+                derived = chart_from_pack(pack)
+                if derived:
+                    chart_rows, dim_label, total_groups = derived
+                    shown = (
+                        f"{len(chart_rows)} nhóm nhiều nhất trong {total_groups}"
+                        if total_groups > len(chart_rows)
+                        else f"{len(chart_rows)} nhóm"
+                    )
+                    charts = [
+                        ChartConfig(
+                            type="bar",
+                            x_key=CHART_DIM_KEY,
+                            y_keys=[CHART_VALUE_KEY],
+                            title=f"Phân bổ theo {dim_label}",
+                            description=f"Cùng phạm vi với câu trả lời, tách theo {dim_label} ({shown}).",
+                            colors=DEFAULT_CHART_COLORS,
+                            data=chart_rows,
+                        )
+                    ]
+        except Exception:
+            logger.exception("pmo analysis hook failed; deterministic answer kept")
+        return candidate, charts
+
     async def _maybe_pmo_content_summary(candidate: InsightResponse) -> InsightResponse:
         """Run the optional, citation-guarded PMO text digest after narrative.
 
@@ -624,7 +711,7 @@ async def _resolve_postprocess_results(
             points = await summarize(rows, columns_for_summary)
             if points:
                 return candidate.model_copy(update={
-                    "trends": ["✨ Tóm tắt bởi AI (trích từ báo cáo):", *points],
+                    "trends": [*candidate.trends, "✨ Tóm tắt bởi AI (trích từ báo cáo):", *points],
                 })
         except Exception:
             logger.exception("pmo content summary hook failed; deterministic answer kept")
@@ -633,7 +720,9 @@ async def _resolve_postprocess_results(
     if fast_postprocess:
         record_stage_latency("insight", 0)
         record_stage_latency("charts", 0)
-        finalized = _pmo_finalize(_patch_strategy_confidence(fallback_insight))
+        finalized, fallback_charts = await _maybe_pmo_analysis(
+            _pmo_finalize(_patch_strategy_confidence(fallback_insight)), fallback_charts
+        )
         return await _maybe_pmo_content_summary(finalized), fallback_charts
 
     async def _resolve_insight() -> InsightResponse:
@@ -687,7 +776,7 @@ async def _resolve_postprocess_results(
     # Patch confidence with strategy/pipeline features (insight.py only had
     # data-shape features; the planner strategy is the highest signal).
     insight = _patch_strategy_confidence(insight)
-    finalized = _pmo_finalize(insight)
+    finalized, charts = await _maybe_pmo_analysis(_pmo_finalize(insight), charts)
     return await _maybe_pmo_content_summary(finalized), charts
 
 

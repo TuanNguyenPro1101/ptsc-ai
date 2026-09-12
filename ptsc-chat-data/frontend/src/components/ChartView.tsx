@@ -118,7 +118,7 @@ function ChartError({ message }: { message: string }) {
 
 export function ChartView({
   config,
-  data,
+  data: tableRows,
   columnLabels,
   unitMetadata,
   isLoading = false,
@@ -145,6 +145,10 @@ export function ChartView({
 }) {
   const [isCompact, setIsCompact] = useState(false);
   const [visible, setVisible] = useState(false);
+  // A chart usually plots the answer's own rows. config.data carries rows the
+  // backend derived for this chart alone (e.g. the PMO breakdown behind a scalar
+  // answer, where the table has a single row).
+  const data = config.data?.length ? config.data : tableRows;
   const type = config.type;
   const showValueLabels = !isCompact && data.length <= 14 && config.y_keys.length <= 2;
   const showPieLabels = !isCompact && data.length <= 8;
