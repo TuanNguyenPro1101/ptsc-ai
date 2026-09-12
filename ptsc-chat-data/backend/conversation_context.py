@@ -27,6 +27,19 @@ REFINEMENT_MARKERS = re.compile(
     flags=re.IGNORECASE,
 )
 
+# Template-scoped refinement phrasings. The shared markers above cover top-N and
+# time narrowing; PMO users refine by task CATEGORY instead ("chỉ tính nhiệm vụ
+# trọng tâm thôi"), which otherwise drops the conversation context entirely and
+# hands the turn to the LLM planner.
+TEMPLATE_REFINEMENT_MARKERS: dict[str, re.Pattern[str]] = {
+    "pmo_task_tracking": re.compile(
+        r"ch[ỉi]\s*(t[íi]nh|l[ấa]y|xem|l[ọo]c|gi[ữu])|"
+        r"l[ọo]c\s*(l[ạa]i|theo|ri[êe]ng)|"
+        r"b[ỏo]\s*(qua|c[áa]c)\s*",
+        flags=re.IGNORECASE,
+    ),
+}
+
 TOPIC_RESET_MARKERS = re.compile(
     r"(bỏ\s*qua\s*nhóm\s*trên|xem\s*toàn\s*bộ|toàn\s*bộ\s*dữ\s*liệu|all\s*data|ignore\s*previous\s*scope)",
     flags=re.IGNORECASE,
@@ -118,7 +131,13 @@ class SessionContextStore:
 
     @staticmethod
     def _looks_like_refinement_followup(question: str) -> bool:
-        return bool(REFINEMENT_MARKERS.search(question.strip().lower()))
+        text = question.strip().lower()
+        if REFINEMENT_MARKERS.search(text):
+            return True
+        from metric_registry import get_current_org_template
+
+        extra = TEMPLATE_REFINEMENT_MARKERS.get(get_current_org_template() or "")
+        return bool(extra and extra.search(text))
 
     @staticmethod
     def _normalize_detail_level(value: str | None) -> str:

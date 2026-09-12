@@ -1232,6 +1232,28 @@ def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
 # "what about X" doesn't apply to them the same way.
 _PMO_ENTITY_SWAPPABLE_SHAPES = frozenset({"scalar_count", "detail", "ratio", "entity_summary"})
 
+# Filters that survive a follow-up turn (the entity-swap case drops dept/group
+# because it replaces them; the filter-refinement case keeps them).
+_PMO_CARRIED_FILTER_KEYS = (
+    "pmo_type", "pmo_overdue", "pmo_status", "pmo_metric", "pmo_num", "pmo_pop", "pmo_reason",
+    "pmo_origin", "pmo_origin_to", "pmo_origin_at", "pmo_due_q", "pmo_due_m", "pmo_due_within",
+    "pmo_overdue_days", "pmo_overdue_oldest", "pmo_due_unmarked", "pmo_due_none", "pmo_org", "pmo_unit",
+)
+_PMO_FILTER_FOLLOWUP_SHAPES = frozenset(
+    {"scalar_count", "count_by_dim", "ratio", "ratio_by_dim", "detail", "entity_summary"}
+)
+# A bare condition named in a follow-up ("chỉ tính nhiệm vụ trọng tâm thôi").
+_PMO_FOLLOWUP_CONDITIONS: tuple[tuple[str, str], ...] = (
+    (r"trong tam", "pmo_type=TT"),
+    (r"thuong xuyen", "pmo_type=TX"),
+    (r"qua han|tre han", "pmo_overdue=1"),
+    (r"chua cap nhat|chua co trang thai", "pmo_status=no_status"),
+    (r"hoan thanh", "pmo_status=done"),
+    (r"chua co tien trien", "pmo_progress=stalled"),
+    (r"chua giai trinh", "pmo_reason=missing"),
+    (r"da giai trinh", "pmo_reason=present"),
+)
+
 # detect_limit's hardcoded fallback (used by every template) is 20 — right for a
 # "top N customers" ranking over a large, open-ended entity set, wrong for "mỗi ban
 # chủ trì có bao nhiêu nhiệm vụ" over PMO's small, closed dimension set (≤27
@@ -1414,11 +1436,7 @@ def _apply_pmo_context_followup_to_fallback(
 
     carried_tags = [
         f"{key}={value}" for key, value in previous_tags.items()
-        if key in (
-            "pmo_type", "pmo_overdue", "pmo_status", "pmo_metric", "pmo_num", "pmo_pop", "pmo_reason",
-            "pmo_origin", "pmo_origin_to", "pmo_origin_at", "pmo_due_q", "pmo_due_m", "pmo_due_within",
-            "pmo_overdue_days", "pmo_overdue_oldest", "pmo_due_unmarked", "pmo_due_none", "pmo_org", "pmo_unit",
-        )
+        if key in _PMO_CARRIED_FILTER_KEYS
     ]
     if len(new_depts) >= 2:
         carried_tags.append("pmo_depts=" + "~".join(new_depts))
@@ -1435,6 +1453,54 @@ def _apply_pmo_context_followup_to_fallback(
         question=question,
         order=previous_tags.get("pmo_order", "desc"),
         rationale_suffix="pmo-context-followup",
+    )
+
+
+def _apply_pmo_filter_followup_to_fallback(
+    question: str,
+    fallback: QueryPlan,
+    conversation_context: dict[str, Any] | None,
+) -> QueryPlan:
+    """"Chỉ tính nhiệm vụ trọng tâm thôi" — a bare CONDITION with no measure word
+    and no entity of its own, so _pmo_heuristic_plan found no shape. Reuse the
+    previous turn's shape AND dimension, adding the newly named condition.
+    Without this the turn reaches the template-aware LLM planner, which (observed
+    in the golden eval) answered a "mỗi nhóm có bao nhiêu nhiệm vụ" refinement
+    with a focus RATIO plus two invented KPI columns, and the generic insight
+    then narrated it with heavy filler ("đảo chiều", "phản ứng sớm")."""
+    if get_current_org_template() != "pmo_task_tracking":
+        return fallback
+    if "pmo_shape=" in str(fallback.rationale or ""):
+        return fallback
+    if not isinstance(conversation_context, dict):
+        return fallback
+    previous_payload = conversation_context.get("previous_planner")
+    if not isinstance(previous_payload, dict):
+        return fallback
+    previous_tags = _pmo_tags_from_rationale(str(previous_payload.get("rationale", "")))
+    previous_shape = previous_tags.get("pmo_shape", "")
+    if previous_shape not in _PMO_FILTER_FOLLOWUP_SHAPES:
+        return fallback
+
+    ntext = normalize_text(question)
+    new_tags = [tag for pattern, tag in _PMO_FOLLOWUP_CONDITIONS if re.search(pattern, ntext)]
+    if not new_tags:
+        return fallback
+
+    replaced = {tag.split("=", 1)[0] for tag in new_tags}
+    carried = [
+        f"{key}={value}" for key, value in previous_tags.items()
+        if key in (*_PMO_CARRIED_FILTER_KEYS, "pmo_dept", "pmo_depts", "pmo_group", "pmo_progress")
+        and key not in replaced
+    ]
+    return _pmo_build_plan(
+        [*carried, *new_tags],
+        shape=previous_shape,
+        dim=previous_tags.get("pmo_dim", ""),
+        metric=previous_tags.get("pmo_metric", "focus_task_ratio"),
+        question=question,
+        order=previous_tags.get("pmo_order", "desc"),
+        rationale_suffix="pmo-filter-followup",
     )
 
 
@@ -1952,6 +2018,7 @@ async def build_query_plan(
     fallback = _apply_context_metric_inheritance_to_fallback(question, fallback, conversation_context)
     fallback = _apply_resolved_reference_to_fallback(fallback, conversation_context)
     fallback = _apply_pmo_context_followup_to_fallback(question, fallback, conversation_context)
+    fallback = _apply_pmo_filter_followup_to_fallback(question, fallback, conversation_context)
     heuristic_confidence = _heuristic_confidence(fallback, question)
 
     if heuristic_confidence > 0.9:

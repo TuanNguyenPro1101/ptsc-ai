@@ -571,3 +571,55 @@ def test_scalar_count_answer_does_not_rank_the_snapshot_date() -> None:
     )
     assert "24 nhiệm vụ quá hạn" in text
     assert "dẫn đầu" not in text and SNAPSHOT not in text.split("tính đến")[0]
+
+
+def test_bare_condition_followup_stays_deterministic() -> None:
+    """"Chỉ tính nhiệm vụ trọng tâm thôi" after a breakdown must reuse the previous
+    shape AND dimension. Handed to the LLM planner it answered with a focus RATIO
+    plus two invented KPI columns (golden PMO-M3b)."""
+    import planner as planner_module
+
+    with request_context_scope(RequestContext(org_id=PMO)):
+        previous = heuristic_plan("Mỗi nhóm công việc có bao nhiêu nhiệm vụ?")
+        fallback = heuristic_plan("Chỉ tính nhiệm vụ trọng tâm thôi")
+        assert "pmo_shape=" not in fallback.rationale
+        plan = planner_module._apply_pmo_filter_followup_to_fallback(
+            "Chỉ tính nhiệm vụ trọng tâm thôi",
+            fallback,
+            {"previous_planner": previous.model_dump()},
+        )
+    assert "pmo_shape=count_by_dim" in plan.rationale
+    assert "pmo_dim=task_group_name" in plan.rationale
+    assert "pmo_type=TT" in plan.rationale
+
+
+def test_pmo_refinement_phrasing_keeps_conversation_context() -> None:
+    """The shared REFINEMENT_MARKERS only cover top-N and time narrowing, so this
+    turn used to arrive with no conversation context at all."""
+    from conversation_context import SessionContextStore
+
+    with request_context_scope(RequestContext(org_id=PMO)):
+        assert SessionContextStore._looks_like_refinement_followup("Chỉ tính nhiệm vụ trọng tâm thôi")
+    with request_context_scope(RequestContext(org_id="heavy_industry")):
+        assert not SessionContextStore._looks_like_refinement_followup("Chỉ tính nhiệm vụ trọng tâm thôi")
+
+
+def test_pmo_answer_drops_llm_anomalies() -> None:
+    """A single-snapshot task table has no trend anomalies; the LLM's were carrying
+    other templates' vocabulary ("bất thường về doanh thu/billing")."""
+    from pmo_narrative import pmo_postprocess_insight
+    from schemas import InsightResponse
+
+    plan, _ = _plan_sql("Mỗi nhóm công việc có bao nhiêu nhiệm vụ?")
+    stub = InsightResponse(
+        summary="(generic)", trends=[], anomalies=["bất thường về doanh thu/billing"],
+        causes=[], actions=[], confidence=0.9, data_sources=[],
+    )
+    with request_context_scope(RequestContext(org_id=PMO)):
+        out = pmo_postprocess_insight(
+            stub,
+            rows=[{"task_group_name": "Sản xuất kinh doanh", "so_luong_count": 42}],
+            columns=["task_group_name", "so_luong_count"],
+            planner=plan.model_dump(),
+        )
+    assert out.anomalies == []

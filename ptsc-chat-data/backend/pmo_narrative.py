@@ -323,6 +323,10 @@ def pmo_postprocess_insight(
             **insight.model_dump(),
             "summary": f"{scope_sentence(tags)} {summary}".strip(),
             "trends": trends,
+            # The LLM's "anomalies" on a single-snapshot task table are unfounded
+            # commentary, and carry other templates' vocabulary with them
+            # (observed: "bất thường về doanh thu/billing"). Same reason as causes.
+            "anomalies": [],
             "causes": [],
             "actions": [],
         }
