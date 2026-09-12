@@ -245,6 +245,17 @@ async def analyze(pack: dict[str, Any]) -> dict[str, Any] | None:
     """Return {"trends", "causes", "actions"} or None (keep the deterministic answer)."""
     if not getattr(settings, "PMO_ANALYSIS_ENABLED", False) or not pack:
         return None
+    # The pack is derived from the rows, so identical facts → identical analysis.
+    # Keyed by prompt version + CACHE_KEY_VERSION (inside get_named_cache_key).
+    cache_payload = {"prompt": PMO_ANALYSIS_PROMPT_VERSION, "pack": pack}
+    try:
+        from cache import get_named_cache, set_named_cache
+
+        cached = get_named_cache("pmo_analysis", cache_payload)
+        if isinstance(cached, dict):
+            return cached or None
+    except Exception:
+        get_named_cache = set_named_cache = None  # type: ignore[assignment]
     try:
         raw = await asyncio.wait_for(
             _call_llm(json.dumps(pack, ensure_ascii=False)), timeout=_TIMEOUT_SECONDS
@@ -281,9 +292,15 @@ async def analyze(pack: dict[str, Any]) -> dict[str, Any] | None:
         target = str(target).strip() if target not in (None, "") else None
         actions.append({"title": title, "type": kind, "priority": priority, "target_id": target})
 
-    if not trends and not actions:
-        return None
-    return {"trends": trends, "causes": causes, "actions": actions}
+    result = (
+        {"trends": trends, "causes": causes, "actions": actions} if (trends or actions) else {}
+    )
+    try:
+        if set_named_cache:
+            set_named_cache("pmo_analysis", cache_payload, result, int(settings.CACHE_TTL_SECONDS))
+    except Exception:
+        logger.debug("pmo analysis cache write skipped", exc_info=True)
+    return result or None
 
 
 _DIST_LABELS = {

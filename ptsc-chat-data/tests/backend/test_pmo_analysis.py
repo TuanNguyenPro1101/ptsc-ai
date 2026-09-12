@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import sys
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
@@ -34,12 +35,19 @@ def _rank_pack() -> dict:
     )
 
 
-def _analyze(monkeypatch, payload: str, pack: dict | None = None):
+def _analyze(monkeypatch, payload: str, pack: dict | None = None, *, cached: bool = False):
     async def fake_llm(_payload):
         return payload
 
     monkeypatch.setattr(pa, "_call_llm", fake_llm)
     monkeypatch.setattr(pa.settings, "PMO_ANALYSIS_ENABLED", True)
+    if not cached:
+        # Every case below feeds the same fact pack, so a live cache would serve
+        # the first case's answer to all the others.
+        import cache as cache_module
+
+        monkeypatch.setattr(cache_module, "get_named_cache", lambda *_a, **_k: None)
+        monkeypatch.setattr(cache_module, "set_named_cache", lambda *_a, **_k: None)
     return asyncio.run(pa.analyze(pack if pack is not None else _rank_pack()))
 
 
@@ -182,3 +190,22 @@ def test_the_llm_is_not_called_when_the_flag_is_off(monkeypatch) -> None:
     monkeypatch.setattr(pa, "_call_llm", boom)
     monkeypatch.setattr(pa.settings, "PMO_ANALYSIS_ENABLED", False)
     assert asyncio.run(pa.analyze(_rank_pack())) is None
+
+
+def test_the_same_fact_pack_is_analysed_once(monkeypatch) -> None:
+    import cache as cache_module
+
+    store: dict[str, Any] = {}
+    monkeypatch.setattr(cache_module, "get_named_cache", lambda ns, payload: store.get(ns))
+    monkeypatch.setattr(cache_module, "set_named_cache", lambda ns, payload, value, ttl: store.__setitem__(ns, value))
+    first = _analyze(
+        monkeypatch,
+        '{"trends": ["Ban Thương mại giữ 24 nhiệm vụ."], "causes": [], "actions": []}',
+        cached=True,
+    )
+
+    async def boom(_payload):
+        raise AssertionError("a repeated question must not call the LLM again")
+
+    monkeypatch.setattr(pa, "_call_llm", boom)
+    assert asyncio.run(pa.analyze(_rank_pack())) == first
