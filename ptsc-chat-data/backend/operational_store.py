@@ -441,6 +441,43 @@ class OperationalStore:
                 conn.close()
         return _row_to_dict(row)
 
+    def recent_questions(self, limit: int = 200) -> list[str]:
+        """Return recent successful questions for the current tenant only."""
+        safe_limit = max(1, min(int(limit), 500))
+        tenant_id = _current_tenant_id()
+        try:
+            self.ensure_tables()
+            if self.is_postgres:
+                with _postgres_connect() as conn:
+                    rows = conn.execute(
+                        """
+                        SELECT question
+                        FROM public.audit_log
+                        WHERE tenant_id = %s AND status = 'success' AND COALESCE(question, '') <> ''
+                        ORDER BY created_at DESC
+                        LIMIT %s
+                        """,
+                        (tenant_id, safe_limit),
+                    ).fetchall()
+            else:
+                conn = _sqlite_connect(self.db_path)
+                try:
+                    rows = conn.execute(
+                        """
+                        SELECT question
+                        FROM audit_log
+                        WHERE tenant_id = ? AND status = 'success' AND COALESCE(question, '') <> ''
+                        ORDER BY created_at DESC
+                        LIMIT ?
+                        """,
+                        (tenant_id, safe_limit),
+                    ).fetchall()
+                finally:
+                    conn.close()
+            return [str(row["question"] or "") for row in rows if str(row["question"] or "").strip()]
+        except Exception:
+            return []
+
     def has_audit_action(self, *, tenant_id: str, action: str, template_id: str | None = None) -> bool:
         resolved_tenant = str(tenant_id or "").strip() or "default"
         resolved_action = str(action or "").strip()
