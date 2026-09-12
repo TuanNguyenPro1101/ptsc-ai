@@ -692,8 +692,16 @@ async def _resolve_postprocess_results(
                             type="bar",
                             x_key=CHART_DIM_KEY,
                             y_keys=[value_key],
-                            title=("Tỷ lệ theo " if ratio_breakdown else "Phân bổ theo ") + dim_label,
-                            description=f"Cùng phạm vi với câu trả lời, tách theo {dim_label} ({shown}).",
+                            title=(
+                                "Các chỉ số chính"
+                                if dim_label == "chỉ số"
+                                else ("Tỷ lệ theo " if ratio_breakdown else "Phân bổ theo ") + dim_label
+                            ),
+                            description=(
+                                "Các chỉ số tổng hợp của phạm vi đã chọn."
+                                if dim_label == "chỉ số"
+                                else f"Cùng phạm vi với câu trả lời, tách theo {dim_label} ({shown})."
+                            ),
                             colors=DEFAULT_CHART_COLORS,
                             data=chart_rows,
                         )

@@ -167,8 +167,26 @@ def build_fact_pack(
             return None
         pack["phan_bo"] = distribution
         pack["so_nhom_moi_cach_chia"] = group_totals
+    elif shape == "entity_summary":
+        # One entity, several measures — the measures themselves are the material,
+        # so this shape needs no derived breakdown.
+        from pmo_narrative import _ENTITY_SUMMARY_LABELS as ENTITY_LABELS
+
+        row = rows[0]
+        entries = [
+            {"ten": ENTITY_LABELS[col], "gia_tri": int(value)}
+            for col in columns
+            if col in ENTITY_LABELS and (value := _num(row.get(col))) is not None
+        ]
+        if len(entries) < 2:
+            return None
+        entity = next((str(row[col]) for col in columns if isinstance(row.get(col), str)), "")
+        if entity:
+            pack["doi_tuong"] = entity
+        pack["phan_bo"] = {"theo_chi_so": entries}
+        pack["so_nhom_moi_cach_chia"] = {"theo_chi_so": len(entries)}
     else:
-        # scalar_count / ratio / distinct_count / entity_summary — one row of
+        # scalar_count / ratio / distinct_count — one row of
         # aggregates, so the only material for analysis is the derived breakdown.
         numbers = {
             col: (int(value) if float(value).is_integer() else round(value, 4))
@@ -335,6 +353,7 @@ _DIST_LABELS = {
     "theo_loai": "loại nhiệm vụ",
     "theo_trang_thai": "trạng thái",
     "theo_tinh_trang_han": "tình trạng hạn",
+    "theo_chi_so": "chỉ số",
 }
 CHART_DIM_KEY = "nhom"
 CHART_VALUE_KEY = "so_hang_muc_count"

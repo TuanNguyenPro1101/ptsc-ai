@@ -274,3 +274,35 @@ def test_the_ratio_chart_plots_the_ratio_column_highest_first() -> None:
     ]
     assert chart_rows[0]["reported_task_ratio"] == 0.8333
     assert (label, total_groups) == ("ban chủ trì", 3)
+
+
+def test_an_entity_summary_is_analysable_from_its_own_measures() -> None:
+    pack = pa.build_fact_pack(
+        question="Tổng hợp tình hình Ban Thương mại",
+        summary="Tổng hợp Ban Thương mại: 24 nhiệm vụ; 5 nhiệm vụ quá hạn.",
+        scope="Phạm vi: Ban Thương mại.",
+        tags={"pmo_shape": "entity_summary"},
+        rows=[
+            {
+                "lead_department": "Ban Thương mại",
+                "so_luong_count": 24,
+                "so_nhiem_vu_qua_han_count": 5,
+                "so_nhiem_vu_chua_cap_nhat_count": 18,
+            }
+        ],
+        columns=[
+            "lead_department",
+            "so_luong_count",
+            "so_nhiem_vu_qua_han_count",
+            "so_nhiem_vu_chua_cap_nhat_count",
+        ],
+    )
+    assert pack is not None
+    assert pack["doi_tuong"] == "Ban Thương mại"
+    assert pack["phan_bo"]["theo_chi_so"] == [
+        {"ten": "nhiệm vụ", "gia_tri": 24},
+        {"ten": "nhiệm vụ quá hạn", "gia_tri": 5},
+        {"ten": "nhiệm vụ chưa cập nhật trạng thái", "gia_tri": 18},
+    ]
+    chart = pa.chart_from_pack(pack)
+    assert chart is not None and chart[1] == "chỉ số"
