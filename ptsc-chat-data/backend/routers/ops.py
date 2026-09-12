@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import json
+import asyncio
 import logging
-import os
 import re
 from collections import defaultdict
 from statistics import mean
@@ -17,12 +16,7 @@ from data_connector import build_data_connector
 from operational_store import operations_store_type
 from request_intent import classify_request_intent, default_suggested_questions
 from routers._audit import _read_recent_logs
-from routers._deps import (
-    _ops_store,
-    _require_authenticated_access,
-    _require_superadmin,
-    _verify_internal_secret,
-)
+from routers._deps import _ops_store, _require_authenticated_access, _require_superadmin, _verify_internal_secret
 from routers._public import _map_runtime_error
 from schemas import LogsResponse, LogsSummary, QueryLogEntry
 
@@ -62,10 +56,27 @@ def _is_meaningful_query_suggestion(text: str) -> bool:
     return bool(MEANINGFUL_SUGGESTION_PATTERN.search(lowered))
 
 
-def _sanitize_query_suggestions(candidates: list[str], fallback: list[str] | None = None) -> list[str]:
+def _sanitize_query_suggestions(
+    candidates: list[str],
+    fallback: list[str] | None = None,
+    trusted_prefix: list[str] | None = None,
+) -> list[str]:
     fallback_items = fallback or default_suggested_questions()[:3]
     out: list[str] = []
     seen: set[str] = set()
+
+    # Curated template starters are already product-owned copy. Keep them ahead
+    # of learned questions even when the generic analytics classifier does not
+    # recognize a template-specific operational noun such as OEE or SKU.
+    for raw in trusted_prefix or []:
+        normalized = _normalize_suggestion_text(raw)
+        key = normalized.lower()
+        if not normalized or key in seen:
+            continue
+        seen.add(key)
+        out.append(normalized)
+        if len(out) == 3:
+            return out
 
     for raw in candidates:
         normalized = _normalize_suggestion_text(raw)
@@ -176,41 +187,26 @@ async def ops_summary(request: Request):
 
 @router.get("/api/suggestions")
 async def suggestions(request: Request):
-    """Questions this workspace asks most, as chat suggestions.
-
-    Two things guard the answer. The endpoint is authenticated — it used to be
-    open, so anyone could read it. And the query log is filtered to the caller's
-    own org: the log is one shared file across tenants, so mining it without a
-    tenant filter handed one workspace's real questions to another. Lines
-    written before org_id was stamped carry no tenant and are never served.
-    """
+    # Suggestions are user-visible tenant data. Require the same authenticated
+    # access context as /api/query and read learned questions from audit_log,
+    # whose tenant_id filter prevents cross-workspace leakage. The old JSONL
+    # fallback had no tenant key and was therefore unsafe for this endpoint.
     await _require_authenticated_access(request)
-    from request_context import get_current_org_id
+    try:
+        from metric_registry import get_current_org_template
 
-    current_org = str(get_current_org_id() or "").strip()
-    if current_org and os.path.exists(settings.LOG_FILE):
-        try:
-            with open(settings.LOG_FILE, "r", encoding="utf-8") as f:
-                lines = f.readlines()
-                freq: dict[str, int] = {}
-                for line in lines:
-                    try:
-                        entry = json.loads(line)
-                        if str(entry.get("org_id") or "").strip() != current_org:
-                            continue
-                        q = entry.get("question", "")
-                        if q:
-                            freq[q] = freq.get(q, 0) + 1
-                    except Exception:
-                        pass
-                sorted_qs = sorted(freq.items(), key=lambda x: x[1], reverse=True)
-                if sorted_qs:
-                    learned = [k for k, v in sorted_qs]
-                    return {"suggestions": _sanitize_query_suggestions(learned)}
-        except Exception:
-            pass
-
-    return {"suggestions": _sanitize_query_suggestions([])}
+        template_starters = default_suggested_questions(get_current_org_template()) or []
+    except Exception:
+        template_starters = []
+    fallback = template_starters or None
+    learned = await asyncio.to_thread(_ops_store().recent_questions, 200)
+    return {
+        "suggestions": _sanitize_query_suggestions(
+            learned,
+            fallback=fallback,
+            trusted_prefix=template_starters,
+        )
+    }
 
 
 @router.get("/api/internal/logs", response_model=LogsResponse)

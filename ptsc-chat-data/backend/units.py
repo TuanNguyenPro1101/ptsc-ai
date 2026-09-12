@@ -207,6 +207,16 @@ def build_unit_metadata(rows: list[dict[str, Any]], columns: list[str]) -> dict[
     return metadata
 
 
+def format_percent_vi(value: float, precision: int = 1) -> str:
+    """A share already expressed in percent, in Vietnamese decimal notation.
+
+    Narrative text is read next to values formatted by `format_value_for_column`,
+    which uses a comma. An f-string "%.1f" here printed "53.7%" beside "1.234"
+    in the same sentence.
+    """
+    return f"{_format_number(float(value), precision)}%"
+
+
 def format_value_for_column(column: str, value: Any) -> str:
     unit = build_metric_unit(column, value)
     if unit.raw_value is None:

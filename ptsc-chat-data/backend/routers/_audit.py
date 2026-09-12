@@ -255,15 +255,9 @@ def _append_query_log(
     schema_validation_failures = sum(1 for reason in reasons if reason == "schema_mismatch")
     sql_timeout = sum(1 for reason in reasons if reason == "sql_timeout")
 
-    # org_id is what makes this line attributable. /api/suggestions mines this
-    # log for "questions people here ask"; without a tenant on every line it
-    # served one workspace's real questions to another.
-    from request_context import get_current_org_id
-
     log_entry = {
         "ts": datetime.now().isoformat(),
         "query_id": query_id,
-        "org_id": get_current_org_id() or "",
         "question": req.question,
         "session_hash": hashlib.sha256(req.session_id.encode("utf-8")).hexdigest(),
         "question_hash": hashlib.sha256(req.question.strip().lower().encode("utf-8")).hexdigest(),

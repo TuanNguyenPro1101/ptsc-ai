@@ -899,6 +899,13 @@ def field_label(field: str) -> str:
   known = FIELD_METADATA.get(key, {}).get("label")
   if known:
     return known
+  try:
+    from metric_registry import template_metric_labels
+    template_label = template_metric_labels().get(key)
+    if template_label:
+      return template_label
+  except Exception:
+    pass
   return _humanize_field_name(key)
 
 
