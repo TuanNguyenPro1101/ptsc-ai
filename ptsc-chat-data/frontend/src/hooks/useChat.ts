@@ -387,6 +387,11 @@ export function buildAssistantBubbleContent(data: QueryResponse): string {
     return 'Đã phân tích dữ liệu bảng; phần tài liệu chưa có nguồn đủ phù hợp.';
   }
 
+  // The chat thread is the only record of earlier turns — the result panel holds
+  // one answer at a time. A bubble reading "Đã phân tích xong dữ liệu." made the
+  // whole scrollback unreadable, while the answer was sitting in data.insight.
+  const summary = String(data.insight?.summary || '').trim();
+  if (summary && summary !== EMPTY_INSIGHT_SUMMARY) return summary;
   return data.direct_response || 'Đã phân tích xong dữ liệu.';
 }
 
