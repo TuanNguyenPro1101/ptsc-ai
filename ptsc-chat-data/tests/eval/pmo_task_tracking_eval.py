@@ -129,13 +129,29 @@ def _ask(api: str, question: str, session_id: str) -> dict[str, Any]:
         return {"_http": exc.code, "_detail": detail if isinstance(detail, str) else json.dumps(detail, ensure_ascii=False)}
 
 
-def _visible_text(resp: dict[str, Any]) -> str:
+# The AI content digest is labelled to the user as quoting the report and is
+# citation-gated to rows that exist. PTSC's own task text says "doanh thu",
+# "công nợ", "biên lợi nhuận" — quoting the customer's words back is not a
+# template leak. The vocabulary gate targets text ORCA itself writes, so the
+# block under this marker is excluded from it (and only from it: its numbers and
+# citations are still graded by _grade_answer).
+_AI_CONTENT_MARKER = "Tóm tắt bởi AI"
+
+
+def _visible_text(resp: dict[str, Any], *, include_ai_quotes: bool = True) -> str:
     parts: list[str] = [str(resp.get("_detail") or "")]
     insight = resp.get("insight") or {}
     if isinstance(insight, dict):
         parts.append(str(insight.get("summary") or ""))
         for key in ("trends", "anomalies", "causes"):
-            parts.extend(str(x) for x in insight.get(key) or [])
+            values = [str(x) for x in insight.get(key) or []]
+            if key == "trends" and not include_ai_quotes:
+                marker_at = next(
+                    (i for i, value in enumerate(values) if _AI_CONTENT_MARKER in value), None
+                )
+                if marker_at is not None:
+                    values = values[:marker_at]
+            parts.extend(values)
         parts.extend(str((a or {}).get("title") or "") for a in insight.get("actions") or [])
     for chart in resp.get("charts") or []:
         if isinstance(chart, dict):
@@ -162,7 +178,8 @@ def _grade(item: dict[str, Any], expected: dict[str, Any] | None, resp: dict[str
     narrative artefact never hides whether the numbers underneath are right."""
     ok, reason = _grade_answer(item, expected, resp)
     allow = {a.lower() for a in item.get("allow_text") or []}
-    leaked = [w for w in HEAVY_VOCAB if w not in allow and w in _visible_text(resp).lower()]
+    authored = _visible_text(resp, include_ai_quotes=False).lower()
+    leaked = [w for w in HEAVY_VOCAB if w not in allow and w in authored]
     if leaked:
         return False, f"{'answer ok' if ok else reason} | off-template text: {leaked}"
     return ok, reason

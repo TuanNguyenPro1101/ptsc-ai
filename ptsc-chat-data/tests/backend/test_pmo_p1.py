@@ -673,3 +673,18 @@ def test_code_lookup_scope_does_not_claim_an_unapplied_filter() -> None:
     assert "có đề xuất" not in lookup_scope
     assert "2026-245" in lookup_scope
     assert "có đề xuất, kiến nghị" in scope_sentence(_pmo_tags_from_rationale(asked.rationale))
+
+
+def test_leading_count_with_a_superlative_sets_the_row_limit() -> None:
+    """"5 ban nào có nhiều nhiệm vụ nhất?" returned 20 rows. detect_limit only
+    recognised "top N" and a list of heavy_industry nouns, so every other
+    template quietly showed four times what the question asked for."""
+    from planner_intent import detect_limit
+
+    assert detect_limit("5 ban nào có nhiều nhiệm vụ nhất?") == 5
+    assert detect_limit("3 nhóm công việc nhiều nhiệm vụ nhất?") == 3
+    assert detect_limit("Liệt kê 15 nhiệm vụ quá hạn mới nhất") == 15
+    # A measurement inside the question is not a row count.
+    assert detect_limit("Có bao nhiêu nhiệm vụ đã quá hạn trên 6 tháng?") == 20
+    assert detect_limit("Mỗi ban có bao nhiêu nhiệm vụ?") == 20
+    assert detect_limit("Nhiệm vụ nào quá hạn lâu nhất?") == 20

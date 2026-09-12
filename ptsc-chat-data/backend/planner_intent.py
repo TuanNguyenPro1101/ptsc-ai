@@ -697,6 +697,21 @@ def detect_limit(question: str) -> int:
         value = int(cardinal_match.group(1))
         return max(1, min(100, value))
 
+    # "5 ban nào có nhiều nhiệm vụ nhất?" — a leading count with a ranking cue.
+    # The cardinal pattern above only knows heavy_industry nouns, so on every
+    # other template this fell back to 20 and quietly showed four times what the
+    # question asked for. The count must LEAD the question and a superlative must
+    # be present, so a measurement further in ("quá hạn trên 6 tháng") is not read
+    # as a row count.
+    leading_match = re.search(
+        r"^\s*(?:cho\s*toi\s*|cho\s*tôi\s*|xem\s*|liet\s*ke\s*|liệt\s*kê\s*)?(\d+)\s+[^\d\s]",
+        search_text,
+        flags=re.IGNORECASE | re.MULTILINE,
+    )
+    if leading_match and re.search(r"\bnhat\b|\bnhất\b", search_text, flags=re.IGNORECASE):
+        value = int(leading_match.group(1))
+        return max(1, min(100, value))
+
     return 20
 
 
