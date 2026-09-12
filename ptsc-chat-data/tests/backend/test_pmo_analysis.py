@@ -209,3 +209,68 @@ def test_the_same_fact_pack_is_analysed_once(monkeypatch) -> None:
 
     monkeypatch.setattr(pa, "_call_llm", boom)
     assert asyncio.run(pa.analyze(_rank_pack())) == first
+
+
+RATIO_ROWS = [
+    {"lead_department": "Ban Pháp chế", "reported_task_ratio": 0.8333, "so_luong_count": 6},
+    {"lead_department": "PV Security", "reported_task_ratio": 0.6667, "so_luong_count": 3},
+    {"lead_department": "Ban Thương mại", "reported_task_ratio": 0.25, "so_luong_count": 24},
+]
+
+
+def test_a_ratio_breakdown_must_cover_the_same_population(monkeypatch) -> None:
+    import pmo_breakdown
+
+    async def fake_run(*_a, **_k):
+        return RATIO_ROWS, ["lead_department", "reported_task_ratio", "so_luong_count"]
+
+    monkeypatch.setattr(pmo_breakdown, "_run", fake_run)
+    rationale = "pmo_shape=ratio|pmo_metric=reported_task_ratio"
+    # 6 + 3 + 24 = 33 — the answer divided by 389, so this is not the same rows.
+    assert asyncio.run(pmo_breakdown.fetch_ratio(rationale=rationale, denominator=389)) is None
+    matched = asyncio.run(pmo_breakdown.fetch_ratio(rationale=rationale, denominator=33))
+    assert matched is not None
+    assert matched[1:] == ("lead_department", "reported_task_ratio", "so_luong_count", "ban chủ trì")
+
+
+def _ratio_pack() -> dict:
+    return pa.build_fact_pack(
+        question="Tỷ lệ nhiệm vụ đã báo cáo kết quả?",
+        summary="tỷ lệ đã báo cáo kết quả: 33,0% (11/33 nhiệm vụ).",
+        scope="Phạm vi: toàn bộ nhiệm vụ.",
+        tags={"pmo_shape": "ratio"},
+        rows=[{"reported_task_ratio": 0.33, "so_luong_count": 33}],
+        columns=["reported_task_ratio", "so_luong_count"],
+        ratio_breakdown=(
+            RATIO_ROWS,
+            "lead_department",
+            "reported_task_ratio",
+            "so_luong_count",
+            "ban chủ trì",
+        ),
+    )
+
+
+def test_a_ratio_pack_carries_the_denominators_and_flags_small_samples() -> None:
+    pack = _ratio_pack()
+    assert pack["ty_le_theo_nhom"]["theo_ban"][0] == {
+        "ten": "Ban Pháp chế",
+        "ty_le": "83,3%",
+        "mau_so": 6,
+    }
+    # A 66,7% on 3 tasks is not news, and the model is told so by name.
+    assert pack["nhom_mau_nho"] == ["PV Security"]
+
+
+def test_the_ratio_chart_plots_the_ratio_column_highest_first() -> None:
+    pack = _ratio_pack()
+    chart = pa.ratio_chart_from_pack(pack, RATIO_ROWS, "lead_department", "reported_task_ratio")
+    assert chart is not None
+    chart_rows, label, total_groups = chart
+    assert [row[pa.CHART_DIM_KEY] for row in chart_rows] == [
+        "Ban Pháp chế",
+        "PV Security",
+        "Ban Thương mại",
+    ]
+    assert chart_rows[0]["reported_task_ratio"] == 0.8333
+    assert (label, total_groups) == ("ban chủ trì", 3)

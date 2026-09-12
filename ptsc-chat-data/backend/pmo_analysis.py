@@ -98,6 +98,7 @@ def build_fact_pack(
     rows: list[dict[str, Any]],
     columns: list[str],
     breakdown: tuple[list[dict[str, Any]], str, str, str] | None = None,
+    ratio_breakdown: tuple[list[dict[str, Any]], str, str, str, str] | None = None,
 ) -> dict[str, Any] | None:
     """Compute every number the model is allowed to say. Returns None when the
     answer is too thin to analyse."""
@@ -177,8 +178,33 @@ def build_fact_pack(
         if not numbers:
             return None
         pack["chi_so"] = numbers
-        if not breakdown:
+        if not breakdown and not ratio_breakdown:
             return None
+
+    if ratio_breakdown:
+        ratio_rows, ratio_dim, ratio_col, den_col, ratio_label = ratio_breakdown
+        ranked_ratio = sorted(
+            (
+                {
+                    "ten": str(row.get(ratio_dim) or ""),
+                    "ty_le": f"{float(row[ratio_col]) * 100:.1f}".replace(".", ",") + "%",
+                    "mau_so": int(_num(row.get(den_col)) or 0),
+                    "_sort": float(row[ratio_col]),
+                }
+                for row in ratio_rows
+                if _num(row.get(ratio_col)) is not None and str(row.get(ratio_dim) or "")
+            ),
+            key=lambda item: -item["_sort"],
+        )
+        entries = [
+            {key: value for key, value in item.items() if key != "_sort"} for item in ranked_ratio
+        ]
+        if len(entries) > 1:
+            key = _PACK_KEYS.get(ratio_dim, "theo_ban")
+            pack.setdefault("ty_le_theo_nhom", {})[key] = entries[:5]
+            pack.setdefault("so_nhom_moi_cach_chia", {})[key] = len(entries)
+            # The tail matters on a ratio: a 100% group of 2 tasks is not news.
+            pack["nhom_mau_nho"] = [item["ten"] for item in entries if item["mau_so"] < 5][:5]
 
     if breakdown:
         break_rows, dim_col, value_col, dim_label = breakdown
@@ -312,6 +338,31 @@ _DIST_LABELS = {
 }
 CHART_DIM_KEY = "nhom"
 CHART_VALUE_KEY = "so_hang_muc_count"
+
+
+CHART_RATIO_KEY = "ty_le"
+
+
+def ratio_chart_from_pack(
+    pack: dict[str, Any], rows: list[dict[str, Any]], dim_col: str, ratio_col: str
+) -> tuple[list[dict[str, Any]], str, int] | None:
+    """Rows for a ratio breakdown chart — (rows, dimension label, total groups).
+
+    Plots the raw ratio column so the unit family (…_ratio → %) still applies.
+    """
+    label_key = next(iter(pack.get("ty_le_theo_nhom") or {}), None)
+    if not label_key:
+        return None
+    ordered = sorted(
+        (row for row in rows if _num(row.get(ratio_col)) is not None and row.get(dim_col)),
+        key=lambda row: -float(row[ratio_col]),
+    )
+    if len(ordered) < 2:
+        return None
+    chart_rows = [
+        {CHART_DIM_KEY: str(row[dim_col]), ratio_col: float(row[ratio_col])} for row in ordered[:8]
+    ]
+    return chart_rows, _DIST_LABELS.get(label_key, "ban chủ trì"), len(ordered)
 
 
 def chart_from_pack(pack: dict[str, Any]) -> tuple[list[dict[str, Any]], str, int] | None:

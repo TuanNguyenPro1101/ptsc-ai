@@ -611,6 +611,19 @@ async def _resolve_postprocess_results(
                 return candidate, charts
 
             breakdown = None
+            ratio_breakdown = None
+            if not charts and tags.get("pmo_shape") == "ratio":
+                # A ratio answer has no total to add up, so the derived breakdown
+                # is reconciled on the population it was divided by.
+                import pmo_breakdown
+
+                den_col = next(
+                    (col for col in ("so_hang_muc_count", "so_luong_count") if col in columns), None
+                )
+                ratio_breakdown = await pmo_breakdown.fetch_ratio(
+                    rationale=rationale,
+                    denominator=rows[0].get(den_col) if den_col else None,
+                )
             if not charts and tags.get("pmo_shape") == "scalar_count":
                 # A scalar answer has one row: nothing to chart, and nothing for
                 # the analysis to work with. Derive the SAME count grouped by
@@ -641,6 +654,7 @@ async def _resolve_postprocess_results(
                 rows=rows,
                 columns=columns,
                 breakdown=breakdown,
+                ratio_breakdown=ratio_breakdown,
             )
             if pack:
                 analysis = await analyze(pack)
@@ -651,13 +665,25 @@ async def _resolve_postprocess_results(
                         "actions": [ActionItem(**item) for item in analysis["actions"]],
                     })
             if not charts and pack:
-                from pmo_analysis import CHART_DIM_KEY, CHART_VALUE_KEY, chart_from_pack
+                from pmo_analysis import (
+                    CHART_DIM_KEY,
+                    CHART_VALUE_KEY,
+                    chart_from_pack,
+                    ratio_chart_from_pack,
+                )
 
-                derived = chart_from_pack(pack)
+                value_key = CHART_VALUE_KEY
+                if ratio_breakdown:
+                    ratio_rows, ratio_dim, ratio_col, _den_col, _label = ratio_breakdown
+                    value_key = ratio_col
+                    derived = ratio_chart_from_pack(pack, ratio_rows, ratio_dim, ratio_col)
+                else:
+                    derived = chart_from_pack(pack)
                 if derived:
                     chart_rows, dim_label, total_groups = derived
+                    ranked = "tỷ lệ cao nhất" if ratio_breakdown else "nhiều nhất"
                     shown = (
-                        f"{len(chart_rows)} nhóm nhiều nhất trong {total_groups}"
+                        f"{len(chart_rows)} nhóm {ranked} trong {total_groups}"
                         if total_groups > len(chart_rows)
                         else f"{len(chart_rows)} nhóm"
                     )
@@ -665,8 +691,8 @@ async def _resolve_postprocess_results(
                         ChartConfig(
                             type="bar",
                             x_key=CHART_DIM_KEY,
-                            y_keys=[CHART_VALUE_KEY],
-                            title=f"Phân bổ theo {dim_label}",
+                            y_keys=[value_key],
+                            title=("Tỷ lệ theo " if ratio_breakdown else "Phân bổ theo ") + dim_label,
                             description=f"Cùng phạm vi với câu trả lời, tách theo {dim_label} ({shown}).",
                             colors=DEFAULT_CHART_COLORS,
                             data=chart_rows,
