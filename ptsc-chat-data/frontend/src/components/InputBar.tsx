@@ -43,11 +43,14 @@ export function InputBar({
   const textRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    if (textRef.current) {
-      textRef.current.style.height = 'auto';
-      textRef.current.style.height =
-        Math.min(textRef.current.scrollHeight, 140) + 'px';
-    }
+    const el = textRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    // An empty box must sit at its one-line minimum. A long placeholder wraps in
+    // a narrow chat column, so sizing to scrollHeight would inflate the composer
+    // before the user has typed anything.
+    if (!val) return;
+    el.style.height = Math.min(el.scrollHeight, 140) + 'px';
   }, [val]);
 
   const canInteractWithWebSearch = Boolean(webSearchState?.allowed && webSearchState?.enabled && onWebSearchModeChange);
@@ -81,7 +84,7 @@ export function InputBar({
             }
           }}
           placeholder={
-            placeholder || 'Hỏi về doanh thu, chi phí, vận hành hoặc KPI...'
+            placeholder || 'Nhập câu hỏi về dữ liệu trong workspace...'
           }
           disabled={disabled}
           aria-label="Ô nhập câu hỏi phân tích dữ liệu"
