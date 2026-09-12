@@ -190,3 +190,40 @@ def test_lineage_has_5_fields(tmp_db):
     assert set(fetched.lineage.keys()) == {"query_id", "semantic_version", "dataset_version", "cache_key", "prompt_version"}
     assert fetched.lineage["query_id"] == "q1"
     assert fetched.lineage["cache_key"] == "sql-v36-org-memory"
+
+
+def test_export_escapes_tenant_authored_html(tmp_db):
+    """Artifact titles, narratives and citations are tenant-authored. The export
+    is opened as a document in the user's browser, so an unescaped <script> in
+    any of them executes."""
+    db_path, mock_settings = tmp_db
+    with patch("artifact_store.settings", mock_settings), \
+         patch("artifact_store.get_current_org_id", return_value="tenant_a"), \
+         patch("artifact_store.get_current_user_id", return_value="agent"):
+        art = create_artifact(
+            type="investigation",
+            title="<script>alert('title')</script>",
+            summary="<img src=x onerror=alert('summary')>",
+            content_json={
+                "findings": ["<script>alert('finding')</script>"],
+                "narrative": "<svg onload=alert('narrative')>",
+                "recommendations": ["<iframe src=javascript:alert(1)>"],
+            },
+            evidence=[{
+                "source_type": "sql",
+                "source_ref": "SELECT 1",
+                "citation": "<script>alert('citation')</script>",
+                "confidence": 1.0,
+            }],
+            lineage={"snapshot": "<script>alert('lineage')</script>"},
+        )
+        html = export_artifact_html(art.id)
+
+    assert html is not None
+    for payload in ("title", "summary", "finding", "narrative", "citation", "lineage"):
+        assert f"alert('{payload}')" not in html, payload
+    # No tenant-authored tag survives as markup; the attributes stay as inert text.
+    for tag in ("<script>", "<img", "<svg", "<iframe"):
+        assert tag not in html, tag
+    # The text is still present, just inert.
+    assert "&lt;script&gt;" in html
