@@ -9,6 +9,7 @@ from units import (
   CURRENCY_COLUMNS,
   RATIO_COLUMNS,
   build_unit_metadata,
+  format_percent_vi,
   format_value_for_column,
   metric_family_for_column,
 )
@@ -1141,7 +1142,7 @@ def _build_chart_description(
     top_share = (max_value / total * 100) if total else 0
     return (
       f"Biểu đồ cơ cấu {primary_label} theo {x_label}: tổng đạt {_format_value_for_column(primary_key, total)}, "
-      f"nhóm cao nhất là {max_label} với {_format_value_for_column(primary_key, max_value)} ({top_share:.1f}%)."
+      f"nhóm cao nhất là {max_label} với {_format_value_for_column(primary_key, max_value)} ({format_percent_vi(top_share)})."
     )
 
   headline = _by(", ".join(y_labels))
@@ -1158,7 +1159,7 @@ def _build_chart_description(
     total = sum(primary_values)
     if total and len(rows) <= 12:
       top_share = max_value / total * 100
-      description += f"; {max_label} chiếm {top_share:.1f}% trên tổng {_format_value_for_column(primary_key, total)}."
+      description += f"; {max_label} chiếm {format_percent_vi(top_share)} trên tổng {_format_value_for_column(primary_key, total)}."
     else:
       description += "."
   else:
@@ -1169,9 +1170,9 @@ def _build_chart_description(
     else:
       pct_change = ((last_value - first_value) / abs(first_value)) * 100
       if pct_change > 1:
-        trend_phrase = f"tăng {pct_change:.1f}%"
+        trend_phrase = f"tăng {format_percent_vi(pct_change)}"
       elif pct_change < -1:
-        trend_phrase = f"giảm {abs(pct_change):.1f}%"
+        trend_phrase = f"giảm {format_percent_vi(abs(pct_change))}"
       else:
         trend_phrase = "gần như đi ngang"
 
@@ -1666,7 +1667,7 @@ def build_deterministic_insight_payload(
     ]
   if len(metric_values) >= 2:
     summary_parts.append(
-      f"Khoảng cách giữa vị trí đầu và cuối trong nhóm top {len(rows)} là {_format_value_for_column(metric_column, top_value - low_value)}."
+      f"Khoảng cách giữa vị trí đầu và cuối trong {len(rows)} {dimension_label.lower()} là {_format_value_for_column(metric_column, top_value - low_value)}."
     )
 
   trends: list[str] = []
@@ -1681,7 +1682,7 @@ def build_deterministic_insight_payload(
       avg_margin = sum(margin_values) / len(margin_values)
       top_margin_row = max(rows, key=lambda row: _coerce_number(row.get("margin")) or float("-inf"))
       low_margin_row = min(rows, key=lambda row: _coerce_number(row.get("margin")) or float("inf"))
-      summary_parts.append(f"Biên lợi nhuận trung bình của nhóm top đạt {avg_margin * 100:.1f}%.")
+      summary_parts.append(f"Biên lợi nhuận trung bình của {len(rows)} {dimension_label.lower()} đạt {format_percent_vi(avg_margin * 100)}.")
       trends.append(
         f"Biên lợi nhuận dao động từ {_format_value_for_column('margin', low_margin_row.get('margin'))} đến {_format_value_for_column('margin', top_margin_row.get('margin'))}."
       )
@@ -1744,7 +1745,7 @@ def build_deterministic_insight_payload(
   if metric_values:
     total_metric = sum(value for value, _ in metric_values)
     concentration = (top_value / total_metric * 100.0) if total_metric else 0.0
-    trends.append(f"{top_name} chiếm {concentration:.1f}% tổng {metric_label.lower()} của nhóm top.")
+    trends.append(f"{top_name} chiếm {format_percent_vi(concentration)} tổng {metric_label.lower()} của {len(rows)} {dimension_label.lower()} trong kết quả.")
     if concentration >= 30:
       causes.append(f"Kết quả đang tập trung nhiều vào {top_name}, cho thấy cơ cấu hiệu quả chưa phân tạn đều.")
       actions.append(
@@ -1772,7 +1773,7 @@ def build_deterministic_insight_payload(
   if not actions:
     actions.append(
       ActionItem(
-        title=f"Theo dõi định kỳ nhóm top {len(rows)} {dimension_label.lower()} theo {metric_label.lower()} để phản ứng sớm khi xu hướng đảo chiều.",
+        title=f"Theo dõi định kỳ {len(rows)} {dimension_label.lower()} theo {metric_label.lower()} ở các kỳ báo cáo tiếp theo.",
         type="report",
         priority="low",
         target_id=_pick_target_id(top_row, dimension_column),

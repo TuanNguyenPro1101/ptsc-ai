@@ -138,3 +138,26 @@ def test_template_starters_precede_learned_suggestions(monkeypatch) -> None:
 
     starters = default_suggested_questions("mechanical_manufacturing")
     assert result["suggestions"][:3] == starters[:3]
+
+
+def test_percentages_use_vietnamese_decimal_notation():
+    """Narrative text sits next to values formatted by format_value_for_column,
+    which uses a comma. An f-string "%.1f" printed "53.7%" beside "1.234" in the
+    same sentence."""
+    from units import format_percent_vi
+
+    assert format_percent_vi(53.7) == "53,7%"
+    assert format_percent_vi(25.0) == "25,0%"
+    # Vietnamese groups thousands with a dot and separates decimals with a comma.
+    assert format_percent_vi(1234.5) == "1.234,5%"
+
+
+def test_narrative_never_calls_the_whole_result_a_top_group():
+    """"nhóm top 27" when all 27 departments are on screen is wrong, and the
+    default action promised early reaction to a trend reversal on data that
+    holds a single period."""
+    import insight as insight_module
+
+    source = Path(insight_module.__file__).read_text(encoding="utf-8")
+    for phrase in ("nhóm top", "phản ứng sớm", "xu hướng đảo chiều"):
+        assert phrase not in source, phrase
