@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type KeyboardEvent } from 'react';
 import { Message, FeedbackRating, ClarifyOption } from '../types';
 import { AlertCircle, CheckCircle2, Loader2, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { submitFeedback } from '../api';
@@ -108,10 +108,14 @@ export function MessageBubble({
   message,
   onRetry,
   onClarify,
+  isSelected = false,
+  onSelect,
 }: {
   message: Message;
   onRetry?: (id: string) => void;
   onClarify?: (messageId: string, option: ClarifyOption | string) => void;
+  isSelected?: boolean;
+  onSelect?: (queryId: string | null) => void;
 }) {
   const isUser = message.role === 'user';
   const [feedback, setFeedback] = useState<FeedbackRating | null>(null);
@@ -206,16 +210,38 @@ export function MessageBubble({
   };
 
   const showFeedback = !isUser && !message.isLoading && !message.error && Boolean(message.data?.query_id);
+  // Clicking a past turn puts its result back in the panel. Only turns that
+  // actually carry a result are clickable.
+  const replayableQueryId = !isUser && !message.isLoading && !message.error
+    ? message.data?.query_id || null
+    : null;
   const clarifyOptions = useMemo(() => clarificationOptions(message), [message.error, message.clarifyOptions]);
 
   return (
     <div className={`flex w-full ${isUser ? 'justify-end' : 'justify-start'}`}>
       <div className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} max-w-[85%]`}>
         <div
+          {...(replayableQueryId
+            ? {
+                role: 'button' as const,
+                tabIndex: 0,
+                'aria-pressed': isSelected,
+                title: 'Xem lại kết quả của câu hỏi này',
+                onClick: () => onSelect?.(replayableQueryId),
+                onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    onSelect?.(replayableQueryId);
+                  }
+                },
+              }
+            : {})}
           className={`px-4 py-3 text-sm leading-relaxed transition-all ${
             isUser
               ? 'bg-rail text-paper rounded-2xl rounded-tr-sm shadow-sm'
               : 'bg-paper border border-line-soft text-ink rounded-2xl rounded-tl-sm shadow-sm'
+          } ${replayableQueryId ? 'cursor-pointer' : ''} ${
+            isSelected ? 'ring-2 ring-orca-amber ring-offset-1' : ''
           }`}
         >
           {message.isLoading ? (

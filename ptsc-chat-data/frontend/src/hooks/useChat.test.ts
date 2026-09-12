@@ -193,3 +193,24 @@ describe('buildContextualSuggestions', () => {
     );
   });
 });
+
+describe('assistant bubble carries the answer, not a status line', () => {
+  it('shows the insight summary so the scrollback is readable', () => {
+    const response = {
+      response_type: 'analytics',
+      query_mode: 'ranking',
+      insight: { summary: 'Phạm vi: quá hạn. Ban Công nghiệp cao nhất với 7.' },
+    } as unknown as Parameters<typeof buildAssistantBubbleContent>[0];
+    expect(buildAssistantBubbleContent(response)).toBe(
+      'Phạm vi: quá hạn. Ban Công nghiệp cao nhất với 7.'
+    );
+  });
+
+  it('falls back to the status line while the insight is still empty', () => {
+    const response = {
+      response_type: 'analytics',
+      insight: { summary: 'Đang phân tích dữ liệu...' },
+    } as unknown as Parameters<typeof buildAssistantBubbleContent>[0];
+    expect(buildAssistantBubbleContent(response)).toBe('Đã phân tích xong dữ liệu.');
+  });
+});
