@@ -120,6 +120,13 @@ class ChartConfig(BaseModel):
     # Display names for this chart's own keys, merged over the response's
     # column_labels — those only cover the answer's table columns.
     labels: Optional[dict[str, str]] = None
+    # Optional presentation grammar. Missing fields preserve the legacy chart
+    # contract and rendering behaviour.
+    orientation: Optional[Literal["vertical", "horizontal"]] = None
+    takeaway: Optional[str] = None
+    highlight: Optional[list[str]] = None
+    reference: Optional[dict[str, Any]] = None
+    source_note: Optional[str] = None
 
 
 class ChartSelection(BaseModel):

@@ -43,6 +43,12 @@ export interface ChartConfig {
   data?: Record<string, unknown>[] | null;
   /** Display names for this chart's own keys (merged over column_labels). */
   labels?: Record<string, string> | null;
+  /** Optional presentation grammar; omitted fields preserve legacy rendering. */
+  orientation?: 'vertical' | 'horizontal' | null;
+  takeaway?: string | null;
+  highlight?: string[] | null;
+  reference?: { value: number; label: string } | null;
+  source_note?: string | null;
 }
 
 /** C2 (Phase 2): drill request payload */
