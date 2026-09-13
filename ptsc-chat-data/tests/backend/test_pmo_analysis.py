@@ -23,6 +23,11 @@ RANK_ROWS = [
 ]
 RANK_COLUMNS = ["lead_department", "so_luong_count"]
 
+BREAKDOWN_27 = [
+    {"nhom": f"Ban {index:02d}", "n": 27 - index}
+    for index in range(27)
+]
+
 
 def _rank_pack() -> dict:
     return pa.build_fact_pack(
@@ -274,6 +279,118 @@ def test_the_ratio_chart_plots_the_ratio_column_highest_first() -> None:
     ]
     assert chart_rows[0]["reported_task_ratio"] == 0.8333
     assert (label, total_groups) == ("ban chủ trì", 3)
+
+
+def test_chart_rows_sum_to_the_answer_total() -> None:
+    rows = pa.chart_rows_with_others(
+        BREAKDOWN_27,
+        value_key="n",
+        dim_key="nhom",
+        dim_label="ban chủ trì",
+        top_n=8,
+    )
+    assert len(rows) == 9
+    assert rows[-1]["nhom"] == "19 ban chủ trì còn lại"
+    assert sum(row["n"] for row in rows) == sum(row["n"] for row in BREAKDOWN_27)
+
+
+def test_chart_rows_do_not_aggregate_small_or_ratio_breakdowns() -> None:
+    small = pa.chart_rows_with_others(
+        BREAKDOWN_27[:9],
+        value_key="n",
+        dim_key="nhom",
+        dim_label="ban chủ trì",
+        top_n=8,
+    )
+    assert len(small) == 9
+    assert "còn lại" not in small[-1]["nhom"]
+
+    ratio = pa.chart_rows_with_others(
+        [{"nhom": "Ban A", "rate": 0.9}, {"nhom": "Ban B", "rate": 0.8}, {"nhom": "Ban C", "rate": 0.7}],
+        value_key="rate",
+        dim_key="nhom",
+        dim_label="ban chủ trì",
+        top_n=2,
+        is_ratio=True,
+    )
+    assert len(ratio) == 2
+    assert "còn lại" not in ratio[-1]["nhom"]
+
+
+def test_pmo_derived_chart_carries_deterministic_story_and_source(monkeypatch) -> None:
+    import pmo_breakdown
+    from request_context import RequestContext, request_context_scope
+    from routers._query_pipeline import _resolve_postprocess_results
+
+    breakdown_rows = [
+        {"lead_department": "Ban A", "so_luong_count": 27},
+        {"lead_department": "Ban B", "so_luong_count": 23},
+        {"lead_department": "Ban C", "so_luong_count": 8},
+        {"lead_department": "Ban D", "so_luong_count": 7},
+    ]
+
+    async def fake_fetch(**_kwargs):
+        return breakdown_rows, "lead_department", "so_luong_count", "ban chủ trì"
+
+    monkeypatch.setattr(pmo_breakdown, "fetch", fake_fetch)
+    monkeypatch.setattr(pa.settings, "PMO_ANALYSIS_ENABLED", False)
+    with request_context_scope(RequestContext(org_id="pmo_task_tracking")):
+        _insight, charts = asyncio.run(
+            _resolve_postprocess_results(
+                question="Mỗi ban chủ trì đang phụ trách bao nhiêu nhiệm vụ?",
+                sql="SELECT 65 AS so_luong_count",
+                rows=[{"so_luong_count": 65, "ngay_cap_nhat": "2026-08-21"}],
+                columns=["so_luong_count", "ngay_cap_nhat"],
+                tables_used=["fact_dtl_obt_task"],
+                planner={
+                    "strategy": "deterministic",
+                    "complexity": "low",
+                    "rationale": "pmo_shape=scalar_count",
+                },
+            )
+        )
+
+    chart = charts[0]
+    assert chart.takeaway == "Ban A và Ban B chiếm 77% số lượng nhiệm vụ (27+23/65)."
+    assert chart.highlight == ["Ban A", "Ban B"]
+    assert chart.reference == {"value": 16.25, "label": "Trung bình 16,3"}
+    assert chart.source_note == "Nguồn: fact_dtl_obt_task · số liệu đến 2026-08-21 · n = 65"
+
+
+def test_pmo_flat_derived_chart_keeps_the_descriptive_title(monkeypatch) -> None:
+    import pmo_breakdown
+    from request_context import RequestContext, request_context_scope
+    from routers._query_pipeline import _resolve_postprocess_results
+
+    flat_rows = [
+        {"lead_department": f"Ban {index}", "so_luong_count": 10}
+        for index in range(6)
+    ]
+
+    async def fake_fetch(**_kwargs):
+        return flat_rows, "lead_department", "so_luong_count", "ban chủ trì"
+
+    monkeypatch.setattr(pmo_breakdown, "fetch", fake_fetch)
+    monkeypatch.setattr(pa.settings, "PMO_ANALYSIS_ENABLED", False)
+    with request_context_scope(RequestContext(org_id="pmo_task_tracking")):
+        _insight, charts = asyncio.run(
+            _resolve_postprocess_results(
+                question="Mỗi ban chủ trì đang phụ trách bao nhiêu nhiệm vụ?",
+                sql="SELECT 60 AS so_luong_count",
+                rows=[{"so_luong_count": 60, "ngay_cap_nhat": "2026-08-21"}],
+                columns=["so_luong_count", "ngay_cap_nhat"],
+                tables_used=["fact_dtl_obt_task"],
+                planner={
+                    "strategy": "deterministic",
+                    "complexity": "low",
+                    "rationale": "pmo_shape=scalar_count",
+                },
+            )
+        )
+
+    chart = charts[0]
+    assert chart.takeaway is None
+    assert chart.title == "Phân bổ theo ban chủ trì"
 
 
 def test_an_entity_summary_is_analysable_from_its_own_measures() -> None:

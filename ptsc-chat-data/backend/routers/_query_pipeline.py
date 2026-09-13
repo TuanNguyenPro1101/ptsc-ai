@@ -76,6 +76,20 @@ _RAG_OVERLAP_STOPWORDS = {
 }
 
 
+def _pmo_snapshot_from_rows(rows: list[dict[str, Any]], summary: str = "") -> str:
+    """Read the already-returned PMO snapshot marker without another query."""
+    date_pattern = re.compile(r"(?:19|20)\d{2}-\d{2}-\d{2}")
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        for key in ("snapshot_date", "ngay_cap_nhat", "updated_at"):
+            match = date_pattern.search(str(row.get(key) or ""))
+            if match:
+                return match.group(0)
+    match = date_pattern.search(str(summary or ""))
+    return match.group(0) if match else "kỳ dữ liệu hiện tại"
+
+
 async def _maybe_empty_table_insight(
     tables_used: list[str],
     db_path: str,
@@ -671,6 +685,7 @@ async def _resolve_postprocess_results(
                     chart_from_pack,
                     ratio_chart_from_pack,
                 )
+                from chart_story import build_story
 
                 value_key = CHART_VALUE_KEY
                 if ratio_breakdown:
@@ -678,7 +693,7 @@ async def _resolve_postprocess_results(
                     value_key = ratio_col
                     derived = ratio_chart_from_pack(pack, ratio_rows, ratio_dim, ratio_col)
                 else:
-                    derived = chart_from_pack(pack)
+                    derived = chart_from_pack(pack, breakdown=breakdown)
                 if derived:
                     chart_rows, dim_label, total_groups = derived
                     if ratio_breakdown:
@@ -690,9 +705,47 @@ async def _resolve_postprocess_results(
                         value_label = "Giá trị"
                     else:
                         value_label = "Số hạng mục"
+                    takeaway, highlight, reference = build_story(
+                        chart_rows,
+                        x_key=CHART_DIM_KEY,
+                        y_key=value_key,
+                        dim_label=dim_label,
+                        metric_label=value_label,
+                        is_ratio=bool(ratio_breakdown),
+                        is_time_axis=False,
+                    )
+                    answer_total = None
+                    if ratio_breakdown:
+                        denominator = ratio_breakdown[3]
+                        answer_total = rows[0].get(denominator) if rows else None
+                    else:
+                        answer_total = next(
+                            (
+                                row.get(column)
+                                for row in rows[:1]
+                                for column in columns
+                                if column.endswith("_count")
+                                and isinstance(row.get(column), (int, float))
+                                and not isinstance(row.get(column), bool)
+                            ),
+                            None,
+                        )
+                    if isinstance(answer_total, (int, float)) and not isinstance(answer_total, bool):
+                        total_text = str(int(answer_total)) if float(answer_total).is_integer() else str(answer_total)
+                        source_note = (
+                            "Nguồn: fact_dtl_obt_task · "
+                            f"số liệu đến {_pmo_snapshot_from_rows(rows, candidate.summary)} · n = {total_text}"
+                        )
+                    else:
+                        source_note = None
                     ranked = "tỷ lệ cao nhất" if ratio_breakdown else "nhiều nhất"
+                    has_others = bool(chart_rows) and "còn lại" in str(chart_rows[-1].get(CHART_DIM_KEY, ""))
                     shown = (
-                        f"{len(chart_rows)} nhóm {ranked} trong {total_groups}"
+                        (
+                            f"{len(chart_rows) - 1} nhóm dẫn đầu + phần còn lại trong {total_groups}"
+                            if has_others and not ratio_breakdown
+                            else f"{len(chart_rows)} nhóm {ranked} trong {total_groups}"
+                        )
                         if total_groups > len(chart_rows)
                         else f"{len(chart_rows)} nhóm"
                     )
@@ -717,6 +770,10 @@ async def _resolve_postprocess_results(
                                 CHART_DIM_KEY: dim_label[:1].upper() + dim_label[1:],
                                 value_key: value_label[:1].upper() + value_label[1:],
                             },
+                            takeaway=takeaway,
+                            highlight=highlight,
+                            reference=reference,
+                            source_note=source_note,
                         )
                     ]
         except Exception:

@@ -30,7 +30,13 @@ from prompts.pmo_analysis import (
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["PMO_ANALYSIS_PROMPT_VERSION", "analyze", "build_fact_pack", "chart_from_pack"]
+__all__ = [
+    "PMO_ANALYSIS_PROMPT_VERSION",
+    "analyze",
+    "build_fact_pack",
+    "chart_from_pack",
+    "chart_rows_with_others",
+]
 
 _MAX_TRENDS = 3
 _MAX_CAUSES = 2
@@ -362,6 +368,46 @@ CHART_VALUE_KEY = "so_hang_muc_count"
 CHART_RATIO_KEY = "ty_le"
 
 
+def chart_rows_with_others(
+    rows: list[dict[str, Any]],
+    *,
+    value_key: str,
+    dim_key: str,
+    dim_label: str,
+    top_n: int = 8,
+    is_ratio: bool = False,
+) -> list[dict[str, Any]]:
+    """Sort a breakdown and reconcile a count chart with its full population."""
+    if top_n < 1:
+        return []
+    valid: list[tuple[str, float]] = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        label = str(row.get(dim_key) or "").strip()
+        value = _num(row.get(value_key))
+        if label and value is not None:
+            valid.append((label, value))
+    ordered = sorted(valid, key=lambda item: (-item[1], item[0]))
+    if not ordered:
+        return []
+
+    def _row(label: str, value: float) -> dict[str, Any]:
+        rendered = int(value) if value.is_integer() else value
+        return {dim_key: label, value_key: rendered}
+
+    if is_ratio or len(ordered) <= top_n + 1:
+        return [_row(label, value) for label, value in ordered[: (top_n if is_ratio else len(ordered))]]
+
+    visible = ordered[:top_n]
+    remaining = ordered[top_n:]
+    remainder = sum(value for _label, value in remaining)
+    return [
+        *[_row(label, value) for label, value in visible],
+        _row(f"{len(remaining)} {dim_label} còn lại", remainder),
+    ]
+
+
 def ratio_chart_from_pack(
     pack: dict[str, Any], rows: list[dict[str, Any]], dim_col: str, ratio_col: str
 ) -> tuple[list[dict[str, Any]], str, int] | None:
@@ -378,13 +424,25 @@ def ratio_chart_from_pack(
     )
     if len(ordered) < 2:
         return None
+    chart_rows = chart_rows_with_others(
+        rows,
+        value_key=ratio_col,
+        dim_key=dim_col,
+        dim_label=_DIST_LABELS.get(label_key, "ban chủ trì"),
+        top_n=8,
+        is_ratio=True,
+    )
     chart_rows = [
-        {CHART_DIM_KEY: str(row[dim_col]), ratio_col: float(row[ratio_col])} for row in ordered[:8]
+        {CHART_DIM_KEY: str(row[dim_col]), ratio_col: float(row[ratio_col])} for row in chart_rows
     ]
     return chart_rows, _DIST_LABELS.get(label_key, "ban chủ trì"), len(ordered)
 
 
-def chart_from_pack(pack: dict[str, Any]) -> tuple[list[dict[str, Any]], str, int] | None:
+def chart_from_pack(
+    pack: dict[str, Any],
+    *,
+    breakdown: tuple[list[dict[str, Any]], str, str, str] | None = None,
+) -> tuple[list[dict[str, Any]], str, int] | None:
     """Rows for a chart on an answer that has none — (rows, dimension label, total
     groups). Uses the same distribution the analysis was written from, so the
     chart cannot disagree with the text."""
@@ -397,11 +455,34 @@ def chart_from_pack(pack: dict[str, Any]) -> tuple[list[dict[str, Any]], str, in
     )
     if not best:
         return None
-    rows = [
-        {CHART_DIM_KEY: item["ten"], CHART_VALUE_KEY: item["gia_tri"]}
-        for item in distribution[best]
-        if isinstance(item.get("gia_tri"), (int, float))
-    ]
+    dim_label = _DIST_LABELS[best]
+    if breakdown:
+        source_rows, dim_col, value_col, breakdown_label = breakdown
+        chart_rows = chart_rows_with_others(
+            source_rows,
+            value_key=value_col,
+            dim_key=dim_col,
+            dim_label=breakdown_label,
+            top_n=8,
+        )
+        rows = [
+            {CHART_DIM_KEY: str(row[dim_col]), CHART_VALUE_KEY: row[value_col]}
+            for row in chart_rows
+        ]
+        total_groups = len(
+            {
+                str(row.get(dim_col) or "").strip()
+                for row in source_rows
+                if str(row.get(dim_col) or "").strip() and _num(row.get(value_col)) is not None
+            }
+        )
+    else:
+        rows = [
+            {CHART_DIM_KEY: item["ten"], CHART_VALUE_KEY: item["gia_tri"]}
+            for item in distribution[best]
+            if isinstance(item.get("gia_tri"), (int, float))
+        ]
+        total_groups = int(totals.get(best) or len(rows))
     if len(rows) < 2:
         return None
-    return rows, _DIST_LABELS[best], int(totals.get(best) or len(rows))
+    return rows, dim_label, total_groups
