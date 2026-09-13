@@ -21,6 +21,7 @@ from prompts.insight import (  # noqa: F401
     INSIGHT_PROMPT_VERSION,
     INSIGHT_SYSTEM_PROMPT,
 )
+from chart_story import build_story
 import json
 import re
 from typing import Any
@@ -1296,6 +1297,13 @@ def _sanitize_chart(
   if not colors:
     colors = DEFAULT_CHART_COLORS
 
+  takeaway, highlight, reference = _chart_story_fields(
+    x_key=x_key,
+    y_keys=y_keys,
+    rows=rows,
+    labels_map=labels_map,
+  )
+
   return ChartConfig(
     type=chart_type,
     x_key=x_key,
@@ -1303,6 +1311,9 @@ def _sanitize_chart(
     title=title,
     description=description,
     colors=colors,
+    takeaway=takeaway,
+    highlight=highlight,
+    reference=reference,
   )
 
 
@@ -1323,6 +1334,27 @@ def _x_is_time_axis(x_key: str, rows: list[dict]) -> bool:
   values = [str(r.get(x_key, "")).strip() for r in rows[:8]]
   values = [v for v in values if v]
   return len(values) >= 2 and all(_TIME_VALUE_RE.match(v) for v in values)
+
+
+def _chart_story_fields(
+  *,
+  x_key: str,
+  y_keys: list[str],
+  rows: list[dict[str, Any]],
+  labels_map: dict[str, str],
+) -> tuple[str | None, list[str], dict[str, Any] | None]:
+  if not y_keys:
+    return None, [], None
+  primary_key = y_keys[0]
+  return build_story(
+    rows,
+    x_key=x_key,
+    y_key=primary_key,
+    dim_label=labels_map.get(x_key, field_label(x_key)),
+    metric_label=labels_map.get(primary_key, field_label(primary_key)),
+    is_ratio=metric_family_for_column(primary_key) in ("ratio", "percentage"),
+    is_time_axis=_x_is_time_axis(x_key, rows),
+  )
 
 
 def _fallback_chart_configs(
@@ -1367,6 +1399,9 @@ def _fallback_chart_configs(
   else:
     _primary_title = "Xu hướng chỉ số chính"
   _primary_title = _primary_title[:1].upper() + _primary_title[1:] if _primary_title else _primary_title
+  primary_story = _chart_story_fields(
+    x_key=x_key, y_keys=[numeric_cols[0]], rows=rows, labels_map=labels_map
+  )
   charts.append(
     ChartConfig(
       type=primary_type,
@@ -1375,6 +1410,9 @@ def _fallback_chart_configs(
       title=_primary_title,
       description=_build_chart_description(primary_type, x_key, [numeric_cols[0]], rows, labels_map),
       colors=DEFAULT_CHART_COLORS,
+      takeaway=primary_story[0],
+      highlight=primary_story[1],
+      reference=primary_story[2],
     )
   )
 
@@ -1388,6 +1426,9 @@ def _fallback_chart_configs(
   ]
   if len(_combo_keys) >= 2:
     second_type = "combo" if is_time_axis else "bar"
+    combo_story = _chart_story_fields(
+      x_key=x_key, y_keys=_combo_keys, rows=rows, labels_map=labels_map
+    )
     charts.append(
       ChartConfig(
         type=second_type,
@@ -1396,10 +1437,16 @@ def _fallback_chart_configs(
         title="So sánh các chỉ số chính",
         description=_build_chart_description(second_type, x_key, _combo_keys, rows, labels_map),
         colors=DEFAULT_CHART_COLORS,
+        takeaway=combo_story[0],
+        highlight=combo_story[1],
+        reference=combo_story[2],
       )
     )
 
   if len(rows) <= 8:
+    pie_story = _chart_story_fields(
+      x_key=x_key, y_keys=[numeric_cols[0]], rows=rows, labels_map=labels_map
+    )
     charts.append(
       ChartConfig(
         type="pie",
@@ -1408,11 +1455,17 @@ def _fallback_chart_configs(
         title="Cơ cấu theo nhóm",
         description=_build_chart_description("pie", x_key, [numeric_cols[0]], rows, labels_map),
         colors=DEFAULT_CHART_COLORS,
+        takeaway=pie_story[0],
+        highlight=pie_story[1],
+        reference=pie_story[2],
       )
     )
 
   q_lower = question.lower()
   if "tiến độ" in q_lower and len(numeric_cols) >= 1:
+    area_story = _chart_story_fields(
+      x_key=x_key, y_keys=[numeric_cols[0]], rows=rows, labels_map=labels_map
+    )
     charts.append(
       ChartConfig(
         type="area",
@@ -1421,6 +1474,9 @@ def _fallback_chart_configs(
         title="Diễn tiến tích lũy",
         description=_build_chart_description("area", x_key, [numeric_cols[0]], rows, labels_map),
         colors=DEFAULT_CHART_COLORS,
+        takeaway=area_story[0],
+        highlight=area_story[1],
+        reference=area_story[2],
       )
     )
 

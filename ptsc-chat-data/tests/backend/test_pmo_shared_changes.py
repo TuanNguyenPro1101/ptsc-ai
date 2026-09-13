@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
 
 from confidence import compute_confidence  # noqa: E402
-from insight import _build_chart_description  # noqa: E402
+from insight import _build_chart_description, _fallback_chart_configs, _sanitize_chart  # noqa: E402
 from planner_intent import is_ascending_rank_question  # noqa: E402
 from request_context import RequestContext, request_context_scope  # noqa: E402
 from routers._query_pipeline import _resolve_postprocess_results  # noqa: E402
@@ -78,6 +78,48 @@ def test_chart_description_uses_categorical_ranking_wording_for_heavy_and_mechan
         )
     assert "cao nhất ở" in mechanical_description.lower()
     assert "xu hướng" not in mechanical_description.lower()
+
+
+def test_shared_fallback_chart_gets_a_row_grounded_story() -> None:
+    from semantic import field_labels
+
+    rows = [
+        {"contract_name": "HD-01", "billing_gap": 1200},
+        {"contract_name": "HD-02", "billing_gap": 220},
+        {"contract_name": "HD-03", "billing_gap": 80},
+        {"contract_name": "HD-04", "billing_gap": 40},
+    ]
+    charts = _fallback_chart_configs(
+        "Top hợp đồng theo giá trị chưa thanh toán",
+        rows,
+        ["contract_name", "billing_gap"],
+        field_labels(["contract_name", "billing_gap"]),
+    )
+    assert charts
+    assert charts[0].takeaway is not None
+    assert "HD-01" in charts[0].takeaway
+    assert charts[0].highlight == ["HD-01", "HD-02"]
+
+
+def test_shared_llm_chart_sanitizer_gets_the_same_row_grounded_story() -> None:
+    from semantic import field_labels
+
+    rows = [
+        {"contract_name": "HD-01", "billing_gap": 1200},
+        {"contract_name": "HD-02", "billing_gap": 220},
+        {"contract_name": "HD-03", "billing_gap": 80},
+        {"contract_name": "HD-04", "billing_gap": 40},
+    ]
+    chart = _sanitize_chart(
+        {"type": "bar", "x_key": "contract_name", "y_keys": ["billing_gap"]},
+        columns=["contract_name", "billing_gap"],
+        numeric_cols=["billing_gap"],
+        rows=rows,
+        labels_map=field_labels(["contract_name", "billing_gap"]),
+    )
+    assert chart is not None
+    assert chart.takeaway is not None and "HD-01" in chart.takeaway
+    assert chart.highlight == ["HD-01", "HD-02"]
 
 
 def test_mechanical_rank_phrase_with_measure_between_it_and_nhat_is_ascending() -> None:
