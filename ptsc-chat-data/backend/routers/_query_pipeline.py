@@ -617,6 +617,40 @@ async def _resolve_postprocess_results(
 
             if get_current_org_template() != "pmo_task_tracking":
                 return candidate, charts
+            def _attach_pmo_source_notes(existing: list[ChartConfig]) -> list[ChartConfig]:
+                enriched: list[ChartConfig] = []
+                for chart in existing:
+                    if chart.source_note or not chart.y_keys:
+                        enriched.append(chart)
+                        continue
+                    chart_rows = chart.data if chart.data else rows
+                    primary_key = chart.y_keys[0]
+                    values: list[float] = []
+                    if primary_key.endswith("_ratio"):
+                        denominator_key = next(
+                            (column for column in columns if column.endswith("_count")),
+                            None,
+                        )
+                        for row in chart_rows or []:
+                            if denominator_key and isinstance(row.get(denominator_key), (int, float)):
+                                values.append(float(row[denominator_key]))
+                    else:
+                        for row in chart_rows or []:
+                            if isinstance(row.get(primary_key), (int, float)):
+                                values.append(float(row[primary_key]))
+                    if not values:
+                        enriched.append(chart)
+                        continue
+                    total = sum(values)
+                    total_text = str(int(total)) if total.is_integer() else str(total)
+                    note = (
+                        "Nguồn: fact_dtl_obt_task · "
+                        f"số liệu đến {_pmo_snapshot_from_rows(rows, candidate.summary)} · n = {total_text}"
+                    )
+                    enriched.append(chart.model_copy(update={"source_note": note}))
+                return enriched
+
+            charts = _attach_pmo_source_notes(charts)
             rationale = str(planner_payload.get("rationale") or "")
             from pmo_narrative import pmo_tags, scope_sentence
 

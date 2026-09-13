@@ -393,6 +393,35 @@ def test_pmo_flat_derived_chart_keeps_the_descriptive_title(monkeypatch) -> None
     assert chart.title == "Phân bổ theo ban chủ trì"
 
 
+def test_existing_pmo_breakdown_chart_carries_source_note(monkeypatch) -> None:
+    from request_context import RequestContext, request_context_scope
+    from routers._query_pipeline import _resolve_postprocess_results
+
+    with request_context_scope(RequestContext(org_id="pmo_task_tracking")):
+        _insight, charts = asyncio.run(
+            _resolve_postprocess_results(
+                question="Mỗi ban chủ trì đang phụ trách bao nhiêu nhiệm vụ?",
+                sql="SELECT lead_department, so_luong_count FROM fact_dtl_obt_task",
+                rows=[
+                    {"lead_department": "Ban A", "so_luong_count": 27},
+                    {"lead_department": "Ban B", "so_luong_count": 23},
+                    {"lead_department": "Ban C", "so_luong_count": 8},
+                    {"lead_department": "Ban D", "so_luong_count": 7},
+                ],
+                columns=["lead_department", "so_luong_count"],
+                tables_used=["fact_dtl_obt_task"],
+                planner={
+                    "strategy": "deterministic",
+                    "complexity": "low",
+                    "rationale": "pmo_shape=count_by_dim",
+                },
+            )
+        )
+
+    assert charts
+    assert charts[0].source_note == "Nguồn: fact_dtl_obt_task · số liệu đến kỳ dữ liệu hiện tại · n = 65"
+
+
 def test_an_entity_summary_is_analysable_from_its_own_measures() -> None:
     pack = pa.build_fact_pack(
         question="Tổng hợp tình hình Ban Thương mại",
