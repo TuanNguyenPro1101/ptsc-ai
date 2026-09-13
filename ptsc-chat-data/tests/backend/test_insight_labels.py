@@ -379,3 +379,48 @@ def test_mechanical_production_line_columns_are_translated() -> None:
     assert "output" not in field_label("output_planned")
     assert "attainment" not in field_label("attainment_pct")
     assert "variance" not in field_label("variance_qty")
+
+
+def test_a_categorical_axis_is_never_drawn_or_described_as_a_series() -> None:
+    """Departments have no order in time: a line between them slopes for no
+    reason, and "so với điểm đầu … giảm 88,9%" describes the alphabet."""
+    rows = [
+        {"lead_department": "Ban Quản trị Nguồn nhân lực", "so_luong_count": 27},
+        {"lead_department": "Ban Tài chính Kế toán", "so_luong_count": 12},
+        {"lead_department": "PV Security", "so_luong_count": 3},
+    ]
+    labels_map = field_labels(["lead_department", "so_luong_count"])
+
+    chart = insight._sanitize_chart(
+        {
+            "type": "line",
+            "x_key": "lead_department",
+            "y_keys": ["so_luong_count"],
+            "title": "Diễn tiến theo ban",
+            "description": "",
+        },
+        columns=["lead_department", "so_luong_count"],
+        numeric_cols=["so_luong_count"],
+        rows=rows,
+        labels_map=labels_map,
+    )
+
+    assert chart is not None
+    assert chart.type == "bar"
+    assert "điểm đầu" not in chart.description
+    assert "cao nhất" in chart.description
+
+
+def test_the_cumulative_area_chart_needs_a_time_axis_not_the_word_tien_do() -> None:
+    rows = [
+        {"lead_department": "Ban Công nghiệp", "reported_task_ratio": 0.8},
+        {"lead_department": "PTSC GS", "reported_task_ratio": 0.5},
+    ]
+    charts = insight._fallback_chart_configs(
+        "tỷ lệ cập nhật tiến độ theo ban",
+        rows,
+        ["lead_department", "reported_task_ratio"],
+        field_labels(["lead_department", "reported_task_ratio"]),
+    )
+    assert charts
+    assert all(chart.type != "area" for chart in charts)

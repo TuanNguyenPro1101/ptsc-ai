@@ -1151,10 +1151,10 @@ def _build_chart_description(
   headline = headline[:1].upper() + headline[1:] if headline else headline
   primary_label_cap = primary_label[:1].upper() + primary_label[1:] if primary_label else primary_label
 
-  # A categorical bar chart (x-axis is a category, not a date) is a RANKING, not
-  # a trend — "điểm đầu → điểm cuối tăng/giảm X%" reads as a time series and is
-  # meaningless for a sorted list. Describe the spread instead.
-  if chart_type in {"bar", "combo"} and not _x_is_time_axis(x_key, rows):
+  # A categorical x-axis (a category, not a date) is a RANKING, not a trend —
+  # "điểm đầu → điểm cuối tăng/giảm X%" reads as a time series and is meaningless
+  # for a sorted list, whatever the chart type. Describe the spread instead.
+  if not _x_is_time_axis(x_key, rows):
     description = (
       f"Biểu đồ thể hiện {headline}. "
       f"{primary_label_cap} cao nhất ở {max_label} ({_format_value_for_column(primary_key, max_value)}) "
@@ -1222,6 +1222,12 @@ def _sanitize_chart(
     x_key = columns[0] if columns else ""
   if not x_key:
     return None
+
+  # line/area draw a progression between neighbouring points. On a categorical
+  # axis the neighbours are alphabetical or rank order, so the slope means
+  # nothing — the model proposing "line theo ban chủ trì" gets a bar instead.
+  if chart_type in {"line", "area"} and not _x_is_time_axis(x_key, rows):
+    chart_type = "bar"
 
   y_keys_raw = raw_chart.get("y_keys", [])
   if not isinstance(y_keys_raw, list):
@@ -1463,7 +1469,9 @@ def _fallback_chart_configs(
     )
 
   q_lower = question.lower()
-  if "tiến độ" in q_lower and len(numeric_cols) >= 1:
+  # "Diễn tiến tích lũy" over ban chủ trì accumulates nothing — the question
+  # word "tiến độ" is not enough, the axis has to be ordered in time.
+  if "tiến độ" in q_lower and is_time_axis and len(numeric_cols) >= 1:
     area_story = _chart_story_fields(
       x_key=x_key, y_keys=[numeric_cols[0]], rows=rows, labels_map=labels_map
     )
