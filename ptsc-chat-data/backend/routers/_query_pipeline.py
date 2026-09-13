@@ -775,7 +775,7 @@ async def _resolve_postprocess_results(
                         *derived, small_sample_groups = derived
                         derived = tuple(derived)
                 else:
-                    derived = chart_from_pack(pack, breakdown=breakdown)
+                    derived = chart_from_pack(pack, breakdown=breakdown, source_rows=rows)
                 if derived:
                     chart_rows, dim_label, total_groups = derived
                     if ratio_breakdown:

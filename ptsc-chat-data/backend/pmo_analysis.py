@@ -86,14 +86,23 @@ def _pct(part: float, whole: float) -> str:
     return f"{part * 100 / whole:.1f}".replace(".", ",")
 
 
-def _group_counts(rows: list[dict[str, Any]], column: str) -> tuple[list[dict[str, Any]], int]:
+def group_counts_full(rows: list[dict[str, Any]], column: str) -> list[dict[str, Any]]:
+    """Every group in the answer's rows, largest first. The fact pack keeps only
+    the head of this (a prompt has to stay short); a CHART must never be built
+    from that slice — five of twelve groups drawn under a title that computes a
+    share is a wrong percentage, not a shortened list."""
     counts: dict[str, int] = {}
     for row in rows:
         label = str(row.get(column) or "").strip()
         if label:
             counts[label] = counts.get(label, 0) + 1
     ordered = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
-    return [{"ten": name, "gia_tri": value} for name, value in ordered[:5]], len(ordered)
+    return [{"ten": name, "gia_tri": value} for name, value in ordered]
+
+
+def _group_counts(rows: list[dict[str, Any]], column: str) -> tuple[list[dict[str, Any]], int]:
+    ordered = group_counts_full(rows, column)
+    return ordered[:5], len(ordered)
 
 
 def build_fact_pack(
@@ -362,6 +371,15 @@ _DIST_LABELS = {
     "theo_tinh_trang_han": "tình trạng hạn",
     "theo_chi_so": "chỉ số",
 }
+# Which column each distribution key was counted from, so a chart can go back to
+# the answer's own rows instead of the five-entry slice kept for the prompt.
+_DIST_COLUMNS = {
+    "theo_ban": "lead_department",
+    "theo_nhom_cong_viec": "task_group_name",
+    "theo_loai": "task_type_name",
+    "theo_trang_thai": "task_status",
+    "theo_tinh_trang_han": "tinh_trang_han",
+}
 CHART_DIM_KEY = "nhom"
 CHART_VALUE_KEY = "so_hang_muc_count"
 
@@ -384,13 +402,23 @@ def is_aggregate_label(label: Any) -> bool:
     return str(label or "").endswith(_AGGREGATE_SUFFIX)
 
 
+# A derived chart draws every group it covers and folds only a long tail — the
+# card grows to fit the bars, so there is no reason to cut at five. Past
+# CHART_VISIBLE + 1 groups the tail becomes one reconciled "còn lại" bar rather
+# than disappearing from both the chart and the percentage in its title.
+CHART_VISIBLE = 24
+# A ratio chart cannot fold a tail — percentages do not add up — so past this
+# many groups it truncates and the description says how many are shown.
+CHART_RATIO_MAX = 24
+
+
 def chart_rows_with_others(
     rows: list[dict[str, Any]],
     *,
     value_key: str,
     dim_key: str,
     dim_label: str,
-    top_n: int = 8,
+    top_n: int = CHART_VISIBLE,
     is_ratio: bool = False,
 ) -> list[dict[str, Any]]:
     """Sort a breakdown and reconcile a count chart with its full population."""
@@ -448,7 +476,7 @@ def ratio_chart_from_pack(
     )
     if len(ordered) < 2:
         return None
-    visible = ordered[:8]
+    visible = ordered[:CHART_RATIO_MAX]
     chart_rows = [
         {CHART_DIM_KEY: str(row[dim_col]), ratio_col: float(row[ratio_col])} for row in visible
     ]
@@ -462,10 +490,12 @@ def chart_from_pack(
     pack: dict[str, Any],
     *,
     breakdown: tuple[list[dict[str, Any]], str, str, str] | None = None,
+    source_rows: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], str, int] | None:
     """Rows for a chart on an answer that has none — (rows, dimension label, total
-    groups). Uses the same distribution the analysis was written from, so the
-    chart cannot disagree with the text."""
+    groups). Charts the same dimension the analysis was written from, but counted
+    over ``source_rows`` — the answer's own rows — so the bars cover the whole
+    population instead of the head the prompt was given."""
     distribution = pack.get("phan_bo") or {}
     totals = pack.get("so_nhom_moi_cach_chia") or {}
     best = max(
@@ -497,12 +527,22 @@ def chart_from_pack(
             }
         )
     else:
+        column = _DIST_COLUMNS.get(best)
+        entries = distribution[best]
+        if source_rows and column:
+            full = group_counts_full(source_rows, column)
+            if len(full) >= len(entries):
+                entries = full
+        chart_rows = chart_rows_with_others(
+            entries,
+            value_key="gia_tri",
+            dim_key="ten",
+            dim_label=dim_label,
+        )
         rows = [
-            {CHART_DIM_KEY: item["ten"], CHART_VALUE_KEY: item["gia_tri"]}
-            for item in distribution[best]
-            if isinstance(item.get("gia_tri"), (int, float))
+            {CHART_DIM_KEY: item["ten"], CHART_VALUE_KEY: item["gia_tri"]} for item in chart_rows
         ]
-        total_groups = int(totals.get(best) or len(rows))
+        total_groups = max(len(entries), int(totals.get(best) or 0))
     if len(rows) < 2:
         return None
     return rows, dim_label, total_groups

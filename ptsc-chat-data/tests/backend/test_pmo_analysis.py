@@ -476,3 +476,61 @@ def test_an_entity_summary_is_analysable_from_its_own_measures() -> None:
     ]
     chart = pa.chart_from_pack(pack)
     assert chart is not None and chart[1] == "chỉ số"
+
+
+def _detail_rows_over_twelve_departments() -> list[dict[str, str]]:
+    """31 hạng mục across 12 departments — the live "ý kiến tổ công tác" shape."""
+    sizes = [7, 3, 3, 3, 3, 2, 2, 2, 2, 2, 1, 1]
+    return [
+        {"task_code": f"T{index}-{seq}", "lead_department": f"Ban {index:02d}"}
+        for index, size in enumerate(sizes)
+        for seq in range(size)
+    ]
+
+
+def test_a_derived_chart_draws_every_group_not_the_five_the_prompt_was_given() -> None:
+    """The fact pack keeps five groups per distribution because a prompt has to
+    stay short. A chart built from that slice showed 5 of 12 bars AND computed
+    its takeaway share over the visible 19 instead of the real 31."""
+    rows = _detail_rows_over_twelve_departments()
+    pack = pa.build_fact_pack(
+        question="Ý kiến tổ công tác cho các nhiệm vụ đầu tư",
+        summary="Có 31 nhiệm vụ thành phần thuộc 19 nhiệm vụ.",
+        scope="Phạm vi: nhóm Đầu tư.",
+        tags={"pmo_shape": "detail"},
+        rows=rows,
+        columns=["task_code", "lead_department"],
+    )
+    assert pack is not None
+    assert len(pack["phan_bo"]["theo_ban"]) == 5  # the prompt still gets the head
+
+    chart = pa.chart_from_pack(pack, source_rows=rows)
+    assert chart is not None
+    chart_rows, dim_label, total_groups = chart
+    assert (dim_label, total_groups) == ("ban chủ trì", 12)
+    assert len(chart_rows) == 12
+    # Reconciliation: the bars account for every hạng mục the answer counted.
+    assert sum(row[pa.CHART_VALUE_KEY] for row in chart_rows) == len(rows)
+
+
+def test_a_long_tail_is_folded_into_one_reconciled_row_instead_of_dropped() -> None:
+    rows = [
+        {"task_code": f"T{index}-{seq}", "lead_department": f"Ban {index:02d}"}
+        for index, size in enumerate([40 - index for index in range(40)])
+        for seq in range(size)
+    ]
+    pack = pa.build_fact_pack(
+        question="Danh sách nhiệm vụ",
+        summary="Có 820 nhiệm vụ thành phần.",
+        scope="Phạm vi: toàn bộ.",
+        tags={"pmo_shape": "detail"},
+        rows=rows,
+        columns=["task_code", "lead_department"],
+    )
+    assert pack is not None
+    chart_rows, _label, total_groups = pa.chart_from_pack(pack, source_rows=rows)
+    assert total_groups == 40
+    assert len(chart_rows) == pa.CHART_VISIBLE + 1
+    assert pa.is_aggregate_label(chart_rows[-1][pa.CHART_DIM_KEY])
+    # Nothing disappears: the folded row carries what the bars above it do not.
+    assert sum(row[pa.CHART_VALUE_KEY] for row in chart_rows) == len(rows)

@@ -245,7 +245,7 @@ export function ChartView({
   const categoryBand = isCompact ? 24 : 28;
   const horizontalChartHeight = Math.max(
     CHART_BASE_HEIGHT,
-    Math.min(820, 76 + data.length * categoryBand),
+    Math.min(920, 76 + data.length * categoryBand),
   );
   const chartHeight = isHorizontalBar ? horizontalChartHeight : CHART_BASE_HEIGHT;
   const bandHeight = isHorizontalBar ? (chartHeight - 76) / Math.max(data.length, 1) : 0;
