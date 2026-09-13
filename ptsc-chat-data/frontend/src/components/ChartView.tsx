@@ -237,6 +237,18 @@ export function ChartView({
   // is sized for the wrapped width, not the raw one.
   const categoryAxisWidth = Math.min(190, Math.max(72, Math.min(longestCategoryLabel, 24) * 6.8 + 16));
   const categoryMaxChars = Math.max(10, Math.floor((categoryAxisWidth - 16) / 6.8));
+  // A horizontal bar chart GROWS with its categories instead of squeezing them
+  // into a fixed box: 27 departments in 320px gives each one 11px, so the bars
+  // touch and the names collide. The chart asks for the height it needs, capped
+  // so one card cannot run away with the page.
+  const CHART_BASE_HEIGHT = isCompact ? 260 : 320;
+  const categoryBand = isCompact ? 24 : 28;
+  const horizontalChartHeight = Math.max(
+    CHART_BASE_HEIGHT,
+    Math.min(820, 76 + data.length * categoryBand),
+  );
+  const chartHeight = isHorizontalBar ? horizontalChartHeight : CHART_BASE_HEIGHT;
+  const bandHeight = isHorizontalBar ? (chartHeight - 76) / Math.max(data.length, 1) : 0;
 
   useEffect(() => {
     const updateCompact = () => setIsCompact(window.innerWidth < 640);
@@ -313,10 +325,10 @@ export function ChartView({
     return text.length > 14 ? `${text.slice(0, 14)}...` : text;
   };
 
-  // Two lines need ~26px of band. Past ~9 categories the bands are thinner than
-  // that and a wrapped label would sit on its neighbour, so the name goes back
-  // to one line — unreadable-because-overlapping is worse than shortened.
-  const categoryLines = data.length <= 9 ? 2 : 1;
+  // Two lines need ~24px of band. The chart now grows to give each category its
+  // own band, so this is a real measurement rather than a guess from the count:
+  // a wrapped label that would sit on its neighbour goes back to one line.
+  const categoryLines = bandHeight >= 24 ? 2 : 1;
   const renderCategoryTick = ({ x, y, payload }: any) => {
     const lines = wrapCategoryLabel(String(payload?.value ?? ''), categoryMaxChars, categoryLines);
     const top = -((lines.length - 1) * 5) + 4;
@@ -456,7 +468,15 @@ export function ChartView({
       y={isHorizontalBar ? undefined : config.reference.value}
       stroke="var(--color-viz-2)"
       strokeDasharray="4 4"
-      label={{ value: config.reference.label, position: 'right', fill: CHART_TICK, fontSize: 10 }}
+      label={{
+        value: config.reference.label,
+        // On a horizontal chart the line runs top-to-bottom: a label hung off its
+        // right edge is clipped by the plot, and one dropped mid-plot lands on the
+        // bars. Park it above the line instead.
+        position: isHorizontalBar ? 'top' : 'right',
+        fill: CHART_TICK,
+        fontSize: 10,
+      }}
     />
   ) : null;
 
@@ -468,6 +488,7 @@ export function ChartView({
             <BarChart
               data={data}
               layout="vertical"
+              barCategoryGap="22%"
               margin={isCompact ? { top: 36, right: 28, left: 8, bottom: 20 } : { top: 40, right: 44, left: 8, bottom: 24 }}
               onClick={handleBarClick}
               style={{ cursor: drillCursor }}
@@ -671,7 +692,7 @@ export function ChartView({
 
   return (
     <div
-      className="group flex flex-col h-full w-full relative min-w-0 transition-opacity duration-300"
+      className="group flex flex-col w-full relative min-w-0 transition-opacity duration-300"
       style={{ opacity: visible ? 1 : 0 }}
     >
       <button
@@ -725,7 +746,7 @@ export function ChartView({
           Phân tích {brushWindow.from} → {brushWindow.to}
         </button>
       )}
-      <div ref={chartContainerRef} className="flex-1 w-full h-full min-w-0 min-h-[280px]">
+      <div ref={chartContainerRef} className="w-full min-w-0" style={{ height: chartHeight }}>
         <ResponsiveContainer width="100%" height="100%">
           {renderChart()}
         </ResponsiveContainer>

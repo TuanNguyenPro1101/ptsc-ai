@@ -370,6 +370,8 @@ CHART_RATIO_KEY = "ty_le"
 
 
 _AGGREGATE_SUFFIX = " còn lại"
+# Under this many rows behind it, a percentage is a coincidence, not a rate.
+_SMALL_SAMPLE = 5
 
 
 def is_aggregate_label(label: Any) -> bool:
@@ -423,33 +425,37 @@ def chart_rows_with_others(
 
 
 def ratio_chart_from_pack(
-    pack: dict[str, Any], rows: list[dict[str, Any]], dim_col: str, ratio_col: str
-) -> tuple[list[dict[str, Any]], str, int] | None:
-    """Rows for a ratio breakdown chart — (rows, dimension label, total groups).
+    pack: dict[str, Any],
+    rows: list[dict[str, Any]],
+    dim_col: str,
+    ratio_col: str,
+    den_col: str = "",
+) -> tuple[list[dict[str, Any]], str, int, int] | None:
+    """Rows for a ratio breakdown chart — (rows, dimension label, total groups,
+    groups shown on a small sample).
 
     Plots the raw ratio column so the unit family (…_ratio → %) still applies.
+    Ties are broken by the DENOMINATOR, largest first: when nine departments all
+    sit at 100%, which eight get drawn should be decided by how much work each
+    percentage stands on, not by the alphabet.
     """
     label_key = next(iter(pack.get("ty_le_theo_nhom") or {}), None)
     if not label_key:
         return None
     ordered = sorted(
         (row for row in rows if _num(row.get(ratio_col)) is not None and row.get(dim_col)),
-        key=lambda row: -float(row[ratio_col]),
+        key=lambda row: (-float(row[ratio_col]), -(_num(row.get(den_col)) or 0), str(row[dim_col])),
     )
     if len(ordered) < 2:
         return None
-    chart_rows = chart_rows_with_others(
-        rows,
-        value_key=ratio_col,
-        dim_key=dim_col,
-        dim_label=_DIST_LABELS.get(label_key, "ban chủ trì"),
-        top_n=8,
-        is_ratio=True,
-    )
+    visible = ordered[:8]
     chart_rows = [
-        {CHART_DIM_KEY: str(row[dim_col]), ratio_col: float(row[ratio_col])} for row in chart_rows
+        {CHART_DIM_KEY: str(row[dim_col]), ratio_col: float(row[ratio_col])} for row in visible
     ]
-    return chart_rows, _DIST_LABELS.get(label_key, "ban chủ trì"), len(ordered)
+    small_sample = sum(
+        1 for row in visible if den_col and (_num(row.get(den_col)) or 0) < _SMALL_SAMPLE
+    )
+    return chart_rows, _DIST_LABELS.get(label_key, "ban chủ trì"), len(ordered), small_sample
 
 
 def chart_from_pack(

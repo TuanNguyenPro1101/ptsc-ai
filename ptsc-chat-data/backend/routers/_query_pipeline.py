@@ -766,10 +766,14 @@ async def _resolve_postprocess_results(
                 from chart_story import build_story
 
                 value_key = CHART_VALUE_KEY
+                small_sample_groups = 0
                 if ratio_breakdown:
-                    ratio_rows, ratio_dim, ratio_col, _den_col, _label = ratio_breakdown
+                    ratio_rows, ratio_dim, ratio_col, den_col, _label = ratio_breakdown
                     value_key = ratio_col
-                    derived = ratio_chart_from_pack(pack, ratio_rows, ratio_dim, ratio_col)
+                    derived = ratio_chart_from_pack(pack, ratio_rows, ratio_dim, ratio_col, den_col)
+                    if derived:
+                        *derived, small_sample_groups = derived
+                        derived = tuple(derived)
                 else:
                     derived = chart_from_pack(pack, breakdown=breakdown)
                 if derived:
@@ -845,6 +849,15 @@ async def _resolve_postprocess_results(
                                 "Các chỉ số tổng hợp của phạm vi đã chọn."
                                 if dim_label == "chỉ số"
                                 else f"Cùng phạm vi với câu trả lời, tách theo {dim_label} ({shown})."
+                                + (
+                                    # A 100% built on two tasks is not a rate. Say so
+                                    # next to the bars rather than letting the reader
+                                    # assume every bar carries the same weight.
+                                    f" Trong đó {small_sample_groups} nhóm có dưới 5 nhiệm vụ"
+                                    " nên tỷ lệ chỉ mang tính tham khảo."
+                                    if small_sample_groups
+                                    else ""
+                                )
                             ),
                             colors=DEFAULT_CHART_COLORS,
                             data=chart_rows,

@@ -269,9 +269,11 @@ def test_a_ratio_pack_carries_the_denominators_and_flags_small_samples() -> None
 
 def test_the_ratio_chart_plots_the_ratio_column_highest_first() -> None:
     pack = _ratio_pack()
-    chart = pa.ratio_chart_from_pack(pack, RATIO_ROWS, "lead_department", "reported_task_ratio")
+    chart = pa.ratio_chart_from_pack(
+        pack, RATIO_ROWS, "lead_department", "reported_task_ratio", "so_luong_count"
+    )
     assert chart is not None
-    chart_rows, label, total_groups = chart
+    chart_rows, label, total_groups, small_samples = chart
     assert [row[pa.CHART_DIM_KEY] for row in chart_rows] == [
         "Ban Pháp chế",
         "PV Security",
@@ -279,6 +281,24 @@ def test_the_ratio_chart_plots_the_ratio_column_highest_first() -> None:
     ]
     assert chart_rows[0]["reported_task_ratio"] == 0.8333
     assert (label, total_groups) == ("ban chủ trì", 3)
+    # PV Security's 66,7% stands on 3 tasks; the caller says so under the chart.
+    assert small_samples == 1
+
+
+def test_tied_ratios_are_ordered_by_how_much_work_they_stand_on() -> None:
+    """Nine departments at 100% is the live case: which eight get drawn must be
+    decided by the denominator, not by the alphabet."""
+    pack = _ratio_pack()
+    rows = [
+        {"lead_department": "Ban Z", "reported_task_ratio": 1.0, "so_luong_count": 2},
+        {"lead_department": "Ban A", "reported_task_ratio": 1.0, "so_luong_count": 11},
+        {"lead_department": "Ban M", "reported_task_ratio": 0.5, "so_luong_count": 40},
+    ]
+    chart_rows, _label, _total, small_samples = pa.ratio_chart_from_pack(
+        pack, rows, "lead_department", "reported_task_ratio", "so_luong_count"
+    )
+    assert [row[pa.CHART_DIM_KEY] for row in chart_rows] == ["Ban A", "Ban Z", "Ban M"]
+    assert small_samples == 1
 
 
 def test_chart_rows_sum_to_the_answer_total() -> None:

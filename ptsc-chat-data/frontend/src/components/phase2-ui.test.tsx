@@ -408,7 +408,7 @@ describe('Phase 2 UI fixes', () => {
     expect(screen.queryByText('Không đủ dữ liệu để vẽ biểu đồ')).not.toBeInTheDocument();
   });
 
-  it('renders a chart takeaway as the heading and keeps source metadata at the footer', async () => {
+  it('names the chart in the heading, states the takeaway under it, and keeps source metadata at the footer', async () => {
     render(
       <ResultPanel
         data={{
@@ -447,9 +447,11 @@ describe('Phase 2 UI fixes', () => {
       />
     );
 
-    expect(await screen.findByRole('heading', { level: 3, name: 'Ban A dẫn đầu với 20 Doanh thu.' })).toBeInTheDocument();
-    expect(screen.getByText('Doanh thu theo ban')).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { level: 3, name: 'Doanh thu theo ban' })).not.toBeInTheDocument();
+    // The heading names the chart; the conclusion is a sentence beneath it. A
+    // conclusion standing in the title slot reads as a caption with no subject.
+    expect(await screen.findByRole('heading', { level: 3, name: 'Doanh thu theo ban' })).toBeInTheDocument();
+    expect(screen.getByText('Ban A dẫn đầu với 20 Doanh thu.')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 3, name: 'Ban A dẫn đầu với 20 Doanh thu.' })).not.toBeInTheDocument();
     const source = screen.getByText('Nguồn: fact_dtl_obt_task · số liệu đến 2026-08-21 · n = 30');
     expect(source.className).toContain('text-ink-faint');
   });

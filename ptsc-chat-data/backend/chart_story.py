@@ -44,6 +44,10 @@ def _lower_first(text: str) -> str:
 def _reference(values: list[float], *, is_time_axis: bool, is_ratio: bool = False) -> dict[str, Any] | None:
     if is_time_axis or len(values) < 4:
         return None
+    # Every group on the same value (eight departments all at 100%) — an average
+    # line through them tells the reader nothing and crowds the bars.
+    if max(values) == min(values):
+        return None
     average = sum(values) / len(values)
     # The line sits on the data's own scale, but its LABEL is read by a person:
     # a ratio axis reads as %, so "Trung bình 1,0" would be nonsense next to bars

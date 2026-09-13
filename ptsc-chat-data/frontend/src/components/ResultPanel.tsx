@@ -673,19 +673,18 @@ export function ResultPanel({ data, isAdmin = false, onDrillClick, onBrushDrill 
                     const displaySourceNote = chart.source_note ? sanitizeDisplayText(chart.source_note, chartLabels) : '';
                     return (
                     <article key={`${chart.title}-${idx}`} className="bg-paper rounded-xl border border-line-soft p-4 shadow-card hover:shadow-md transition-shadow print:shadow-none print:break-inside-avoid print:border-slate-300">
+                      {/* Name the chart, then state what it says, then explain how
+                          to read it. A conclusion standing where the title belongs
+                          reads as a caption with no subject. */}
                       <div className="mb-3">
-                        {displayTakeaway ? (
-                          <>
-                            <h3 className="text-sm font-semibold text-ink">{displayTakeaway}</h3>
-                            <p className="mt-0.5 text-xs font-medium text-ink-soft">{displayTitle}</p>
-                          </>
-                        ) : (
-                          <h3 className="text-sm font-semibold text-ink">{displayTitle}</h3>
+                        <h3 className="text-sm font-semibold text-ink">{displayTitle}</h3>
+                        {displayTakeaway && (
+                          <p className="mt-1 text-[13px] font-medium leading-snug text-ink">{displayTakeaway}</p>
                         )}
-                        <p className="mt-0.5 text-xs text-ink-soft leading-relaxed">{displayDescription}</p>
+                        <p className="mt-1 text-xs text-ink-soft leading-relaxed">{displayDescription}</p>
                       </div>
 
-                      <div className="min-h-[260px] h-[260px] sm:min-h-[320px] sm:h-[320px]">
+                      <div className="w-full">
                         {canRenderChart(chart, data.unit_metadata) ? (
                           <ErrorBoundary area="chart">
                             <Suspense fallback={<ChartSkeleton />}>
@@ -693,7 +692,7 @@ export function ResultPanel({ data, isAdmin = false, onDrillClick, onBrushDrill 
                             </Suspense>
                           </ErrorBoundary>
                         ) : (
-                          <div className="h-full space-y-3">
+                          <div className="min-h-[260px] space-y-3">
                             <p className="text-xs text-ink-soft">Không đủ thông tin định dạng — hiển thị bảng.</p>
                             <ErrorBoundary area="table">
                               <Suspense fallback={<div className="p-8 text-center text-ink-soft">Đang tải bảng dữ liệu...</div>}>
