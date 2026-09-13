@@ -36,6 +36,7 @@ __all__ = [
     "build_fact_pack",
     "chart_from_pack",
     "chart_rows_with_others",
+    "is_aggregate_label",
 ]
 
 _MAX_TRENDS = 3
@@ -368,6 +369,19 @@ CHART_VALUE_KEY = "so_hang_muc_count"
 CHART_RATIO_KEY = "ty_le"
 
 
+_AGGREGATE_SUFFIX = " còn lại"
+
+
+def is_aggregate_label(label: Any) -> bool:
+    """True for the one row that stands for every group the chart did not draw.
+
+    The story layer and the palette both need to recognise it, so the test lives
+    next to the function that writes the label rather than as a loose substring
+    check at each call site.
+    """
+    return str(label or "").endswith(_AGGREGATE_SUFFIX)
+
+
 def chart_rows_with_others(
     rows: list[dict[str, Any]],
     *,
@@ -404,7 +418,7 @@ def chart_rows_with_others(
     remainder = sum(value for _label, value in remaining)
     return [
         *[_row(label, value) for label, value in visible],
-        _row(f"{len(remaining)} {dim_label} còn lại", remainder),
+        _row(f"{len(remaining)} {dim_label}{_AGGREGATE_SUFFIX}", remainder),
     ]
 
 
@@ -456,7 +470,7 @@ def chart_from_pack(
     if not best:
         return None
     dim_label = _DIST_LABELS[best]
-    if breakdown:
+    if breakdown and _PACK_KEYS.get(breakdown[1]) == best:
         source_rows, dim_col, value_col, breakdown_label = breakdown
         chart_rows = chart_rows_with_others(
             source_rows,

@@ -351,10 +351,12 @@ def test_pmo_derived_chart_carries_deterministic_story_and_source(monkeypatch) -
         )
 
     chart = charts[0]
-    assert chart.takeaway == "Ban A và Ban B chiếm 77% số lượng nhiệm vụ (27+23/65)."
+    assert chart.takeaway == "Ban A và Ban B chiếm 77% số lượng nhiệm vụ (27+23 trong tổng 65)."
     assert chart.highlight == ["Ban A", "Ban B"]
     assert chart.reference == {"value": 16.25, "label": "Trung bình 16,3"}
-    assert chart.source_note == "Nguồn: fact_dtl_obt_task · số liệu đến 2026-08-21 · n = 65"
+    # The snapshot the answer itself carried, rendered the way the exported brief
+    # renders it.
+    assert chart.source_note == "Nguồn: fact_dtl_obt_task · số liệu đến 21/08/2026 · n = 65"
 
 
 def test_pmo_flat_derived_chart_keeps_the_descriptive_title(monkeypatch) -> None:
@@ -419,7 +421,9 @@ def test_existing_pmo_breakdown_chart_carries_source_note(monkeypatch) -> None:
         )
 
     assert charts
-    assert charts[0].source_note == "Nguồn: fact_dtl_obt_task · số liệu đến kỳ dữ liệu hiện tại · n = 65"
+    # No date column, no PMO table behind this fixture: the source line drops the
+    # period rather than printing filler the reader cannot check.
+    assert charts[0].source_note == "Nguồn: fact_dtl_obt_task · n = 65"
 
 
 def test_an_entity_summary_is_analysable_from_its_own_measures() -> None:

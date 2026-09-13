@@ -76,18 +76,61 @@ _RAG_OVERLAP_STOPWORDS = {
 }
 
 
+_PMO_DATE_PATTERN = re.compile(r"(?:19|20)\d{2}-\d{2}-\d{2}")
+_PMO_SNAPSHOT_CACHE: dict[str, str] = {}
+
+
 def _pmo_snapshot_from_rows(rows: list[dict[str, Any]], summary: str = "") -> str:
     """Read the already-returned PMO snapshot marker without another query."""
-    date_pattern = re.compile(r"(?:19|20)\d{2}-\d{2}-\d{2}")
     for row in rows or []:
         if not isinstance(row, dict):
             continue
         for key in ("snapshot_date", "ngay_cap_nhat", "updated_at"):
-            match = date_pattern.search(str(row.get(key) or ""))
+            match = _PMO_DATE_PATTERN.search(str(row.get(key) or ""))
             if match:
                 return match.group(0)
-    match = date_pattern.search(str(summary or ""))
-    return match.group(0) if match else "kỳ dữ liệu hiện tại"
+    match = _PMO_DATE_PATTERN.search(str(summary or ""))
+    return match.group(0) if match else ""
+
+
+async def _pmo_snapshot_marker(rows: list[dict[str, Any]], summary: str = "") -> str:
+    """dd/mm/yyyy of the PMO snapshot, or "" when it cannot be established.
+
+    A count answer carries no date column, so the marker falls back to one
+    MAX(updated_at) per org per process — the snapshot only moves when the
+    dataset is reloaded. An unknown date is printed as no date at all: a source
+    line that says "kỳ dữ liệu hiện tại" tells the reader nothing they can check.
+    """
+    iso = _pmo_snapshot_from_rows(rows, summary)
+    if not iso:
+        from request_context import get_current_org_id
+
+        org = str(get_current_org_id() or "")
+        if org not in _PMO_SNAPSHOT_CACHE:
+            try:
+                from config import settings
+                from sql_engine import _execute_sql_query
+                from workspace_dataset import resolve_workspace_db_path
+
+                db_path = resolve_workspace_db_path(str(settings.DB_PATH), get_current_org_id())
+                result, _columns = await _execute_sql_query(
+                    db_path, "SELECT MAX(updated_at) AS snapshot FROM fact_dtl_obt_task"
+                )
+                found = _PMO_DATE_PATTERN.search(str((result or [{}])[0].get("snapshot") or ""))
+                _PMO_SNAPSHOT_CACHE[org] = found.group(0) if found else ""
+            except Exception as exc:  # fail-open: a chart without a date still stands
+                logger.info("pmo snapshot lookup failed (%s); the chart cites no date", exc)
+                _PMO_SNAPSHOT_CACHE[org] = ""
+        iso = _PMO_SNAPSHOT_CACHE[org]
+    if not iso:
+        return ""
+    year, month, day = iso.split("-")
+    return f"{day}/{month}/{year}"
+
+
+def _pmo_source_note(snapshot: str, total_text: str) -> str:
+    period = f"số liệu đến {snapshot} · " if snapshot else ""
+    return f"Nguồn: fact_dtl_obt_task · {period}n = {total_text}"
 
 
 async def _maybe_empty_table_insight(
@@ -617,6 +660,8 @@ async def _resolve_postprocess_results(
 
             if get_current_org_template() != "pmo_task_tracking":
                 return candidate, charts
+            snapshot_marker = await _pmo_snapshot_marker(rows, candidate.summary)
+
             def _attach_pmo_source_notes(existing: list[ChartConfig]) -> list[ChartConfig]:
                 enriched: list[ChartConfig] = []
                 for chart in existing:
@@ -643,11 +688,9 @@ async def _resolve_postprocess_results(
                         continue
                     total = sum(values)
                     total_text = str(int(total)) if total.is_integer() else str(total)
-                    note = (
-                        "Nguồn: fact_dtl_obt_task · "
-                        f"số liệu đến {_pmo_snapshot_from_rows(rows, candidate.summary)} · n = {total_text}"
+                    enriched.append(
+                        chart.model_copy(update={"source_note": _pmo_source_note(snapshot_marker, total_text)})
                     )
-                    enriched.append(chart.model_copy(update={"source_note": note}))
                 return enriched
 
             charts = _attach_pmo_source_notes(charts)
@@ -717,6 +760,7 @@ async def _resolve_postprocess_results(
                     CHART_DIM_KEY,
                     CHART_VALUE_KEY,
                     chart_from_pack,
+                    is_aggregate_label,
                     ratio_chart_from_pack,
                 )
                 from chart_story import build_story
@@ -739,6 +783,11 @@ async def _resolve_postprocess_results(
                         value_label = "Giá trị"
                     else:
                         value_label = "Số hạng mục"
+                    aggregate_labels = [
+                        str(row.get(CHART_DIM_KEY))
+                        for row in chart_rows
+                        if is_aggregate_label(row.get(CHART_DIM_KEY))
+                    ]
                     takeaway, highlight, reference = build_story(
                         chart_rows,
                         x_key=CHART_DIM_KEY,
@@ -747,6 +796,8 @@ async def _resolve_postprocess_results(
                         metric_label=value_label,
                         is_ratio=bool(ratio_breakdown),
                         is_time_axis=False,
+                        aggregate_labels=aggregate_labels,
+                        group_count=total_groups,
                     )
                     answer_total = None
                     if ratio_breakdown:
@@ -766,14 +817,11 @@ async def _resolve_postprocess_results(
                         )
                     if isinstance(answer_total, (int, float)) and not isinstance(answer_total, bool):
                         total_text = str(int(answer_total)) if float(answer_total).is_integer() else str(answer_total)
-                        source_note = (
-                            "Nguồn: fact_dtl_obt_task · "
-                            f"số liệu đến {_pmo_snapshot_from_rows(rows, candidate.summary)} · n = {total_text}"
-                        )
+                        source_note = _pmo_source_note(snapshot_marker, total_text)
                     else:
                         source_note = None
                     ranked = "tỷ lệ cao nhất" if ratio_breakdown else "nhiều nhất"
-                    has_others = bool(chart_rows) and "còn lại" in str(chart_rows[-1].get(CHART_DIM_KEY, ""))
+                    has_others = bool(aggregate_labels)
                     shown = (
                         (
                             f"{len(chart_rows) - 1} nhóm dẫn đầu + phần còn lại trong {total_groups}"

@@ -45,7 +45,7 @@ def test_concentration_names_both_leaders_and_their_share() -> None:
         dim_label="ban chủ trì",
         metric_label="số hạng mục",
     )
-    assert takeaway == "Ban A và Ban B chiếm 77% số hạng mục (27+23/65)."
+    assert takeaway == "Ban A và Ban B chiếm 77% số hạng mục (27+23 trong tổng 65)."
     assert highlight == ["Ban A", "Ban B"]
     assert reference == {"value": 16.25, "label": "Trung bình 16,3"}
 
@@ -145,3 +145,71 @@ def test_story_is_safe_on_empty_single_invalid_and_non_numeric_rows() -> None:
             dim_label="ban",
             metric_label="số hạng mục",
         ) == (None, [], None)
+
+
+# --- Rows that stand for many groups at once ----------------------------------
+
+ROWS_WITH_OTHERS = [
+    {"nhom": "Ban A", "n": 28},
+    {"nhom": "Ban B", "n": 27},
+    {"nhom": "Ban C", "n": 24},
+    {"nhom": "Ban D", "n": 22},
+    {"nhom": "19 ban chủ trì còn lại", "n": 264},
+]
+
+
+def test_an_aggregate_row_can_never_be_a_leader() -> None:
+    """A top-8 chart puts "19 ban còn lại" on the biggest bar. Reading that bar
+    as a finding ("19 ban còn lại dẫn đầu") describes where the chart was cut,
+    not the business."""
+    from chart_story import build_story
+
+    takeaway, highlight, reference = build_story(
+        ROWS_WITH_OTHERS,
+        x_key="nhom",
+        y_key="n",
+        dim_label="ban chủ trì",
+        metric_label="số hạng mục",
+        aggregate_labels=["19 ban chủ trì còn lại"],
+    )
+    assert takeaway is None
+    assert "19 ban chủ trì còn lại" not in highlight
+    # The mean of the drawn bars is the mean of the leaders, and the line says
+    # "Trung bình" — so a truncated chart gets no line at all.
+    assert reference is None
+
+
+def test_the_share_is_still_taken_over_the_whole_population() -> None:
+    """Excluding the aggregate row from the ranking must not shrink the total the
+    percentage is taken over, or the chart would overstate every leader."""
+    from chart_story import build_story
+
+    rows = [
+        {"nhom": "Ban A", "n": 60},
+        {"nhom": "Ban B", "n": 30},
+        {"nhom": "3 ban chủ trì còn lại", "n": 10},
+    ]
+    takeaway, highlight, _reference = build_story(
+        rows,
+        x_key="nhom",
+        y_key="n",
+        dim_label="ban chủ trì",
+        metric_label="số hạng mục",
+        aggregate_labels=["3 ban chủ trì còn lại"],
+    )
+    assert takeaway == "Ban A và Ban B chiếm 90% số hạng mục (60+30 trong tổng 100)."
+    assert highlight == ["Ban A", "Ban B"]
+
+
+def test_aggregate_label_is_recognised_by_the_module_that_writes_it() -> None:
+    from pmo_analysis import chart_rows_with_others, is_aggregate_label
+
+    rows = [{"d": f"Ban {i}", "n": 30 - i} for i in range(12)]
+    chart_rows = chart_rows_with_others(
+        rows, value_key="n", dim_key="d", dim_label="ban chủ trì", top_n=8
+    )
+    assert sum(row["n"] for row in chart_rows) == sum(row["n"] for row in rows)
+    assert [row["d"] for row in chart_rows if is_aggregate_label(row["d"])] == [
+        "4 ban chủ trì còn lại"
+    ]
+    assert not is_aggregate_label("Ban Thương mại")

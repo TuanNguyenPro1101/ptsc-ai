@@ -34,6 +34,32 @@ export function resolveOrientation(
   return longest > 12 || labels.length > 8 ? 'horizontal' : 'vertical';
 }
 
+/** Split a category label over at most `maxLines` lines at word boundaries.
+ *  A department here is "Ban Nghiên cứu Phát triển và Chuyển đổi số" — cutting
+ *  it to one truncated line ("Ban Nghiên cứu Phát...") loses the identity of the
+ *  bar, which is the one thing a category axis exists to carry. */
+export function wrapCategoryLabel(text: string, maxChars: number, maxLines = 2): string[] {
+  const words = String(text ?? '').trim().split(/\s+/).filter(Boolean);
+  if (!words.length || maxChars < 4) return words.length ? [String(text)] : [];
+  const clip = (line: string) => (line.length > maxChars ? `${line.slice(0, maxChars - 1)}…` : line);
+  const lines: string[] = [];
+  let current = '';
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (candidate.length <= maxChars) {
+      current = candidate;
+      continue;
+    }
+    if (current) lines.push(current);
+    current = clip(word);
+  }
+  if (current) lines.push(current);
+  if (lines.length <= maxLines) return lines;
+  const kept = lines.slice(0, maxLines);
+  kept[maxLines - 1] = clip(`${kept[maxLines - 1]} ${lines[maxLines].split(' ')[0]}`);
+  return kept;
+}
+
 const DEFAULT_COLORS = ['var(--color-viz-1)', 'var(--color-viz-2)', 'var(--color-viz-3)', 'var(--color-viz-4)', 'var(--color-viz-5)', 'var(--color-viz-6)'];
 const CHART_GRID = 'var(--color-line-soft)';
 const CHART_TICK = 'var(--color-ink-soft)';
@@ -61,16 +87,16 @@ export function barFill(
   // A grouped bar chart keeps its existing series palette. Story colouring is
   // for one-series categorical charts where colour carries the conclusion.
   if (numericFields.length > 1) return colors[index % colors.length];
-  if (category.toLowerCase().includes('còn lại')) return 'var(--color-viz-neutral)';
+  if (category.toLowerCase().endsWith('còn lại')) return 'var(--color-viz-neutral)';
 
   const highlight = options.highlight || [];
   if (highlight.length > 0) {
     return highlight.includes(category) ? 'var(--color-viz-1)' : 'var(--color-viz-neutral)';
   }
 
-  let hash = 0;
-  for (const character of category) hash = (hash * 31 + character.charCodeAt(0)) >>> 0;
-  return colors[hash % colors.length];
+  // One series, nothing to single out: one colour. Giving every bar its own
+  // colour implies the colours mean something, and here they would not.
+  return colors[0];
 }
 
 // ── Custom Tooltip ────────────────────────────────────────────────────────────
@@ -207,8 +233,10 @@ export function ChartView({
     (max, row) => Math.max(max, String(row?.[config.x_key] ?? '').length),
     0,
   );
-  const categoryAxisWidth = Math.min(220, Math.max(72, longestCategoryLabel * 7 + 20));
-  const categoryMaxChars = Math.max(12, Math.floor((categoryAxisWidth - 20) / 7));
+  // Two lines of ~24 characters hold every department name PMO has, so the axis
+  // is sized for the wrapped width, not the raw one.
+  const categoryAxisWidth = Math.min(190, Math.max(72, Math.min(longestCategoryLabel, 24) * 6.8 + 16));
+  const categoryMaxChars = Math.max(10, Math.floor((categoryAxisWidth - 16) / 6.8));
 
   useEffect(() => {
     const updateCompact = () => setIsCompact(window.innerWidth < 640);
@@ -285,9 +313,20 @@ export function ChartView({
     return text.length > 14 ? `${text.slice(0, 14)}...` : text;
   };
 
-  const formatHorizontalCategory = (value: unknown) => {
-    const text = String(value ?? '');
-    return text.length > categoryMaxChars ? `${text.slice(0, categoryMaxChars)}...` : text;
+  // Two lines need ~26px of band. Past ~9 categories the bands are thinner than
+  // that and a wrapped label would sit on its neighbour, so the name goes back
+  // to one line — unreadable-because-overlapping is worse than shortened.
+  const categoryLines = data.length <= 9 ? 2 : 1;
+  const renderCategoryTick = ({ x, y, payload }: any) => {
+    const lines = wrapCategoryLabel(String(payload?.value ?? ''), categoryMaxChars, categoryLines);
+    const top = -((lines.length - 1) * 5) + 4;
+    return (
+      <text x={x} y={y} textAnchor="end" fill={CHART_TICK} fontSize={isCompact ? 10 : 11}>
+        {lines.map((line, index) => (
+          <tspan key={line + index} x={x} dy={index === 0 ? top : 11}>{line}</tspan>
+        ))}
+      </text>
+    );
   };
 
   const formatDataLabel = (field: string, value: unknown) => {
@@ -448,8 +487,7 @@ export function ChartView({
                 width={categoryAxisWidth}
                 axisLine={false}
                 tickLine={false}
-                tick={{ fill: CHART_TICK, fontSize: isCompact ? 10 : 11 }}
-                tickFormatter={formatHorizontalCategory}
+                tick={renderCategoryTick}
                 interval={0}
               />
               <Tooltip cursor={{ fill: CHART_HOVER }} content={renderTooltip} />

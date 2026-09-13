@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, within } from '@testing-library/react';
-import { barFill, ChartView, brushWindowToRange, resolveOrientation } from './ChartView';
+import { barFill, ChartView, brushWindowToRange, resolveOrientation, wrapCategoryLabel } from './ChartView';
 import { ChartConfig } from '../types';
 
 // Recharts uses ResizeObserver and SVG rendering — jsdom can't fully render SVG.
@@ -91,17 +91,37 @@ describe('ChartView', () => {
     )).toBe('vertical');
   });
 
+  it('wraps a long department name instead of truncating its identity away', () => {
+    // "Ban Quản trị N..." was the bug the customer reported: every department
+    // name is longer than the old 14-character cut.
+    expect(wrapCategoryLabel('Ban Nghiên cứu Phát triển và Chuyển đổi số', 24)).toEqual([
+      'Ban Nghiên cứu Phát',
+      'triển và Chuyển đổi số',
+    ]);
+    expect(wrapCategoryLabel('Ban Thương mại', 24)).toEqual(['Ban Thương mại']);
+    expect(wrapCategoryLabel('', 24)).toEqual([]);
+  });
+
+  it('ellipsises only what cannot fit in two lines', () => {
+    const lines = wrapCategoryLabel('Một hai ba bốn năm sáu bảy tám chín mười mười một', 12);
+    expect(lines).toHaveLength(2);
+    expect(lines[1].endsWith('…')).toBe(true);
+  });
+
   it('uses one accent for highlighted categories and neutral for the rest', () => {
     const palette = ['#0c1e33', '#0b8da8', '#0f8a5b'];
     expect(barFill({ nhom: 'Ban A', n: 10 }, 0, { highlight: ['Ban A'], chartColors: palette })).toBe('var(--color-viz-1)');
     expect(barFill({ nhom: 'Ban B', n: 8 }, 1, { highlight: ['Ban A'], chartColors: palette })).toBe('var(--color-viz-neutral)');
   });
 
-  it('keeps one-series category colours stable when row order changes', () => {
+  it('paints one series in one colour when nothing is singled out', () => {
+    // Giving each bar its own colour implies the colour carries meaning. On a
+    // single-series ranking it carries none, so the chart stays monochrome until
+    // a story names the bars worth looking at.
     const palette = ['var(--color-viz-1)', 'var(--color-viz-2)', 'var(--color-viz-3)'];
-    const first = barFill({ nhom: 'Ban A', n: 10 }, 0, { chartColors: palette });
-    const second = barFill({ nhom: 'Ban A', n: 10 }, 99, { chartColors: palette });
-    expect(second).toBe(first);
+    expect(barFill({ nhom: 'Ban A', n: 10 }, 0, { chartColors: palette })).toBe('var(--color-viz-1)');
+    expect(barFill({ nhom: 'Ban B', n: 8 }, 1, { chartColors: palette })).toBe('var(--color-viz-1)');
+    expect(barFill({ nhom: 'Ban A', n: 10 }, 99, { chartColors: palette })).toBe('var(--color-viz-1)');
   });
 
   it('keeps a grouped remainder neutral and preserves multi-series palette cycling', () => {

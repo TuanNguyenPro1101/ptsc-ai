@@ -1350,6 +1350,7 @@ def _chart_story_fields(
     rows,
     x_key=x_key,
     y_key=primary_key,
+    group_count=len({str(row.get(x_key)) for row in rows if row.get(x_key) is not None}),
     dim_label=labels_map.get(x_key, field_label(x_key)),
     metric_label=labels_map.get(primary_key, field_label(primary_key)),
     is_ratio=metric_family_for_column(primary_key) in ("ratio", "percentage"),

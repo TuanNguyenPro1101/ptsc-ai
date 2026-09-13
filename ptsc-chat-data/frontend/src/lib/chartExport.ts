@@ -12,6 +12,33 @@ function svgSize(svgElement: SVGElement, dimension: 'width' | 'height', fallback
   return Number.isFinite(declared) && declared > 0 ? declared : fallback;
 }
 
+/** Recharts paints with CSS custom properties (fill="var(--color-viz-1)").
+ *  A serialized SVG is rasterized in its own document where those variables do
+ *  not exist, so every bar would come out black. Copy the COMPUTED paint of each
+ *  live node onto its clone before serializing. */
+function inlineComputedPaint(source: SVGElement, clone: SVGElement): void {
+  const getStyle = (globalThis as { getComputedStyle?: typeof window.getComputedStyle }).getComputedStyle;
+  if (typeof getStyle !== 'function') return;
+  const properties = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'opacity',
+    'fill-opacity', 'stroke-opacity', 'font-size', 'font-family', 'font-weight'];
+  const sourceNodes = [source, ...Array.from(source.querySelectorAll<SVGElement>('*'))];
+  const cloneNodes = [clone, ...Array.from(clone.querySelectorAll<SVGElement>('*'))];
+  sourceNodes.forEach((node, index) => {
+    const target = cloneNodes[index];
+    if (!target) return;
+    let computed: CSSStyleDeclaration;
+    try {
+      computed = getStyle(node as unknown as Element);
+    } catch {
+      return;
+    }
+    properties.forEach((property) => {
+      const value = computed.getPropertyValue(property);
+      if (value && value !== 'none' && !value.includes('var(')) target.setAttribute(property, value.trim());
+    });
+  });
+}
+
 export function svgToDataUrl(svgElement: SVGElement, options: SvgExportOptions = {}): string {
   const width = options.width ?? svgSize(svgElement, 'width', 640);
   const height = options.height ?? svgSize(svgElement, 'height', 360);
@@ -22,6 +49,7 @@ export function svgToDataUrl(svgElement: SVGElement, options: SvgExportOptions =
   if (!clone.getAttribute('viewBox')) clone.setAttribute('viewBox', `0 0 ${width} ${height}`);
 
   clone.querySelectorAll('foreignObject').forEach((node) => node.remove());
+  inlineComputedPaint(svgElement, clone);
   const background = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
   background.setAttribute('width', String(width));
   background.setAttribute('height', String(height));
