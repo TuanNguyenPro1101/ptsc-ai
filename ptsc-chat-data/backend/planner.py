@@ -786,6 +786,44 @@ _PMO_DEPARTMENT_ALIASES: dict[str, tuple[str, ...]] = {
     "Công ty mẹ PTSC": ("tct",),
 }
 
+# Mã danh mục ("bảng master") the Ban publish alongside the report: the task
+# table stores task_group_code / task_type_code, so these are the codes actually
+# present in the data, not a separate sheet. Departments have no code column —
+# their codes live in _PMO_DEPARTMENT_ALIASES above.
+_PMO_TASK_GROUP_CODES: dict[str, str] = {
+    "ATSKMT": "An toàn sức khỏe môi trường", "BH": "Bảo hiểm", "BL": "Bảo lãnh",
+    "CĐS": "Chuyển đổi số", "CL": "Chiến lược", "CNTT": "Công nghệ thông tin",
+    "ĐT": "Đào tạo", "ĐTu": "Đầu tư", "K": "Khác", "KTPL": "Khen thưởng phúc lợi",
+    "MA": "M&A", "NS": "Nhân sự", "PL": "Pháp lý", "PTKD": "Phát triển kinh doanh",
+    "QLDA": "Quản lý dự án", "QTRR": "Quản trị rủi ro", "R&D": "R&D",
+    "SKCT": "Sáng kiến cải tiến", "SXKD": "Sản xuất kinh doanh", "TC": "Tài chính",
+    "TCT": "Tái cấu trúc", "TH": "Thương hiệu", "TT": "Truyền thông", "TV": "Tăng vốn",
+    "VBQPNB": "Văn bản quy phạm nội bộ", "ASXH": "An sinh Xã hội",
+}
+_PMO_TASK_TYPE_CODES: dict[str, str] = {"TX": "Thường xuyên", "TT": "Trọng tâm", "C": "Chung"}
+
+# The four catalogue dimensions a "danh mục" question can ask about, each with the
+# phrases that name it. Order matters: the more specific phrase wins, so "nhóm
+# công việc" is tested before the bare "ban".
+_PMO_CATALOG_DIMS: tuple[tuple[str, str], ...] = (
+    ("task_group_name", r"nhom cong viec|nhom nhiem vu|ma nhom|nhom viec"),
+    ("task_type_name", r"loai nhiem vu|loai cong viec|ma loai"),
+    ("task_status", r"tinh trang (?:cong viec|nhiem vu)|trang thai (?:cong viec|nhiem vu)|"
+                    r"tinh trang|trang thai"),
+    ("lead_department", r"ma ban(?: chuc nang)?|ban chuc nang|ban chu tri|don vi|\bban\b"),
+)
+_PMO_CATALOG_CUE = re.compile(
+    r"danh muc|danh sach|liet ke|co nhung|co cac|gom nhung|gom cac|bao gom|"
+    r"(?:cac|nhung) ma\b|co bao nhieu loai|co may loai"
+)
+# "ATCL là ban nào?", "SXKD nghĩa là gì?", "TT viết tắt của gì?" — the reader is
+# asking WHAT A CODE MEANS, not for a breakdown across every group.
+_PMO_IDENTIFY_CUE = re.compile(
+    r"\bla (?:ma |ten |viet tat )?[a-z ]{0,24}?(?:gi|nao)\b|nghia la|viet tat|ten day du|"
+    r"\bung voi\b|tuong ung (?:voi|la)"
+)
+
+
 _PMO_TASK_GROUPS: tuple[str, ...] = (
     "Sản xuất kinh doanh", "Phát triển kinh doanh", "Đầu tư", "Tài chính",
     "Tái cấu trúc", "Nhân sự", "Chuyển đổi số", "Pháp lý",
@@ -1029,6 +1067,89 @@ def _pmo_match_entities(ntext: str, candidates: tuple[str, ...]) -> list[str]:
     return kept
 
 
+def _pmo_catalog_dim_hint(ntext: str) -> tuple[str, int, int] | None:
+    """The catalogue dimension the question names, with the span of the phrase."""
+    for dim, pattern in _PMO_CATALOG_DIMS:
+        match = re.search(pattern, ntext)
+        if match:
+            return dim, match.start(), match.end()
+    return None
+
+
+def _pmo_code_target(ntext: str, dim_hint: str | None) -> tuple[str, str, str] | None:
+    """Resolve a mã danh mục written in the question to (dim, filter tag, code).
+
+    The same code can mean two things — TT is both a loại nhiệm vụ (Trọng tâm)
+    and a nhóm công việc (Truyền thông), TCT is both a đơn vị (Công ty mẹ PTSC)
+    and a nhóm (Tái cấu trúc) — so the dimension the question names decides, and
+    only when it names none do we fall back to a fixed order.
+    """
+    def _present(code: str) -> bool:
+        key = normalize_text(code)
+        return bool(re.search(rf"(?<![a-z0-9]){re.escape(key)}(?![a-z0-9])", ntext))
+
+    candidates: list[tuple[str, str, str]] = []
+    for department, aliases in _PMO_DEPARTMENT_ALIASES.items():
+        matched = next((alias for alias in aliases if _present(alias)), "")
+        if matched:
+            candidates.append(("lead_department", f"pmo_dept={department}", matched.upper()))
+            break
+    for code, group in _PMO_TASK_GROUP_CODES.items():
+        if _present(code):
+            candidates.append(("task_group_name", f"pmo_group={group}", code))
+            break
+    for code in _PMO_TASK_TYPE_CODES:
+        if _present(code):
+            candidates.append(("task_type_name", f"pmo_type={code}", code))
+            break
+    if not candidates:
+        return None
+    if dim_hint:
+        for dim, tag, code in candidates:
+            if dim == dim_hint:
+                return dim, tag, code
+    return candidates[0]
+
+
+_PMO_ENTITY_FILTER_TAGS = ("pmo_dept=", "pmo_depts=", "pmo_group=", "pmo_type=")
+
+
+def _pmo_catalog_request(ntext: str, tags: list[str]) -> tuple[str, list[str]] | None:
+    """(dimension, tags) for a master-data question, or None.
+
+    Two shapes of question land here. "ATCL là ban nào?" asks what one code
+    means — answered by that one catalogue row. "Có những nhóm công việc nào?"
+    asks for the catalogue itself. Neither is a breakdown of tasks, which is what
+    the planner used to build: the old answer to "ATCL là ban nào" was a ranking
+    of all 27 departments with the named one silently dropped.
+    """
+    hint = _pmo_catalog_dim_hint(ntext)
+    dim_hint = hint[0] if hint else None
+
+    if _PMO_IDENTIFY_CUE.search(ntext):
+        target = _pmo_code_target(ntext, dim_hint)
+        if target:
+            dim, entity_tag, code = target
+            # Drop any other entity filter the generic matcher already added: a
+            # code that also names another dimension would AND two filters and
+            # answer with an empty catalogue.
+            kept = [tag for tag in tags if not tag.startswith(_PMO_ENTITY_FILTER_TAGS)]
+            return dim, [*kept, entity_tag, f"pmo_catalog_code={code}"]
+
+    if not hint or not _PMO_CATALOG_CUE.search(ntext):
+        return None
+    dim, start, end = hint
+    # "Liệt kê nhiệm vụ của Ban Thương mại" also contains a catalogue cue and the
+    # word "ban". What separates it is that it still asks about TASKS once the
+    # dimension phrase is removed.
+    remainder = f"{ntext[:start]} {ntext[end:]}"
+    if _PMO_TASK_NOUN.search(remainder):
+        return None
+    if any(tag.startswith(_PMO_ENTITY_FILTER_TAGS) for tag in tags):
+        return None
+    return dim, list(tags)
+
+
 def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
     """Deterministic plan for common pmo_task_tracking questions. Returns None for
     anything that isn't a recognisably simple count / ranking / ratio / list ask,
@@ -1242,7 +1363,11 @@ def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
         "stalled": "stalled_ratio",
     }.get(ratio_num or "", "focus_task_ratio")
     bare_entity_default = False
-    if p1.lookup and not (is_count or is_ratio):
+    catalog = _pmo_catalog_request(ntext, tags)
+    if catalog:
+        dim, tags = catalog
+        shape = "catalog"
+    elif p1.lookup and not (is_count or is_ratio):
         shape = "detail"
     elif is_list or (content and not (is_count or is_ratio)):
         shape = "detail"
@@ -1406,6 +1531,11 @@ def _pmo_build_plan(
             "so_nhiem_vu_chua_cap_nhat_count",
         ]
         kpis = ["total_tasks"]
+    elif shape == "catalog":
+        query_mode, detail_level, complexity = "generic", "summary", "low"
+        dimensions = [dim]
+        requested = ["ma_danh_muc", dim, "so_luong_count"]
+        kpis = ["tasks_by_group" if dim == "task_group_name" else "tasks_by_department"]
     elif shape == "detail":
         query_mode, detail_level, complexity = "generic", "detail", "low"
         dimensions = []
@@ -1431,7 +1561,10 @@ def _pmo_build_plan(
         kpis = ["total_subtasks" if "pmo_unit=subtask" in tags else "total_tasks"]
 
     effective_limit = (
-        _pmo_breakdown_limit(question) if shape in ("count_by_dim", "ratio_by_dim")
+        # A catalogue must list the whole dimension: showing 20 of 25 nhóm công
+        # việc under a "có những … nào" question reads as the catalogue itself
+        # being 20 entries long.
+        _pmo_breakdown_limit(question) if shape in ("count_by_dim", "ratio_by_dim", "catalog")
         else _pmo_detail_limit(question) if shape == "detail"
         else detect_limit(question)
     )

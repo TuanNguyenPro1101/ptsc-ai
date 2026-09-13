@@ -822,6 +822,7 @@ FIELD_LABEL_OVERRIDES = {
   "task_status": "trạng thái nhiệm vụ",
   "subtask_name_display": "tên nhiệm vụ",
   # deterministic pmo builder output aliases
+  "ma_danh_muc": "mã danh mục",
   "so_luong_count": "số lượng nhiệm vụ",
   "so_hang_muc_count": "số nhiệm vụ thành phần",
   "tong_so_nhiem_vu": "tổng số nhiệm vụ",

@@ -587,3 +587,76 @@ def test_template_schema_body_is_read_to_the_last_column() -> None:
     columns = _parse_schema_columns(load_template_schema_ddl(TEMPLATE))["fact_dtl_obt_task"]
     for column in ("task_code", "lead_department", "is_overdue", "reporting_year"):
         assert column in columns, f"schema body truncated before {column}"
+
+
+# --- Danh mục (master data) ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("question", "expected_dim", "expected_tag"),
+    [
+        ("ATCL là ban nào?", "lead_department", "pmo_dept=Ban An Toàn Chất lượng"),
+        ("SXKD là nhóm công việc gì?", "task_group_name", "pmo_group=Sản xuất kinh doanh"),
+        ("TT là loại nhiệm vụ gì?", "task_type_name", "pmo_type=TT"),
+    ],
+)
+def test_a_code_lookup_answers_with_that_one_catalogue_row(
+    question: str, expected_dim: str, expected_tag: str
+) -> None:
+    """"ATCL là ban nào?" used to rank all 27 departments with the named one
+    dropped — the interrogative "ban nào" read as a breakdown cue."""
+    rationale = _plan(question).rationale
+    assert "pmo_shape=catalog" in rationale
+    assert f"pmo_dim={expected_dim}" in rationale
+    assert expected_tag in rationale
+
+
+def test_an_ambiguous_code_is_resolved_by_the_dimension_the_question_names() -> None:
+    # TT is both a loại nhiệm vụ (Trọng tâm) and a nhóm công việc (Truyền thông);
+    # TCT is both an đơn vị (Công ty mẹ PTSC) and a nhóm (Tái cấu trúc).
+    assert "pmo_group=Truyền thông" in _plan("TT là nhóm công việc gì?").rationale
+    assert "pmo_type=TT" in _plan("TT là loại nhiệm vụ gì?").rationale
+    assert "pmo_group=Tái cấu trúc" in _plan("TCT là nhóm công việc gì?").rationale
+    # …and never two entity filters at once, which would AND to an empty answer.
+    rationale = _plan("TCT là nhóm công việc gì?").rationale
+    assert "pmo_dept=" not in rationale
+
+
+@pytest.mark.parametrize(
+    ("question", "expected_dim"),
+    [
+        ("Có những nhóm công việc nào?", "task_group_name"),
+        ("Liệt kê các tình trạng công việc", "task_status"),
+        ("Danh mục ban chức năng gồm những đơn vị nào?", "lead_department"),
+    ],
+)
+def test_a_catalogue_ask_lists_the_dimension(question: str, expected_dim: str) -> None:
+    rationale = _plan(question).rationale
+    assert "pmo_shape=catalog" in rationale
+    assert f"pmo_dim={expected_dim}" in rationale
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Liệt kê các nhiệm vụ quá hạn",
+        "Liệt kê nhiệm vụ của Ban Thương mại",
+        "Có những nhiệm vụ nào chưa cập nhật trạng thái?",
+    ],
+)
+def test_a_task_question_is_never_swallowed_by_the_catalogue_rule(question: str) -> None:
+    """The catalogue cues ("liệt kê", "có những … nào") are also how people ask
+    for TASKS. What separates the two is whether the question still talks about
+    tasks once the dimension phrase is removed."""
+    assert "pmo_shape=catalog" not in _plan(question).rationale
+
+
+def test_the_catalogue_lists_the_whole_dimension_not_a_top_20(conn: sqlite3.Connection) -> None:
+    plan = _plan("Có những nhóm công việc nào?")
+    assert plan.limit >= 25, "a 20-row cap would present a 25-entry catalogue as 20 entries"
+    with request_context_scope(RequestContext(org_id=TEMPLATE)):
+        sql = build_nonheavy_deterministic_sql(plan, None)
+    assert sql and "task_group_code" in sql and "GROUP BY" in sql
+    rows = _run(conn, "Có những nhóm công việc nào?")
+    # The fixture has 3 groups, one per task; an empty group name is not a value.
+    assert {row["task_group_name"] for row in rows} == {"Nhân sự", "Đầu tư", "Tài chính"}

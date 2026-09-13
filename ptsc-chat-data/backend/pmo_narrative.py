@@ -58,6 +58,14 @@ def pmo_tags(rationale: str) -> dict[str, str]:
     return out
 
 
+_PMO_CATALOG_LABELS = {
+    "task_group_name": "nhóm công việc",
+    "task_type_name": "loại nhiệm vụ",
+    "task_status": "tình trạng công việc",
+    "lead_department": "ban chủ trì / đơn vị",
+}
+
+
 def scope_sentence(tags: dict[str, str]) -> str:
     parts: list[str] = []
     ratio_mode = bool(tags.get("pmo_num"))
@@ -225,6 +233,54 @@ def pmo_postprocess_insight(
                 f"Quá hạn lâu nhất: {n_tasks} nhiệm vụ, mốc hạn {_date_label(first.get('overdue_since'))} "
                 f"({_fmt(first.get('days_overdue'))} ngày tính đến {_date_label(first.get('updated_at'))})."
             )
+    elif shape == "catalog":
+        # A danh-mục question is answered by the catalogue itself, not by a
+        # ranking of tasks. Two readings: one code ("ATCL là ban nào?") or the
+        # whole list ("có những nhóm công việc nào?").
+        trends = []
+        dim_col = next((c for c in _PMO_CATALOG_LABELS if c in columns), "")
+        label = _PMO_CATALOG_LABELS.get(dim_col, "danh mục")
+        asked_code = tags.get("pmo_catalog_code", "")
+        if not dim_col or not rows:
+            summary = f"Kỳ dữ liệu hiện có không ghi nhận {label} nào khớp yêu cầu."
+        elif asked_code and len(rows) == 1:
+            # "ATCL là ban nào?" — answer the mapping, using the code the reader
+            # typed (departments carry no code column in the task table).
+            row = rows[0]
+            code = str(row.get("ma_danh_muc") or "").strip() or asked_code
+            name = str(row.get(dim_col) or "").strip()
+            # A department's own name already says what it is ("Ban …", "PTSC …"),
+            # so repeating the dimension label reads as noise.
+            named = name if dim_col == "lead_department" else f"{label} “{name}”"
+            summary = (
+                f"{code} là {named} — {_fmt(row.get('so_luong_count'))} "
+                "nhiệm vụ trong kỳ dữ liệu này."
+            )
+        elif len(rows) == 1:
+            # A list ask that found exactly one value. Saying only "X là …" would
+            # hide the more important fact: the rest of the published catalogue
+            # does not appear in this snapshot at all.
+            row = rows[0]
+            name = str(row.get(dim_col) or "").strip()
+            summary = (
+                f"Kỳ dữ liệu này chỉ ghi nhận 1 {label}: {name} "
+                f"({_fmt(row.get('so_luong_count'))} nhiệm vụ). Các giá trị khác trong "
+                "danh mục đã ban hành không xuất hiện ở kỳ này."
+            )
+        else:
+            ranked = sorted(
+                (r for r in rows if _is_number(r.get("so_luong_count"))),
+                key=lambda r: -float(r["so_luong_count"]),
+            )[:3]
+            top = ", ".join(
+                f"{r.get(dim_col)} ({_fmt(r.get('so_luong_count'))})" for r in ranked
+            )
+            summary = (
+                f"Kỳ dữ liệu này ghi nhận {len(rows)} {label}"
+                + (f". Nhiều nhiệm vụ nhất: {top}" if top else "")
+                + f". Danh sách đầy đủ ở tab Dữ liệu — đây là các {label} có xuất hiện"
+                " trong kỳ, không phải toàn bộ danh mục đã ban hành."
+            )
     elif shape == "entity_summary" and rows:
         # This is a one-entity PMO report, not a ranking. The generic insight
         # fallback calls every single row a "top" group and emits heavy-style
@@ -325,7 +381,10 @@ def pmo_postprocess_insight(
     return InsightResponse(
         **{
             **insight.model_dump(),
-            "summary": f"{scope_sentence(tags)} {summary}".strip(),
+            # A catalogue is not a filtered set of tasks, so the scope sentence
+            # ("Phạm vi: toàn bộ nhiệm vụ…") would describe something the answer
+            # is not about.
+            "summary": summary.strip() if shape == "catalog" else f"{scope_sentence(tags)} {summary}".strip(),
             "trends": trends,
             # The LLM's "anomalies" on a single-snapshot task table are unfounded
             # commentary, and carry other templates' vocabulary with them

@@ -1766,6 +1766,15 @@ _PMO_STATUS_SQL: dict[str, str] = {
 }
 
 _PMO_DIMS = ("lead_department", "task_group_name", "task_type_name", "unit_type")
+# Catalogue ("danh mục") dimensions and the code column that goes with each.
+# Departments and statuses carry no code in the task table, so those catalogues
+# list names only.
+_PMO_CATALOG_COLUMNS: dict[str, str] = {
+    "lead_department": "",
+    "task_group_name": "task_group_code",
+    "task_type_name": "task_type_code",
+    "task_status": "",
+}
 
 _PMO_PROGRESS_STALLED_SQL = "t.progress_status LIKE 'Chưa có tiến triển%'"
 _PMO_MISMATCH_SQL = (
@@ -2125,6 +2134,25 @@ def _pmo_task_tracking(
             f"SELECT {', '.join(select)} "
             f"FROM fact_dtl_obt_task t{where_sql} "
             f"ORDER BY {order_by} LIMIT {limit}"
+        )
+
+    if shape == "catalog":
+        # A master-data listing read off the snapshot: it reports what the Ban
+        # actually used this period, which is not necessarily every code the
+        # master sheet defines. The narrative says so.
+        dim = tags.get("pmo_dim", "")
+        if dim not in _PMO_CATALOG_COLUMNS:
+            dim = "lead_department"
+        code_col = _PMO_CATALOG_COLUMNS[dim]
+        catalog_where = _combine_where(where, f"TRIM(COALESCE(t.{dim}, '')) <> ''")
+        select = [f"t.{code_col} AS ma_danh_muc"] if code_col else []
+        select.append(f"t.{dim} AS {dim}")
+        select.append(f"{_pmo_count_expr(tags)} AS so_luong_count")
+        group_by = ", ".join(f"t.{col}" for col in ([code_col] if code_col else []) + [dim])
+        return (
+            f"SELECT {', '.join(select)} FROM fact_dtl_obt_task t"
+            f"{' WHERE ' + catalog_where if catalog_where else ''} "
+            f"GROUP BY {group_by} ORDER BY t.{dim} ASC LIMIT {limit}"
         )
 
     if shape == "count_by_dim":
