@@ -756,3 +756,24 @@ def test_meeting_brief_html_is_a_self_contained_report() -> None:
     assert "01" in rendered and "Không có mục nào trong kỳ này." in rendered
     assert "class='na'" in rendered  # the absence is muted, not shouted
     assert "Dự án &lt;A&gt;" in rendered and "<A>" not in rendered
+
+
+def test_meeting_brief_html_has_one_escaped_section_chart() -> None:
+    import pmo_meeting_brief as pmb
+
+    sections = [
+        {"title": f"Mục <{index}>", "items": [{"code": f"A-{index}", "text": "x"} for _ in range(index)]}
+        for index in range(1, 7)
+    ]
+    rendered = pmb.render_html({
+        "department": "Ban <X>",
+        "snapshot": "2026-08-21",
+        "overview": {"tasks": 6, "subtasks": 6, "focus": 1, "overdue": 0, "overdue_unexplained": 0, "no_status": 0, "stalled": 0, "carried_over": 0},
+        "sections": sections,
+    })
+    assert rendered.count("<svg ") == 1
+    svg = rendered.split("<svg ", 1)[1].split("</svg>", 1)[0]
+    for value in range(1, 7):
+        assert f">{value}</text>" in svg
+    assert "Mục &lt;1&gt;" in svg
+    assert "<image" not in svg and "href=" not in svg and "url(" not in svg

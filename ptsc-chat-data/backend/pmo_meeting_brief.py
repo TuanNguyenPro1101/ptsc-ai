@@ -151,6 +151,8 @@ border:1px solid var(--rule);margin:6mm 0 0}
 .kpi.flag{background:#FDF6F5}
 .kpi.flag .v{color:var(--alert)}
 .kpi.zero .v{color:var(--faint)}
+.section-chart{margin:7mm 0 0;padding:4mm 4mm 3mm;border:1px solid var(--rule);background:var(--paper)}
+.section-chart svg{display:block;width:100%;height:auto}
 .toc{margin:6mm 0 0;padding:3mm 3.5mm;background:var(--tint);font-size:9pt;color:var(--muted)}
 .toc span{color:var(--ink);font-weight:600}
 section{margin-top:9mm;break-inside:auto}
@@ -178,6 +180,7 @@ font-size:8pt;color:var(--faint);line-height:1.5}
   body{background:var(--paper);font-size:10pt}
   .sheet{margin:0;padding:0;box-shadow:none;max-width:none}
   .rule-top{margin:0 0 8mm}
+  .section-chart{break-inside:avoid}
   section{break-inside:auto}
 }
 """
@@ -243,6 +246,37 @@ def _kpi_cells(overview: dict[str, Any]) -> str:
     return f"<div class='kpis'>{''.join(cells)}</div>" if cells else ""
 
 
+def _section_bar_svg(counts: list[tuple[str, int]] | dict[str, int]) -> str:
+    """Render the six section counts without another data query or asset."""
+    pairs = list(counts.items()) if isinstance(counts, dict) else list(counts)
+    pairs = [(str(label), max(0, int(value or 0))) for label, value in pairs]
+    if not pairs:
+        return ""
+    width = 720
+    row_height = 29
+    height = 26 + row_height * len(pairs)
+    label_width = 246
+    bar_width = 390
+    maximum = max((value for _label, value in pairs), default=0)
+    bars: list[str] = [
+        f"<rect width='{width}' height='{height}' fill='#FFFFFF' rx='4'/>"
+    ]
+    for index, (label, value) in enumerate(pairs):
+        baseline = 20 + index * row_height
+        rendered_width = round(bar_width * value / maximum) if maximum else 0
+        bars.append(
+            f"<text x='0' y='{baseline}' fill='#5D6E80' font-size='12'>{html.escape(label)}</text>"
+            f"<rect x='{label_width}' y='{baseline - 12}' width='{rendered_width}' height='14' rx='7' fill='#1E3A5F'/>"
+            f"<text x='{label_width + rendered_width + 10}' y='{baseline}' fill='#1E3A5F' font-size='12' font-weight='700'>{value}</text>"
+        )
+    return (
+        f"<svg width='100%' viewBox='0 0 {width} {height}' role='img' "
+        "aria-label='Số mục theo từng phần' xmlns='http://www.w3.org/2000/svg'>"
+        + "".join(bars)
+        + "</svg>"
+    )
+
+
 def _text_cell(text: str) -> str:
     """A "(chưa báo cáo kết quả)" placeholder is an absence, not a report line —
     render it muted so the eye lands on what the Ban actually wrote."""
@@ -278,6 +312,13 @@ def render_html(brief: dict[str, Any]) -> str:
         f"<p class='lede'>{_lede(overview, department)}</p>",
         _kpi_cells(overview),
     ]
+    section_counts = [
+        (str(section.get("title") or ""), len(section.get("items") or []))
+        for section in sections
+    ]
+    section_chart = _section_bar_svg(section_counts)
+    if section_chart:
+        body.append(f"<div class='section-chart'>{section_chart}</div>")
     if toc:
         body.append(f"<p class='toc'>Nội dung: {toc}</p>")
 
