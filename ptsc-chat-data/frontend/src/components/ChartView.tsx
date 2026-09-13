@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChartConfig, MetricUnit } from '../types';
+import { copyChartToPng } from '../lib/chartExport';
 import {
   ResponsiveContainer, BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
-  XAxis, YAxis, CartesianGrid, Tooltip, Legend, ComposedChart, AreaChart, Area, LabelList, Brush
+  XAxis, YAxis, CartesianGrid, Tooltip, Legend, ComposedChart, AreaChart, Area, LabelList, Brush, ReferenceLine
 } from 'recharts';
 
 /** C2 brush: map a Recharts brush window (start/end indices) to the x-axis
@@ -22,11 +23,55 @@ export function brushWindowToRange(
   return { from: String(from), to: String(to) };
 }
 
+export function resolveOrientation(
+  config: { orientation?: 'vertical' | 'horizontal' | null; type: string; x_key: string },
+  data: any[],
+): 'vertical' | 'horizontal' {
+  if (config.orientation) return config.orientation;
+  if (config.type !== 'bar') return 'vertical';
+  const labels = data.map((row) => String(row?.[config.x_key] ?? ''));
+  const longest = labels.reduce((max, label) => Math.max(max, label.length), 0);
+  return longest > 12 || labels.length > 8 ? 'horizontal' : 'vertical';
+}
+
 const DEFAULT_COLORS = ['var(--color-viz-1)', 'var(--color-viz-2)', 'var(--color-viz-3)', 'var(--color-viz-4)', 'var(--color-viz-5)', 'var(--color-viz-6)'];
 const CHART_GRID = 'var(--color-line-soft)';
 const CHART_TICK = 'var(--color-ink-soft)';
 const CHART_LABEL = 'var(--color-ink-mid)';
 const CHART_HOVER = 'var(--color-paper-soft)';
+
+export function barFill(
+  row: Record<string, unknown>,
+  index: number,
+  options: {
+    highlight?: string[] | null;
+    chartColors: string[];
+    categoryKey?: string;
+  },
+): string {
+  const categoryValue = options.categoryKey
+    ? row?.[options.categoryKey]
+    : row?.nhom ?? row?.name ?? row?.category ?? Object.values(row || {}).find((value) => typeof value === 'string');
+  const category = String(categoryValue ?? '');
+  const colors = options.chartColors.length ? options.chartColors : DEFAULT_COLORS;
+  const numericFields = Object.values(row || {}).filter(
+    (value) => typeof value === 'number' && Number.isFinite(value),
+  );
+
+  // A grouped bar chart keeps its existing series palette. Story colouring is
+  // for one-series categorical charts where colour carries the conclusion.
+  if (numericFields.length > 1) return colors[index % colors.length];
+  if (category.toLowerCase().includes('còn lại')) return 'var(--color-viz-neutral)';
+
+  const highlight = options.highlight || [];
+  if (highlight.length > 0) {
+    return highlight.includes(category) ? 'var(--color-viz-1)' : 'var(--color-viz-neutral)';
+  }
+
+  let hash = 0;
+  for (const character of category) hash = (hash * 31 + character.charCodeAt(0)) >>> 0;
+  return colors[hash % colors.length];
+}
 
 // ── Custom Tooltip ────────────────────────────────────────────────────────────
 
@@ -145,6 +190,9 @@ export function ChartView({
 }) {
   const [isCompact, setIsCompact] = useState(false);
   const [visible, setVisible] = useState(false);
+  const chartContainerRef = useRef<HTMLDivElement>(null);
+  const [copying, setCopying] = useState(false);
+  const [copyFeedback, setCopyFeedback] = useState('');
   // A chart usually plots the answer's own rows. config.data carries rows the
   // backend derived for this chart alone (e.g. the PMO breakdown behind a scalar
   // answer, where the table has a single row).
@@ -153,6 +201,14 @@ export function ChartView({
   const showValueLabels = !isCompact && data.length <= 14 && config.y_keys.length <= 2;
   const showPieLabels = !isCompact && data.length <= 8;
   const chartColors = config.colors?.length ? config.colors : DEFAULT_COLORS;
+  const orientation = resolveOrientation(config, data);
+  const isHorizontalBar = type === 'bar' && orientation === 'horizontal';
+  const longestCategoryLabel = data.reduce(
+    (max, row) => Math.max(max, String(row?.[config.x_key] ?? '').length),
+    0,
+  );
+  const categoryAxisWidth = Math.min(220, Math.max(72, longestCategoryLabel * 7 + 20));
+  const categoryMaxChars = Math.max(12, Math.floor((categoryAxisWidth - 20) / 7));
 
   useEffect(() => {
     const updateCompact = () => setIsCompact(window.innerWidth < 640);
@@ -229,6 +285,11 @@ export function ChartView({
     return text.length > 14 ? `${text.slice(0, 14)}...` : text;
   };
 
+  const formatHorizontalCategory = (value: unknown) => {
+    const text = String(value ?? '');
+    return text.length > categoryMaxChars ? `${text.slice(0, categoryMaxChars)}...` : text;
+  };
+
   const formatDataLabel = (field: string, value: unknown) => {
     if (typeof value !== 'number') return '';
     return formatYAxisByField(field, value);
@@ -301,6 +362,7 @@ export function ChartView({
     formatter: legendFormatter,
     wrapperStyle: { fontSize: isCompact ? '10px' : '11px', lineHeight: isCompact ? '14px' : '16px' },
   };
+  const showLegend = config.y_keys.length > 1;
 
   // C2: drill-down helper — only fires when config.drillable + onDrillClick provided
   const primaryYKey = config.y_keys?.[0];
@@ -335,18 +397,90 @@ export function ChartView({
     setBrushWindow(null);
   };
 
+  const handleCopyChart = async () => {
+    if (!chartContainerRef.current || copying) return;
+    setCopying(true);
+    setCopyFeedback('');
+    try {
+      const method = await copyChartToPng(chartContainerRef.current, config.source_note || '');
+      setCopyFeedback(method === 'clipboard' ? 'Đã sao chép biểu đồ' : 'Đã tải PNG');
+    } catch {
+      setCopyFeedback('Không thể sao chép biểu đồ');
+    } finally {
+      setCopying(false);
+    }
+  };
+
+  const referenceLine = config.reference && Number.isFinite(config.reference.value) ? (
+    <ReferenceLine
+      x={isHorizontalBar ? config.reference.value : undefined}
+      y={isHorizontalBar ? undefined : config.reference.value}
+      stroke="var(--color-viz-2)"
+      strokeDasharray="4 4"
+      label={{ value: config.reference.label, position: 'right', fill: CHART_TICK, fontSize: 10 }}
+    />
+  ) : null;
+
   const renderChart = () => {
     switch (type) {
       case 'bar':
+        if (isHorizontalBar) {
+          return (
+            <BarChart
+              data={data}
+              layout="vertical"
+              margin={isCompact ? { top: 36, right: 28, left: 8, bottom: 20 } : { top: 40, right: 44, left: 8, bottom: 24 }}
+              onClick={handleBarClick}
+              style={{ cursor: drillCursor }}
+            >
+              {!showValueLabels && <CartesianGrid horizontal={false} strokeDasharray="3 3" stroke={CHART_GRID} />}
+              <XAxis
+                type="number"
+                hide={showValueLabels}
+                axisLine={false}
+                tickLine={false}
+                tick={{ fill: CHART_TICK, fontSize: 12 }}
+                tickFormatter={(val: number) => formatYAxisByField(config.y_keys[0] || '', val)}
+              />
+              <YAxis
+                type="category"
+                dataKey={config.x_key}
+                width={categoryAxisWidth}
+                axisLine={false}
+                tickLine={false}
+                tick={{ fill: CHART_TICK, fontSize: isCompact ? 10 : 11 }}
+                tickFormatter={formatHorizontalCategory}
+                interval={0}
+              />
+              <Tooltip cursor={{ fill: CHART_HOVER }} content={renderTooltip} />
+              {showLegend && <Legend {...legendProps} />}
+              {referenceLine}
+              {config.y_keys.map((key, i) => (
+                <Bar key={key} dataKey={key} fill={chartColors[i % chartColors.length]} radius={[0, 6, 6, 0]} maxBarSize={56} isAnimationActive animationDuration={600} animationEasing="ease-out">
+                  {data.map((row, rowIndex) => (
+                    <Cell key={`cell-${key}-${rowIndex}`} fill={barFill(row, i, { highlight: config.highlight, chartColors, categoryKey: config.x_key })} />
+                  ))}
+                  {showValueLabels && (
+                    <LabelList dataKey={key} position="right" formatter={(value: unknown) => formatDataLabel(key, value)} fill={CHART_LABEL} fontSize={10} />
+                  )}
+                </Bar>
+              ))}
+            </BarChart>
+          );
+        }
         return (
           <BarChart data={data} margin={chartMargin} onClick={handleBarClick} style={{ cursor: drillCursor }}>
-            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={CHART_GRID} />
+            {!showValueLabels && <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={CHART_GRID} />}
             <XAxis dataKey={config.x_key} {...xAxisProps} />
-            <YAxis {...yAxisProps} tickFormatter={(val: number) => formatYAxisByField(config.y_keys[0] || '', val)} />
+            <YAxis hide={showValueLabels} {...yAxisProps} tickFormatter={(val: number) => formatYAxisByField(config.y_keys[0] || '', val)} />
             <Tooltip cursor={{ fill: CHART_HOVER }} content={renderTooltip} />
-            <Legend {...legendProps} />
+            {showLegend && <Legend {...legendProps} />}
+            {referenceLine}
             {config.y_keys.map((key, i) => (
               <Bar key={key} dataKey={key} fill={chartColors[i % chartColors.length]} radius={[6, 6, 0, 0]} maxBarSize={56} isAnimationActive animationDuration={600} animationEasing="ease-out">
+                {data.map((row, rowIndex) => (
+                  <Cell key={`cell-${key}-${rowIndex}`} fill={barFill(row, i, { highlight: config.highlight, chartColors, categoryKey: config.x_key })} />
+                ))}
                 {showValueLabels && (
                   <LabelList dataKey={key} position="top" formatter={(value: unknown) => formatDataLabel(key, value)} fill={CHART_LABEL} fontSize={10} />
                 )}
@@ -357,11 +491,12 @@ export function ChartView({
       case 'line':
         return (
           <LineChart data={data} margin={chartMargin}>
-            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={CHART_GRID} />
+            {!showValueLabels && <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={CHART_GRID} />}
             <XAxis dataKey={config.x_key} {...xAxisProps} />
-            <YAxis {...yAxisProps} tickFormatter={(val: number) => formatYAxisByField(config.y_keys[0] || '', val)} />
+            <YAxis hide={showValueLabels} {...yAxisProps} tickFormatter={(val: number) => formatYAxisByField(config.y_keys[0] || '', val)} />
             <Tooltip content={renderTooltip} />
-            <Legend {...legendProps} />
+            {showLegend && <Legend {...legendProps} />}
+            {referenceLine}
             {config.y_keys.map((key, i) => (
               <Line key={key} type="monotone" dataKey={key} stroke={chartColors[i % chartColors.length]} strokeWidth={2.5} dot={{ r: 3, strokeWidth: 1.5, fill: 'var(--color-paper)' }} activeDot={{ r: 5 }} isAnimationActive animationDuration={700}>
                 {showValueLabels && (
@@ -385,11 +520,12 @@ export function ChartView({
                 </linearGradient>
               ))}
             </defs>
-            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={CHART_GRID} />
+            {!showValueLabels && <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={CHART_GRID} />}
             <XAxis dataKey={config.x_key} {...xAxisProps} />
-            <YAxis {...yAxisProps} tickFormatter={(val: number) => formatYAxisByField(config.y_keys[0] || '', val)} />
+            <YAxis hide={showValueLabels} {...yAxisProps} tickFormatter={(val: number) => formatYAxisByField(config.y_keys[0] || '', val)} />
             <Tooltip content={renderTooltip} />
-            <Legend {...legendProps} />
+            {showLegend && <Legend {...legendProps} />}
+            {referenceLine}
             {config.y_keys.map((key, i) => (
               <Area key={key} type="monotone" dataKey={key} stroke={chartColors[i % chartColors.length]} fill={`url(#area-grad-${key})`} strokeWidth={2.2} isAnimationActive animationDuration={700}>
                 {showValueLabels && (
@@ -409,10 +545,11 @@ export function ChartView({
 
         return (
           <ComposedChart data={data} margin={chartMargin}>
-            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={CHART_GRID} />
+            {!showValueLabels && <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={CHART_GRID} />}
             <XAxis dataKey={config.x_key} {...xAxisProps} />
             <YAxis
               yAxisId="left"
+              hide={showValueLabels}
               {...yAxisProps}
               tickFormatter={(val: number) => formatYAxisByField(primaryKey, val)}
             />
@@ -420,6 +557,7 @@ export function ChartView({
               <YAxis
                 yAxisId="right"
                 orientation="right"
+                hide={showValueLabels}
                 {...yAxisProps}
                 tickFormatter={(val: number) => {
                   const secondaryKey = config.y_keys.find((key, idx) => idx > 0 && metricKind(key) !== primaryKind) || config.y_keys[1];
@@ -428,13 +566,17 @@ export function ChartView({
               />
             )}
             <Tooltip content={renderTooltip} />
-            <Legend {...legendProps} />
+            {showLegend && <Legend {...legendProps} />}
+            {referenceLine}
             {config.y_keys.map((key, i) => {
               const keyKind = metricKind(key);
               const yAxisId = useDualAxis && keyKind !== primaryKind ? 'right' : 'left';
               if (i === 0) {
                 return (
                   <Bar key={key} yAxisId="left" dataKey={key} fill={chartColors[0]} radius={[6, 6, 0, 0]} maxBarSize={56} isAnimationActive animationDuration={600} animationEasing="ease-out">
+                    {data.map((row, rowIndex) => (
+                      <Cell key={`cell-${key}-${rowIndex}`} fill={barFill(row, i, { highlight: config.highlight, chartColors, categoryKey: config.x_key })} />
+                    ))}
                     {showValueLabels && (
                       <LabelList dataKey={key} position="top" formatter={(value: unknown) => formatDataLabel(key, value)} fill={CHART_LABEL} fontSize={10} />
                     )}
@@ -460,7 +602,7 @@ export function ChartView({
         return (
           <PieChart margin={isCompact ? { top: 28, right: 8, left: 8, bottom: 12 } : { top: 36, right: 24, left: 24, bottom: 24 }}>
             <Tooltip content={renderTooltip} />
-            <Legend verticalAlign="top" align={isCompact ? 'left' : 'center'} height={isCompact ? 24 : 28} iconSize={8} formatter={legendFormatter} wrapperStyle={{ fontSize: isCompact ? '10px' : '11px', lineHeight: isCompact ? '14px' : '16px' }} />
+            {showLegend && <Legend verticalAlign="top" align={isCompact ? 'left' : 'center'} height={isCompact ? 24 : 28} iconSize={8} formatter={legendFormatter} wrapperStyle={{ fontSize: isCompact ? '10px' : '11px', lineHeight: isCompact ? '14px' : '16px' }} />}
             <Pie
               data={data}
               dataKey={config.y_keys[0]}
@@ -491,9 +633,28 @@ export function ChartView({
 
   return (
     <div
-      className="flex flex-col h-full w-full relative min-w-0 transition-opacity duration-300"
+      className="group flex flex-col h-full w-full relative min-w-0 transition-opacity duration-300"
       style={{ opacity: visible ? 1 : 0 }}
     >
+      <button
+        type="button"
+        onClick={handleCopyChart}
+        disabled={copying}
+        className="absolute top-8 right-2 z-20 inline-flex items-center gap-1.5 rounded-lg border border-line-soft bg-paper px-2 py-1 text-[10px] font-medium text-ink-soft opacity-0 shadow-sm transition-opacity hover:text-ink focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 disabled:cursor-wait disabled:opacity-60 print:hidden"
+        aria-label="Sao chép biểu đồ"
+        title="Sao chép biểu đồ"
+      >
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="8" y="8" width="11" height="11" rx="2" stroke="currentColor" strokeWidth="1.7" />
+          <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+        <span>{copying ? 'Đang tạo...' : 'Copy PNG'}</span>
+      </button>
+      {copyFeedback && (
+        <span className="absolute top-8 right-2 z-10 translate-y-8 text-[10px] text-ink-faint print:hidden" role="status">
+          {copyFeedback}
+        </span>
+      )}
       {/* C2: drill indicator — subtle badge when chart is drillable */}
       {config.drillable && onDrillClick && (
         <div className="absolute top-1 right-2 z-10 flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium select-none pointer-events-none"
@@ -526,7 +687,7 @@ export function ChartView({
           Phân tích {brushWindow.from} → {brushWindow.to}
         </button>
       )}
-      <div className="flex-1 w-full h-full min-w-0 min-h-[280px]">
+      <div ref={chartContainerRef} className="flex-1 w-full h-full min-w-0 min-h-[280px]">
         <ResponsiveContainer width="100%" height="100%">
           {renderChart()}
         </ResponsiveContainer>

@@ -36,6 +36,7 @@
   --color-viz-4: #c08a2a;
   --color-viz-5: #c44a3f;
   --color-viz-6: #6857c0;
+  --color-viz-neutral: #cbd5e1;
 
   /* Legacy — keep to avoid breaking existing components */
   --color-ptsc-navy: #113a5c;
@@ -79,6 +80,12 @@
   --chart-3: var(--color-viz-3);
   --chart-4: var(--color-viz-4);
   --chart-5: var(--color-viz-5);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-viz-neutral: #64748b;
+  }
 }
 
 body {

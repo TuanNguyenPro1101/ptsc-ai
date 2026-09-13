@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, within } from '@testing-library/react';
-import { ChartView, brushWindowToRange } from './ChartView';
+import { barFill, ChartView, brushWindowToRange, resolveOrientation } from './ChartView';
 import { ChartConfig } from '../types';
 
 // Recharts uses ResizeObserver and SVG rendering — jsdom can't fully render SVG.
@@ -32,6 +32,9 @@ vi.mock('recharts', async (importOriginal) => {
     CartesianGrid: () => null,
     Tooltip: () => null,
     Legend: () => null,
+    ReferenceLine: ({ label }: { label?: { value?: string } }) => (
+      <div data-testid="reference-line">{label?.value || ''}</div>
+    ),
     LabelList: ({ dataKey, formatter }: { dataKey?: string; formatter?: (value: unknown) => string }) => (
       <div data-testid={`label-list-${String(dataKey || 'unknown')}`}>
         {formatter ? formatter(mockLabelValueFor(String(dataKey || ''))) : ''}
@@ -56,6 +59,70 @@ const sampleData = [
 ];
 
 describe('ChartView', () => {
+  it('uses a horizontal bar layout for long category labels', () => {
+    expect(resolveOrientation(
+      { type: 'bar', x_key: 'department' },
+      [{ department: 'Ban Quản trị Nguồn nhân lực' }],
+    )).toBe('horizontal');
+  });
+
+  it('keeps short categorical bars vertical', () => {
+    expect(resolveOrientation(
+      { type: 'bar', x_key: 'department' },
+      [{ department: 'Ban A' }, { department: 'Ban B' }, { department: 'Ban C' }, { department: 'Ban D' }],
+    )).toBe('vertical');
+  });
+
+  it('respects a backend orientation override', () => {
+    expect(resolveOrientation(
+      { type: 'bar', x_key: 'department', orientation: 'vertical' },
+      [{ department: 'Ban Quản trị Nguồn nhân lực' }],
+    )).toBe('vertical');
+  });
+
+  it('keeps line and area charts vertical even with long labels', () => {
+    expect(resolveOrientation(
+      { type: 'line', x_key: 'period' },
+      [{ period: 'Ban Quản trị Nguồn nhân lực' }],
+    )).toBe('vertical');
+    expect(resolveOrientation(
+      { type: 'area', x_key: 'period' },
+      [{ period: 'Ban Quản trị Nguồn nhân lực' }],
+    )).toBe('vertical');
+  });
+
+  it('uses one accent for highlighted categories and neutral for the rest', () => {
+    const palette = ['#0c1e33', '#0b8da8', '#0f8a5b'];
+    expect(barFill({ nhom: 'Ban A', n: 10 }, 0, { highlight: ['Ban A'], chartColors: palette })).toBe('var(--color-viz-1)');
+    expect(barFill({ nhom: 'Ban B', n: 8 }, 1, { highlight: ['Ban A'], chartColors: palette })).toBe('var(--color-viz-neutral)');
+  });
+
+  it('keeps one-series category colours stable when row order changes', () => {
+    const palette = ['var(--color-viz-1)', 'var(--color-viz-2)', 'var(--color-viz-3)'];
+    const first = barFill({ nhom: 'Ban A', n: 10 }, 0, { chartColors: palette });
+    const second = barFill({ nhom: 'Ban A', n: 10 }, 99, { chartColors: palette });
+    expect(second).toBe(first);
+  });
+
+  it('keeps a grouped remainder neutral and preserves multi-series palette cycling', () => {
+    const palette = ['#one', '#two', '#three'];
+    expect(barFill({ nhom: '19 ban chủ trì còn lại', n: 50 }, 0, { highlight: ['19 ban chủ trì còn lại'], chartColors: palette })).toBe('var(--color-viz-neutral)');
+    expect(barFill({ nhom: 'Ban A', n: 10, target: 12 }, 1, { chartColors: palette })).toBe('#two');
+  });
+
+  it('renders a reference line only when the chart config supplies one', () => {
+    const withReference = render(
+      <ChartView
+        config={{ ...minimalConfig('bar'), reference: { value: 15, label: 'Trung bình 15' } }}
+        data={[{ month: 'T1', revenue: 10 }, { month: 'T2', revenue: 20 }]}
+      />,
+    );
+    expect(within(withReference.container).getByTestId('reference-line')).toHaveTextContent('Trung bình 15');
+
+    const withoutReference = render(<ChartView config={minimalConfig('bar')} data={sampleData} />);
+    expect(within(withoutReference.container).queryByTestId('reference-line')).not.toBeInTheDocument();
+  });
+
   // ── Chart types render without crashing ─────────────────────────────────────
 
   it('renders bar chart', () => {

@@ -408,4 +408,50 @@ describe('Phase 2 UI fixes', () => {
     expect(screen.queryByText('Không đủ dữ liệu để vẽ biểu đồ')).not.toBeInTheDocument();
   });
 
+  it('renders a chart takeaway as the heading and keeps source metadata at the footer', async () => {
+    render(
+      <ResultPanel
+        data={{
+          question: 'Doanh thu theo ban',
+          sql: 'SELECT department, revenue FROM x',
+          columns: ['department', 'revenue'],
+          column_labels: { department: 'ban', revenue: 'Doanh thu' },
+          rows: [{ department: 'Ban A', revenue: 20 }, { department: 'Ban B', revenue: 10 }],
+          charts: [
+            {
+              type: 'bar',
+              x_key: 'department',
+              y_keys: ['revenue'],
+              title: 'revenue theo ban',
+              description: 'Biểu đồ thể hiện revenue theo ban.',
+              colors: ['#1E3A5F'],
+              data: [{ department: 'Ban A', revenue: 20 }, { department: 'Ban B', revenue: 10 }],
+              takeaway: 'Ban A dẫn đầu với 20 revenue.',
+              source_note: 'Nguồn: fact_dtl_obt_task · số liệu đến 2026-08-21 · n = 30',
+            },
+          ],
+          unit_metadata: {},
+          insight: {
+            summary: 'ok',
+            trends: [],
+            anomalies: [],
+            causes: [],
+            actions: [],
+            confidence: 0.9,
+            data_sources: [],
+          },
+          entity_resolutions: [],
+          cached: false,
+          latency_ms: 1,
+        }}
+      />
+    );
+
+    expect(await screen.findByRole('heading', { level: 3, name: 'Ban A dẫn đầu với 20 Doanh thu.' })).toBeInTheDocument();
+    expect(screen.getByText('Doanh thu theo ban')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 3, name: 'Doanh thu theo ban' })).not.toBeInTheDocument();
+    const source = screen.getByText('Nguồn: fact_dtl_obt_task · số liệu đến 2026-08-21 · n = 30');
+    expect(source.className).toContain('text-ink-faint');
+  });
+
 });

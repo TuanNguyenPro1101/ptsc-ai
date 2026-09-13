@@ -662,16 +662,27 @@ export function ResultPanel({ data, isAdmin = false, onDrillClick, onBrushDrill 
 
               {chartsToRender.length > 0 ? (
                 <div className="grid grid-cols-1 2xl:grid-cols-2 gap-3 sm:gap-4">
-                  {chartsToRender.map((chart, idx) => (
+                  {chartsToRender.map((chart, idx) => {
+                    const chartLabels = { ...(data.column_labels || {}), ...(chart.labels || {}) };
+                    const displayTitle = sanitizeDisplayText(chart.title || '', chartLabels);
+                    const displayDescription = sanitizeDisplayText(
+                      (chart.description || '').trim() || buildFallbackChartDescription(chart, (chart.data?.length ? chart.data : data.rows) as Record<string, unknown>[], chartLabels),
+                      chartLabels,
+                    );
+                    const displayTakeaway = chart.takeaway ? sanitizeDisplayText(chart.takeaway, chartLabels) : '';
+                    const displaySourceNote = chart.source_note ? sanitizeDisplayText(chart.source_note, chartLabels) : '';
+                    return (
                     <article key={`${chart.title}-${idx}`} className="bg-paper rounded-xl border border-line-soft p-4 shadow-card hover:shadow-md transition-shadow print:shadow-none print:break-inside-avoid print:border-slate-300">
                       <div className="mb-3">
-                        <h3 className="text-sm font-semibold text-ink">{sanitizeDisplayText(chart.title || '', data.column_labels || {})}</h3>
-                        <p className="mt-0.5 text-xs text-ink-soft leading-relaxed">
-                          {sanitizeDisplayText(
-                            (chart.description || '').trim() || buildFallbackChartDescription(chart, (chart.data?.length ? chart.data : data.rows) as Record<string, unknown>[], { ...(data.column_labels || {}), ...(chart.labels || {}) }),
-                            data.column_labels || {},
-                          )}
-                        </p>
+                        {displayTakeaway ? (
+                          <>
+                            <h3 className="text-sm font-semibold text-ink">{displayTakeaway}</h3>
+                            <p className="mt-0.5 text-xs font-medium text-ink-soft">{displayTitle}</p>
+                          </>
+                        ) : (
+                          <h3 className="text-sm font-semibold text-ink">{displayTitle}</h3>
+                        )}
+                        <p className="mt-0.5 text-xs text-ink-soft leading-relaxed">{displayDescription}</p>
                       </div>
 
                       <div className="min-h-[260px] h-[260px] sm:min-h-[320px] sm:h-[320px]">
@@ -692,8 +703,12 @@ export function ResultPanel({ data, isAdmin = false, onDrillClick, onBrushDrill 
                           </div>
                         )}
                       </div>
+                      {displaySourceNote && (
+                        <footer className="mt-2 text-[11px] leading-relaxed text-ink-faint">{displaySourceNote}</footer>
+                      )}
                     </article>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="bg-paper rounded-lg border border-line-soft p-6 text-sm text-ink-soft">
