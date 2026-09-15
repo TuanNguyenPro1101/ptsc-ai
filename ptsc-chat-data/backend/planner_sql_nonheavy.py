@@ -1760,6 +1760,10 @@ _PMO_STATUS_SQL: dict[str, str] = {
     "on_track": "t.task_status = 'Đang triển khai (đúng tiến độ)'",
     "behind": "t.task_status = 'Đang triển khai (chậm tiến độ)'",
     "done": "t.task_status = 'Hoàn thành'",
+    # "chưa hoàn thành" covers every task the board has not closed, including the
+    # ones with no status at all — a snapshot where nothing is marked 'Hoàn thành'
+    # must answer 389, not 0.
+    "not_done": "COALESCE(t.task_status, '') <> 'Hoàn thành'",
     "not_started": "t.task_status = 'Chưa thực hiện'",
     "blocked": "t.task_status = 'Vướng mắc/ cần hỗ trợ'",
     "no_status": "t.task_status IS NULL",
@@ -1823,6 +1827,7 @@ _PMO_RATIO_METRIC = {
     "focus": "focus_task_ratio", "routine": "routine_task_ratio", "overdue": "overdue_ratio",
     "explained": "explained_ratio", "no_reason": "unexplained_ratio", "reported": "reported_task_ratio",
     "no_status": "no_status_ratio", "done": "done_ratio", "stalled": "stalled_ratio",
+    "not_done": "unfinished_ratio",
 }
 _PMO_CONDITION_SQL = {
     "focus": "t.task_type_code = 'TT'",
@@ -1832,6 +1837,7 @@ _PMO_CONDITION_SQL = {
     "no_reason": "NULLIF(TRIM(t.overdue_reason), '') IS NULL",
     "reported": "NULLIF(TRIM(t.task_result), '') IS NOT NULL",
     "no_status": "t.task_status IS NULL",
+    "not_done": "COALESCE(t.task_status, '') <> 'Hoàn thành'",
     "done": "t.task_status = 'Hoàn thành'",
     "stalled": "t.progress_status LIKE 'Chưa có tiến triển%'",
 }
@@ -1932,6 +1938,7 @@ def _pmo_where(tags: dict[str, str], *, include_condition_tags: bool = True) -> 
 _PMO_TYPE_ALIAS = {"TT": "trong_tam", "TX": "thuong_xuyen"}
 _PMO_STATUS_ALIAS = {
     "on_track": "dung_tien_do", "behind": "cham_tien_do", "done": "hoan_thanh",
+    "not_done": "chua_hoan_thanh",
     "not_started": "chua_thuc_hien", "blocked": "vuong_mac", "no_status": "chua_cap_nhat",
 }
 

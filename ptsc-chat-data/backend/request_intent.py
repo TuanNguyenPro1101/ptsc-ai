@@ -264,6 +264,18 @@ def _has_template_analytics_signal(question: str, template_slug: str | None) -> 
                 return True
     except Exception:
         return False
+
+    # "Mã TT là gì?" is four short ASCII words — the low-signal heuristic read it
+    # as chit-chat and answered with the capability menu. A question that names a
+    # code from the workspace's own master data is a real question, however short.
+    try:
+        from planner import pmo_catalog_question
+        from planner_text import normalize_text
+
+        if template_slug == "pmo_task_tracking" and pmo_catalog_question(normalize_text(question)):
+            return True
+    except Exception:
+        return False
     return False
 
 

@@ -424,3 +424,56 @@ def test_the_cumulative_area_chart_needs_a_time_axis_not_the_word_tien_do() -> N
     )
     assert charts
     assert all(chart.type != "area" for chart in charts)
+
+
+def test_an_all_equal_column_is_not_described_as_a_ranking() -> None:
+    """No task in the snapshot is marked "Hoàn thành", so tỷ lệ hoàn thành is 0
+    everywhere — and the description named the same unit as both the highest and
+    the lowest."""
+    rows = [
+        {"unit_type": "Cơ quan Tổng công ty", "done_ratio": 0.0},
+        {"unit_type": "Đơn vị thành viên", "done_ratio": 0.0},
+    ]
+    labels_map = field_labels(["unit_type", "done_ratio"])
+    description = insight._build_chart_description(
+        "bar", "unit_type", ["done_ratio"], rows, labels_map
+    )
+    assert "cao nhất" not in description and "thấp nhất" not in description
+    assert "Chưa có" in description
+
+    flat = [dict(row, done_ratio=0.25) for row in rows]
+    description = insight._build_chart_description(
+        "bar", "unit_type", ["done_ratio"], flat, labels_map
+    )
+    assert "không có chênh lệch để xếp hạng" in description
+
+
+def test_a_share_of_total_is_never_taken_over_a_column_of_rates() -> None:
+    """Adding percentages together gives no quantity, so nothing may claim a
+    group "chiếm X% tổng tỷ lệ"."""
+    rows = [
+        {"task_group_name": "Quản trị rủi ro", "reported_task_ratio": 1.0},
+        {"task_group_name": "Đầu tư", "reported_task_ratio": 0.4},
+        {"task_group_name": "Nhân sự", "reported_task_ratio": 0.3},
+    ]
+    labels_map = field_labels(["task_group_name", "reported_task_ratio"])
+    description = insight._build_chart_description(
+        "bar", "task_group_name", ["reported_task_ratio"], rows, labels_map
+    )
+    assert "trên tổng" not in description
+
+
+def test_the_gap_between_two_rates_is_stated_in_percentage_points() -> None:
+    """"Khoảng cách … là 100,00%" between a 100% group and a 0% group reads as a
+    hundredfold difference; the distance between rates is measured in points."""
+    rows = [
+        {"task_group_name": "Quản trị rủi ro", "reported_task_ratio": 1.0},
+        {"task_group_name": "Bảo hiểm", "reported_task_ratio": 0.0},
+    ]
+    insight_response = insight.build_deterministic_insight_payload(
+        "Tỷ lệ đã báo cáo kết quả theo nhóm công việc",
+        rows,
+        ["task_group_name", "reported_task_ratio"],
+        ["fact_dtl_obt_task"],
+    )
+    assert "điểm %" in insight_response.summary

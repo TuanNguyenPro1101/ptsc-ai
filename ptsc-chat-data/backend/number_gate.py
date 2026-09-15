@@ -48,11 +48,17 @@ def digits_from_number(value: Any) -> str:
     return ""
 
 
-def find_fabricated_digit_run(text: str, allowed_parts: list[str]) -> str | None:
-    """Return the first >=MIN_GATED_DIGITS-digit run in `text` that is not a
-    substring of any allowed part, or None if `text` is clean."""
+def find_fabricated_digit_run(
+    text: str, allowed_parts: list[str], *, min_digits: int = MIN_GATED_DIGITS
+) -> str | None:
+    """Return the first >=min_digits-digit run in `text` that is not a substring
+    of any allowed part, or None if `text` is clean.
+
+    ``min_digits`` lets a workspace whose numbers are all small (a task tracker
+    counts in the hundreds, not in millions) gate harder than the default, which
+    is tuned for money."""
     for match in DIGIT_RUN.finditer(str(text or "")):
         run = digits(match.group())
-        if len(run) >= MIN_GATED_DIGITS and not any(run in part for part in allowed_parts):
+        if len(run) >= min_digits and not any(run in part for part in allowed_parts):
             return run
     return None

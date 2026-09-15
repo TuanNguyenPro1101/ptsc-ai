@@ -699,3 +699,41 @@ def test_the_volume_chart_is_dropped_unless_it_adds_up_to_the_ratio_numerator() 
     with request_context_scope(RequestContext(org_id=TEMPLATE)):
         # "số nhiệm vụ thỏa điều kiện" never says WHICH condition; the rate does.
         assert _pmo_volume_label("overdue_ratio") == "số nhiệm vụ quá hạn"
+
+
+def test_chua_hoan_thanh_is_not_answered_as_hoan_thanh(conn: sqlite3.Connection) -> None:
+    """The snapshot has nothing marked 'Hoàn thành'. Dropping the "chưa" turned
+    "bao nhiêu nhiệm vụ trọng tâm chưa hoàn thành" into its opposite and answered
+    0 — a number the reader cannot tell is wrong."""
+    with request_context_scope(RequestContext(org_id=TEMPLATE)):
+        plan = heuristic_plan("Có bao nhiêu nhiệm vụ trọng tâm chưa hoàn thành?")
+    assert plan is not None
+    assert "pmo_status=not_done" in plan.rationale
+    # 2 of the 3 fixture tasks are Trọng tâm and neither is marked Hoàn thành.
+    assert _first_value(_run(conn, "Có bao nhiêu nhiệm vụ trọng tâm chưa hoàn thành?")) == 2
+    assert _first_value(_run(conn, "Có bao nhiêu nhiệm vụ trọng tâm đã hoàn thành?")) == 0
+
+
+def test_bare_cham_means_overdue_but_cham_tien_do_stays_a_status() -> None:
+    with request_context_scope(RequestContext(org_id=TEMPLATE)):
+        slow = heuristic_plan("Ban nào đang chậm nhất?")
+        spelled_out = heuristic_plan("Những nhiệm vụ nào chậm tiến độ?")
+    assert slow is not None and "pmo_overdue=1" in slow.rationale
+    assert "pmo_status=behind" not in (slow.rationale or "")
+    # "chậm tiến độ" names the task_status value; it must not be rewritten.
+    assert spelled_out is None or "pmo_overdue=1" not in spelled_out.rationale
+
+
+def test_the_word_ma_is_not_read_as_the_MA_code() -> None:
+    """"mã SXKD là nhóm gì" contains "mã", which strips to the same letters as the
+    M&A code — and answered about M&A."""
+    with request_context_scope(RequestContext(org_id=TEMPLATE)):
+        plan = heuristic_plan("Mã SXKD là nhóm gì?")
+        bare = heuristic_plan("MA là nhóm gì?")
+        ambiguous = heuristic_plan("Mã TT là gì?")
+    assert plan is not None and "pmo_group=Sản xuất kinh doanh" in plan.rationale
+    # With no other code in the question, MA is still the M&A group.
+    assert bare is not None and "pmo_group=M&A" in bare.rationale
+    # TT is both Trọng tâm (loại) and Truyền thông (nhóm); the loại is what a
+    # reader of this report means unless they name the other dimension.
+    assert ambiguous is not None and "pmo_type=TT" in ambiguous.rationale

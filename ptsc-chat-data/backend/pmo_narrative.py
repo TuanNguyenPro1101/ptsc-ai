@@ -19,6 +19,7 @@ _STATUS_LABELS = {
     "on_track": "đúng tiến độ",
     "behind": "chậm tiến độ",
     "done": "hoàn thành",
+    "not_done": "chưa hoàn thành",
     "not_started": "chưa thực hiện",
     "blocked": "vướng mắc/cần hỗ trợ",
 }
@@ -37,6 +38,7 @@ _RATIO_CONDITION_LABELS = {
     "reported": "đã báo cáo kết quả",
     "no_status": "chưa cập nhật trạng thái",
     "done": "hoàn thành",
+    "not_done": "chưa hoàn thành",
     "stalled": "chưa có tiến triển",
 }
 _ENTITY_SUMMARY_LABELS = {
@@ -351,7 +353,27 @@ def pmo_postprocess_insight(
             head = " và ".join(leaders[:3]) + (" (và các đơn vị khác)" if len(leaders) > 3 else "")
             rank = "thấp nhất" if ascending else "cao nhất"
             sentences: list[str] = []
-            if shape == "ratio_by_dim":
+            if values and min(values) == max(values):
+                # Nothing separates the groups, so there is no leader to name.
+                # "Ban A và Ban B (và các đơn vị khác) cao nhất với 0,0%" reads as
+                # a ranking of a column where every value is the same.
+                dim_name = labels.get(dim_col, dim_col).lower()
+                metric_name = labels.get(val_col, val_col).lower()
+                if shape == "count_by_dim" and not truncated:
+                    sentences.append(
+                        f"Tổng cộng {_fmt(sum(values), val_col)} {_noun(labels.get(val_col, val_col))} "
+                        f"trên {len(rows)} {dim_name}."
+                    )
+                if float(best) == 0:
+                    sentences.append(
+                        f"Chưa có {metric_name} ở bất kỳ {dim_name} nào trong kỳ dữ liệu này."
+                    )
+                else:
+                    sentences.append(
+                        f"Toàn bộ {len(rows)} {dim_name} đều ở mức {_fmt(best, val_col)} "
+                        f"{metric_name} — không có chênh lệch để xếp hạng."
+                    )
+            elif shape == "ratio_by_dim":
                 leader_row = next((r for r in rows if r.get(val_col) == best), rows[0])
                 num = leader_row.get("so_thoa_dieu_kien_count")
                 den = leader_row.get("so_hang_muc_count") if "so_hang_muc_count" in leader_row else leader_row.get("so_luong_count")

@@ -29,7 +29,7 @@ from insight import (
     _fallback_chart_configs,
     build_deterministic_insight_payload,
 )
-from number_gate import find_fabricated_digit_run
+from number_gate import MIN_GATED_DIGITS, find_fabricated_digit_run
 from observability import finalize_trace, record_stage_latency
 from rag_reranker import rerank as rag_rerank
 from rag_scope import resolve_rag_scope
@@ -652,6 +652,16 @@ def _has_renderable_insight(insight: InsightResponse | None) -> bool:
     }
 
 
+
+def _current_template() -> str:
+    try:
+        from metric_registry import get_current_org_template
+
+        return str(get_current_org_template() or "")
+    except Exception:
+        return ""
+
+
 def _insight_narrative_texts(insight: InsightResponse) -> list[str]:
     """Every human-facing text field an insight can carry a fabricated number
     in — mirrors what _lint_insight_text_payload (insight.py) already lints."""
@@ -683,8 +693,14 @@ def _insight_digit_gate_passes(
     """
     try:
         allowed_parts = insight_module.collect_insight_digit_allowlist(question, rows, columns)
+        # A PMO snapshot counts tasks in the hundreds, so the money-tuned 5-digit
+        # floor never fires here: "chiếm 30,67% tổng khối lượng 326 nhiệm vụ" (no
+        # such total — the real one is 389) passed the gate untouched. Three
+        # digits is the smallest run that can still be a fabricated TOTAL in this
+        # workspace; percentages and years remain shorter than the counts.
+        min_digits = 3 if _current_template() == "pmo_task_tracking" else MIN_GATED_DIGITS
         for text in _insight_narrative_texts(insight):
-            fabricated = find_fabricated_digit_run(text, allowed_parts)
+            fabricated = find_fabricated_digit_run(text, allowed_parts, min_digits=min_digits)
             if not fabricated:
                 continue
             org_id = "?"

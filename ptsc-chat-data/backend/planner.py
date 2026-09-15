@@ -862,6 +862,7 @@ _PMO_RATIO_TERMS: tuple[tuple[str, str], ...] = (
     ("overdue", r"qua han|tre han"),
     ("focus", r"trong tam"),
     ("routine", r"thuong xuyen"),
+    ("not_done", r"chua hoan thanh|chua xong|chua ket thuc"),
     ("done", r"hoan thanh"),
     ("stalled", r"chua (?:co )?tien trien|khong (?:co )?tien trien"),
 )
@@ -1079,6 +1080,11 @@ def _pmo_catalog_dim_hint(ntext: str) -> tuple[str, int, int] | None:
     return None
 
 
+# Codes whose letters are also ordinary Vietnamese words once diacritics are
+# stripped ("mã" → ma). They only win when the question names no other code.
+_PMO_WORD_LIKE_CODES = {"ma", "tc", "k"}
+
+
 def _pmo_code_target(ntext: str, dim_hint: str | None) -> tuple[str, str, str] | None:
     """Resolve a mã danh mục written in the question to (dim, filter tag, code).
 
@@ -1089,7 +1095,25 @@ def _pmo_code_target(ntext: str, dim_hint: str | None) -> tuple[str, str, str] |
     """
     def _present(code: str) -> bool:
         key = normalize_text(code)
+        if key in _PMO_WORD_LIKE_CODES and re.search(rf"(?<![a-z0-9]){key}(?![a-z0-9])", ntext):
+            # "mã SXKD là nhóm gì" contains the word "mã", which strips to the
+            # same letters as the M&A code — and matched it, answering about M&A.
+            # A code that is also an everyday word only counts when the question
+            # names no other code.
+            return not _other_code_present(key)
         return bool(re.search(rf"(?<![a-z0-9]){re.escape(key)}(?![a-z0-9])", ntext))
+
+    def _other_code_present(key: str) -> bool:
+        codes = {
+            *(alias for aliases in _PMO_DEPARTMENT_ALIASES.values() for alias in aliases),
+            *_PMO_TASK_GROUP_CODES,
+            *_PMO_TASK_TYPE_CODES,
+        }
+        return any(
+            normalize_text(code) != key
+            and re.search(rf"(?<![a-z0-9]){re.escape(normalize_text(code))}(?![a-z0-9])", ntext)
+            for code in codes
+        )
 
     candidates: list[tuple[str, str, str]] = []
     for department, aliases in _PMO_DEPARTMENT_ALIASES.items():
@@ -1097,13 +1121,16 @@ def _pmo_code_target(ntext: str, dim_hint: str | None) -> tuple[str, str, str] |
         if matched:
             candidates.append(("lead_department", f"pmo_dept={department}", matched.upper()))
             break
-    for code, group in _PMO_TASK_GROUP_CODES.items():
-        if _present(code):
-            candidates.append(("task_group_name", f"pmo_group={group}", code))
-            break
+    # Loại nhiệm vụ before nhóm công việc: TT is both Trọng tâm and Truyền thông,
+    # and on this report the loại is what "TT" means to a reader nine times out of
+    # ten. Naming the dimension ("TT là nhóm công việc gì") still wins.
     for code in _PMO_TASK_TYPE_CODES:
         if _present(code):
             candidates.append(("task_type_name", f"pmo_type={code}", code))
+            break
+    for code, group in _PMO_TASK_GROUP_CODES.items():
+        if _present(code):
+            candidates.append(("task_group_name", f"pmo_group={group}", code))
             break
     if not candidates:
         return None
@@ -1151,6 +1178,15 @@ def _pmo_catalog_request(ntext: str, tags: list[str]) -> tuple[str, list[str]] |
     if any(tag.startswith(_PMO_ENTITY_FILTER_TAGS) for tag in tags):
         return None
     return dim, list(tags)
+
+
+def pmo_catalog_question(ntext: str) -> bool:
+    """True when the text asks about the PMO master data (a code or a catalogue).
+
+    Exposed for the request-intent layer, whose "short ASCII question" heuristic
+    otherwise treats "mã TT là gì" as chit-chat.
+    """
+    return _pmo_catalog_request(ntext, []) is not None
 
 
 def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
@@ -1241,17 +1277,23 @@ def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
         elif re.search(r"thuong xuyen", ntext):
             tags.append("pmo_type=TX")
 
-    # Bare "trễ" (no qualifier) is the everyday colloquial way to ask "which
-    # department is most behind" — map it to the data-rich is_overdue flag rather
-    # than task_status (whose 'chậm tiến độ' value has zero rows in this dataset,
-    # so treating bare "trễ" as a status filter would silently return nothing).
-    if re.search(r"qua han|tre han|qua moc|overdue|\btre\b", ntext):
+    # Bare "trễ" / "chậm" (no qualifier) is the everyday colloquial way to ask
+    # "which department is most behind" — map it to the data-rich is_overdue flag
+    # rather than task_status (whose 'chậm tiến độ' value has zero rows in this
+    # dataset, so treating it as a status filter would silently return nothing).
+    # "chậm tiến độ" spelled out still means the status; "chăm sóc" is not this.
+    if re.search(r"qua han|tre han|qua moc|overdue|\btre\b|\bcham\b(?! tien do| soc)", ntext):
         tags.append("pmo_overdue=1")
 
     if re.search(r"dung tien do|bam tien do|dung han tien do", ntext):
         tags.append("pmo_status=on_track")
     elif re.search(r"cham tien do|tre tien do", ntext):
         tags.append("pmo_status=behind")
+    elif re.search(r"chua hoan thanh|chua xong|chua ket thuc", ntext):
+        # Must be tested BEFORE the plain "hoàn thành" branch: dropping the "chưa"
+        # turns "bao nhiêu nhiệm vụ trọng tâm chưa hoàn thành" into its opposite
+        # and answers 0 — a number the reader has no way to spot as wrong.
+        tags.append("pmo_status=not_done")
     elif re.search(r"hoan thanh", ntext):
         tags.append("pmo_status=done")
     elif re.search(r"chua thuc hien|chua trien khai|chua lam|chua bat dau", ntext):
@@ -1446,6 +1488,7 @@ _PMO_FOLLOWUP_CONDITIONS: tuple[tuple[str, str], ...] = (
     (r"thuong xuyen", "pmo_type=TX"),
     (r"qua han|tre han", "pmo_overdue=1"),
     (r"chua cap nhat|chua co trang thai", "pmo_status=no_status"),
+    (r"chua hoan thanh|chua xong|chua ket thuc", "pmo_status=not_done"),
     (r"hoan thanh", "pmo_status=done"),
     (r"chua co tien trien", "pmo_progress=stalled"),
     (r"chua giai trinh", "pmo_reason=missing"),

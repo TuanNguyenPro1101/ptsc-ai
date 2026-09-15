@@ -1155,12 +1155,27 @@ def _build_chart_description(
   # "điểm đầu → điểm cuối tăng/giảm X%" reads as a time series and is meaningless
   # for a sorted list, whatever the chart type. Describe the spread instead.
   if not _x_is_time_axis(x_key, rows):
+    if max_value == min_value:
+      # Naming the same group as both the highest and the lowest is how a
+      # ranking sentence reads when nothing differs — and when the value is 0,
+      # the honest statement is that the thing has not happened yet.
+      level = _format_value_for_column(primary_key, max_value)
+      if max_value == 0:
+        return f"Biểu đồ thể hiện {headline}. Chưa có {primary_label} ở bất kỳ {x_label} nào trong kỳ này."
+      return (
+        f"Biểu đồ thể hiện {headline}. "
+        f"Toàn bộ {len(primary_points)} {x_label} đều ở mức {level} — không có chênh lệch để xếp hạng."
+      )
     description = (
       f"Biểu đồ thể hiện {headline}. "
       f"{primary_label_cap} cao nhất ở {max_label} ({_format_value_for_column(primary_key, max_value)}) "
       f"và thấp nhất ở {min_label} ({_format_value_for_column(primary_key, min_value)})"
     )
     total = sum(primary_values)
+    # Percentages do not add up to anything: "chiếm X% trên tổng 3,2" over a
+    # column of rates is a number with no meaning.
+    if metric_family_for_column(primary_key) == "ratio":
+      total = 0
     # Only quote a share-of-total when the result isn't a truncated top-N list —
     # "chiếm X% trên tổng <partial sum>" is misleading when rows were LIMIT-capped.
     if total and len(rows) <= 12:
@@ -1194,6 +1209,7 @@ def _build_chart_description(
     secondary_points = _series_points(rows, x_key, secondary_key)
     if secondary_points:
       secondary_values = [value for _, value in secondary_points]
+      secondary_label = secondary_label[:1].upper() + secondary_label[1:]
       description += (
         f" {secondary_label} nằm trong khoảng "
         f"{_format_value_for_column(secondary_key, min(secondary_values))} - {_format_value_for_column(secondary_key, max(secondary_values))}."
@@ -1450,7 +1466,9 @@ def _fallback_chart_configs(
       )
     )
 
-  if len(rows) <= 8:
+  # A pie divides ONE total into parts. A column of rates has no total — the
+  # "tổng đạt 88,19%" it printed was three percentages added together.
+  if len(rows) <= 8 and metric_family_for_column(numeric_cols[0]) != "ratio":
     pie_story = _chart_story_fields(
       x_key=x_key, y_keys=[numeric_cols[0]], rows=rows, labels_map=labels_map
     )
@@ -1743,9 +1761,14 @@ def build_deterministic_insight_payload(
     summary_parts = [
       f"Kết quả hiện cho thấy {top_name} đang dẫn đầu về {metric_label.lower()} với {_format_value_for_column(metric_column, top_value)}."
     ]
-  if len(metric_values) >= 2:
+  if len(metric_values) >= 2 and top_value != low_value:
+    # The distance between two rates is measured in percentage POINTS. Writing
+    # "khoảng cách … là 100,00%" reads as a hundredfold difference.
+    gap = _format_value_for_column(metric_column, top_value - low_value)
+    if metric_family_for_column(metric_column) == "ratio":
+      gap = f"{gap.rstrip('%').strip()} điểm %"
     summary_parts.append(
-      f"Khoảng cách giữa vị trí đầu và cuối trong nhóm top {len(rows)} là {_format_value_for_column(metric_column, top_value - low_value)}."
+      f"Khoảng cách giữa vị trí đầu và cuối trong nhóm top {len(rows)} là {gap}."
     )
 
   trends: list[str] = []
@@ -1820,10 +1843,16 @@ def build_deterministic_insight_payload(
         f"{best_name} đang về trước kế hoạch {_format_value_for_column('progress_gap', abs(best_gap))}."
       )
 
-  if metric_values:
+  # A share-of-total needs a total that means something. Summing a column of
+  # rates gives "chiếm 11,3% tổng tỷ lệ đã báo cáo kết quả" — a number built from
+  # adding percentages together, which is not a quantity at all.
+  if metric_values and metric_family_for_column(metric_column) != "ratio":
     total_metric = sum(value for value, _ in metric_values)
     concentration = (top_value / total_metric * 100.0) if total_metric else 0.0
-    trends.append(f"{top_name} chiếm {concentration:.1f}% tổng {metric_label.lower()} của nhóm top.")
+    share_text = f"{concentration:.1f}".replace(".", ",")
+    measure = metric_label.lower()
+    measure = measure[len("tổng "):] if measure.startswith("tổng ") else measure
+    trends.append(f"{top_name} chiếm {share_text}% tổng {measure} của nhóm top.")
     if concentration >= 30:
       causes.append(f"Kết quả đang tập trung nhiều vào {top_name}, cho thấy cơ cấu phân bổ chưa đồng đều.")
       actions.append(
