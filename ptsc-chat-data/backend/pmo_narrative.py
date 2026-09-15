@@ -306,6 +306,9 @@ def pmo_postprocess_insight(
         den = row.get("so_hang_muc_count") if "so_hang_muc_count" in row else row.get("so_luong_count")
         value = row.get(ratio_col)
         label = labels.get(ratio_col, ratio_col) if ratio_col else "Tỷ lệ"
+        # The scope sentence is prepended in front of this one, so it opens a
+        # sentence and has to be capitalised like one.
+        label = label[:1].upper() + label[1:]
         noun = "hạng mục" if tags.get("pmo_unit") == "subtask" else "nhiệm vụ"
         summary = f"{label}: {_fmt(value, ratio_col)} ({_fmt(num)}/{_fmt(den)} {noun})."
         if _is_number(num) and float(num) == 0:

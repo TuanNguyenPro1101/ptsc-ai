@@ -660,3 +660,42 @@ def test_the_catalogue_lists_the_whole_dimension_not_a_top_20(conn: sqlite3.Conn
     rows = _run(conn, "Có những nhóm công việc nào?")
     # The fixture has 3 groups, one per task; an empty group name is not a value.
     assert {row["task_group_name"] for row in rows} == {"Nhân sự", "Đầu tư", "Tài chính"}
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Tỉ lệ công việc quá hạn trên tổng số công việc",
+        "Tỷ lệ công việc quá hạn trên tổng số công việc",
+    ],
+)
+def test_both_vietnamese_spellings_of_ty_le_ask_for_a_ratio(question: str) -> None:
+    """"tỉ lệ" and "tỷ lệ" are both standard and strip to different ASCII (ti/ty).
+    Matching only one answered half the ratio questions with a bare count of the
+    numerator — 54 nhiệm vụ quá hạn where the question asked what share that is."""
+    with request_context_scope(RequestContext(org_id=TEMPLATE)):
+        plan = heuristic_plan(question)
+    assert plan is not None
+    assert "pmo_shape=ratio" in plan.rationale
+    assert "pmo_num=overdue" in plan.rationale
+
+
+def test_the_volume_chart_is_dropped_unless_it_adds_up_to_the_ratio_numerator() -> None:
+    """The percentage card and the count card must be two views of one query."""
+    from routers._query_pipeline import _pmo_volume_label, _pmo_volume_rows
+
+    rows = [
+        {"lead_department": "Ban A", "overdue_ratio": 0.5, "so_thoa_dieu_kien_count": 7},
+        {"lead_department": "Ban B", "overdue_ratio": 0.2, "so_thoa_dieu_kien_count": 3},
+    ]
+    assert _pmo_volume_rows(rows, dim_col="lead_department", dim_label="ban chủ trì", numerator=9) is None
+
+    volume = _pmo_volume_rows(rows, dim_col="lead_department", dim_label="ban chủ trì", numerator=10)
+    assert volume is not None
+    chart_rows, groups = volume
+    assert groups == 2
+    assert [row["so_hang_muc_count"] for row in chart_rows] == [7, 3]
+
+    with request_context_scope(RequestContext(org_id=TEMPLATE)):
+        # "số nhiệm vụ thỏa điều kiện" never says WHICH condition; the rate does.
+        assert _pmo_volume_label("overdue_ratio") == "số nhiệm vụ quá hạn"

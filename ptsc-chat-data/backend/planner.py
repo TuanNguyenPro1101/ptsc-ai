@@ -882,7 +882,10 @@ def _pmo_ratio_terms(text: str, offset: int = 0) -> list[tuple[int, str]]:
 
 def pmo_ratio_roles(ntext: str) -> tuple[str | None, list[str]]:
     """Return the numerator condition and explicit population conditions."""
-    anchor = re.search(r"ty le|ty trong|phan tram|%", ntext)
+    # "tỉ lệ" and "tỷ lệ" are both standard Vietnamese and normalize to different
+    # ASCII (ti / ty), so matching only one spelling silently downgraded half the
+    # ratio questions to a plain count of the numerator.
+    anchor = re.search(r"t[yi] le|t[yi] trong|phan tram|%", ntext)
     if not anchor:
         return None, []
     population_match = _PMO_RATIO_POPULATION.search(ntext)

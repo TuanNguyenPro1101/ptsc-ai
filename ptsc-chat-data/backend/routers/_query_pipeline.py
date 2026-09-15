@@ -232,6 +232,169 @@ async def _maybe_empty_table_insight(
     )
 
 
+
+CHART_VALUE_KEY = "so_hang_muc_count"
+
+
+def _pmo_breakdown_total(breakdown: tuple[list[dict[str, Any]], str, str, str]) -> float | None:
+    """The population a derived count chart covers — its own rows, which
+    pmo_breakdown only returns after reconciling them against the answer."""
+    rows, _dim_col, value_col, _label = breakdown
+    values = [
+        value
+        for row in rows
+        if isinstance(value := row.get(value_col), (int, float)) and not isinstance(value, bool)
+    ]
+    return sum(values) if values else None
+
+
+
+
+def _pmo_volume_label(ratio_col: str) -> str:
+    """"tỷ lệ nhiệm vụ quá hạn" → "số nhiệm vụ quá hạn".
+
+    The ratio query aliases its numerator `so_thoa_dieu_kien_count`, whose label
+    ("số nhiệm vụ thỏa điều kiện") says nothing about WHICH condition. The rate's
+    own label does, so the volume chart borrows it.
+    """
+    label = (field_labels([ratio_col]).get(ratio_col) or "").strip()
+    rest = label[len("tỷ lệ "):].strip() if label.startswith("tỷ lệ ") else ""
+    if not rest:
+        return "Số nhiệm vụ"
+    return rest if rest.startswith("số ") else ("số " if rest.startswith("nhiệm vụ") else "số nhiệm vụ ") + rest
+
+
+def _pmo_volume_rows(
+    ratio_rows: list[dict[str, Any]],
+    *,
+    dim_col: str,
+    dim_label: str,
+    numerator: Any,
+) -> tuple[list[dict[str, Any]], int] | None:
+    """The per-group counts the ratio breakdown was computed from.
+
+    Kept only when they add up to the numerator the answer states, so the volume
+    card and the percentage card are two views of one query, never two answers.
+    """
+    from pmo_analysis import CHART_DIM_KEY, CHART_VALUE_KEY, chart_rows_with_others
+
+    if not isinstance(numerator, (int, float)) or isinstance(numerator, bool):
+        return None
+    counts = [
+        row
+        for row in ratio_rows
+        if isinstance(value := row.get("so_thoa_dieu_kien_count"), (int, float))
+        and not isinstance(value, bool)
+    ]
+    if len(counts) < 2:
+        return None
+    if round(sum(row["so_thoa_dieu_kien_count"] for row in counts), 4) != round(float(numerator), 4):
+        return None
+    rows = chart_rows_with_others(
+        counts,
+        value_key="so_thoa_dieu_kien_count",
+        dim_key=dim_col,
+        dim_label=dim_label,
+    )
+    rows = [row for row in rows if row["so_thoa_dieu_kien_count"]]
+    if len(rows) < 2:
+        return None
+    groups = len({str(row.get(dim_col)) for row in counts if row["so_thoa_dieu_kien_count"]})
+    return (
+        [
+            {CHART_DIM_KEY: str(row[dim_col]), CHART_VALUE_KEY: row["so_thoa_dieu_kien_count"]}
+            for row in rows
+        ],
+        groups,
+    )
+
+
+def _pmo_derived_chart(
+    chart_rows: list[dict[str, Any]],
+    *,
+    dim_label: str,
+    total_groups: int,
+    value_key: str,
+    value_label: str = "",
+    is_ratio: bool = False,
+    small_sample_groups: int = 0,
+    answer_total: Any = None,
+    snapshot: str = "",
+) -> ChartConfig | None:
+    """One derived PMO chart: deterministic story, honest description, source note."""
+    from chart_story import build_story
+    from pmo_analysis import CHART_DIM_KEY, is_aggregate_label
+
+    if len(chart_rows) < 2:
+        return None
+    if not value_label:
+        value_label = field_labels([value_key]).get(value_key) or ("Tỷ lệ" if is_ratio else "Số lượng")
+    aggregate_labels = [
+        str(row.get(CHART_DIM_KEY))
+        for row in chart_rows
+        if is_aggregate_label(row.get(CHART_DIM_KEY))
+    ]
+    takeaway, highlight, reference = build_story(
+        chart_rows,
+        x_key=CHART_DIM_KEY,
+        y_key=value_key,
+        dim_label=dim_label,
+        metric_label=value_label,
+        is_ratio=is_ratio,
+        is_time_axis=False,
+        aggregate_labels=aggregate_labels,
+        group_count=total_groups,
+    )
+    source_note = None
+    if isinstance(answer_total, (int, float)) and not isinstance(answer_total, bool):
+        total_text = str(int(answer_total)) if float(answer_total).is_integer() else str(answer_total)
+        source_note = _pmo_source_note(snapshot, total_text)
+    ranked = "tỷ lệ cao nhất" if is_ratio else "nhiều nhất"
+    shown = (
+        (
+            f"{len(chart_rows) - 1} nhóm dẫn đầu + phần còn lại trong {total_groups}"
+            if aggregate_labels and not is_ratio
+            else f"{len(chart_rows)} nhóm {ranked} trong {total_groups}"
+        )
+        if total_groups > len(chart_rows)
+        else f"{len(chart_rows)} nhóm"
+    )
+    return ChartConfig(
+        type="bar",
+        x_key=CHART_DIM_KEY,
+        y_keys=[value_key],
+        title=(
+            "Các chỉ số chính"
+            if dim_label == "chỉ số"
+            else ("Tỷ lệ theo " if is_ratio else "Phân bổ theo ") + dim_label
+        ),
+        description=(
+            "Các chỉ số tổng hợp của phạm vi đã chọn."
+            if dim_label == "chỉ số"
+            else f"Cùng phạm vi với câu trả lời, tách theo {dim_label} ({shown})."
+            + (
+                # A 100% built on two tasks is not a rate. Say so next to the bars
+                # rather than letting the reader assume every bar carries the same
+                # weight.
+                f" Trong đó {small_sample_groups} nhóm có dưới 5 nhiệm vụ"
+                " nên tỷ lệ chỉ mang tính tham khảo."
+                if small_sample_groups
+                else ""
+            )
+        ),
+        colors=DEFAULT_CHART_COLORS,
+        data=chart_rows,
+        labels={
+            CHART_DIM_KEY: dim_label[:1].upper() + dim_label[1:],
+            value_key: value_label[:1].upper() + value_label[1:],
+        },
+        takeaway=takeaway,
+        highlight=highlight,
+        reference=reference,
+        source_note=source_note,
+    )
+
+
 def _required_columns_for_table(industry: str, table_name: str) -> list[str]:
     """Return list of required column names for the table from ImportColumnSpec."""
     try:
@@ -720,7 +883,8 @@ async def _resolve_postprocess_results(
                 # the analysis to work with. Derive the SAME count grouped by
                 # department — kept only if it reconciles with the answer's total.
                 # Ratio shapes are excluded: their WHERE differs from a plain
-                # count, so a derived breakdown could never reconcile anyway.
+                # count, so a derived breakdown could never reconcile anyway —
+                # their volume chart comes from the ratio query's own numerator.
                 import pmo_breakdown
 
                 total = next(
@@ -756,121 +920,95 @@ async def _resolve_postprocess_results(
                         "actions": [ActionItem(**item) for item in analysis["actions"]],
                     })
             if not charts and pack:
-                from pmo_analysis import (
-                    CHART_DIM_KEY,
-                    CHART_VALUE_KEY,
-                    chart_from_pack,
-                    is_aggregate_label,
-                    ratio_chart_from_pack,
-                )
-                from chart_story import build_story
+                from pmo_analysis import chart_from_pack, ratio_chart_from_pack
 
-                value_key = CHART_VALUE_KEY
-                small_sample_groups = 0
+                derived_charts: list[ChartConfig] = []
                 if ratio_breakdown:
                     ratio_rows, ratio_dim, ratio_col, den_col, _label = ratio_breakdown
-                    value_key = ratio_col
                     derived = ratio_chart_from_pack(pack, ratio_rows, ratio_dim, ratio_col, den_col)
                     if derived:
-                        *derived, small_sample_groups = derived
-                        derived = tuple(derived)
-                else:
-                    derived = chart_from_pack(pack, breakdown=breakdown, source_rows=rows)
-                if derived:
-                    chart_rows, dim_label, total_groups = derived
-                    if ratio_breakdown:
-                        value_label = field_labels([value_key]).get(value_key) or "Tỷ lệ"
-                    elif breakdown:
-                        source_col = breakdown[2]
-                        value_label = field_labels([source_col]).get(source_col) or "Số lượng"
-                    elif dim_label == "chỉ số":
-                        value_label = "Giá trị"
-                    else:
-                        value_label = "Số hạng mục"
-                    aggregate_labels = [
-                        str(row.get(CHART_DIM_KEY))
-                        for row in chart_rows
-                        if is_aggregate_label(row.get(CHART_DIM_KEY))
-                    ]
-                    takeaway, highlight, reference = build_story(
-                        chart_rows,
-                        x_key=CHART_DIM_KEY,
-                        y_key=value_key,
-                        dim_label=dim_label,
-                        metric_label=value_label,
-                        is_ratio=bool(ratio_breakdown),
-                        is_time_axis=False,
-                        aggregate_labels=aggregate_labels,
-                        group_count=total_groups,
+                        chart_rows, dim_label, total_groups, small_samples = derived
+                        chart = _pmo_derived_chart(
+                            chart_rows,
+                            dim_label=dim_label,
+                            total_groups=total_groups,
+                            value_key=ratio_col,
+                            is_ratio=True,
+                            small_sample_groups=small_samples,
+                            answer_total=rows[0].get(den_col) if rows else None,
+                            snapshot=snapshot_marker,
+                        )
+                        if chart:
+                            derived_charts.append(chart)
+                    # A percentage answers "how often", never "how many". The
+                    # count behind it is the next question every reader asks, and
+                    # the ratio query already selected it per group — so the
+                    # volume chart is the same rows, not a second query that
+                    # could disagree.
+                    volume = _pmo_volume_rows(
+                        ratio_rows,
+                        dim_col=ratio_dim,
+                        dim_label=_label,
+                        numerator=rows[0].get("so_thoa_dieu_kien_count") if rows else None,
                     )
-                    answer_total = None
-                    if ratio_breakdown:
-                        denominator = ratio_breakdown[3]
-                        answer_total = rows[0].get(denominator) if rows else None
-                    else:
-                        answer_total = next(
-                            (
-                                row.get(column)
-                                for row in rows[:1]
-                                for column in columns
-                                if column.endswith("_count")
-                                and isinstance(row.get(column), (int, float))
-                                and not isinstance(row.get(column), bool)
-                            ),
-                            None,
+                    if volume:
+                        volume_rows, total_groups = volume
+                        chart = _pmo_derived_chart(
+                            volume_rows,
+                            dim_label=_label,
+                            total_groups=total_groups,
+                            value_key=CHART_VALUE_KEY,
+                            value_label=_pmo_volume_label(ratio_col),
+                            answer_total=rows[0].get("so_thoa_dieu_kien_count") if rows else None,
+                            snapshot=snapshot_marker,
                         )
-                    if isinstance(answer_total, (int, float)) and not isinstance(answer_total, bool):
-                        total_text = str(int(answer_total)) if float(answer_total).is_integer() else str(answer_total)
-                        source_note = _pmo_source_note(snapshot_marker, total_text)
-                    else:
-                        source_note = None
-                    ranked = "tỷ lệ cao nhất" if ratio_breakdown else "nhiều nhất"
-                    has_others = bool(aggregate_labels)
-                    shown = (
-                        (
-                            f"{len(chart_rows) - 1} nhóm dẫn đầu + phần còn lại trong {total_groups}"
-                            if has_others and not ratio_breakdown
-                            else f"{len(chart_rows)} nhóm {ranked} trong {total_groups}"
-                        )
-                        if total_groups > len(chart_rows)
-                        else f"{len(chart_rows)} nhóm"
+                        if chart:
+                            derived_charts.append(chart)
+                if breakdown:
+                    derived = chart_from_pack(
+                        pack,
+                        breakdown=breakdown,
+                        source_rows=None if ratio_breakdown else rows,
                     )
-                    charts = [
-                        ChartConfig(
-                            type="bar",
-                            x_key=CHART_DIM_KEY,
-                            y_keys=[value_key],
-                            title=(
-                                "Các chỉ số chính"
-                                if dim_label == "chỉ số"
-                                else ("Tỷ lệ theo " if ratio_breakdown else "Phân bổ theo ") + dim_label
-                            ),
-                            description=(
-                                "Các chỉ số tổng hợp của phạm vi đã chọn."
-                                if dim_label == "chỉ số"
-                                else f"Cùng phạm vi với câu trả lời, tách theo {dim_label} ({shown})."
-                                + (
-                                    # A 100% built on two tasks is not a rate. Say so
-                                    # next to the bars rather than letting the reader
-                                    # assume every bar carries the same weight.
-                                    f" Trong đó {small_sample_groups} nhóm có dưới 5 nhiệm vụ"
-                                    " nên tỷ lệ chỉ mang tính tham khảo."
-                                    if small_sample_groups
-                                    else ""
-                                )
-                            ),
-                            colors=DEFAULT_CHART_COLORS,
-                            data=chart_rows,
-                            labels={
-                                CHART_DIM_KEY: dim_label[:1].upper() + dim_label[1:],
-                                value_key: value_label[:1].upper() + value_label[1:],
-                            },
-                            takeaway=takeaway,
-                            highlight=highlight,
-                            reference=reference,
-                            source_note=source_note,
+                    if derived:
+                        chart_rows, dim_label, total_groups = derived
+                        chart = _pmo_derived_chart(
+                            chart_rows,
+                            dim_label=dim_label,
+                            total_groups=total_groups,
+                            value_key=CHART_VALUE_KEY,
+                            value_label=field_labels([breakdown[2]]).get(breakdown[2]) or "Số lượng",
+                            answer_total=_pmo_breakdown_total(breakdown),
+                            snapshot=snapshot_marker,
                         )
-                    ]
+                        if chart:
+                            derived_charts.append(chart)
+                elif not ratio_breakdown:
+                    derived = chart_from_pack(pack, source_rows=rows)
+                    if derived:
+                        chart_rows, dim_label, total_groups = derived
+                        chart = _pmo_derived_chart(
+                            chart_rows,
+                            dim_label=dim_label,
+                            total_groups=total_groups,
+                            value_key=CHART_VALUE_KEY,
+                            value_label="Giá trị" if dim_label == "chỉ số" else "Số hạng mục",
+                            answer_total=next(
+                                (
+                                    row.get(column)
+                                    for row in rows[:1]
+                                    for column in columns
+                                    if column.endswith("_count")
+                                    and isinstance(row.get(column), (int, float))
+                                    and not isinstance(row.get(column), bool)
+                                ),
+                                None,
+                            ),
+                            snapshot=snapshot_marker,
+                        )
+                        if chart:
+                            derived_charts.append(chart)
+                charts = derived_charts
         except Exception:
             logger.exception("pmo analysis hook failed; deterministic answer kept")
         return candidate, charts

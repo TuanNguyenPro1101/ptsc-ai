@@ -406,10 +406,13 @@ def is_aggregate_label(label: Any) -> bool:
 # card grows to fit the bars, so there is no reason to cut at five. Past
 # CHART_VISIBLE + 1 groups the tail becomes one reconciled "còn lại" bar rather
 # than disappearing from both the chart and the percentage in its title.
-CHART_VISIBLE = 24
+# 30 covers every PMO dimension in full (27 ban is the widest), and the card
+# grows to give each bar a 28px band; folding is the safety net for a future
+# dimension with more values, not a routine cut.
+CHART_VISIBLE = 30
 # A ratio chart cannot fold a tail — percentages do not add up — so past this
 # many groups it truncates and the description says how many are shown.
-CHART_RATIO_MAX = 24
+CHART_RATIO_MAX = 30
 
 
 def chart_rows_with_others(
@@ -513,7 +516,6 @@ def chart_from_pack(
             value_key=value_col,
             dim_key=dim_col,
             dim_label=breakdown_label,
-            top_n=8,
         )
         rows = [
             {CHART_DIM_KEY: str(row[dim_col]), CHART_VALUE_KEY: row[value_col]}
