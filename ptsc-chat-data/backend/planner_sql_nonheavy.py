@@ -1930,6 +1930,10 @@ def _pmo_where(tags: dict[str, str], *, include_condition_tags: bool = True) -> 
             clauses.append(f"t.task_type_code = '{tags['pmo_type']}'")
         if tags.get("pmo_status") in _PMO_STATUS_SQL:
             clauses.append(_PMO_STATUS_SQL[tags["pmo_status"]])
+        if tags.get("pmo_reported") == "1":
+            clauses.append("NULLIF(TRIM(t.task_result), '') IS NOT NULL")
+        elif tags.get("pmo_reported") == "0":
+            clauses.append("NULLIF(TRIM(t.task_result), '') IS NULL")
     return " AND ".join(clauses) if clauses else None
 
 
@@ -1955,6 +1959,8 @@ def _pmo_count_alias(tags: dict[str, str]) -> str:
         "qua_han" if tags.get("pmo_overdue") == "1" else None,
         "chua_giai_trinh" if tags.get("pmo_reason") == "missing" else None,
         "da_giai_trinh" if tags.get("pmo_reason") == "present" else None,
+        "da_bao_cao_ket_qua" if tags.get("pmo_reported") == "1" else None,
+        "chua_bao_cao_ket_qua" if tags.get("pmo_reported") == "0" else None,
         "co_quan_tct" if tags.get("pmo_org") == "hq" else None,
         "don_vi_thanh_vien" if tags.get("pmo_org") == "member" else None,
     ]
@@ -2085,6 +2091,22 @@ def _pmo_task_tracking(
         return (
             f"SELECT ROUND({num} * 1.0 / NULLIF({den}, 0), 4) AS {metric}, "
             f"{den} AS {den_alias} FROM fact_dtl_obt_task t{where_sql}"
+        )
+
+    if shape == "overview":
+        # The headline numbers of the whole snapshot, in one row: the question is
+        # "how are we doing", so the answer has to carry volume, lateness,
+        # accountability for that lateness, and reporting discipline together.
+        return (
+            "SELECT COUNT(DISTINCT t.task_code) AS so_luong_count, "
+            "COUNT(DISTINCT CASE WHEN t.is_overdue = 1 THEN t.task_code END) AS so_nhiem_vu_qua_han_count, "
+            "COUNT(DISTINCT CASE WHEN t.is_overdue = 1 AND NULLIF(TRIM(t.overdue_reason), '') IS NULL "
+            "THEN t.task_code END) AS so_nhiem_vu_qua_han_chua_giai_trinh_count, "
+            "COUNT(DISTINCT CASE WHEN NULLIF(TRIM(t.task_result), '') IS NOT NULL THEN t.task_code END) "
+            "AS so_nhiem_vu_da_bao_cao_ket_qua_count, "
+            "COUNT(DISTINCT CASE WHEN t.task_type_code = 'TT' THEN t.task_code END) AS so_nhiem_vu_trong_tam_count, "
+            f"COUNT(DISTINCT CASE WHEN {_PMO_STATUS_SQL['on_track']} THEN t.task_code END) AS so_nhiem_vu_dung_tien_do_count "
+            f"FROM fact_dtl_obt_task t{where_sql}"
         )
 
     if shape == "entity_summary":

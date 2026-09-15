@@ -91,6 +91,10 @@ def scope_sentence(tags: dict[str, str]) -> str:
         parts.append(f"trạng thái {_STATUS_LABELS[tags['pmo_status']]}")
     if not ratio_mode and tags.get("pmo_overdue") == "1" and tags.get("pmo_metric") != "overdue_ratio":
         parts.append("quá hạn")
+    if not ratio_mode and tags.get("pmo_reported") == "1":
+        parts.append("đã báo cáo kết quả")
+    elif not ratio_mode and tags.get("pmo_reported") == "0":
+        parts.append("chưa báo cáo kết quả")
     if not ratio_mode and tags.get("pmo_reason") in _REASON_SCOPE:
         parts.append(_REASON_SCOPE[tags["pmo_reason"]])
     if not ratio_mode and tags.get("pmo_progress") == "stalled":
@@ -258,6 +262,12 @@ def pmo_postprocess_insight(
                 f"{code} là {named} — {_fmt(row.get('so_luong_count'))} "
                 "nhiệm vụ trong kỳ dữ liệu này."
             )
+            # The same code can belong to two danh mục (TT: Trọng tâm / Truyền
+            # thông). Name the other reading rather than leave the reader unsure
+            # which one they were given.
+            alt_noun, _, alt_name = tags.get("pmo_catalog_alt", "").partition(":")
+            if alt_name:
+                summary += f" Lưu ý: {code} cũng là mã {alt_noun} “{alt_name}”."
         elif len(rows) == 1:
             # A list ask that found exactly one value. Saying only "X là …" would
             # hide the more important fact: the rest of the published catalogue
@@ -300,6 +310,40 @@ def pmo_postprocess_insight(
             summary = f"Tổng hợp {entity}: " + "; ".join(facts) + "."
         else:
             summary = "Không có chỉ số tổng hợp hợp lệ trong kết quả."
+        trends = []
+    elif shape == "overview" and rows:
+        row = rows[0]
+        total = row.get("so_luong_count")
+        overdue = row.get("so_nhiem_vu_qua_han_count")
+        unexplained = row.get("so_nhiem_vu_qua_han_chua_giai_trinh_count")
+        reported = row.get("so_nhiem_vu_da_bao_cao_ket_qua_count")
+        focus = row.get("so_nhiem_vu_trong_tam_count")
+        on_track = row.get("so_nhiem_vu_dung_tien_do_count")
+
+        def _share(part: Any) -> str:
+            if not (_is_number(part) and _is_number(total)) or not float(total):
+                return ""
+            share = float(part) / float(total) * 100
+            return " ({}%)".format(f"{share:.1f}".replace(".", ","))
+
+        sentences = [f"Tổng {_fmt(total)} nhiệm vụ trong kỳ dữ liệu."]
+        if _is_number(overdue):
+            late = f"{_fmt(overdue)} nhiệm vụ quá hạn{_share(overdue)}"
+            if _is_number(unexplained) and float(unexplained):
+                late += f", trong đó {_fmt(unexplained)} chưa giải trình lý do"
+            sentences.append(late + ".")
+        if _is_number(reported):
+            sentences.append(f"{_fmt(reported)} nhiệm vụ đã báo cáo kết quả{_share(reported)}.")
+        trailing = []
+        if _is_number(focus):
+            trailing.append(f"{_fmt(focus)} nhiệm vụ trọng tâm")
+        if _is_number(on_track):
+            trailing.append(f"{_fmt(on_track)} nhiệm vụ được ghi nhận đúng tiến độ")
+        if trailing:
+            sentences.append(" và ".join(trailing) + ".")
+        summary = " ".join(sentences)
+        # The reader's next question is always "ai đang chậm" — the derived
+        # breakdown chart under this answer is what answers it.
         trends = []
     elif shape == "ratio" and rows:
         row = rows[0]

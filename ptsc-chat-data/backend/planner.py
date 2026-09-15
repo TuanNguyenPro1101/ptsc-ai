@@ -122,9 +122,18 @@ def _pmo_restrict_plan(plan: QueryPlan) -> QueryPlan:
     columns = set().union(*_parse_schema_columns(load_template_schema_ddl("pmo_task_tracking")).values())
     allowed_fields = columns | set(kpis)
     keep_kpis = [kpi for kpi in plan.kpis if kpi in kpis] or ["total_tasks"]
+    # The generic LIMIT default is 20, tuned for an open-ended "top khách hàng".
+    # PMO dimensions are small and closed (27 ban / 25 nhóm / 3 loại), so a 20
+    # there quietly drops seven real departments off the answer — the same reason
+    # _pmo_breakdown_limit raises it on the deterministic path.
+    keep_dimensions = [dim for dim in plan.dimensions if dim in dimensions]
+    limit = plan.limit
+    if keep_dimensions and limit == 20:
+        limit = 50
     return plan.model_copy(update={
         "intent": "generic",
-        "dimensions": [dim for dim in plan.dimensions if dim in dimensions],
+        "limit": limit,
+        "dimensions": keep_dimensions,
         "kpis": keep_kpis,
         "ranking_metric": plan.ranking_metric if plan.ranking_metric in kpis else keep_kpis[0],
         "requested_fields": [field for field in plan.requested_fields if field in allowed_fields],
@@ -851,6 +860,14 @@ _PMO_TREND_ASK = re.compile(
     r"so voi (thang|ky|quy|nam|lan) (truoc|gan nhat)|xu huong|tang hay giam|tang giam|bien dong|qua cac (ky|thang|quy)"
 )
 
+# "Tình hình thực hiện nhiệm vụ đến nay thế nào?" is the first question every
+# board member asks. Without a shape of its own it fell to the LLM planner, which
+# picked a different breakdown on every run and once wrote a total that does not
+# exist ("tổng khối lượng 326 nhiệm vụ"; the total is 389).
+_PMO_OVERVIEW_ASK = re.compile(
+    r"tong quan|tinh hinh|hien trang|tong the|danh gia chung|buc tranh"
+)
+
 _PMO_ROMAN = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "1": 1, "2": 2, "3": 3, "4": 4}
 _PMO_TASK_CODE = re.compile(r"(?<![\d-])(20\d{2}-\d{3})(-\d{2})?(?![\d-])")
 
@@ -858,7 +875,11 @@ _PMO_RATIO_TERMS: tuple[tuple[str, str], ...] = (
     ("no_reason", r"chua (?:co )?giai trinh(?: ly do)?|chua co ly do|khong (?:co )?(?:giai trinh|ly do)"),
     ("explained", r"(?:da )?(?:co )?giai trinh(?: ly do)?|da co ly do"),
     ("no_status", r"chua (?:duoc )?cap nhat trang thai|chua co trang thai"),
-    ("reported", r"(?:da )?(?:bao cao|cap nhat) ket qua|da co ket qua|da bao cao"),
+    # "Cập nhật tiến độ" is how the board says "đã báo cáo kết quả": the snapshot's
+    # progress_status column is empty on 381 of 389 tasks, so the only recorded
+    # act of updating is task_result. Answering the wrong column would be worse
+    # than answering this one.
+    ("reported", r"(?:da )?(?:bao cao|cap nhat) (?:ket qua|tien do)|da co ket qua|da bao cao"),
     ("overdue", r"qua han|tre han"),
     ("focus", r"trong tam"),
     ("routine", r"thuong xuyen"),
@@ -1141,6 +1162,33 @@ def _pmo_code_target(ntext: str, dim_hint: str | None) -> tuple[str, str, str] |
     return candidates[0]
 
 
+_PMO_CODE_DIM_NOUNS = {
+    "lead_department": "ban",
+    "task_group_name": "nhóm công việc",
+    "task_type_name": "loại nhiệm vụ",
+}
+
+
+def _pmo_code_alternate(code: str, chosen_dim: str) -> str:
+    """The OTHER catalogue the same code belongs to, as "<noun>:<name>".
+
+    TT is Trọng tâm (loại) and Truyền thông (nhóm); TCT is Công ty mẹ PTSC (đơn
+    vị) and Tái cấu trúc (nhóm). Answering one reading silently leaves the reader
+    to wonder about the other, so the answer names it.
+    """
+    key = normalize_text(code)
+    for dim, name in (
+        ("lead_department", next((dept for dept, aliases in _PMO_DEPARTMENT_ALIASES.items()
+                                  if any(normalize_text(alias) == key for alias in aliases)), "")),
+        ("task_group_name", next((group for group_code, group in _PMO_TASK_GROUP_CODES.items()
+                                  if normalize_text(group_code) == key), "")),
+        ("task_type_name", _PMO_TASK_TYPE_CODES.get(code.upper(), "")),
+    ):
+        if name and dim != chosen_dim:
+            return f"{_PMO_CODE_DIM_NOUNS[dim]}:{name}"
+    return ""
+
+
 _PMO_ENTITY_FILTER_TAGS = ("pmo_dept=", "pmo_depts=", "pmo_group=", "pmo_type=")
 
 
@@ -1164,7 +1212,11 @@ def _pmo_catalog_request(ntext: str, tags: list[str]) -> tuple[str, list[str]] |
             # code that also names another dimension would AND two filters and
             # answer with an empty catalogue.
             kept = [tag for tag in tags if not tag.startswith(_PMO_ENTITY_FILTER_TAGS)]
-            return dim, [*kept, entity_tag, f"pmo_catalog_code={code}"]
+            resolved = [*kept, entity_tag, f"pmo_catalog_code={code}"]
+            alternate = _pmo_code_alternate(code, dim)
+            if alternate:
+                resolved.append(f"pmo_catalog_alt={alternate}")
+            return dim, resolved
 
     if not hint or not _PMO_CATALOG_CUE.search(ntext):
         return None
@@ -1313,6 +1365,14 @@ def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
     ):
         tags.append("pmo_mismatch=1")
 
+    # "Chưa báo cáo kết quả" is a row filter, not a column to show: the old
+    # behaviour tagged it the same as "đã báo cáo kết quả" and counted all 389
+    # tasks for a question about the 245 that have reported nothing.
+    if re.search(r"(?:chua|khong) (?:bao cao|cap nhat|co) (?:duoc )?(?:ket qua|tien do)", ntext):
+        tags.append("pmo_reported=0")
+    elif re.search(r"da (?:bao cao|cap nhat) (?:ket qua|tien do)|da co ket qua", ntext):
+        tags.append("pmo_reported=1")
+
     # Which free-text columns the answer must show (Khung báo cáo giao ban fields).
     # "cho ý kiến" alone ("… cần lãnh đạo cho ý kiến") is NOT a Tổ công tác comment ask.
     content: list[str] = []
@@ -1419,6 +1479,8 @@ def _pmo_heuristic_plan(question: str) -> QueryPlan | None:
     elif wants_summary and not (is_count or is_ratio or dim):
         shape = "entity_summary"
         dim = "lead_department" if depts else "task_group_name"
+    elif _PMO_OVERVIEW_ASK.search(ntext) and not (is_count or is_ratio or dim or depts or groups):
+        shape = "overview"
     elif distinct_dim and not dim:
         shape = "distinct_count"
         dim = distinct_dim
@@ -1466,7 +1528,7 @@ _PMO_ENTITY_SWAPPABLE_SHAPES = frozenset({"scalar_count", "detail", "ratio", "en
 # Filters that survive a follow-up turn (the entity-swap case drops dept/group
 # because it replaces them; the filter-refinement case keeps them).
 _PMO_CARRIED_FILTER_KEYS = (
-    "pmo_type", "pmo_overdue", "pmo_status", "pmo_metric", "pmo_num", "pmo_pop", "pmo_reason",
+    "pmo_type", "pmo_overdue", "pmo_status", "pmo_metric", "pmo_num", "pmo_pop", "pmo_reason", "pmo_reported",
     "pmo_origin", "pmo_origin_to", "pmo_origin_at", "pmo_due_q", "pmo_due_m", "pmo_due_within",
     "pmo_overdue_days", "pmo_overdue_oldest", "pmo_due_unmarked", "pmo_due_none", "pmo_org", "pmo_unit",
 )
@@ -1575,6 +1637,18 @@ def _pmo_build_plan(
             "so_nhiem_vu_dung_tien_do_count",
             "so_nhiem_vu_chua_tien_trien_count",
             "so_nhiem_vu_chua_cap_nhat_count",
+        ]
+        kpis = ["total_tasks"]
+    elif shape == "overview":
+        query_mode, detail_level, complexity = "generic", "summary", "low"
+        dimensions = []
+        requested = [
+            "so_luong_count",
+            "so_nhiem_vu_qua_han_count",
+            "so_nhiem_vu_qua_han_chua_giai_trinh_count",
+            "so_nhiem_vu_da_bao_cao_ket_qua_count",
+            "so_nhiem_vu_trong_tam_count",
+            "so_nhiem_vu_dung_tien_do_count",
         ]
         kpis = ["total_tasks"]
     elif shape == "catalog":

@@ -737,3 +737,46 @@ def test_the_word_ma_is_not_read_as_the_MA_code() -> None:
     # TT is both Trọng tâm (loại) and Truyền thông (nhóm); the loại is what a
     # reader of this report means unless they name the other dimension.
     assert ambiguous is not None and "pmo_type=TT" in ambiguous.rationale
+
+
+def test_the_overview_question_has_a_deterministic_shape(conn: sqlite3.Connection) -> None:
+    """"Tình hình thực hiện nhiệm vụ đến nay thế nào" is the first question a board
+    member asks. On the LLM path it picked a different breakdown every run and
+    once stated a total that does not exist."""
+    with request_context_scope(RequestContext(org_id=TEMPLATE)):
+        plan = heuristic_plan("Tình hình thực hiện nhiệm vụ đến nay thế nào?")
+    assert plan is not None and "pmo_shape=overview" in plan.rationale
+
+    rows = _run(conn, "Tình hình thực hiện nhiệm vụ đến nay thế nào?")
+    assert len(rows) == 1
+    row = rows[0]
+    # 3 tasks: 1 overdue (unexplained), 2 with a result, 2 trọng tâm, 2 on track.
+    assert row["so_luong_count"] == 3
+    assert row["so_nhiem_vu_qua_han_count"] == 1
+    assert row["so_nhiem_vu_trong_tam_count"] == 2
+    # An entity-scoped "tình hình" still summarises that entity, not the workspace.
+    with request_context_scope(RequestContext(org_id=TEMPLATE)):
+        scoped = heuristic_plan("Tình hình nhiệm vụ của Ban Công nghiệp?")
+    assert scoped is not None and "pmo_shape=entity_summary" in scoped.rationale
+
+
+def test_chua_bao_cao_ket_qua_filters_rows_instead_of_counting_everything(
+    conn: sqlite3.Connection,
+) -> None:
+    """The tag said "show the result column", so the count ignored it and
+    answered with the whole population for a question about the part of it that
+    has reported nothing."""
+    assert _first_value(_run(conn, "Có bao nhiêu nhiệm vụ chưa báo cáo kết quả?")) == 1
+    assert _first_value(_run(conn, "Có bao nhiêu nhiệm vụ đã báo cáo kết quả?")) == 2
+    # "cập nhật tiến độ" is the same act: progress_status is empty on 381 of 389
+    # rows, so task_result is the only record of an update.
+    with request_context_scope(RequestContext(org_id=TEMPLATE)):
+        plan = heuristic_plan("Tỷ lệ nhiệm vụ đã cập nhật tiến độ là bao nhiêu?")
+    assert plan is not None and "pmo_num=reported" in plan.rationale
+
+
+def test_an_ambiguous_code_names_the_other_catalogue_it_belongs_to() -> None:
+    with request_context_scope(RequestContext(org_id=TEMPLATE)):
+        plan = heuristic_plan("Mã TT là gì?")
+    assert plan is not None
+    assert "pmo_catalog_alt=nhóm công việc:Truyền thông" in plan.rationale

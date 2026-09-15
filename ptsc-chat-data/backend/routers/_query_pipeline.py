@@ -894,7 +894,7 @@ async def _resolve_postprocess_results(
                     rationale=rationale,
                     denominator=rows[0].get(den_col) if den_col else None,
                 )
-            if not charts and tags.get("pmo_shape") == "scalar_count":
+            if not charts and tags.get("pmo_shape") in ("scalar_count", "overview"):
                 # A scalar answer has one row: nothing to chart, and nothing for
                 # the analysis to work with. Derive the SAME count grouped by
                 # department — kept only if it reconciles with the answer's total.

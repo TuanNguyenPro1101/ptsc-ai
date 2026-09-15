@@ -905,6 +905,8 @@ _PMO_COUNT_QUALIFIER_LABELS: dict[str, str] = {
   "chua_tien_trien": "chưa có tiến triển",
   "qua_han": "quá hạn",
   "chua_giai_trinh": "chưa giải trình lý do",
+  "da_bao_cao_ket_qua": "đã báo cáo kết quả",
+  "chua_bao_cao_ket_qua": "chưa báo cáo kết quả",
   "da_giai_trinh": "đã giải trình lý do",
   "co_quan_tct": "của khối cơ quan TCT",
   "don_vi_thanh_vien": "của đơn vị thành viên",
